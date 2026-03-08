@@ -1,47 +1,27 @@
-import 'package:flutter/material.dart' as material
-    show
-        Padding,
-        EdgeInsets,
-        Container,
-        BoxDecoration,
-        Border,
-        BorderRadius,
-        Icon,
-        IconData,
-        Icons,
-        Center,
-        CrossAxisAlignment,
-        MainAxisSize,
-        Column,
-        SizedBox,
-        CircularProgressIndicator,
-        Colors,
-        FontWeight,
-        TextStyle,
-        Expanded,
-        SingleChildScrollView,
-        InkWell,
-        MouseRegion,
-        SystemMouseCursors,
-        AnimatedContainer,
-        Curves,
-        SelectableText,
-        TextEditingController,
-        DefaultTextStyle;
+import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 
 /// View that displays MongoDB databases list and server status.
-/// Inspired by Mongo Express UI.
 class MongoDatabasesView extends StatefulWidget {
   const MongoDatabasesView({
     super.key,
     required this.connectionRow,
+    this.connection,
+    this.onDatabaseTap,
   });
 
   final ConnectionRow connectionRow;
+
+  /// An already-open [MongoConnection]. When provided the view re-uses it
+  /// instead of creating (and potentially killing) a new one.
+  final MongoConnection? connection;
+
+  /// Called when the user taps a database row to browse it.
+  final ValueChanged<String>? onDatabaseTap;
 
   @override
   State<MongoDatabasesView> createState() => _MongoDatabasesViewState();
@@ -50,7 +30,6 @@ class MongoDatabasesView extends StatefulWidget {
 class _MongoDatabasesViewState extends State<MongoDatabasesView> {
   MongoConnection? _connection;
   List<_DatabaseInfo> _databases = [];
-  _ServerStatus? _serverStatus;
   bool _isLoading = true;
   String? _error;
 
@@ -65,7 +44,8 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
   @override
   void didUpdateWidget(covariant MongoDatabasesView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.connectionRow.id != widget.connectionRow.id) {
+    if (oldWidget.connectionRow.id != widget.connectionRow.id ||
+        oldWidget.connection != widget.connection) {
       _connectAndLoad();
     }
   }
@@ -83,11 +63,17 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
     });
 
     try {
-      final conn = MongoService.instance.createConnection(widget.connectionRow);
-      await conn.connect();
+      // Re-use the connection supplied by the parent (MongoExplorerView) when
+      // available so we don't create a second connection that replaces the
+      // shared one in MongoService.
+      final conn = widget.connection ??
+          MongoService.instance.createConnection(widget.connectionRow);
+      if (!conn.isConnected) {
+        await conn.connect();
+      }
+      if (!mounted) return;
       _connection = conn;
       await _loadDatabases();
-      await _loadServerStatus();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -104,9 +90,31 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
     try {
       final dbNames = await _connection!.listDatabases();
       final databases = <_DatabaseInfo>[];
+
+      // Try to fetch sizes via listDatabases command
+      Map<String, dynamic>? dbListResult;
+      try {
+        dbListResult = await MongoService.instance.executeCommand(
+          _connection!,
+          'admin',
+          {'listDatabases': 1},
+        );
+      } catch (_) {}
+
+      final dbList =
+          dbListResult?['databases'] as List<dynamic>? ?? <dynamic>[];
+
       for (final name in dbNames) {
-        databases.add(_DatabaseInfo(name: name));
+        int? sizeOnDisk;
+        for (final entry in dbList) {
+          if (entry is Map && entry['name'] == name) {
+            sizeOnDisk = _toInt(entry['sizeOnDisk']);
+            break;
+          }
+        }
+        databases.add(_DatabaseInfo(name: name, sizeOnDisk: sizeOnDisk));
       }
+
       if (mounted) {
         setState(() {
           _databases = databases;
@@ -123,24 +131,14 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
     }
   }
 
-  Future<void> _loadServerStatus() async {
-    if (_connection == null || !_connection!.isConnected) return;
-
-    try {
-      final result = await MongoService.instance.executeCommand(
-        _connection!,
-        'admin',
-        {'serverStatus': 1},
-      );
-
-      if (mounted) {
-        setState(() {
-          _serverStatus = _ServerStatus.fromMap(result);
-        });
-      }
-    } catch (_) {
-      // Server status is optional — don't fail the whole view
-    }
+  /// Safely converts a BSON/Dart value to [int].
+  /// Handles [int], [num], and bson `Int64` (which is not a [num]).
+  static int? _toInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    // bson Int64 has a toInt() method but is not a Dart num.
+    return int.tryParse(v.toString());
   }
 
   Future<void> _createDatabase() async {
@@ -148,7 +146,6 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
     if (name.isEmpty || _connection == null) return;
 
     try {
-      // Creating a collection in a new database effectively creates the database
       await MongoService.instance.executeCommand(
         _connection!,
         name,
@@ -186,8 +183,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
 
     if (_isLoading) {
       return material.Center(
@@ -200,7 +196,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
               child: material.CircularProgressIndicator(strokeWidth: 2),
             ),
             const Gap(16),
-            Text('Connecting to ${widget.connectionRow.name}...').muted().small(),
+            const Text('Loading databases...').muted().small(),
           ],
         ),
       );
@@ -213,25 +209,21 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
           child: material.Column(
             mainAxisSize: material.MainAxisSize.min,
             children: [
-              material.Icon(
-                material.Icons.error_outline_rounded,
-                size: 48,
-                color: cs.destructive,
-              ),
+              material.Icon(material.Icons.error_outline_rounded,
+                  size: 48, color: cs.destructive),
               const Gap(16),
-              const Text('Connection Error').large().semiBold(),
+              const Text('Error').large().semiBold(),
               const Gap(8),
               material.SelectableText(
                 _error!,
                 style: material.TextStyle(
-                  color: cs.mutedForeground,
-                  fontSize: 13,
-                ),
+                    color: cs.mutedForeground, fontSize: 13),
               ),
               const Gap(24),
               OutlineButton(
                 onPressed: _connectAndLoad,
-                leading: const material.Icon(material.Icons.refresh_rounded, size: 18),
+                leading: const material.Icon(material.Icons.refresh_rounded,
+                    size: 18),
                 child: const Text('Retry'),
               ),
             ],
@@ -240,63 +232,25 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
       );
     }
 
-    return material.Container(
-      color: cs.background,
-      child: material.SingleChildScrollView(
-        padding: const material.EdgeInsets.all(24),
-        child: material.Column(
-          crossAxisAlignment: material.CrossAxisAlignment.stretch,
-          children: [
-            // Header
-            _buildHeader(cs),
-            const Gap(24),
-            // Databases card
-            _buildDatabasesCard(cs),
-            const Gap(24),
-            // Server status card
-            if (_serverStatus != null) _buildServerStatusCard(cs),
-          ],
-        ),
+    return material.SingleChildScrollView(
+      padding: const material.EdgeInsets.all(24),
+      child: material.Column(
+        crossAxisAlignment: material.CrossAxisAlignment.stretch,
+        children: [
+          _buildDatabasesCard(cs),
+        ],
       ),
     );
   }
 
-  Widget _buildHeader(ColorScheme cs) {
-    return Row(
-      children: [
-        material.Icon(material.Icons.eco_rounded, size: 28, color: cs.primary),
-        const Gap(12),
-        material.Expanded(
-          child: material.Column(
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            mainAxisSize: material.MainAxisSize.min,
-            children: [
-              Text(widget.connectionRow.name).large().semiBold(),
-              const Gap(4),
-              Text(
-                '${widget.connectionRow.host ?? 'localhost'}:${widget.connectionRow.port ?? 27017}',
-              ).muted().small(),
-            ],
-          ),
-        ),
-        OutlineButton(
-          onPressed: _connectAndLoad,
-          leading: const material.Icon(material.Icons.refresh_rounded, size: 18),
-          child: const Text('Refresh'),
-        ),
-      ],
-    );
-  }
-
   Widget _buildDatabasesCard(ColorScheme cs) {
+    final shadcnCs = shadcn.Theme.of(context).colorScheme;
     return material.Container(
       decoration: material.BoxDecoration(
         color: cs.card,
         borderRadius: material.BorderRadius.circular(8),
         border: material.Border.all(
-          color: cs.border.withValues(alpha: 0.4),
-          width: 1,
-        ),
+            color: cs.border.withValues(alpha: 0.4), width: 1),
       ),
       child: material.Column(
         crossAxisAlignment: material.CrossAxisAlignment.stretch,
@@ -304,9 +258,10 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
         children: [
           // Card header
           material.Container(
-            padding: const material.EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            padding: const material.EdgeInsets.symmetric(
+                horizontal: 20, vertical: 14),
             decoration: material.BoxDecoration(
-              color: cs.muted.withValues(alpha: 0.3),
+              color: shadcnCs.muted.withValues(alpha: 0.3),
               borderRadius: const material.BorderRadius.only(
                 topLeft: Radius.circular(8),
                 topRight: Radius.circular(8),
@@ -314,21 +269,45 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
             ),
             child: Row(
               children: [
-                const Text('Databases').semiBold(),
+                material.Icon(material.Icons.storage_rounded,
+                    size: 18, color: shadcnCs.primary),
+                const Gap(10),
+                Text('Databases (${_databases.length})').semiBold(),
                 const Spacer(),
                 material.SizedBox(
-                  width: 200,
+                  width: 180,
                   child: TextField(
                     controller: _newDbController,
-                    placeholder: const Text('Database Name'),
+                    placeholder: const Text('New database...'),
                   ),
                 ),
                 const Gap(8),
                 PrimaryButton(
                   onPressed: _createDatabase,
-                  leading: const material.Icon(material.Icons.add_rounded, size: 18),
-                  child: const Text('Create Database'),
+                  size: ButtonSize.small,
+                  leading: const material.Icon(material.Icons.add_rounded,
+                      size: 16),
+                  child: const Text('Create'),
                 ),
+              ],
+            ),
+          ),
+          // Table header
+          material.Container(
+            padding: const material.EdgeInsets.symmetric(
+                horizontal: 20, vertical: 10),
+            decoration: material.BoxDecoration(
+              color: shadcnCs.muted.withValues(alpha: 0.15),
+            ),
+            child: Row(
+              children: [
+                const material.SizedBox(width: 80),
+                material.Expanded(
+                    child: const Text('Database Name').semiBold().xSmall()),
+                material.SizedBox(
+                    width: 120,
+                    child: const Text('Size').semiBold().xSmall()),
+                const material.SizedBox(width: 60),
               ],
             ),
           ),
@@ -336,15 +315,12 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
           for (var i = 0; i < _databases.length; i++) ...[
             if (i > 0)
               Divider(
-                height: 1,
-                color: cs.border.withValues(alpha: 0.2),
-              ),
+                  height: 1,
+                  color: cs.border.withValues(alpha: 0.15)),
             _DatabaseRow(
               database: _databases[i],
               colorScheme: cs,
-              onView: () {
-                // TODO: navigate to collections view
-              },
+              onView: () => widget.onDatabaseTap?.call(_databases[i].name),
               onDrop: () => _dropDatabase(_databases[i].name),
             ),
           ],
@@ -355,82 +331,6 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
                 child: const Text('No databases found').muted(),
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildServerStatusCard(ColorScheme cs) {
-    final s = _serverStatus!;
-    return material.Container(
-      decoration: material.BoxDecoration(
-        color: cs.card,
-        borderRadius: material.BorderRadius.circular(8),
-        border: material.Border.all(
-          color: cs.border.withValues(alpha: 0.4),
-          width: 1,
-        ),
-      ),
-      child: material.Column(
-        crossAxisAlignment: material.CrossAxisAlignment.stretch,
-        mainAxisSize: material.MainAxisSize.min,
-        children: [
-          // Card header
-          material.Container(
-            padding: const material.EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            decoration: material.BoxDecoration(
-              color: cs.muted.withValues(alpha: 0.3),
-              borderRadius: const material.BorderRadius.only(
-                topLeft: Radius.circular(8),
-                topRight: Radius.circular(8),
-              ),
-            ),
-            child: const Text('Server Status').semiBold(),
-          ),
-          // Status rows
-          material.Padding(
-            padding: const material.EdgeInsets.all(20),
-            child: material.Column(
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              mainAxisSize: material.MainAxisSize.min,
-              children: [
-                // Server info
-                _StatusSection(
-                  rows: [
-                    if (s.host != null) _StatusRow('Hostname', s.host!),
-                    if (s.version != null) _StatusRow('MongoDB Version', s.version!),
-                    if (s.uptime != null) _StatusRow('Uptime', '${s.uptime} seconds'),
-                  ],
-                ),
-                const Gap(16),
-                // Connections
-                _StatusSection(
-                  rows: [
-                    if (s.currentConnections != null)
-                      _StatusRow('Current Connections', '${s.currentConnections}'),
-                    if (s.availableConnections != null)
-                      _StatusRow('Available Connections', '${s.availableConnections}'),
-                    if (s.activeClients != null)
-                      _StatusRow('Active Clients', '${s.activeClients}'),
-                  ],
-                ),
-                const Gap(16),
-                // Operations
-                _StatusSection(
-                  rows: [
-                    if (s.totalInserts != null)
-                      _StatusRow('Total Inserts', '${s.totalInserts}'),
-                    if (s.totalQueries != null)
-                      _StatusRow('Total Queries', '${s.totalQueries}'),
-                    if (s.totalUpdates != null)
-                      _StatusRow('Total Updates', '${s.totalUpdates}'),
-                    if (s.totalDeletes != null)
-                      _StatusRow('Total Deletes', '${s.totalDeletes}'),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -468,8 +368,11 @@ class _DatabaseRowState extends State<_DatabaseRow> {
       child: material.AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         curve: material.Curves.easeOut,
-        color: _hovered ? cs.muted.withValues(alpha: 0.15) : Colors.transparent,
-        padding: const material.EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        color: _hovered
+            ? cs.muted.withValues(alpha: 0.15)
+            : Colors.transparent,
+        padding: const material.EdgeInsets.symmetric(
+            horizontal: 20, vertical: 10),
         child: Row(
           children: [
             // View button
@@ -484,15 +387,22 @@ class _DatabaseRowState extends State<_DatabaseRow> {
             material.Expanded(
               child: material.InkWell(
                 onTap: widget.onView,
-                child: material.DefaultTextStyle(
-                  style: const material.TextStyle(
-                    color: Color(0xFF42A5F5),
-                    fontSize: 15,
+                child: Text(
+                  widget.database.name,
+                  style: material.TextStyle(
+                    color: cs.primary,
+                    fontSize: 14,
                     fontWeight: material.FontWeight.w500,
                   ),
-                  child: Text(widget.database.name),
                 ),
               ),
+            ),
+            // Size
+            material.SizedBox(
+              width: 120,
+              child: Text(_formatSize(widget.database.sizeOnDisk))
+                  .muted()
+                  .small(),
             ),
             // Delete button
             _ActionButton(
@@ -505,6 +415,18 @@ class _DatabaseRowState extends State<_DatabaseRow> {
         ),
       ),
     );
+  }
+
+  String _formatSize(int? bytes) {
+    if (bytes == null) return '—';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 }
 
@@ -540,7 +462,8 @@ class _ActionButtonState extends State<_ActionButton> {
         child: material.AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           curve: material.Curves.easeOut,
-          padding: const material.EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const material.EdgeInsets.symmetric(
+              horizontal: 12, vertical: 6),
           decoration: material.BoxDecoration(
             color: _hovered
                 ? widget.color.withValues(alpha: 0.9)
@@ -550,15 +473,16 @@ class _ActionButtonState extends State<_ActionButton> {
           child: Row(
             mainAxisSize: material.MainAxisSize.min,
             children: [
-              material.Icon(widget.icon, size: 16, color: material.Colors.white),
-              const Gap(6),
-              material.DefaultTextStyle(
+              material.Icon(widget.icon,
+                  size: 14, color: material.Colors.white),
+              const Gap(5),
+              Text(
+                widget.label,
                 style: const material.TextStyle(
                   color: material.Colors.white,
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: material.FontWeight.w500,
                 ),
-                child: Text(widget.label),
               ),
             ],
           ),
@@ -568,108 +492,10 @@ class _ActionButtonState extends State<_ActionButton> {
   }
 }
 
-class _StatusSection extends StatelessWidget {
-  const _StatusSection({required this.rows});
-
-  final List<_StatusRow> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    if (rows.isEmpty) return const material.SizedBox.shrink();
-    final cs = Theme.of(context).colorScheme;
-    return material.Container(
-      decoration: material.BoxDecoration(
-        border: material.Border.all(
-          color: cs.border.withValues(alpha: 0.2),
-          width: 1,
-        ),
-        borderRadius: material.BorderRadius.circular(6),
-      ),
-      child: material.Column(
-        mainAxisSize: material.MainAxisSize.min,
-        children: [
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0)
-              Divider(
-                height: 1,
-                color: cs.border.withValues(alpha: 0.15),
-              ),
-            material.Padding(
-              padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                children: [
-                  material.SizedBox(
-                    width: 200,
-                    child: Text(rows[i].label).semiBold().small(),
-                  ),
-                  material.Expanded(
-                    child: Text(rows[i].value).muted().small(),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusRow {
-  const _StatusRow(this.label, this.value);
-  final String label;
-  final String value;
-}
-
 // ─── Data models ─────────────────────────────────────────────────────────────
 
 class _DatabaseInfo {
-  const _DatabaseInfo({required this.name});
+  const _DatabaseInfo({required this.name, this.sizeOnDisk});
   final String name;
-}
-
-class _ServerStatus {
-  const _ServerStatus({
-    this.host,
-    this.version,
-    this.uptime,
-    this.currentConnections,
-    this.availableConnections,
-    this.activeClients,
-    this.totalInserts,
-    this.totalQueries,
-    this.totalUpdates,
-    this.totalDeletes,
-  });
-
-  final String? host;
-  final String? version;
-  final int? uptime;
-  final int? currentConnections;
-  final int? availableConnections;
-  final int? activeClients;
-  final int? totalInserts;
-  final int? totalQueries;
-  final int? totalUpdates;
-  final int? totalDeletes;
-
-  factory _ServerStatus.fromMap(Map<String, dynamic> m) {
-    final connections = m['connections'] as Map<String, dynamic>?;
-    final globalLock = m['globalLock'] as Map<String, dynamic>?;
-    final activeClientsMap = globalLock?['activeClients'] as Map<String, dynamic>?;
-    final opcounters = m['opcounters'] as Map<String, dynamic>?;
-
-    return _ServerStatus(
-      host: m['host'] as String?,
-      version: m['version'] as String?,
-      uptime: m['uptime'] as int?,
-      currentConnections: connections?['current'] as int?,
-      availableConnections: connections?['available'] as int?,
-      activeClients: activeClientsMap?['total'] as int?,
-      totalInserts: opcounters?['insert'] as int?,
-      totalQueries: opcounters?['query'] as int?,
-      totalUpdates: opcounters?['update'] as int?,
-      totalDeletes: opcounters?['delete'] as int?,
-    );
-  }
+  final int? sizeOnDisk;
 }
