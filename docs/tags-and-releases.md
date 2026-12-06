@@ -2,6 +2,8 @@
 
 Кратко: как выставить версию и опубликовать бинарники через GitHub Actions.
 
+Параллельный Tauri-клиент и его тег-стрим (`querya-tauri-vX.Y.Z`), манифест апдейтера и подпись — [tauri-dual-ship.md](tauri-dual-ship.md).
+
 ## Рекомендуемый способ: тег → всё само
 
 1. В [pubspec.yaml](../pubspec.yaml) выставьте **`version: X.Y.Z+N`** (semver до `+`, build number после).
