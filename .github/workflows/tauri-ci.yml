@@ -238,8 +238,16 @@ jobs:
           MSYS_NO_PATHCONV=1 timeout -k 10 300 \
             cmd /c start /wait "" "$SETUP" /S /D="$INSTALL_DIR" \
             || { echo "NSIS silent install failed or timed out"; exit 1; }
-          test -x "$INSTALL_DIR/Querya.exe" || { echo "Querya.exe not installed"; exit 1; }
-          for sidecar in querya-mcp querya-ext-hello-panel; do
+          # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
+          # not productName — derive both lists from cargo metadata so a rename
+          # or a new [[bin]] fails this gate instead of rotting here.
+          BINS=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+          test -n "$MAIN_BIN" || MAIN_BIN=querya_desktop_tauri
+          ls -la "$INSTALL_DIR" || true
+          test -x "$INSTALL_DIR/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
+          for sidecar in $(echo "$BINS" | grep '^querya-'); do
             test -x "$INSTALL_DIR/$sidecar.exe" || { echo "sidecar missing: $sidecar.exe"; exit 1; }
           done
 
