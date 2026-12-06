@@ -889,8 +889,15 @@ pub fn db_erd_schema(
 /// Pass `confirmed: true` after the UI acknowledged a
 /// [`ConnectionError::NeedsConfirmation`] for DROP / TRUNCATE / unconditional
 /// DELETE|UPDATE.
+///
+/// Async on purpose: a sync command runs inline on the GTK main thread, so the
+/// whole stream (decode + channel sends) froze window repaints and delayed the
+/// first chunk until the query finished. The async command body blocks a
+/// `tauri::async_runtime` worker instead — the drivers enter their own
+/// `querya-sqlx` runtime via `connection::runtime::block_on`, and rusqlite is
+/// plain sync, so nothing nests the same runtime.
 #[tauri::command]
-pub fn db_execute_query(
+pub async fn db_execute_query(
     id: ConnectionId,
     sql: String,
     limit: Option<u32>,
