@@ -112,16 +112,24 @@ Notes:
 
 ## Updater (stub)
 
-`tauri-plugin-updater` is wired with a **stub endpoint** until the first Tauri
-release: `…/releases/latest/download/querya-tauri-latest.json` (404s today; the
-About dialog reports *Update feed unavailable* instead of crashing).
+`tauri-plugin-updater` is wired with **stub endpoints** until the first Tauri
+release. The `update_check` command (`src-tauri/src/updates.rs`) picks the
+manifest by the Preferences *update channel*:
 
-- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`.
+- `stable` → `…/releases/latest/download/querya-tauri-latest.json`
+- `dev` → `…/releases/latest/download/querya-tauri-latest-dev.json`
+
+Both 404 today; the UI reports *Update feed unavailable* instead of crashing.
+Checks run from the About dialog (*Check for updates*) and once on startup when
+the `checkUpdatesOnStartup` preference is on — the result feeds the About status
+line and a *Update vX* chip in the status bar (click opens About). Capability is
+narrowed to `updater:allow-check`; download + install land with the real feed.
+
+- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`
+  (also the plugin-JS `check()` default endpoints).
 - Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
   machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
   when bundles get signed (see the dual-ship doc, #1910).
-- *About → Check for updates* calls `checkForUpdates()` (`src/api/updates.ts`);
-  download + install land with the real update feed.
 
 ## Window chrome
 
