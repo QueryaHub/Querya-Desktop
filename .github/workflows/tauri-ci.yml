@@ -89,3 +89,92 @@ jobs:
       - name: cargo test
         working-directory: apps/tauri/src-tauri
         run: cargo test --locked
+
+  package-linux:
+    name: Linux packages (AppImage + deb)
+    # Proves `tauri.linux.conf.json` targets for release (#1906). Heavier than
+    # check/test — keep on epic pushes + manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebKit / bundler deps
+        timeout-minutes: 8
+        run: |
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          sudo apt-get $APT update
+          sudo apt-get $APT install -y \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libfuse2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build AppImage + deb
+        run: |
+          # rust-cache may restore stale bundles; drop them so the asserted
+          # artifact is provably the one just built (and the one uploaded).
+          rm -rf src-tauri/target/release/bundle/deb src-tauri/target/release/bundle/appimage
+          pnpm tauri:build:linux
+
+      - name: List bundle artifacts
+        run: |
+          find src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -print
+          test -n "$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' 2>/dev/null)"
+          test -n "$(find src-tauri/target/release/bundle/deb -name '*.deb' 2>/dev/null)"
+
+      - name: Assert deb runtime metadata
+        run: |
+          mapfile -t DEBS < <(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -printf '%f\n' | sort)
+          test "${#DEBS[@]}" -eq 1 || { echo "expected exactly 1 deb, got ${#DEBS[@]}"; exit 1; }
+          DEB="src-tauri/target/release/bundle/deb/${DEBS[0]}"
+          DEPENDS=$(dpkg-deb -f "$DEB" Depends)
+          echo "Depends: $DEPENDS"
+          # Exact package-name tokens (strip versions/parentheses), not substrings.
+          NAMES=$(echo "$DEPENDS" | tr ',' '\n' | sed -E 's/^ +//; s/ +$//; s/ *\(.*//')
+          for lib in libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1; do
+            echo "$NAMES" | grep -qx -- "$lib" || { echo "missing depends: $lib"; exit 1; }
+          done
+          test "$(dpkg-deb -f "$DEB" Section)" = "database"
+
+      - name: Install smoke test (depends resolve, sidecars placed)
+        run: |
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          DEB=$(find "$PWD/src-tauri/target/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -1)
+          sudo apt-get $APT install -y "$DEB"
+          MAIN=$(dpkg -L querya | grep -E '/bin/querya_desktop_tauri$' | head -1)
+          test -n "$MAIN" || { echo "main binary not installed"; exit 1; }
+          DIR=$(dirname "$MAIN")
+          # The runtime resolves sidecars as siblings of the main binary;
+          # assert that exact relationship on the installed file system.
+          for sidecar in querya-mcp querya-ext-hello-panel; do
+            test -x "$DIR/$sidecar" || { echo "sidecar missing beside main binary: $sidecar"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-linux-packages
+          path: |
+            apps/tauri/src-tauri/target/release/bundle/appimage/*.AppImage
+            apps/tauri/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 14
