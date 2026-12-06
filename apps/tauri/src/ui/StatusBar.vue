@@ -3,15 +3,18 @@ import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "../stores/shell";
 import { useShellStatusStore } from "../stores/shellStatus";
+import { useUpdatesStore } from "../stores/updates";
 import QueryaDivider from "./QueryaDivider.vue";
 import { QueryaIcon } from "./icons";
 
 const emit = defineEmits<{
   openPreferences: [];
+  openAbout: [];
 }>();
 
 const shell = useShellStore();
 const status = useShellStatusStore();
+const updates = useUpdatesStore();
 const {
   connectionName,
   connectionHost,
@@ -36,6 +39,11 @@ const countsLabel = computed(() => {
   const r = rowCount.value ?? "—";
   const c = columnCount.value ?? "—";
   return `${r} × ${c}`;
+});
+
+const updateChip = computed(() => {
+  const result = updates.lastCheck;
+  return result && result.kind === "available" ? `Update ${result.version}` : null;
 });
 </script>
 
@@ -70,6 +78,17 @@ const countsLabel = computed(() => {
     <div class="right">
       <span v-if="durationLabel" class="mono">{{ durationLabel }}</span>
       <span v-if="countsLabel" class="mono">{{ countsLabel }}</span>
+      <button
+        v-if="updateChip"
+        type="button"
+        class="update-chip"
+        data-testid="status-update-chip"
+        :title="`${updateChip} — open About`"
+        @click="emit('openAbout')"
+      >
+        <QueryaIcon name="refresh" :size="12" />
+        <span>{{ updateChip }}</span>
+      </button>
       <button
         type="button"
         class="icon-btn"
@@ -112,6 +131,25 @@ const countsLabel = computed(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.update-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  color: var(--q-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.update-chip:hover {
+  background: color-mix(in srgb, var(--q-primary) 20%, transparent);
 }
 
 .left {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { useUpdatesStore } from "../stores/updates";
 import QueryaButton from "./QueryaButton.vue";
 
 const props = defineProps<{ open: boolean }>();
@@ -8,6 +9,16 @@ const emit = defineEmits<{ close: [] }>();
 
 const version = ref("…");
 const stack = ref("tauri2-vue3");
+
+const updates = useUpdatesStore();
+
+const updateLabel = computed(() => {
+  const result = updates.lastCheck;
+  if (!result) return "";
+  if (result.kind === "up-to-date") return `Up to date (${result.currentVersion})`;
+  if (result.kind === "available") return `Version ${result.version} is available`;
+  return `Update feed unavailable: ${result.detail}`;
+});
 
 watch(
   () => props.open,
@@ -48,6 +59,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <p class="ver">Version {{ version }}</p>
       <p class="desc">A lightweight desktop SQL/NoSQL client.</p>
       <p class="meta">{{ stack }} · Fluid + Liquid Glass · MIT License</p>
+      <p v-if="updates.lastCheck" class="update" data-testid="about-update-status">
+        {{ updateLabel }}
+      </p>
+      <QueryaButton
+        variant="secondary"
+        size="sm"
+        :disabled="updates.checking"
+        @click="updates.runCheck(version)"
+      >
+        {{ updates.checking ? "Checking…" : "Check for updates" }}
+      </QueryaButton>
       <QueryaButton variant="primary" size="md" @click="emit('close')">
         OK
       </QueryaButton>
@@ -105,6 +127,12 @@ h2 {
   font-family: var(--q-font-mono);
   font-size: 11px;
   margin-top: 4px;
+}
+
+.update {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--q-muted-foreground);
 }
 
 .card :deep(.q-btn) {
