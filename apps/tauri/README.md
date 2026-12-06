@@ -6,7 +6,7 @@ Parallel greenfield client: **Tauri 2 + Vue 3 + Pinia**. Lives next to the Flutt
 |---|---|
 | Integration branch | `epic/tauri-migration` |
 | Child branches | `issue/<n>-slug` → PR into the epic branch |
-| Bundle id | `com.queryahub.querya_tauri` (Flutter stays `com.queryahub.querya_desktop`) |
+| Bundle id | `com.queryahub.querya-tauri` (Flutter stays `com.queryahub.querya_desktop`) |
 | CI | [`.github/workflows/tauri-ci.yml`](../../.github/workflows/tauri-ci.yml) (path-filtered on `apps/tauri/**`) |
 
 ## Toolchain (pinned / expected)
@@ -65,7 +65,8 @@ UI-core first: empty hero → **Demo** (offline catalog) or Open SQLite → conn
 | `pnpm build` | `vue-tsc` + Vite production build |
 | `pnpm typecheck` | TypeScript / Vue check |
 | `pnpm test` | Vitest (query stream accumulator smoke) |
-| `pnpm tauri build` | Native bundles |
+| `pnpm tauri build` | Native bundles (platform default) |
+| `pnpm tauri:build:linux` | Linux **AppImage** + **`.deb`** only |
 
 SQLite fixture: [`fixtures/smoke.db`](./fixtures/smoke.db) — exercised by `cargo test` (`connect_introspect_query_fixture`).
 
@@ -76,6 +77,38 @@ cd apps/tauri/src-tauri
 cargo check --locked
 cargo test --locked
 ```
+
+## Linux packages (AppImage / deb)
+
+On Linux, `tauri.linux.conf.json` narrows bundle targets to **AppImage** and **Debian**
+(`.deb`). Bundle metadata (publisher, category, descriptions) and the appindicator
+depends live there; the WebKitGTK / GTK runtime depends are added by the Tauri
+bundler itself. The `.desktop` template is `src-tauri/linux/querya.desktop`.
+
+```bash
+cd apps/tauri
+pnpm install
+pnpm tauri:build:linux
+```
+
+Artifacts:
+
+```text
+src-tauri/target/release/bundle/appimage/Querya_*.AppImage
+src-tauri/target/release/bundle/deb/Querya_*.deb
+```
+
+Notes:
+
+- **AppImage** needs FUSE (`fuse2` / `fuse3` on the build host). Tauri downloads
+  `linuxdeploy` into the target dir on first build.
+- **`.deb`** is assembled by the bundler itself (ar + tar) — no extra tooling on
+  the build host; `dpkg` is only needed to install or inspect it. CI asserts the
+  `Depends` metadata and runs an install smoke test.
+- Prefer Ubuntu 22.04+ / Debian 12 as the build image so glibc stays compatible
+  with typical desktops (see [Tauri AppImage docs](https://v2.tauri.app/distribute/appimage/)).
+- Flutter installable packages stay on `com.queryahub.querya_desktop`; this Tauri
+  client uses `com.queryahub.querya-tauri` so dual-ship does not collide.
 
 ## Window chrome
 

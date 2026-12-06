@@ -4,10 +4,15 @@ version = "0.1.0"
 description = "Querya Desktop (Tauri 2)"
 authors = ["QueryaHub"]
 edition = "2021"
+default-run = "querya_desktop_tauri"
 
 [lib]
 name = "querya_desktop_tauri_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "querya_desktop_tauri"
+path = "src/main.rs"
 
 [[bin]]
 name = "querya-mcp"
