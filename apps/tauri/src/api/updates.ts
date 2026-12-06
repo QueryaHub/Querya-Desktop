@@ -1,0 +1,63 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Preferences update channel (see `PrefsState.updateChannel`). */
+export type UpdateChannel = "stable" | "dev";
+
+/** Update metadata returned by the `update_check` command. */
+export type UpdateInfo = {
+  version: string;
+  currentVersion: string;
+  body?: string;
+  date?: string;
+};
+
+/** UI-facing outcome of an update check. */
+export type UpdateCheck =
+  | { kind: "up-to-date"; currentVersion: string }
+  | { kind: "available"; currentVersion: string; version: string; notes?: string }
+  | { kind: "unavailable"; detail: string };
+
+/**
+ * Pure mapping from the `update_check` command result to UI state.
+ *
+ * `null` from the command means "no newer version announced"; the endpoint
+ * itself failing is handled by {@link checkForUpdates}, not here.
+ */
+export function describeUpdate(
+  update: UpdateInfo | null,
+  currentVersion: string,
+): UpdateCheck {
+  if (!update) {
+    return { kind: "up-to-date", currentVersion };
+  }
+  return {
+    kind: "available",
+    currentVersion: update.currentVersion || currentVersion,
+    version: update.version,
+    notes: update.body,
+  };
+}
+
+/**
+ * Checks the update manifest for the given channel.
+ *
+ * The stub endpoint 404s until the first Tauri release exists; that failure
+ * resolves as `unavailable` instead of crashing the caller.
+ *
+ * @param fallbackVersion shown as "up to date (X)" when the command result
+ *   carries no `currentVersion`.
+ */
+export async function checkForUpdates(
+  channel: UpdateChannel = "stable",
+  fallbackVersion = "",
+): Promise<UpdateCheck> {
+  try {
+    const update = await invoke<UpdateInfo | null>("update_check", { channel });
+    return describeUpdate(update, update?.currentVersion || fallbackVersion);
+  } catch (error) {
+    return {
+      kind: "unavailable",
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
