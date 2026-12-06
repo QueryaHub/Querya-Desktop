@@ -81,8 +81,9 @@ cargo test --locked
 ## Linux packages (AppImage / deb)
 
 On Linux, `tauri.linux.conf.json` narrows bundle targets to **AppImage** and **Debian**
-(`.deb`). Metadata and WebKitGTK depends live there; the `.desktop` template is
-`src-tauri/linux/querya.desktop`.
+(`.deb`). Bundle metadata (publisher, category, descriptions) and the appindicator
+depends live there; the WebKitGTK / GTK runtime depends are added by the Tauri
+bundler itself. The `.desktop` template is `src-tauri/linux/querya.desktop`.
 
 ```bash
 cd apps/tauri
@@ -101,8 +102,9 @@ Notes:
 
 - **AppImage** needs FUSE (`fuse2` / `fuse3` on the build host). Tauri downloads
   `linuxdeploy` into the target dir on first build.
-- **`.deb`** needs `dpkg` tooling (present on Debian/Ubuntu CI runners; on Arch
-  install `dpkg` or build the `.deb` in CI / a Debian container).
+- **`.deb`** is assembled by the bundler itself (ar + tar) — no extra tooling on
+  the build host; `dpkg` is only needed to install or inspect it. CI asserts the
+  `Depends` metadata and runs an install smoke test.
 - Prefer Ubuntu 22.04+ / Debian 12 as the build image so glibc stays compatible
   with typical desktops (see [Tauri AppImage docs](https://v2.tauri.app/distribute/appimage/)).
 - Flutter installable packages stay on `com.queryahub.querya_desktop`; this Tauri

@@ -138,6 +138,23 @@ jobs:
           test -n "$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' 2>/dev/null)"
           test -n "$(find src-tauri/target/release/bundle/deb -name '*.deb' 2>/dev/null)"
 
+      - name: Assert deb runtime metadata
+        run: |
+          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          DEPENDS=$(dpkg-deb -f "$DEB" Depends)
+          echo "Depends: $DEPENDS"
+          for lib in libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1; do
+            echo "$DEPENDS" | grep -q -- "$lib" || { echo "missing depends: $lib"; exit 1; }
+          done
+          test "$(dpkg-deb -f "$DEB" Section)" = "database"
+
+      - name: Install smoke test (depends resolve, sidecars placed)
+        run: |
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          DEB=$(find "$PWD/src-tauri/target/release/bundle/deb" -name '*.deb' | head -1)
+          sudo apt-get $APT install -y "$DEB"
+          dpkg -L querya | grep -E 'bin/(querya_desktop_tauri|querya-mcp|querya-ext-hello-panel)$'
+
       - uses: actions/upload-artifact@v4
         with:
           name: querya-tauri-linux-packages
