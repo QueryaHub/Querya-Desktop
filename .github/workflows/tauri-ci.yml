@@ -178,3 +178,51 @@ jobs:
             apps/tauri/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 14
+
+  package-windows:
+    name: Windows installers (NSIS + MSI)
+    # Proves `tauri.windows.conf.json` targets for release (#1908). Heavier than
+    # check/test — keep on epic pushes + manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build NSIS + MSI
+        run: pnpm tauri:build:windows
+
+      - name: List bundle artifacts
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print
+          test -n "$(find src-tauri/target/release/bundle/nsis -name '*-setup.exe' 2>/dev/null)"
+          test -n "$(find src-tauri/target/release/bundle/msi -name '*.msi' 2>/dev/null)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-windows-packages
+          path: |
+            apps/tauri/src-tauri/target/release/bundle/nsis/*.exe
+            apps/tauri/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
