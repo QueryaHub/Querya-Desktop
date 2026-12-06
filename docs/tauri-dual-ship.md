@@ -23,7 +23,7 @@
   if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
   ```
 
-- Tauri-релизы создаёт отдельный workflow (`tauri-release.yml` — появится вместе с первым релизом). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage и deb.
+- Tauri-релизы создаёт отдельный workflow (`tauri-release.yml` — появится вместе с первым релизом). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
 
 ## Манифест апдейтера
 
@@ -51,6 +51,7 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 | `.deb` | `Package: querya-desktop` → `/opt/querya-desktop` + `/usr/bin/querya_desktop` | `Package: querya` → `/usr/bin/querya_desktop_tauri` + sidecars (`querya-mcp`, `querya-ext-*`) |
 | `.rpm` | да (`release.yml`) | план — с tauri-release |
 | AppImage | да (`scripts/linux/build_appimage.sh`) | да — job `package-linux` в `tauri-ci.yml` |
+| Windows-инсталляторы | Inno Setup `*-windows-setup.exe` (`packaging/windows/querya.iss`) | NSIS `*-setup.exe` + MSI `*.msi` — `tauri.windows.conf.json`, job `package-windows` (#1908); per-user, upgradeCode закреплён |
 | Flatpak / Flathub | да (`org.gnome.Platform//48`, `packaging/linux/flatpak/`) | позже |
 | AUR | `querya-desktop` | позже |
 | APT + DNF репозиторий | `QueryaHub/repo` | позже |
@@ -61,11 +62,11 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 ## Где брать Tauri-артефакты сегодня
 
 1. **Локально:** `cd apps/tauri && pnpm tauri:build:linux` → `target/release/bundle/{appimage,deb}/`.
-2. **CI:** job `package-linux` в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускается на push в `epic/tauri-migration` и вручную (`workflow_dispatch`); артефакты `querya-tauri-linux-packages` (retention 14 дней). Job проверяет control-метаданные deb и делает install smoke test.
+2. **CI:** jobs `package-linux` (AppImage + deb, проверка control-метаданных и install smoke test) и `package-windows` (NSIS + MSI) в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускаются на push в `epic/tauri-migration` и вручную (`workflow_dispatch`); артефакты `querya-tauri-linux-packages` / `querya-tauri-windows-packages` (retention 14 дней).
 3. **Формальный релиз** — после первого тега `querya-tauri-vX.Y.Z` и `tauri-release.yml`.
 
 ## Связанное
 
-- [#1854](https://github.com/QueryaHub/Querya-Desktop/issues/1854) — epic packaging & dual-ship (Linux ✅ #1906, updater stub ✅ #1909, macOS #1907, Windows #1908, этот док #1910).
+- [#1854](https://github.com/QueryaHub/Querya-Desktop/issues/1854) — epic packaging & dual-ship (Linux ✅ #1906, updater stub ✅ #1909, macOS #1907, Windows ✅ #1908, этот док ✅ #1910).
 - [#1843](https://github.com/QueryaHub/Querya-Desktop/issues/1843) — зонтичный эпик миграции.
 - [tags-and-releases.md](tags-and-releases.md) — Flutter-теги, beta-канал, promote/rollback.
