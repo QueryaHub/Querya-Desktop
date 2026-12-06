@@ -110,6 +110,19 @@ Notes:
 - Flutter installable packages stay on `com.queryahub.querya_desktop`; this Tauri
   client uses `com.queryahub.querya-tauri` so dual-ship does not collide.
 
+## Updater (stub)
+
+`tauri-plugin-updater` is wired with a **stub endpoint** until the first Tauri
+release: `…/releases/latest/download/querya-tauri-latest.json` (404s today; the
+About dialog reports *Update feed unavailable* instead of crashing).
+
+- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`.
+- Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
+  machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
+  when bundles get signed (see the dual-ship doc, #1910).
+- *About → Check for updates* calls `checkForUpdates()` (`src/api/updates.ts`);
+  download + install land with the real update feed.
+
 ## Window chrome
 
 - **Windows / Linux:** undecorated; HTML title bar draws Fluent-style SVG caption buttons (min / max-restore / close).
