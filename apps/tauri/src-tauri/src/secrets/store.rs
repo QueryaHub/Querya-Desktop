@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Keyring service id — stable across Querya Tauri builds.
-pub const SERVICE: &str = "com.queryahub.querya_tauri";
+pub const SERVICE: &str = "com.queryahub.querya-tauri";
 
 fn password_account(profile_id: &str) -> String {
     format!("querya.tauri.v1.conn.{profile_id}.password")
