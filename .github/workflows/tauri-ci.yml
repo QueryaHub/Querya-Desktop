@@ -226,10 +226,18 @@ jobs:
       - name: Install smoke test (sidecars beside the main binary)
         shell: bash
         run: |
-          SETUP=$(find src-tauri/target/release/bundle/nsis -name '*-setup.exe' | head -1)
+          mapfile -t SETUPS < <(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | sort)
+          test "${#SETUPS[@]}" -eq 1 || { echo "expected exactly 1 setup.exe, got ${#SETUPS[@]}"; exit 1; }
+          SETUP="${SETUPS[0]}"
           INSTALL_DIR="$RUNNER_TEMP/querya-install"
-          # NSIS /S silent install; /D must be the last, unquoted argument.
-          "$SETUP" /S /D="$INSTALL_DIR"
+          # MSYS mangles a bare /S into the path S:\ — the installer then opens
+          # its GUI and waits for a phantom user forever (the first dispatch
+          # burned its whole 45-min timeout that way). NO_PATHCONV keeps the
+          # flags literal; cmd start /wait keeps bash attached to the real
+          # process; timeout fails the step loudly instead of eating the job.
+          MSYS_NO_PATHCONV=1 timeout -k 10 300 \
+            cmd /c start /wait "" "$SETUP" /S /D="$INSTALL_DIR" \
+            || { echo "NSIS silent install failed or timed out"; exit 1; }
           test -x "$INSTALL_DIR/Querya.exe" || { echo "Querya.exe not installed"; exit 1; }
           for sidecar in querya-mcp querya-ext-hello-panel; do
             test -x "$INSTALL_DIR/$sidecar.exe" || { echo "sidecar missing: $sidecar.exe"; exit 1; }
