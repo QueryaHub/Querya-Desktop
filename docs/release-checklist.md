@@ -1,7 +1,8 @@
 # Pre-release checklist (release **0.4.19**)
 
 Use this before tagging **`0.4.19`** or running the **Release** workflow.
-See [tags-and-releases.md](tags-and-releases.md), [CHANGELOG.md](../CHANGELOG.md).
+See [tags-and-releases.md](tags-and-releases.md), [CHANGELOG.md](../CHANGELOG.md),
+dual-ship with the Tauri client — [tauri-dual-ship.md](tauri-dual-ship.md).
 Manual 120 Hz DevTools QA: issue [#739](https://github.com/QueryaHub/Querya-Desktop/issues/739) (does not block this cut).
 
 ## Beta release (`X.Y.Z-beta.N`)

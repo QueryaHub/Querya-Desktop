@@ -8,6 +8,7 @@ Parallel greenfield client: **Tauri 2 + Vue 3 + Pinia**. Lives next to the Flutt
 | Child branches | `issue/<n>-slug` → PR into the epic branch |
 | Bundle id | `com.queryahub.querya-tauri` (Flutter stays `com.queryahub.querya_desktop`) |
 | CI | [`.github/workflows/tauri-ci.yml`](../../.github/workflows/tauri-ci.yml) (path-filtered on `apps/tauri/**`) |
+| Release docs | [docs/tauri-dual-ship.md](../../docs/tauri-dual-ship.md) — tags, updater manifest, signing, packages |
 
 ## Toolchain (pinned / expected)
 
