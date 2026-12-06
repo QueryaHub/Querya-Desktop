@@ -1,4 +1,15 @@
-import { check } from "@tauri-apps/plugin-updater";
+import { invoke } from "@tauri-apps/api/core";
+
+/** Preferences update channel (see `PrefsState.updateChannel`). */
+export type UpdateChannel = "stable" | "dev";
+
+/** Update metadata returned by the `update_check` command. */
+export type UpdateInfo = {
+  version: string;
+  currentVersion: string;
+  body?: string;
+  date?: string;
+};
 
 /** UI-facing outcome of an update check. */
 export type UpdateCheck =
@@ -7,13 +18,13 @@ export type UpdateCheck =
   | { kind: "unavailable"; detail: string };
 
 /**
- * Pure mapping from the plugin `check()` result to UI state.
+ * Pure mapping from the `update_check` command result to UI state.
  *
- * `null` from the plugin means "no newer version announced"; the endpoint
+ * `null` from the command means "no newer version announced"; the endpoint
  * itself failing is handled by {@link checkForUpdates}, not here.
  */
 export function describeUpdate(
-  update: { currentVersion: string; version: string; body?: string } | null,
+  update: UpdateInfo | null,
   currentVersion: string,
 ): UpdateCheck {
   if (!update) {
@@ -28,17 +39,20 @@ export function describeUpdate(
 }
 
 /**
- * Checks the configured update endpoints.
+ * Checks the update manifest for the given channel.
  *
  * The stub endpoint 404s until the first Tauri release exists; that failure
  * resolves as `unavailable` instead of crashing the caller.
  *
- * @param fallbackVersion shown as "up to date (X)" when the plugin returns
- *   `null` without its own `currentVersion`.
+ * @param fallbackVersion shown as "up to date (X)" when the command result
+ *   carries no `currentVersion`.
  */
-export async function checkForUpdates(fallbackVersion = ""): Promise<UpdateCheck> {
+export async function checkForUpdates(
+  channel: UpdateChannel = "stable",
+  fallbackVersion = "",
+): Promise<UpdateCheck> {
   try {
-    const update = await check();
+    const update = await invoke<UpdateInfo | null>("update_check", { channel });
     return describeUpdate(update, update?.currentVersion || fallbackVersion);
   } catch (error) {
     return {

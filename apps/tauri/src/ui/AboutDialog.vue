@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { checkForUpdates, type UpdateCheck } from "../api/updates";
+import { useUpdatesStore } from "../stores/updates";
 import QueryaButton from "./QueryaButton.vue";
 
 const props = defineProps<{ open: boolean }>();
@@ -10,21 +10,10 @@ const emit = defineEmits<{ close: [] }>();
 const version = ref("…");
 const stack = ref("tauri2-vue3");
 
-const updateChecking = ref(false);
-const updateResult = ref<UpdateCheck | null>(null);
-
-async function runUpdateCheck() {
-  if (updateChecking.value) return;
-  updateChecking.value = true;
-  try {
-    updateResult.value = await checkForUpdates(version.value);
-  } finally {
-    updateChecking.value = false;
-  }
-}
+const updates = useUpdatesStore();
 
 const updateLabel = computed(() => {
-  const result = updateResult.value;
+  const result = updates.lastCheck;
   if (!result) return "";
   if (result.kind === "up-to-date") return `Up to date (${result.currentVersion})`;
   if (result.kind === "available") return `Version ${result.version} is available`;
@@ -70,16 +59,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <p class="ver">Version {{ version }}</p>
       <p class="desc">A lightweight desktop SQL/NoSQL client.</p>
       <p class="meta">{{ stack }} · Fluid + Liquid Glass · MIT License</p>
-      <p v-if="updateResult" class="update" data-testid="about-update-status">
+      <p v-if="updates.lastCheck" class="update" data-testid="about-update-status">
         {{ updateLabel }}
       </p>
       <QueryaButton
         variant="secondary"
         size="sm"
-        :disabled="updateChecking"
-        @click="runUpdateCheck"
+        :disabled="updates.checking"
+        @click="updates.runCheck(version)"
       >
-        {{ updateChecking ? "Checking…" : "Check for updates" }}
+        {{ updates.checking ? "Checking…" : "Check for updates" }}
       </QueryaButton>
       <QueryaButton variant="primary" size="md" @click="emit('close')">
         OK

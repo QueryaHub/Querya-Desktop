@@ -8,6 +8,7 @@ import { useShellStatusStore } from "./stores/shellStatus";
 import { useConnectionsStore } from "./stores/connections";
 import { useShellNavStore } from "./stores/shellNav";
 import { usePreferencesStore } from "./stores/preferences";
+import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
 import { initTheme } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
@@ -41,7 +42,8 @@ const status = useShellStatusStore();
 const connections = useConnectionsStore();
 const folders = useFoldersStore();
 const nav = useShellNavStore();
-usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
+const preferences = usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
+const updates = useUpdatesStore();
 const { surface } = storeToRefs(nav);
 
 const prefsOpen = ref(false);
@@ -277,6 +279,9 @@ onMounted(async () => {
       message: `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
     });
     await connections.hydrate();
+    if (preferences.state.checkUpdatesOnStartup) {
+      void updates.runCheck(info.version);
+    }
   } catch {
     status.setQueryMetrics({ message: "IPC unavailable" });
   } finally {
@@ -324,7 +329,7 @@ onUnmounted(() => {
           </div>
         </main>
       </div>
-      <StatusBar @open-preferences="onOpenPreferences" />
+      <StatusBar @open-preferences="onOpenPreferences" @open-about="onOpenAbout" />
     </div>
 
     <PreferencesDialog :open="prefsOpen" @close="prefsOpen = false" />
