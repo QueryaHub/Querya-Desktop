@@ -130,7 +130,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build AppImage + deb
-        run: pnpm tauri:build:linux
+        run: |
+          # rust-cache may restore stale bundles; drop them so the asserted
+          # artifact is provably the one just built (and the one uploaded).
+          rm -rf src-tauri/target/release/bundle/deb src-tauri/target/release/bundle/appimage
+          pnpm tauri:build:linux
 
       - name: List bundle artifacts
         run: |
@@ -140,20 +144,31 @@ jobs:
 
       - name: Assert deb runtime metadata
         run: |
-          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          mapfile -t DEBS < <(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -printf '%f\n' | sort)
+          test "${#DEBS[@]}" -eq 1 || { echo "expected exactly 1 deb, got ${#DEBS[@]}"; exit 1; }
+          DEB="src-tauri/target/release/bundle/deb/${DEBS[0]}"
           DEPENDS=$(dpkg-deb -f "$DEB" Depends)
           echo "Depends: $DEPENDS"
+          # Exact package-name tokens (strip versions/parentheses), not substrings.
+          NAMES=$(echo "$DEPENDS" | tr ',' '\n' | sed -E 's/^ +//; s/ +$//; s/ *\(.*//')
           for lib in libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1; do
-            echo "$DEPENDS" | grep -q -- "$lib" || { echo "missing depends: $lib"; exit 1; }
+            echo "$NAMES" | grep -qx -- "$lib" || { echo "missing depends: $lib"; exit 1; }
           done
           test "$(dpkg-deb -f "$DEB" Section)" = "database"
 
       - name: Install smoke test (depends resolve, sidecars placed)
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-          DEB=$(find "$PWD/src-tauri/target/release/bundle/deb" -name '*.deb' | head -1)
+          DEB=$(find "$PWD/src-tauri/target/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -1)
           sudo apt-get $APT install -y "$DEB"
-          dpkg -L querya | grep -E 'bin/(querya_desktop_tauri|querya-mcp|querya-ext-hello-panel)$'
+          MAIN=$(dpkg -L querya | grep -E '/bin/querya_desktop_tauri$' | head -1)
+          test -n "$MAIN" || { echo "main binary not installed"; exit 1; }
+          DIR=$(dirname "$MAIN")
+          # The runtime resolves sidecars as siblings of the main binary;
+          # assert that exact relationship on the installed file system.
+          for sidecar in querya-mcp querya-ext-hello-panel; do
+            test -x "$DIR/$sidecar" || { echo "sidecar missing beside main binary: $sidecar"; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v4
         with:
