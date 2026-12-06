@@ -6,6 +6,7 @@ mod profiles;
 mod secrets;
 mod ssh_tunnel;
 mod staging;
+mod updates;
 
 pub use connection::{
     ColumnMeta, ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager,
@@ -40,6 +41,7 @@ use commands::{
     ssh_tunnel_open, ext_host_start, ext_host_call, ext_host_ping, ext_host_stop, ext_host_list,
     ext_hello_panel_executable,
 };
+use updates::update_check;
 
 #[tauri::command]
 fn app_info() -> serde_json::Value {
@@ -91,6 +93,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(std::sync::Arc::clone(&registry))
         .manage(KeyringSecretStore::shared())
         .manage(SshTunnelRegistry::new())
@@ -110,6 +113,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             host_platform,
+            update_check,
             db_connect_sqlite,
             db_connect_postgres,
             db_connect_mysql,

@@ -110,6 +110,27 @@ Notes:
 - Flutter installable packages stay on `com.queryahub.querya_desktop`; this Tauri
   client uses `com.queryahub.querya-tauri` so dual-ship does not collide.
 
+## Updater (stub)
+
+`tauri-plugin-updater` is wired with **stub endpoints** until the first Tauri
+release. The `update_check` command (`src-tauri/src/updates.rs`) picks the
+manifest by the Preferences *update channel*:
+
+- `stable` → `…/releases/latest/download/querya-tauri-latest.json`
+- `dev` → `…/releases/latest/download/querya-tauri-latest-dev.json`
+
+Both 404 today; the UI reports *Update feed unavailable* instead of crashing.
+Checks run from the About dialog (*Check for updates*) and once on startup when
+the `checkUpdatesOnStartup` preference is on — the result feeds the About status
+line and a *Update vX* chip in the status bar (click opens About). Capability is
+narrowed to `updater:allow-check`; download + install land with the real feed.
+
+- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`
+  (also the plugin-JS `check()` default endpoints).
+- Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
+  machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
+  when bundles get signed (see the dual-ship doc, #1910).
+
 ## Window chrome
 
 - **Windows / Linux:** undecorated; HTML title bar draws Fluent-style SVG caption buttons (min / max-restore / close).
