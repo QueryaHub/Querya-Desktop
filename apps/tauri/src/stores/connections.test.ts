@@ -404,6 +404,25 @@ describe("connections store — re-auth on select (#2133)", () => {
     expect(form?.password).toBe("sp");
   });
 
+  it("a failed bastion-form fetch keeps the dialog open with the error", async () => {
+    const store = useConnectionsStore();
+    // Hydrate from the profile row: ssh_enabled is persisted (#2150) but
+    // no ssh form is in the session cache, so the ssh branch must
+    // reconstruct the form from the keyring — and a rejection there must
+    // not throw into the void (#2133 review). A fresh id keeps the
+    // module-scoped sessionSshForms cache of earlier tests out of it.
+    vi.mocked(profilesList).mockResolvedValueOnce([
+      { ...pgProfile, id: "pg-formfetch" },
+    ]);
+    await store.hydrate();
+    vi.mocked(profilesBastionForm).mockRejectedValueOnce(
+      new Error("keyring read (bastion): boom"),
+    );
+    await store.submitReauthPassword("pg-formfetch", "secret", "ssh");
+    expect(store.reauthTarget?.credential).toBe("ssh");
+    expect(useShellStatusStore().statusMessage).toContain("boom");
+  });
+
   it("removing the connection clears a stale dialog target", async () => {
     const store = await deadPgConnection();
     vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
