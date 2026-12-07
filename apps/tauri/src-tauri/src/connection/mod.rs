@@ -28,6 +28,7 @@ pub(crate) mod sqlite_query;
 
 pub use erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
 pub use error::ConnectionError;
+pub use sql_guard::assert_read_only;
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
