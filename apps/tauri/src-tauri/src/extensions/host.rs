@@ -29,6 +29,18 @@ pub struct ExtensionSessionInfo {
     pub executable: String,
 }
 
+/// How an extension session's child process ended during `stop` (#2134):
+/// a distinguishable state — «did not answer in time and was killed» must
+/// not read the same as «exited by itself».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ExtensionStopOutcome {
+    /// The child exited by itself within the shutdown budget.
+    Exited,
+    /// The child did not exit in time and was killed.
+    Killed,
+}
+
 struct LiveSession {
     info: ExtensionSessionInfo,
     child: Child,
@@ -148,7 +160,15 @@ impl ExtensionHost {
             .get("extensionId")
             .or_else(|| handshake.get("pluginId"))
             .and_then(Value::as_str)
-            .unwrap_or("unknown")
+            .ok_or_else(|| {
+                // Same leak concern as the handshake-failure path above: the
+                // session never lands in the registry, nothing aborts the
+                // drain for us. An id-less answer used to become "unknown" —
+                // a missing id is now indistinguishable from nothing at all
+                // only in the error (#2134).
+                drain.abort();
+                "system.handshake response without extensionId".to_string()
+            })?
             .to_owned();
         let protocol_version = handshake
             .get("protocolVersion")
@@ -208,7 +228,7 @@ impl ExtensionHost {
         self.call(session_id, "system.ping", None).await
     }
 
-    pub async fn stop(&self, session_id: &str) -> Result<(), String> {
+    pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, String> {
         let mut session = {
             let mut guard = self.sessions.lock().await;
             guard
@@ -222,12 +242,14 @@ impl ExtensionHost {
             .await;
         session.rpc.close().await;
 
+        // The kill-on-timeout path reports `Killed` instead of passing for
+        // a clean exit — the UI can tell the user what happened (#2134).
         let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(_)) => Ok(ExtensionStopOutcome::Exited),
             Ok(Err(e)) => Err(format!("wait for extension exit: {e}")),
             Err(_) => {
                 let _ = session.child.kill().await;
-                Ok(())
+                Ok(ExtensionStopOutcome::Killed)
             }
         };
         // The child is gone; abort the drain even if an inherited stderr fd
