@@ -303,14 +303,15 @@ describe("connections store — re-auth on select (#2133)", () => {
     const store = await deadPgConnection();
     vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
     await store.select("pg1");
-    expect(store.reauthTarget?.id).toBe("pg1");
+    expect(store.reauthTarget?.conn.id).toBe("pg1");
+    expect(store.reauthTarget?.credential).toBe("db");
   });
 
   it("submitting a fresh password retries and clears the target", async () => {
     const store = await deadPgConnection();
     vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
     await store.select("pg1");
-    expect(store.reauthTarget?.id).toBe("pg1");
+    expect(store.reauthTarget?.conn.id).toBe("pg1");
 
     await store.submitReauthPassword("pg1", "new-pw");
     expect(store.reauthTarget).toBeNull();
@@ -325,6 +326,54 @@ describe("connections store — re-auth on select (#2133)", () => {
       new Error("postgres: connection refused"),
     );
     await store.select("pg1");
+    expect(store.reauthTarget).toBeNull();
+  });
+
+  it("ssh-credential failure retries the bastion secret, not the DB password", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    await store.disconnect("pg1");
+    vi.mocked(sshTunnelOpen)
+      .mockRejectedValueOnce(new Error("SSH password auth failed: rejected"))
+      .mockResolvedValue({
+        id: "t2",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+      });
+
+    await store.select("pg1");
+    expect(store.reauthTarget?.credential).toBe("ssh");
+
+    await store.submitReauthPassword("pg1", "new-ssh", "ssh");
+    expect(store.reauthTarget).toBeNull();
+    // The retry re-opened the tunnel with the corrected secret — the DB
+    // password slot kept the original.
+    const calls = vi.mocked(toOpenRequest).mock.calls;
+    const form = calls[calls.length - 1]?.[0] as
+      | { password?: string }
+      | undefined;
+    expect(form?.password).toBe("new-ssh");
+    const dbCalls = vi.mocked(profilesConnectPostgres).mock.calls;
+    expect(dbCalls[dbCalls.length - 1]?.[0]).toMatchObject({ password: "p" });
+  });
+
+  it("removing the connection clears a stale dialog target", async () => {
+    const store = await deadPgConnection();
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
+    await store.select("pg1");
+    expect(store.reauthTarget?.conn.id).toBe("pg1");
+
+    await store.removeConnection("pg1");
     expect(store.reauthTarget).toBeNull();
   });
 });

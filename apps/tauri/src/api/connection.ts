@@ -459,6 +459,7 @@ const AUTH_ERROR_MARKERS = [
   "password authentication failed",
   "access denied for user",
   "authentication failed",
+  "authentication rejected",
   "auth failed",
   "wrongpass",
   "noauth",
