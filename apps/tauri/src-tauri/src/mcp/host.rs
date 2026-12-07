@@ -5,13 +5,85 @@ use super::server::QueryaMcpServer;
 use crate::connection::ConnectionRegistry;
 use rmcp::ServiceExt;
 use serde::Serialize;
+use std::io;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
+
+/// Hard cap on concurrent MCP sessions (#2027): the host counts sessions
+/// but never limited them — a stuck client loop could open sockets without
+/// bound. Exceeding the cap is a clean JSON-RPC error, not an OOM.
+pub(crate) const MAX_MCP_SESSIONS: usize = 8;
+
+/// Inbound JSON-RPC messages are newline-delimited; a single message larger
+/// than this is refused instead of buffered to OOM (#2027). Outbound is
+/// bounded by the row/cell caps in `server.rs`.
+pub(crate) const MAX_INBOUND_MESSAGE_BYTES: usize = 1024 * 1024;
+
+/// AsyncRead wrapper counting bytes since the last newline — rmcp frames
+/// JSON-RPC lines, so one over-long inbound message is refused at the byte
+/// level (#2027). Outbound passes through untouched.
+struct CappedLineReader<T> {
+    inner: T,
+    since_newline: usize,
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for CappedLineReader<T> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        match Pin::new(&mut this.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) => {}
+            other => return other,
+        }
+        let after = buf.filled().len();
+        for &b in &buf.filled()[before..after] {
+            if b == b'\n' {
+                this.since_newline = 0;
+            } else {
+                this.since_newline += 1;
+                if this.since_newline > MAX_INBOUND_MESSAGE_BYTES {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "MCP message too large (> {} bytes)",
+                            MAX_INBOUND_MESSAGE_BYTES
+                        ),
+                    )));
+                }
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for CappedLineReader<T> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -245,12 +317,37 @@ async fn handle_connection(
         return Err(McpError::new("invalid MCP token"));
     }
 
-    session_count.fetch_add(1, Ordering::SeqCst);
+    // Session cap (#2027): the fetch_add is atomic per caller, so two
+    // racing connections can at most transiently overshoot — each sees its
+    // own `taken` and the loser releases its slot.
+    let taken = session_count.fetch_add(1, Ordering::SeqCst);
+    if taken + 1 > MAX_MCP_SESSIONS {
+        session_count.fetch_sub(1, Ordering::SeqCst);
+        let err = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {
+                "code": -32002,
+                "message": format!(
+                    "Too many MCP sessions (max {MAX_MCP_SESSIONS}). Close one and reconnect."
+                )
+            }
+        });
+        let _ = socket.write_all(format!("{err}\n").as_bytes()).await;
+        let _ = socket.shutdown().await;
+        return Err(McpError::new("too many MCP sessions"));
+    }
     let _guard = SessionGuard(session_count);
 
     let server = QueryaMcpServer::new(registry);
+    // Inbound JSON-RPC lines are byte-capped (#2027); the handshake above
+    // is already bounded by its own 4 KiB reader.
+    let capped = CappedLineReader {
+        inner: socket,
+        since_newline: 0,
+    };
     let running = server
-        .serve(socket)
+        .serve(capped)
         .await
         .map_err(|e| McpError::new(format!("MCP serve failed: {e}")))?;
     let _ = running.waiting().await;
