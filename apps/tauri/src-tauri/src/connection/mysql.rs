@@ -164,10 +164,23 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
         .filter(|i| !i.as_str().trim().is_empty())
         .unwrap_or_default();
 
+    // Server-side cancellation for slow statements (#2022): every pooled
+    // connection enforces the query budget, so a heavy SELECT cannot hang
+    // the caller (or an MCP task) forever.
+    let timeout_ms = super::query_timeout().as_millis();
     let pool = runtime::block_on(async {
         MySqlPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(8))
+            // Server-side cancellation for slow SELECTs (#2022).
+            .after_connect(move |conn, _meta| {
+                Box::pin(async move {
+                    sqlx::query(&format!("SET SESSION max_execution_time = {timeout_ms}"))
+                        .execute(conn)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect_with(opts)
             .await
     })

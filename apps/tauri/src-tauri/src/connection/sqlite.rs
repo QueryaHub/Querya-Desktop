@@ -6,7 +6,14 @@ use super::manager::ConnectionSession;
 use super::query::QueryEvent;
 use rusqlite::Connection;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A streaming connection waits this long for the primary handle's writes to
+/// finish (and vice versa) before surfacing "database is locked" (#2022).
+const STREAM_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct SqliteSession {
     id: ConnectionId,
@@ -76,9 +83,19 @@ impl SqliteSession {
         limit: Option<usize>,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
-        self.with_connection(|c| {
-            super::sqlite_query::execute_streaming(c, sql, limit, None, emit)
-        })
+        // An in-memory database cannot be reopened — stream on the primary
+        // handle and keep the mutex for the run.
+        if self.path == ":memory:" {
+            return self.with_connection(|c| stream_with_deadline(c, sql, limit, emit));
+        }
+        // A dedicated streaming handle keeps the primary connection — and
+        // with it the UI grid on the same database — responsive while a long
+        // stream runs (#2022). Readers do not block readers.
+        let stream_conn = Connection::open(&self.path).map_err(ConnectionError::from)?;
+        stream_conn
+            .busy_timeout(STREAM_BUSY_TIMEOUT)
+            .map_err(ConnectionError::from)?;
+        stream_with_deadline(&stream_conn, sql, limit, emit)
     }
 }
 
@@ -143,6 +160,48 @@ pub fn open_sqlite_with_id(
         path: path.to_owned(),
         conn: Arc::new(Mutex::new(Some(conn))),
     })
+}
+
+/// Run a stream, cancelling it through SQLite's interrupt handle when
+/// [`super::query_timeout`] elapses (#2022). The watcher thread fires the
+/// interrupt once at the deadline; dropping `tx` stops it when the stream
+/// finishes first, and the join keeps the thread from leaking.
+fn stream_with_deadline(
+    c: &Connection,
+    sql: &str,
+    limit: Option<usize>,
+    emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
+) -> ConnectionResult<()> {
+    let timeout = super::query_timeout();
+    let interrupt = c.get_interrupt_handle();
+    let fired = Arc::new(AtomicBool::new(false));
+    let fired_watcher = Arc::clone(&fired);
+    let (tx, rx) = mpsc::channel::<()>();
+    let watcher = std::thread::spawn(move || {
+        if rx.recv_timeout(timeout).is_err() {
+            interrupt.interrupt();
+            fired_watcher.store(true, Ordering::SeqCst);
+        }
+    });
+    let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
+    drop(tx);
+    let _ = watcher.join();
+    match result {
+        // rusqlite surfaces the interrupt as a plain "interrupted" — say
+        // what actually happened instead.
+        Err(ConnectionError::Driver { message, .. })
+            if fired.load(Ordering::SeqCst) && message.contains("interrupt") =>
+        {
+            Err(ConnectionError::driver(
+                DriverKind::Sqlite,
+                format!(
+                    "query timed out after {}s (statement interrupted)",
+                    timeout.as_secs()
+                ),
+            ))
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -228,6 +287,68 @@ mod tests {
         assert_eq!(cols.primary_keys, vec!["id".to_string()]);
         assert_eq!(cols.columns.len(), 2);
         reg.disconnect(&id).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Deterministic heavy workload for the timeout/concurrency tests (#2022):
+    /// a recursive CTE counted over millions of rows.
+    const HEAVY_CTE: &str = concat!(
+        "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL ",
+        "SELECT x + 1 FROM cnt WHERE x < 3000000) ",
+        "SELECT count(*) FROM cnt"
+    );
+
+    #[test]
+    fn streaming_timeout_interrupts_slow_query() {
+        let path = temp_db();
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+        // The env knob is read per query — a 1s budget against a multi-second
+        // CTE must interrupt through the handle, not hang. The guard keeps
+        // the knob from racing the parallel pg/mysql timeout tests.
+        let result = crate::connection::with_query_timeout_env("1", || {
+            session.execute_streaming(HEAVY_CTE, None, |_| Ok(()))
+        });
+        match result {
+            Err(ConnectionError::Driver { driver, message }) => {
+                assert_eq!(driver, DriverKind::Sqlite);
+                assert!(
+                    message.contains("timed out"),
+                    "unexpected message: {message}"
+                );
+            }
+            Err(other) => panic!("expected a timeout error, got {other}"),
+            Ok(()) => panic!("expected the multi-million-row CTE to exceed 1s"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn grid_access_during_stream_is_not_blocked_by_the_mutex() {
+        let path = temp_db();
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+
+        let (tx, rx) = mpsc::channel();
+        let heavy = session.clone_handle();
+        let streamer = std::thread::spawn(move || {
+            let outcome = heavy.execute_streaming(HEAVY_CTE, None, |_| Ok(()));
+            let _ = tx.send(outcome.is_ok());
+        });
+
+        // The primary handle must answer while the stream runs — a grid
+        // refresh mid-stream used to queue behind the shared connection
+        // mutex for the whole stream (#2022).
+        let tables = session.list_tables().expect("list_tables during stream");
+        assert!(tables.is_empty());
+
+        // …and the stream is still running: list_tables did NOT wait for it.
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "the stream finished before the grid call returned — \
+             it was serialized behind the mutex"
+        );
+        let _ = streamer.join();
         let _ = std::fs::remove_file(&path);
     }
 }
