@@ -12,7 +12,7 @@ const emit = defineEmits<{
 type ResultViewMode = "grid" | "charts";
 
 const query = useQueryResultStore();
-const { columns, rows } = storeToRefs(query);
+const { columns, rows, revision } = storeToRefs(query);
 const mode = ref<ResultViewMode>("grid");
 </script>
 
@@ -48,6 +48,7 @@ const mode = ref<ResultViewMode>("grid");
         v-else
         :columns="columns"
         :rows="rows"
+        :revision="revision"
       />
     </div>
   </div>

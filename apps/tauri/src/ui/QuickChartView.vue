@@ -38,6 +38,12 @@ echarts.use([
 const props = defineProps<{
   columns: string[];
   rows: unknown[][];
+  /**
+   * Query-result revision (#2050): rows is the durable in-place buffer, so
+   * a deep watch re-scanned 5000×N per tab open — the store's revision
+   * counter is the invalidation signal instead.
+   */
+  revision?: number;
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
@@ -161,13 +167,14 @@ function renderChart() {
   );
 }
 
+// columns get a fresh identity per query; rows change in place behind the
+// revision counter — watching the counter skips the deep 5000×N scan (#2050).
 watch(
-  () => [props.columns, props.rows] as const,
+  () => [props.columns, props.revision] as const,
   () => {
     recomputeDefaults();
     renderChart();
   },
-  { deep: true },
 );
 
 watch([chartType, labelCol, valueCol, aggregation, topN, series], () =>
