@@ -97,6 +97,8 @@ export type ConnectionProfile = {
   bastion_username?: string | null;
   bastion_auth?: string | null;
   bastion_key_path?: string | null;
+  /** Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` | `verify-full` | `disable`; absent = driver default. */
+  ssl_mode?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -188,6 +190,7 @@ export async function profilesConnectPostgres(opts: {
   tunnelPort?: number | null;
   sshEnabled?: boolean;
   sshBastion?: SshBastionPayload | null;
+  sslMode?: string | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_postgres", {
     request: {
@@ -203,6 +206,7 @@ export async function profilesConnectPostgres(opts: {
       tunnelPort: opts.tunnelPort ?? null,
       sshEnabled: opts.sshEnabled ?? null,
       sshBastion: opts.sshBastion ?? null,
+      sslMode: opts.sslMode ?? null,
     },
   });
 }
@@ -221,6 +225,7 @@ export async function profilesConnectMysql(opts: {
   tunnelPort?: number | null;
   sshEnabled?: boolean;
   sshBastion?: SshBastionPayload | null;
+  sslMode?: string | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mysql", {
     request: {
@@ -236,6 +241,7 @@ export async function profilesConnectMysql(opts: {
       tunnelPort: opts.tunnelPort ?? null,
       sshEnabled: opts.sshEnabled ?? null,
       sshBastion: opts.sshBastion ?? null,
+      sslMode: opts.sslMode ?? null,
     },
   });
 }

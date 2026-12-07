@@ -113,6 +113,9 @@ pub struct MysqlConnectParams {
     pub user: String,
     pub password: Option<String>,
     pub id: Option<ConnectionId>,
+    /// Canonical ssl mode (the `ssl` vocabulary, #2020); `None` →
+    /// `Preferred`, and on the URL path whatever the URI carried.
+    pub ssl_mode: Option<String>,
 }
 
 /// Open a MySQL pool and return a live session.
@@ -133,6 +136,16 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
         return Err(ConnectionError::invalid_config("mysql port is 0"));
     }
 
+    // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
+    // wins over the URI's own ssl params (the form is the source of truth).
+    let ssl_from_form = match params.ssl_mode.as_deref() {
+        Some(raw) => Some(
+            super::ssl::mysql_ssl_mode(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
+
     let opts = if host.contains("://") {
         let mut opts = MySqlConnectOptions::from_str(host).map_err(|e| {
             ConnectionError::invalid_config(format!("invalid mysql url: {e}"))
@@ -144,6 +157,9 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
         if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
             opts = opts.password(pw);
         }
+        if let Some(ssl) = ssl_from_form {
+            opts = opts.ssl_mode(ssl);
+        }
         opts
     } else {
         let mut opts = MySqlConnectOptions::new()
@@ -151,8 +167,9 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
             .port(params.port)
             .username(user)
             .database(database)
-            // No TLS feature wired yet — Disabled matches local docker compose.
-            .ssl_mode(MySqlSslMode::Disabled);
+            // TLS by default (#2020) — `preferred` upgrades when the server
+            // offers it and degrades to plaintext otherwise.
+            .ssl_mode(ssl_from_form.unwrap_or(MySqlSslMode::Preferred));
         if let Some(pw) = params.password.as_deref() {
             opts = opts.password(pw);
         }
@@ -216,6 +233,7 @@ mod tests {
             user: "u".into(),
             password: None,
             id: None,
+            ssl_mode: None,
         });
         assert!(matches!(err, Err(ConnectionError::InvalidConfig { .. })));
     }
@@ -229,6 +247,7 @@ mod tests {
             user: "u".into(),
             password: None,
             id: None,
+            ssl_mode: None,
         });
         assert!(matches!(err, Err(ConnectionError::InvalidConfig { .. })));
     }
