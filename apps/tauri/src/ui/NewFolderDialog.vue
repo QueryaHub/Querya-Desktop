@@ -38,12 +38,12 @@ function submit() {
 }
 
 function onKey(e: KeyboardEvent) {
+  // Escape only — Enter belongs to the form: input Enter submits it, a
+  // focused Create button clicks it, and the overlay keydown no longer
+  // fires a second submit on top (#2140).
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
-  } else if (e.key === "Enter") {
-    e.preventDefault();
-    submit();
   }
 }
 </script>
@@ -58,27 +58,34 @@ function onKey(e: KeyboardEvent) {
     @keydown="onKey"
   >
     <div class="dialog" role="dialog" aria-modal="true" aria-label="New folder">
-      <h2>New folder</h2>
-      <p class="hint">Group connections in the SERVERS tree.</p>
-      <label class="field">
-        <span>Name</span>
-        <input
-          ref="input"
-          v-model="name"
-          type="text"
-          placeholder="e.g. Production"
-          maxlength="64"
-        />
-      </label>
-      <p v-if="error" class="err">{{ error }}</p>
-      <footer>
-        <QueryaButton variant="ghost" size="lg" @click="emit('close')">
-          Cancel
-        </QueryaButton>
-        <QueryaButton variant="primary" size="lg" @click="submit">
-          Create
-        </QueryaButton>
-      </footer>
+      <form @submit.prevent="submit">
+        <h2>New folder</h2>
+        <p class="hint">Group connections in the SERVERS tree.</p>
+        <label class="field">
+          <span>Name</span>
+          <input
+            ref="input"
+            v-model="name"
+            type="text"
+            placeholder="e.g. Production"
+            maxlength="64"
+          />
+        </label>
+        <p v-if="error" class="err">{{ error }}</p>
+        <footer>
+          <QueryaButton
+            variant="ghost"
+            size="lg"
+            type="button"
+            @click="emit('close')"
+          >
+            Cancel
+          </QueryaButton>
+          <QueryaButton variant="primary" size="lg" type="submit">
+            Create
+          </QueryaButton>
+        </footer>
+      </form>
     </div>
   </div>
 </template>

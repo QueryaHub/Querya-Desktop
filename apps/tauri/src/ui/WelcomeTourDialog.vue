@@ -69,6 +69,10 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     emit("close");
   } else if (e.key === "ArrowRight" || e.key === "Enter") {
+    // Enter on a focused button is that button's native click — advancing
+    // again would double-step the tour (#2140).
+    const target = e.target as HTMLElement | null;
+    if (e.key === "Enter" && target?.closest("button, a")) return;
     e.preventDefault();
     next();
   } else if (e.key === "ArrowLeft") {
