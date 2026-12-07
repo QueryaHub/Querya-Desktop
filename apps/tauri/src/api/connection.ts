@@ -110,49 +110,6 @@ export type ConnectionProfile = {
   updated_at: string;
 };
 
-export async function dbConnectSqlite(
-  path: string,
-  id?: string | null,
-): Promise<string> {
-  return invoke<string>("db_connect_sqlite", { path, id: id ?? null });
-}
-
-export async function dbConnectPostgres(opts: {
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password?: string | null;
-  id?: string | null;
-}): Promise<string> {
-  return invoke<string>("db_connect_postgres", {
-    host: opts.host,
-    port: opts.port,
-    database: opts.database,
-    user: opts.user,
-    password: opts.password ?? null,
-    id: opts.id ?? null,
-  });
-}
-
-export async function dbConnectMysql(opts: {
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password?: string | null;
-  id?: string | null;
-}): Promise<string> {
-  return invoke<string>("db_connect_mysql", {
-    host: opts.host,
-    port: opts.port,
-    database: opts.database,
-    user: opts.user,
-    password: opts.password ?? null,
-    id: opts.id ?? null,
-  });
-}
-
 export async function profilesList(): Promise<ConnectionProfile[]> {
   return invoke<ConnectionProfile[]>("profiles_list");
 }
@@ -268,10 +225,6 @@ export async function dbDisconnect(id: string): Promise<void> {
   await invoke("db_disconnect", { id });
 }
 
-export async function dbIsConnected(id: string): Promise<boolean> {
-  return invoke<boolean>("db_is_connected", { id });
-}
-
 export async function dbListChildren(
   id: string,
   parentId?: string | null,
@@ -366,14 +319,6 @@ export async function dbPostgresObjectDetail(
     id,
     objectId,
   });
-}
-
-export async function dbListSchemas(id: string): Promise<string[]> {
-  return invoke<string[]>("db_list_schemas", { id });
-}
-
-export async function dbListTables(id: string): Promise<SchemaObject[]> {
-  return invoke<SchemaObject[]>("db_list_tables", { id });
 }
 
 export async function dbListColumns(
@@ -529,8 +474,3 @@ export function asConnectionError(err: unknown): ConnectionError | null {
   return null;
 }
 
-export function isNeedsConfirmation(
-  err: unknown,
-): err is Extract<ConnectionError, { kind: "needs_confirmation" }> {
-  return asConnectionError(err)?.kind === "needs_confirmation";
-}
