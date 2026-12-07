@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { reactive, watch } from "vue";
+import { useShellStatusStore } from "./shellStatus";
 
 const STORAGE_KEY = "querya.preferences.v1";
 
@@ -55,15 +56,23 @@ function normalizeUiScale(value: unknown): number {
 }
 
 function load(): PrefsState {
+  // Read outside the try so a parse failure can log the raw value (#2131).
+  const raw = localStorage.getItem(STORAGE_KEY);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...defaults };
     const parsed = JSON.parse(raw) as Partial<PrefsState>;
     const merged = { ...defaults, ...parsed };
     merged.uiScale = normalizeUiScale(merged.uiScale);
     if (!Array.isArray(merged.mcpSharedIds)) merged.mcpSharedIds = [];
     return merged;
-  } catch {
+  } catch (err) {
+    // Corrupted or stale storage used to erase every setting silently; the
+    // status bar names the reset and the console keeps the raw value.
+    console.warn("querya.preferences: reset to defaults", err, raw);
+    useShellStatusStore().setQueryMetrics({
+      message: "Preferences could not be read — reset to defaults",
+      busy: false,
+    });
     return { ...defaults };
   }
 }
