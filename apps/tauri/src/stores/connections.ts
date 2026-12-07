@@ -901,7 +901,19 @@ export const useConnectionsStore = defineStore("connections", () => {
       // slot (`{id}.bastion`) is rewritten by the next profiles_connect.
       let form = sessionSshForms.get(id) ?? null;
       if (!form && conn.sshEnabled === true) {
-        form = await profilesBastionForm(id);
+        try {
+          form = await profilesBastionForm(id);
+        } catch (err) {
+          // The reconstruction failed — keep the dialog open and say why
+          // instead of throwing into the void (#2133 review). The caller
+          // (`void submitReauthPassword`) has no rejection path.
+          useShellStatusStore().setQueryMetrics({
+            busy: false,
+            message: formatConnectionError(err),
+          });
+          reauthTarget.value = { conn, credential: "ssh" };
+          return;
+        }
       }
       if (!form) {
         // Nothing to merge into — still run the retry (#2133 review).
