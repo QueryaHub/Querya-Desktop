@@ -81,6 +81,8 @@ pub fn execute_streaming(
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?
         {
+            // Check after fetch (the row is in hand): `truncated` means "a
+            // (limit+1)th row exists" — exactly-`limit` rows stay untruncated (#2031).
             if row_count as usize >= limit {
                 truncated = true;
                 break;
