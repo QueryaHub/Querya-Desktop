@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type McpStatus = {
-  running: boolean;
-  port: number | null;
-  sessionCount: number;
-  endpointPath: string;
-};
+export type McpStatus =
+  | {
+      kind: "running";
+      port: number;
+      sessionCount: number;
+      endpointPath: string;
+    }
+  | { kind: "stopped"; endpointPath: string };
 
 export type McpClientKind = "claude" | "cursor" | "vscode" | "generic";
 

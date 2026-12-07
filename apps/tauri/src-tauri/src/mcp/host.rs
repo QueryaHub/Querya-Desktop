@@ -14,12 +14,16 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpStatus {
-    pub running: bool,
-    pub port: Option<u16>,
-    pub session_count: u32,
-    pub endpoint_path: String,
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum McpStatus {
+    Running {
+        port: u16,
+        session_count: u32,
+        endpoint_path: String,
+    },
+    Stopped {
+        endpoint_path: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,16 +77,12 @@ impl McpController {
             .map_err(|_| McpError::new("mcp controller lock poisoned"))?;
         let path = McpEndpoint::default_path();
         match guard.as_ref() {
-            Some(h) => Ok(McpStatus {
-                running: true,
-                port: Some(h.port),
+            Some(h) => Ok(McpStatus::Running {
+                port: h.port,
                 session_count: h.session_count.load(Ordering::SeqCst) as u32,
                 endpoint_path: h.endpoint_path.display().to_string(),
             }),
-            None => Ok(McpStatus {
-                running: false,
-                port: None,
-                session_count: 0,
+            None => Ok(McpStatus::Stopped {
                 endpoint_path: path.display().to_string(),
             }),
         }
@@ -301,8 +301,9 @@ mod tests {
                 .start_async(Some(ep_path.clone()))
                 .await
                 .expect("start mcp");
-            assert!(status.running);
-            let port = status.port.expect("port");
+            let McpStatus::Running { port, .. } = status else {
+                panic!("expected running status");
+            };
 
             let endpoint = McpEndpoint::read(&ep_path)
                 .unwrap()
@@ -360,7 +361,7 @@ mod tests {
             assert!(ping_v.get("result").is_some());
 
             let stopped = ctrl.stop_async().await.expect("stop");
-            assert!(!stopped.running);
+            assert!(matches!(stopped, McpStatus::Stopped { .. }));
             assert!(McpEndpoint::read(&ep_path).unwrap().is_none());
         });
 
@@ -383,7 +384,9 @@ mod tests {
         crate::connection::runtime::block_on(async {
             let ctrl = McpController::new(Arc::new(ConnectionRegistry::new()));
             let status = ctrl.start_async(Some(ep_path.clone())).await.unwrap();
-            let port = status.port.unwrap();
+            let McpStatus::Running { port, .. } = status else {
+                panic!("expected running status");
+            };
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             stream.write_all(b"not-the-token\n").await.unwrap();
             let mut reader = BufReader::new(stream);
