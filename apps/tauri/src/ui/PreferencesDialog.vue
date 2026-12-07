@@ -412,6 +412,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             type="button"
             class="rail-tile"
             :class="{ on: category === c.id }"
+            :aria-current="category === c.id ? 'true' : undefined"
             @click="category = c.id"
           >
             <QueryaIcon class="rail-ico" :name="c.icon" :size="16" />
@@ -449,9 +450,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               />
             </label>
             <div class="field-row">
-              <span class="field-label">Release channel</span>
+              <label class="field-label" for="pref-update-channel">Release channel</label>
               <div class="field-control">
-                <select v-model="prefs.state.updateChannel">
+                <select id="pref-update-channel" v-model="prefs.state.updateChannel">
                   <option value="stable">Stable (Recommended)</option>
                   <option value="dev">Beta / Early Access</option>
                 </select>
@@ -467,9 +468,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           <div v-else-if="category === 'appearance'" class="section">
             <h2 class="sec-title">Appearance</h2>
             <div class="field-row">
-              <span class="field-label">Theme mode</span>
+              <label class="field-label" for="pref-theme-mode">Theme mode</label>
               <div class="field-control">
-                <select :value="themeMode" @change="onThemeChange">
+                <select id="pref-theme-mode" :value="themeMode" @change="onThemeChange">
                   <option value="system">System (match OS)</option>
                   <option value="dark">Dark</option>
                   <option value="light">Light</option>
@@ -497,9 +498,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               />
             </label>
             <div class="field-row">
-              <span class="field-label">Motion</span>
+              <label class="field-label" for="pref-motion">Motion</label>
               <div class="field-control">
-                <select :value="motion.level.value" @change="onMotionChange">
+                <select id="pref-motion" :value="motion.level.value" @change="onMotionChange">
                   <option value="full">Full</option>
                   <option value="reduced">Reduced</option>
                   <option value="off">Off</option>
@@ -552,9 +553,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               Global statement timeouts, editor formatting, and query history.
             </p>
             <div class="field-row">
-              <span class="field-label">Editor font size</span>
+              <label class="field-label" for="pref-editor-font-size">Editor font size</label>
               <div class="field-control">
-                <select v-model.number="prefs.state.editorFontSize">
+                <select id="pref-editor-font-size" v-model.number="prefs.state.editorFontSize">
                   <option :value="11">11 pt</option>
                   <option :value="12">12 pt</option>
                   <option :value="13">13 pt (Default)</option>
@@ -565,9 +566,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               </div>
             </div>
             <div class="field-row">
-              <span class="field-label">PostgreSQL timeout</span>
+              <label class="field-label" for="pref-pg-timeout">PostgreSQL timeout</label>
               <div class="field-control">
-                <select v-model="pgTimeout">
+                <select id="pref-pg-timeout" v-model="pgTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -582,9 +583,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               </div>
             </div>
             <div class="field-row">
-              <span class="field-label">MySQL timeout</span>
+              <label class="field-label" for="pref-mysql-timeout">MySQL timeout</label>
               <div class="field-control">
-                <select v-model="mysqlTimeout">
+                <select id="pref-mysql-timeout" v-model="mysqlTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -600,9 +601,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               </div>
             </div>
             <div class="field-row">
-              <span class="field-label">SQLite timeout</span>
+              <label class="field-label" for="pref-sqlite-timeout">SQLite timeout</label>
               <div class="field-control">
-                <select v-model="sqliteTimeout">
+                <select id="pref-sqlite-timeout" v-model="sqliteTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -618,9 +619,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               </div>
             </div>
             <div class="field-row">
-              <span class="field-label">Query history limit</span>
+              <label class="field-label" for="pref-history-limit">Query history limit</label>
               <div class="field-control">
-                <select v-model.number="prefs.state.historyMax">
+                <select id="pref-history-limit" v-model.number="prefs.state.historyMax">
                   <option v-for="n in HISTORY_OPTS" :key="n" :value="n">
                     {{ n }} entries
                   </option>
@@ -651,9 +652,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             <h2 class="sec-title">Data Grid &amp; Results</h2>
             <p class="hint">How many rows a query result loads into the grid.</p>
             <div class="field-row">
-              <span class="field-label">Max rows in results</span>
+              <label class="field-label" for="pref-max-rows">Max rows in results</label>
               <div class="field-control">
-                <select v-model.number="prefs.state.maxResultRows">
+                <select id="pref-max-rows" v-model.number="prefs.state.maxResultRows">
                   <option v-for="n in ROWS_OPTS" :key="n" :value="n">
                     {{ n }} rows
                   </option>
@@ -770,6 +771,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 type="button"
                 class="chip"
                 :class="{ on: shortcutChip === chip }"
+                :aria-pressed="shortcutChip === chip"
                 @click="shortcutChip = chip"
               >
                 {{ chip }} ({{ shortcutChipCounts[chip] }})
