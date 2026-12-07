@@ -253,8 +253,11 @@ jobs:
           # wherever it actually landed instead of assuming INSTALL_DIR.
           ROOT="$INSTALL_DIR"
           if [ ! -f "$ROOT/$MAIN_BIN.exe" ]; then
+            # `|| true`: find exits 1 when a search dir is absent, and
+            # pipefail + set -e would kill the step silently before the
+            # diagnostics print.
             FOUND=$(find "$LOCALAPPDATA/Programs" "$RUNNER_TEMP" "$LOCALAPPDATA" -maxdepth 4 \
-              -name "${MAIN_BIN}.exe" 2>/dev/null | head -1)
+              -name "${MAIN_BIN}.exe" 2>/dev/null | head -1 || true)
             if [ -n "$FOUND" ]; then
               ROOT=$(dirname "$FOUND")
             else
