@@ -3,7 +3,7 @@
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::postgres::PgPool;
-use super::query::QueryEvent;
+use super::query::{self, QueryEvent};
 use super::runtime;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use futures_util::TryStreamExt;
@@ -13,6 +13,7 @@ use sqlx::postgres::types::{
 };
 use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
 use sqlx::postgres::PgRow;
+use serde_json::value::RawValue;
 use sqlx::{Column, Decode, Executor, Row, TypeInfo, ValueRef};
 use std::time::Instant;
 
@@ -71,7 +72,10 @@ pub fn execute_streaming(
         emit(QueryEvent::Columns { names })?;
 
         let mut stream = sqlx::query(sql).fetch(&mut *conn);
-        let mut batch: Vec<Vec<serde_json::Value>> = Vec::with_capacity(batch_size);
+        // Cells are written straight into one JSON buffer per batch — no
+        // intermediate Value tree, no per-row Vec (#2043).
+        let mut buf = String::with_capacity(batch_size * 64);
+        let mut row_in_batch = 0usize;
         let mut offset: u64 = 0;
         let mut row_count: u64 = 0;
         let mut truncated = false;
@@ -87,23 +91,38 @@ pub fn execute_streaming(
                 truncated = true;
                 break;
             }
-            batch.push(pg_row_to_json(&row, &decoders));
+            if row_in_batch == 0 {
+                buf.push('[');
+            } else {
+                buf.push(',');
+            }
+            buf.push('[');
+            for (i, kind) in decoders.iter().enumerate() {
+                if i > 0 {
+                    buf.push(',');
+                }
+                write_pg_cell(&mut buf, &row, i, *kind);
+            }
+            buf.push(']');
+            row_in_batch += 1;
             row_count += 1;
-            if batch.len() >= batch_size {
-                // Replace keeps capacity discipline without take→reserve churn.
-                let rows_out = std::mem::replace(&mut batch, Vec::with_capacity(batch_size));
-                let n = rows_out.len() as u64;
-                emit(QueryEvent::Rows {
-                    rows: rows_out,
+            if row_in_batch >= batch_size {
+                buf.push(']');
+                let ev = QueryEvent::Rows {
+                    rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
                     offset,
-                })?;
-                offset += n;
+                };
+                offset += batch_size as u64;
+                row_in_batch = 0;
+                buf = String::with_capacity(batch_size * 64);
+                emit(ev)?;
             }
         }
 
-        if !batch.is_empty() {
+        if row_in_batch > 0 {
+            buf.push(']');
             emit(QueryEvent::Rows {
-                rows: batch,
+                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
                 offset,
             })?;
         }
@@ -222,151 +241,160 @@ impl CellKind {
     }
 }
 
-fn pg_row_to_json(row: &PgRow, decoders: &[CellKind]) -> Vec<serde_json::Value> {
-    let mut out = Vec::with_capacity(decoders.len());
-    for (i, kind) in decoders.iter().enumerate() {
-        out.push(pg_cell(row, i, *kind));
-    }
-    out
-}
-
-fn pg_cell(row: &PgRow, i: usize, kind: CellKind) -> serde_json::Value {
+/// Cell → JSON text written straight into the batch buffer (#2043);
+/// `false` when nothing decoded — the caller runs the textish fallback.
+fn write_pg_cell(out: &mut String, row: &PgRow, i: usize, kind: CellKind) -> bool {
     let Ok(raw) = row.try_get_raw(i) else {
-        return serde_json::Value::Null;
+        out.push_str("null");
+        return true;
     };
     if raw.is_null() {
-        return serde_json::Value::Null;
+        out.push_str("null");
+        return true;
     }
-
-    match decode_cell(raw.clone(), kind) {
-        Some(v) => v,
-        None => {
-            let type_info = raw.type_info();
-            textish_fallback(row, i, type_info.name())
-        }
+    if write_pg_cell_decoded(out, raw.clone(), kind) {
+        return true;
     }
+    let type_info = raw.type_info();
+    write_textish_fallback(out, row, i, type_info.name())
 }
 
-fn decode_cell(raw: PgValueRef<'_>, kind: CellKind) -> Option<serde_json::Value> {
+/// Write one cell as JSON text; returns false when the kind could not
+/// decode (the caller decides the fallback). Old shape: `Option<Value>`.
+fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) -> bool {
+    macro_rules! written_str {
+        ($decoded:expr) => {
+            $decoded.is_some_and(|s| {
+                query::write_json_str(out, &s);
+                true
+            })
+        };
+    }
     match kind {
-        CellKind::Bool => decode::<bool>(raw).map(serde_json::Value::Bool),
-        CellKind::Int2 => decode::<i16>(raw).map(|v| json_i64(i64::from(v))),
-        CellKind::Int4 => decode::<i32>(raw).map(|v| json_i64(i64::from(v))),
-        CellKind::Int8 => decode::<i64>(raw).map(json_i64),
-        CellKind::Float4 => decode::<f32>(raw).map(|v| f64_json(f64::from(v))),
-        CellKind::Float8 => decode::<f64>(raw).map(f64_json),
-        CellKind::Numeric => decode::<rust_decimal::Decimal>(raw)
-            .map(|v| serde_json::Value::String(v.normalize().to_string())),
-        CellKind::Money => decode::<PgMoney>(raw).map(|v| {
-            serde_json::Value::String(v.to_decimal(2).normalize().to_string())
+        CellKind::Bool => decode::<bool>(raw).is_some_and(|v| {
+            out.push_str(if v { "true" } else { "false" });
+            true
         }),
-        CellKind::Text => decode::<String>(raw).map(serde_json::Value::String),
-        CellKind::Json => decode::<serde_json::Value>(raw),
-        CellKind::Timestamptz => decode::<DateTime<Utc>>(raw)
-            .map(|v| serde_json::Value::String(v.to_rfc3339())),
-        CellKind::Timestamp => decode::<NaiveDateTime>(raw).map(|v| {
-            serde_json::Value::String(v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
+        CellKind::Int2 => decode::<i16>(raw).is_some_and(|v| {
+            query::write_i64_json(out, i64::from(v));
+            true
         }),
-        CellKind::Date => {
-            decode::<NaiveDate>(raw).map(|v| serde_json::Value::String(v.to_string()))
+        CellKind::Int4 => decode::<i32>(raw).is_some_and(|v| {
+            query::write_i64_json(out, i64::from(v));
+            true
+        }),
+        CellKind::Int8 => decode::<i64>(raw).is_some_and(|v| {
+            query::write_i64_json(out, v);
+            true
+        }),
+        CellKind::Float4 => decode::<f32>(raw).is_some_and(|v| {
+            query::write_f64_json(out, f64::from(v));
+            true
+        }),
+        CellKind::Float8 => decode::<f64>(raw).is_some_and(|v| {
+            query::write_f64_json(out, v);
+            true
+        }),
+        CellKind::Numeric => written_str!(decode::<rust_decimal::Decimal>(raw)
+            .map(|v| v.normalize().to_string())),
+        CellKind::Money => {
+            written_str!(decode::<PgMoney>(raw).map(|v| v.to_decimal(2).normalize().to_string()))
         }
-        CellKind::Time => {
-            decode::<NaiveTime>(raw).map(|v| serde_json::Value::String(v.to_string()))
-        }
-        CellKind::Timetz => decode::<PgTimeTz<NaiveTime, FixedOffset>>(raw).map(|v| {
-            serde_json::Value::String(format!("{}{}", v.time, v.offset))
+        CellKind::Text => written_str!(decode::<String>(raw)),
+        CellKind::Json => decode::<serde_json::Value>(raw).is_some_and(|v| {
+            query::write_value_json(out, &v);
+            true
         }),
-        CellKind::Interval => decode::<PgInterval>(raw).map(|v| {
-            serde_json::Value::String(format_interval(&v))
+        CellKind::Timestamptz => written_str!(decode::<DateTime<Utc>>(raw).map(|v| v.to_rfc3339())),
+        CellKind::Timestamp => written_str!(decode::<NaiveDateTime>(raw)
+            .map(|v| v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())),
+        CellKind::Date => written_str!(decode::<NaiveDate>(raw).map(|v| v.to_string())),
+        CellKind::Time => written_str!(decode::<NaiveTime>(raw).map(|v| v.to_string())),
+        CellKind::Timetz => written_str!(decode::<PgTimeTz<NaiveTime, FixedOffset>>(raw)
+            .map(|v| format!("{}{}", v.time, v.offset))),
+        CellKind::Interval => written_str!(decode::<PgInterval>(raw).map(|v| format_interval(&v))),
+        CellKind::Bytea => written_str!(decode::<Vec<u8>>(raw).map(|v| bytes_to_hex(&v))),
+        CellKind::Uuid => written_str!(decode::<uuid::Uuid>(raw).map(|v| v.to_string())),
+        CellKind::Oid => decode::<Oid>(raw).is_some_and(|v| {
+            query::write_i64_json(out, i64::from(v.0));
+            true
         }),
-        CellKind::Bytea => decode::<Vec<u8>>(raw).map(|v| serde_json::Value::String(bytes_to_hex(&v))),
-        CellKind::Uuid => {
-            decode::<uuid::Uuid>(raw).map(|v| serde_json::Value::String(v.to_string()))
+        CellKind::Inet => written_str!(decode::<ipnetwork::IpNetwork>(raw).map(|v| v.to_string())),
+        CellKind::Macaddr => {
+            written_str!(decode::<mac_address::MacAddress>(raw).map(|v| v.to_string()))
         }
-        CellKind::Oid => decode::<Oid>(raw).map(|v| json_i64(i64::from(v.0))),
-        CellKind::Inet => decode::<ipnetwork::IpNetwork>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::Macaddr => decode::<mac_address::MacAddress>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::Bit => decode::<bit_vec::BitVec>(raw).map(|v| {
+        CellKind::Bit => written_str!(decode::<bit_vec::BitVec>(raw).map(|v| {
             let mut s = String::with_capacity(v.len());
             for bit in v.iter() {
                 s.push(if bit { '1' } else { '0' });
             }
-            serde_json::Value::String(s)
-        }),
-        CellKind::Point => decode::<PgPoint>(raw).map(|v| {
-            serde_json::Value::String(format!("({},{})", v.x, v.y))
-        }),
-        CellKind::Line => decode::<PgLine>(raw).map(|v| {
-            serde_json::Value::String(format!("{{{},{},{}}}", v.a, v.b, v.c))
-        }),
-        CellKind::Lseg => decode::<PgLSeg>(raw).map(|v| {
-            serde_json::Value::String(format!(
-                "[({},{}),({},{})]",
-                v.start_x, v.start_y, v.end_x, v.end_y
-            ))
-        }),
-        CellKind::Box => decode::<PgBox>(raw).map(|v| {
-            serde_json::Value::String(format!(
+            s
+        })),
+        CellKind::Point => written_str!(decode::<PgPoint>(raw).map(|v| format!("({},{})", v.x, v.y))),
+        CellKind::Line => written_str!(decode::<PgLine>(raw).map(|v| format!("{{{},{},{}}}", v.a, v.b, v.c))),
+        CellKind::Lseg => written_str!(decode::<PgLSeg>(raw).map(|v| {
+            format!("[({},{}),({},{})]", v.start_x, v.start_y, v.end_x, v.end_y)
+        })),
+        CellKind::Box => written_str!(decode::<PgBox>(raw).map(|v| {
+            format!(
                 "({},{}),({},{})",
                 v.upper_right_x, v.upper_right_y, v.lower_left_x, v.lower_left_y
-            ))
-        }),
-        CellKind::Path => decode::<PgPath>(raw).map(|v| {
+            )
+        })),
+        CellKind::Path => written_str!(decode::<PgPath>(raw).map(|v| {
             let body = format_points(&v.points);
-            serde_json::Value::String(if v.closed {
+            if v.closed {
                 format!("({body})")
             } else {
                 format!("[{body}]")
-            })
+            }
+        })),
+        CellKind::Polygon => {
+            written_str!(decode::<PgPolygon>(raw).map(|v| format!("(({}))", format_points(&v.points))))
+        }
+        CellKind::Circle => written_str!(decode::<PgCircle>(raw)
+            .map(|v| format!("<({},{}),{}>", v.x, v.y, v.radius))),
+        CellKind::Int4Range => written_str!(decode::<PgRange<i32>>(raw).map(|v| v.to_string())),
+        CellKind::Int8Range => written_str!(decode::<PgRange<i64>>(raw).map(|v| v.to_string())),
+        CellKind::NumRange => written_str!(decode::<PgRange<rust_decimal::Decimal>>(raw).map(|v| v.to_string())),
+        CellKind::TsRange => written_str!(decode::<PgRange<NaiveDateTime>>(raw).map(|v| v.to_string())),
+        CellKind::TstzRange => written_str!(decode::<PgRange<DateTime<Utc>>>(raw).map(|v| v.to_string())),
+        CellKind::DateRange => written_str!(decode::<PgRange<NaiveDate>>(raw).map(|v| v.to_string())),
+        CellKind::Int4Array => decode::<Vec<i32>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, n| query::write_i64_json(out, i64::from(*n)));
+            true
         }),
-        CellKind::Polygon => decode::<PgPolygon>(raw).map(|v| {
-            serde_json::Value::String(format!("(({}))", format_points(&v.points)))
+        CellKind::Int8Array => decode::<Vec<i64>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, n| query::write_i64_json(out, *n));
+            true
         }),
-        CellKind::Circle => decode::<PgCircle>(raw).map(|v| {
-            serde_json::Value::String(format!("<({},{}),{}>", v.x, v.y, v.radius))
+        CellKind::TextArray => decode::<Vec<String>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, s| query::write_json_str(out, s));
+            true
         }),
-        CellKind::Int4Range => decode::<PgRange<i32>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::Int8Range => decode::<PgRange<i64>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::NumRange => decode::<PgRange<rust_decimal::Decimal>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::TsRange => decode::<PgRange<NaiveDateTime>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::TstzRange => decode::<PgRange<DateTime<Utc>>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::DateRange => decode::<PgRange<NaiveDate>>(raw)
-            .map(|v| serde_json::Value::String(v.to_string())),
-        CellKind::Int4Array => decode::<Vec<i32>>(raw).map(|v| {
-            serde_json::Value::Array(v.into_iter().map(|n| json_i64(i64::from(n))).collect())
+        CellKind::UuidArray => decode::<Vec<uuid::Uuid>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, u| {
+                query::write_json_str(out, &u.to_string())
+            });
+            true
         }),
-        CellKind::Int8Array => decode::<Vec<i64>>(raw).map(|v| {
-            serde_json::Value::Array(v.into_iter().map(json_i64).collect())
+        CellKind::BoolArray => decode::<Vec<bool>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, b| {
+                out.push_str(if *b { "true" } else { "false" })
+            });
+            true
         }),
-        CellKind::TextArray => decode::<Vec<String>>(raw).map(|v| {
-            serde_json::Value::Array(v.into_iter().map(serde_json::Value::String).collect())
+        CellKind::JsonbArray => decode::<Vec<serde_json::Value>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, query::write_value_json);
+            true
         }),
-        CellKind::UuidArray => decode::<Vec<uuid::Uuid>>(raw).map(|v| {
-            serde_json::Value::Array(
-                v.into_iter()
-                    .map(|u| serde_json::Value::String(u.to_string()))
-                    .collect(),
-            )
+        CellKind::NumericArray => decode::<Vec<rust_decimal::Decimal>>(raw).is_some_and(|v| {
+            query::write_json_array(out, &v, |out, n| {
+                query::write_json_str(out, &n.normalize().to_string())
+            });
+            true
         }),
-        CellKind::BoolArray => decode::<Vec<bool>>(raw).map(|v| {
-            serde_json::Value::Array(v.into_iter().map(serde_json::Value::Bool).collect())
-        }),
-        CellKind::JsonbArray => decode::<Vec<serde_json::Value>>(raw).map(serde_json::Value::Array),
-        CellKind::NumericArray => decode::<Vec<rust_decimal::Decimal>>(raw).map(|v| {
-            serde_json::Value::Array(
-                v.into_iter()
-                    .map(|n| serde_json::Value::String(n.normalize().to_string()))
-                    .collect(),
-            )
-        }),
-        CellKind::Unknown => None,
+        CellKind::Unknown => false,
     }
 }
 
@@ -377,19 +405,23 @@ where
     T::decode(raw).ok()
 }
 
-fn textish_fallback(row: &PgRow, i: usize, type_name: &str) -> serde_json::Value {
+fn write_textish_fallback(out: &mut String, row: &PgRow, i: usize, type_name: &str) -> bool {
     if let Ok(v) = row.try_get::<String, _>(i) {
-        return serde_json::Value::String(v);
+        query::write_json_str(out, &v);
+        return true;
     }
     if let Ok(raw) = row.try_get_raw(i) {
         if let Ok(s) = raw_as_utf8(raw) {
-            return serde_json::Value::String(s);
+            query::write_json_str(out, &s);
+            return true;
         }
     }
     if let Ok(v) = row.try_get::<Vec<u8>, _>(i) {
-        return serde_json::Value::String(bytes_to_hex(&v));
+        query::write_json_str(out, &bytes_to_hex(&v));
+        return true;
     }
-    serde_json::Value::String(format!("<{type_name}>"))
+    query::write_json_str(out, &format!("<{type_name}>"));
+    true
 }
 
 fn raw_as_utf8(raw: PgValueRef<'_>) -> Result<String, ()> {
@@ -429,22 +461,6 @@ fn format_interval(v: &PgInterval) -> String {
     }
 }
 
-/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
-/// as strings so grid / staging / WHERE keep the exact id.
-fn json_i64(v: i64) -> serde_json::Value {
-    if v.unsigned_abs() > (1u64 << 53) - 1 {
-        serde_json::Value::String(v.to_string())
-    } else {
-        serde_json::Value::Number(v.into())
-    }
-}
-
-fn f64_json(v: f64) -> serde_json::Value {
-    serde_json::Number::from_f64(v)
-        .map(serde_json::Value::Number)
-        .unwrap_or(serde_json::Value::Null)
-}
-
 fn bytes_to_hex(bytes: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -464,7 +480,15 @@ mod tests {
     use crate::connection::manager::ConnectionSession;
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
     use crate::connection::query::QueryEvent;
-    use super::json_i64;
+    use super::query;
+
+    /// Parse a Rows batch back into the old Value shape for assertions.
+    fn rows_of(e: &QueryEvent) -> Vec<Vec<serde_json::Value>> {
+        match e {
+            QueryEvent::Rows { rows, .. } => serde_json::from_str(rows.get()).unwrap(),
+            _ => Vec::new(),
+        }
+    }
 
     fn live_params() -> Option<PostgresConnectParams> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
@@ -527,14 +551,14 @@ mod tests {
         let rows: usize = events
             .iter()
             .filter_map(|e| match e {
-                QueryEvent::Rows { rows, .. } => Some(rows.len()),
+                QueryEvent::Rows { .. } => Some(rows_of(e).len()),
                 _ => None,
             })
             .sum();
         assert_eq!(rows, 5);
 
         let first_id = events.iter().find_map(|e| match e {
-            QueryEvent::Rows { rows, .. } => rows.first().and_then(|r| r.first()),
+            QueryEvent::Rows { .. } => rows_of(e).first().and_then(|r| r.first()).cloned(),
             _ => None,
         });
         match first_id {
@@ -566,7 +590,7 @@ mod tests {
             )
             .expect("stream");
         let row = events.iter().find_map(|e| match e {
-            QueryEvent::Rows { rows, .. } => rows.first().cloned(),
+            QueryEvent::Rows { .. } => rows_of(e).first().cloned(),
             _ => None,
         });
         let Some(cells) = row else {
@@ -604,7 +628,7 @@ mod tests {
             )
             .expect("stream");
         let cell = events.iter().find_map(|e| match e {
-            QueryEvent::Rows { rows, .. } => rows.first().and_then(|r| r.first()).cloned(),
+            QueryEvent::Rows { .. } => rows_of(e).first().and_then(|r| r.first()).cloned(),
             _ => None,
         });
         match cell {
@@ -655,7 +679,7 @@ mod tests {
                 _ => None,
             });
             let row = events.iter().find_map(|e| match e {
-                QueryEvent::Rows { rows, .. } => rows.first().cloned(),
+                QueryEvent::Rows { .. } => rows_of(e).first().cloned(),
                 _ => None,
             });
             let (Some(cols), Some(cells)) = (cols, row) else {
@@ -719,19 +743,18 @@ mod tests {
 
     #[test]
     fn big_integers_go_as_strings() {
-        assert_eq!(json_i64(42), serde_json::json!(42));
-        assert_eq!(
-            json_i64(9007199254740991),
-            serde_json::Value::Number(9007199254740991i64.into())
-        );
-        assert_eq!(
-            json_i64(9007199254740993),
-            serde_json::Value::String("9007199254740993".into())
-        );
-        assert_eq!(
-            json_i64(i64::MIN),
-            serde_json::Value::String("-9223372036854775808".into())
-        );
+        let mut s = String::new();
+        query::write_i64_json(&mut s, 42);
+        assert_eq!(s, "42");
+        s.clear();
+        query::write_i64_json(&mut s, 9007199254740991);
+        assert_eq!(s, "9007199254740991");
+        s.clear();
+        query::write_i64_json(&mut s, 9007199254740993);
+        assert_eq!(s, "\"9007199254740993\"");
+        s.clear();
+        query::write_i64_json(&mut s, i64::MIN);
+        assert_eq!(s, "\"-9223372036854775808\"");
     }
 }
 
