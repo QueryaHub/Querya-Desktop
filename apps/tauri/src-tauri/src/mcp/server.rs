@@ -204,7 +204,7 @@ mod tests {
     use super::*;
     use crate::connection::ConnectionConfig;
     use crate::mcp::endpoint::McpEndpoint;
-    use crate::mcp::host::McpController;
+    use crate::mcp::host::{McpController, McpStatus};
     use serde_json::json;
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -249,7 +249,9 @@ mod tests {
                 .start_async(Some(ep_path.clone()))
                 .await
                 .expect("start");
-            let port = status.port.unwrap();
+            let McpStatus::Running { port, .. } = status else {
+                panic!("expected running status");
+            };
             let endpoint = McpEndpoint::read(&ep_path).unwrap().unwrap();
 
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
