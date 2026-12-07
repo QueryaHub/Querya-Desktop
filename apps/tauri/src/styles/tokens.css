@@ -48,6 +48,12 @@
   --q-space-4: 1rem;
   --q-space-6: 1.5rem;
   --q-space-8: 2rem;
+  /* Danger text/border accent for error + destructive copy (#2145): the
+     six local --q-danger consumers previously ran on their hex fallbacks.
+     Aliases the per-theme destructive token so text and kit buttons never
+     drift (light #dc2626 clears 4.5:1 on white; the #ef4444 fallback did
+     not, at 3.8:1). */
+  --q-danger: var(--q-destructive);
 }
 
 /* Light — QueryaTheme.lightDefault / QueryaUiColors */
