@@ -178,3 +178,56 @@ jobs:
             apps/tauri/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 14
+
+  package-macos:
+    name: macOS bundles (app + dmg)
+    # Proves `tauri.macos.conf.json` targets for release (#1907). Heavier than
+    # check/test — keep on epic pushes + manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build app + dmg
+        shell: bash
+        run: |
+          # rust-cache may restore stale bundles; drop them so the asserted
+          # artifacts are provably the ones just built (parity: package-linux).
+          rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
+          pnpm tauri:build:macos
+
+      - name: List bundle artifacts
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.app' \) -print
+          test -n "$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | head -1)"
+          test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' 2>/dev/null | head -1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-macos-packages
+          path: |
+            apps/tauri/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/tauri/src-tauri/target/release/bundle/macos/*.app
+          if-no-files-found: error
+          retention-days: 14
