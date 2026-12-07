@@ -386,9 +386,14 @@ pub fn profiles_delete(
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<bool, ProfileStoreError> {
     // Best-effort secret cleanup — profile row is source of truth for "gone".
-    // Both slots: the DB password and the bastion secret (#2150).
-    let _ = secrets.delete_password(&id);
-    let _ = secrets.delete_password(&bastion_account(&id));
+    // Both slots: the DB password and the bastion secret (#2150). A failed
+    // delete is logged, not swallowed silently (#2135): an orphaned keyring
+    // entry otherwise surfaces only at the next login on that slot.
+    for slot in [id.clone(), bastion_account(&id)] {
+        if let Err(e) = secrets.delete_password(&slot) {
+            eprintln!("keyring delete (profile {slot}): {e}");
+        }
+    }
     store.delete(&id)
 }
 
@@ -788,12 +793,13 @@ pub fn profiles_connect_redis(
         ssh_bastion,
     } = request;
 
-    let db: u8 = database
-        .as_deref()
-        .unwrap_or("0")
-        .trim()
-        .parse()
-        .unwrap_or(0);
+    // A non-numeric index is a config error, not a silent db 0 (#2135).
+    let raw_db = database.as_deref().unwrap_or("0").trim();
+    let db: u8 = raw_db.parse().map_err(|_| {
+        ConnectionError::invalid_config(format!(
+            "redis database index must be 0..255, got {raw_db:?}"
+        ))
+    })?;
     let user = username
         .as_deref()
         .map(str::trim)
