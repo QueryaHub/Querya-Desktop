@@ -1,6 +1,6 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
-use querya_desktop_tauri_lib::ExtensionHost;
+use querya_desktop_tauri_lib::{ExtensionHost, ExtensionStopOutcome};
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -41,7 +41,53 @@ async fn echo_extension_handshake_ping_roundtrip_shutdown() {
         .expect("echo");
     assert_eq!(echoed, json!({ "message": "hello-from-host" }));
 
-    host.stop("echo-1").await.expect("stop");
+    let outcome = host.stop("echo-1").await.expect("stop");
+    assert_eq!(outcome, ExtensionStopOutcome::Exited);
+    assert!(host.list().await.is_empty());
+}
+
+/// #2134: a handshake answer without `extensionId` fails the session —
+/// an unrecognizable answer must not masquerade as a registered one.
+#[tokio::test]
+async fn handshake_without_extension_id_fails() {
+    let host = ExtensionHost::new();
+    let err = host
+        .start(
+            "no-id-1".into(),
+            echo_bin(),
+            vec!["--omit-extension-id".into()],
+            json!({
+                "queryaVersion": "0.1.0",
+                "pluginId": "querya.echo",
+            }),
+        )
+        .await
+        .expect_err("handshake without extensionId must fail");
+    assert!(err.contains("extensionId"), "unexpected error: {err}");
+    assert!(host.list().await.is_empty());
+}
+
+/// #2134: an extension that answers `system.shutdown` but stays alive is
+/// killed — and `stop` reports `Killed` instead of passing for a clean exit.
+#[tokio::test]
+async fn ignore_shutdown_extension_is_killed_and_reported() {
+    let host = ExtensionHost::new();
+    let info = host
+        .start(
+            "stubborn-1".into(),
+            echo_bin(),
+            vec!["--ignore-shutdown".into()],
+            json!({
+                "queryaVersion": "0.1.0",
+                "pluginId": "querya.echo",
+            }),
+        )
+        .await
+        .expect("start");
+    assert_eq!(info.extension_id, "querya.echo");
+
+    let outcome = host.stop("stubborn-1").await.expect("stop");
+    assert_eq!(outcome, ExtensionStopOutcome::Killed);
     assert!(host.list().await.is_empty());
 }
 
