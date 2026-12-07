@@ -4,6 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::runtime;
+use super::url_sanitize::strip_userinfo;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Pool, Postgres};
 use std::str::FromStr;
@@ -134,9 +135,15 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
 
     // Also accept full URLs in host for power users (`postgres://…`).
     let opts = if host.contains("://") {
-        PgConnectOptions::from_str(host).map_err(|e| {
+        let mut opts = PgConnectOptions::from_str(host).map_err(|e| {
             ConnectionError::invalid_config(format!("invalid postgres url: {e}"))
-        })?
+        })?;
+        // The command layer strips userinfo off persisted URLs (#2021), so a
+        // resolved password (keyring/typed) must ride on top of the URL here.
+        if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
+            opts = opts.password(pw);
+        }
+        opts
     } else {
         let mut opts = PgConnectOptions::new()
             .host(host)
@@ -174,7 +181,7 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
 
     Ok(PostgresSession {
         id,
-        host: host.to_owned(),
+        host: strip_userinfo(host),
         port: params.port,
         database: database.to_owned(),
         user: user.to_owned(),

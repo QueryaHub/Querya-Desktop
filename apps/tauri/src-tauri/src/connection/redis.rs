@@ -3,6 +3,7 @@
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
+use super::url_sanitize::{strip_userinfo, with_password};
 use redis::{Client, Commands, Connection};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -371,9 +372,14 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
         format!("redis://{}:{}/{}", host, params.port, db)
     };
 
-    // Allow full redis:// URLs in host (advanced paste).
+    // Allow full redis:// URLs in host (advanced paste). Persisted URLs are
+    // stripped of userinfo by the command layer (#2021) — re-insert the
+    // resolved password so keyring/typed secrets still authenticate.
     if host.contains("://") {
-        url = host.to_owned();
+        url = match params.password.as_deref().filter(|s| !s.is_empty()) {
+            Some(pw) => with_password(host, params.username.as_deref(), pw),
+            None => host.to_owned(),
+        };
     }
 
     let client = Client::open(url.as_str())
@@ -400,7 +406,7 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
 
     Ok(RedisSession {
         id,
-        host: host.to_owned(),
+        host: strip_userinfo(host),
         port: params.port,
         db,
         conn: Arc::new(Mutex::new(Some(conn))),
