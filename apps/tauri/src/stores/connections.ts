@@ -696,10 +696,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
     const conn = byId.get(id);
+    let failed = false;
     try {
       if (conn && !conn.mock && conn.connected) await dbDisconnect(id);
     } catch (err) {
-      // #2129: the finally below still cleans the UI; say why it failed.
+      // #2129: the finally below still cleans the UI; say why it failed —
+      // and keep the error visible instead of overwriting it below.
+      failed = true;
       status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
     } finally {
       if (conn?.sshTunnelId) {
@@ -714,10 +717,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
       if (nav.selectedConnectionId === id) {
         status.setConnection(conn?.name ?? null, conn ? endpointLabel(conn) : null);
-        status.setQueryMetrics({
-          message: conn ? `Disconnected · ${conn.name}` : "No connection",
-          busy: false,
-        });
+        if (!failed) {
+          status.setQueryMetrics({
+            message: conn ? `Disconnected · ${conn.name}` : "No connection",
+            busy: false,
+          });
+        }
       }
     }
   }
@@ -744,24 +749,28 @@ export const useConnectionsStore = defineStore("connections", () => {
         await profilesDelete(id);
       } catch (err) {
         deleted = false;
+        // The row survives; its session does not — make sure the next
+        // ensureConnected re-opens instead of short-circuiting on a closed
+        // session.
+        conn.connected = false;
+        conn.sshTunnelId = null;
         status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
       }
     }
     if (!deleted) return;
-    {
-      if (nav.selectedConnectionId === id) {
-        const next = items.value[0] ?? null;
-        if (next) nav.selectConnection(next.id);
-        else nav.reset();
-        status.setConnection(
-          next?.name ?? null,
-          next ? endpointLabel(next) : null,
-        );
-        status.setQueryMetrics({
-          message: next ? `Connected · ${next.name}` : "No connection",
-          busy: false,
-        });
-      }
+    remove(id);
+    if (nav.selectedConnectionId === id) {
+      const next = items.value[0] ?? null;
+      if (next) nav.selectConnection(next.id);
+      else nav.reset();
+      status.setConnection(
+        next?.name ?? null,
+        next ? endpointLabel(next) : null,
+      );
+      status.setQueryMetrics({
+        message: next ? `Connected · ${next.name}` : "No connection",
+        busy: false,
+      });
     }
   }
 
