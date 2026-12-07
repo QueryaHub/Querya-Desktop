@@ -12,6 +12,7 @@
     "tauri:build:macos": "tauri build --bundles app,dmg",
     "tauri:build:windows": "tauri build --bundles nsis,msi",
     "typecheck": "vue-tsc --noEmit",
+    "subset-icons": "python3 scripts/subset-icons.py",
     "test": "vitest run",
     "test:watch": "vitest"
   },
