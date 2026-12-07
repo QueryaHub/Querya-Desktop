@@ -12,13 +12,20 @@ fn main() {
     // `--flood-stderr`: write ~300 KB to stderr BEFORE the RPC loop. The host
     // pipe buffer is ~64 KB, so without a reader the child blocks here and
     // never answers the handshake — the flood test's regression signal (#2023).
-    if std::env::args().any(|a| a == "--flood-stderr") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--flood-stderr") {
         let mut stderr = io::stderr();
         for i in 0..5_000 {
             let _ = writeln!(stderr, "flood line {i}: {}", "x".repeat(40));
         }
         let _ = stderr.flush();
     }
+    // `--omit-extension-id`: the handshake answer skips the id — the host
+    // must fail the session instead of registering "unknown" (#2134).
+    let omit_id = args.iter().any(|a| a == "--omit-extension-id");
+    // `--ignore-shutdown`: answer system.shutdown but stay alive — stop()
+    // must kill the child and report `Killed` (#2134).
+    let ignore_shutdown = args.iter().any(|a| a == "--ignore-shutdown");
 
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
@@ -36,18 +43,22 @@ fn main() {
 
         let response = match method {
             "system.handshake" => {
-                let extension_id = params
-                    .as_ref()
-                    .and_then(|p| p.get("pluginId"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("querya.echo");
-                ok(
-                    id,
-                    json!({
-                        "protocolVersion": 1,
-                        "extensionId": extension_id,
-                    }),
-                )
+                if omit_id {
+                    ok(id, json!({ "protocolVersion": 1 }))
+                } else {
+                    let extension_id = params
+                        .as_ref()
+                        .and_then(|p| p.get("pluginId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("querya.echo");
+                    ok(
+                        id,
+                        json!({
+                            "protocolVersion": 1,
+                            "extensionId": extension_id,
+                        }),
+                    )
+                }
             }
             "system.ping" => ok(id, json!("pong")),
             "echo.echo" => ok(id, params.unwrap_or(Value::Null)),
@@ -55,6 +66,9 @@ fn main() {
                 let line = ok(id, json!({ "ok": true }));
                 let _ = writeln!(stdout, "{line}");
                 let _ = stdout.flush();
+                if ignore_shutdown {
+                    continue;
+                }
                 break;
             }
             other => err(id, -32601, format!("method not found: {other}")),

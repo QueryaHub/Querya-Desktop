@@ -35,8 +35,13 @@ export async function extHostCall(
   return invoke("ext_host_call", { sessionId, method, params: params ?? null });
 }
 
-export async function extHostStop(sessionId: string): Promise<void> {
-  await invoke("ext_host_stop", { sessionId });
+/** How an extension session's child ended during stop (#2134). */
+export type ExtensionStopOutcome = { kind: "exited" } | { kind: "killed" };
+
+export async function extHostStop(
+  sessionId: string,
+): Promise<ExtensionStopOutcome> {
+  return invoke("ext_host_stop", { sessionId });
 }
 
 const HELLO_SESSION = "hello-panel";

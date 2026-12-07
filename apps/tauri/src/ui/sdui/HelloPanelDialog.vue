@@ -6,6 +6,7 @@ import {
   extHostStop,
   mountHelloPanel,
 } from "../../api/extensions";
+import { useShellStatusStore } from "../../stores/shellStatus";
 import {
   type SduiActionEvent,
   type SduiPanelNode,
@@ -30,7 +31,15 @@ async function teardown() {
   sessionId.value = null;
   descriptor.value = null;
   if (id) {
-    await extHostStop(id).catch(() => undefined);
+    // A kill-on-timeout is a distinguishable state (#2134) — say so on
+    // the status bar instead of swallowing it.
+    const outcome = await extHostStop(id).catch(() => undefined);
+    if (outcome?.kind === "killed") {
+      useShellStatusStore().setQueryMetrics({
+        message: "Extension did not answer in 5 s — killed",
+        busy: false,
+      });
+    }
   }
 }
 
