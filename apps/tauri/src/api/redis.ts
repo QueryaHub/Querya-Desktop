@@ -39,24 +39,6 @@ export type RedisKeyView =
   | { keyType: "zset"; key: string; ttl: Ttl; members: RedisZsetMember[] }
   | { keyType: "unsupported"; key: string; ttl: Ttl; raw: string };
 
-export async function dbConnectRedis(opts: {
-  host: string;
-  port: number;
-  password?: string | null;
-  username?: string | null;
-  db?: number | null;
-  id?: string | null;
-}): Promise<string> {
-  return invoke<string>("db_connect_redis", {
-    host: opts.host,
-    port: opts.port,
-    password: opts.password ?? null,
-    username: opts.username ?? null,
-    db: opts.db ?? null,
-    id: opts.id ?? null,
-  });
-}
-
 export async function profilesConnectRedis(opts: {
   name: string;
   host: string;
@@ -89,10 +71,6 @@ export async function profilesConnectRedis(opts: {
   });
 }
 
-export async function redisPing(id: string): Promise<string> {
-  return invoke<string>("redis_ping", { id });
-}
-
 export async function redisScan(
   id: string,
   opts?: { cursor?: number; pattern?: string | null; count?: number },
@@ -103,13 +81,6 @@ export async function redisScan(
     pattern: opts?.pattern ?? null,
     count: opts?.count ?? 100,
   });
-}
-
-export async function redisGet(
-  id: string,
-  key: string,
-): Promise<string | null> {
-  return invoke<string | null>("redis_get", { id, key });
 }
 
 export async function redisSet(

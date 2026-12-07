@@ -145,10 +145,6 @@ export async function sshTunnelClose(id: string): Promise<boolean> {
   return invoke<boolean>("ssh_tunnel_close", { id });
 }
 
-export async function sshTunnelList(): Promise<SshTunnelInfo[]> {
-  return invoke<SshTunnelInfo[]>("ssh_tunnel_list");
-}
-
 /** Open then close — verifies bastion auth + forward path. */
 export async function sshTunnelTest(
   form: SshTunnelForm,

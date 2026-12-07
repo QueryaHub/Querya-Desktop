@@ -7,26 +7,6 @@ export type MongoFindResult = {
   truncated: boolean;
 };
 
-export async function dbConnectMongo(opts: {
-  host: string;
-  port: number;
-  database: string;
-  username?: string | null;
-  password?: string | null;
-  authSource?: string | null;
-  id?: string | null;
-}): Promise<string> {
-  return invoke<string>("db_connect_mongo", {
-    host: opts.host,
-    port: opts.port,
-    database: opts.database,
-    username: opts.username ?? null,
-    password: opts.password ?? null,
-    authSource: opts.authSource ?? null,
-    id: opts.id ?? null,
-  });
-}
-
 export async function profilesConnectMongo(opts: {
   name: string;
   host: string;
@@ -59,10 +39,6 @@ export async function profilesConnectMongo(opts: {
       id: opts.id ?? null,
     },
   });
-}
-
-export async function mongoPing(id: string): Promise<string> {
-  return invoke<string>("mongo_ping", { id });
 }
 
 export async function mongoListDatabases(id: string): Promise<string[]> {
