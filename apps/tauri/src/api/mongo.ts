@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectionProfile } from "./connection";
+import type { SshBastionPayload } from "./sshTunnel";
 
 export type MongoFindResult = {
   documents: unknown[];
@@ -39,6 +40,7 @@ export async function profilesConnectMongo(opts: {
   tunnelHost?: string | null;
   tunnelPort?: number | null;
   sshEnabled?: boolean;
+  sshBastion?: SshBastionPayload | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mongo", {
     request: {
@@ -53,6 +55,7 @@ export async function profilesConnectMongo(opts: {
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
       sshEnabled: opts.sshEnabled ?? null,
+      sshBastion: opts.sshBastion ?? null,
       id: opts.id ?? null,
     },
   });
