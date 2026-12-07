@@ -37,10 +37,9 @@ const canSave = computed(
 );
 
 function ttlLabel(ttl: Ttl): string {
-  if (ttl.kind === "absent") {
-    // Key vanished between SCAN and TTL — the -2 label fix lives in #2088.
-    return "no expiry";
-  }
+  // Distinct from noExpiry on purpose: the key vanished between SCAN and
+  // TTL (redis -2). Final wording lives with the -2 label fix in #2088.
+  if (ttl.kind === "absent") return "expired";
   if (ttl.kind === "noExpiry") return "no expiry";
   const secs = ttl.seconds;
   if (secs < 60) return `${secs}s`;
@@ -292,14 +291,17 @@ onMounted(() => {
           <p v-if="!view.members.length" class="empty">Empty zset</p>
         </div>
 
+        <p v-else-if="view.keyType === 'none'" class="empty center" data-testid="redis-none">
+          Key expired or was deleted
+        </p>
+
         <p
           v-else-if="view"
           class="empty center"
           data-testid="redis-unsupported"
         >
-          Unsupported type “{{
-            view.keyType === "unsupported" ? view.raw : view.keyType
-          }}” — string / hash / list / set / zset only in this stub.
+          Unsupported type “{{ view.raw }}” — string / hash / list / set /
+          zset only in this stub.
         </p>
       </template>
       <p v-else class="empty center">Select a key to view its value</p>
