@@ -1,7 +1,8 @@
 //! Canonical SSL-mode vocabulary for the connection form (#2020).
 //!
-//! The UI/profile persist the small canonical set `"prefer" | "require" |
-//! "disable"`; sqlx's per-driver enums use different spellings
+//! The UI/profile persist the canonical set `"prefer" | "require" |
+//! "verify-ca" | "verify-full" | "disable"`; sqlx's per-driver enums use
+//! different spellings
 //! (`Prefer`/`Preferred`, `Require`/`Required`, `Disable`/`Disabled`). This
 //! module is the single mapping both drivers go through — the plumbing the
 //! security review asked for, with no live server involved.
@@ -9,13 +10,21 @@
 use sqlx::mysql::MySqlSslMode;
 use sqlx::postgres::PgSslMode;
 
-/// Validate a canonical mode token BEFORE it lands in the profile — the
-/// command layer persists before the driver maps, so an unvalidatable mode
-/// must not reach the store (#2020 review).
-pub fn check_canonical(raw: &str) -> Result<(), String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "prefer" | "require" | "verify-ca" | "verify-full" | "disable" => Ok(()),
-        other => Err(format!("unknown ssl mode: {other}")),
+/// The canonical vocabulary, single source (#2020 review): the persist-time
+/// gate and both driver mappers read from here so they cannot drift.
+const CANONICAL_SSL_MODES: &[&str] =
+    &["prefer", "require", "verify-ca", "verify-full", "disable"];
+
+/// Validate (and normalize) a canonical mode token BEFORE it lands in the
+/// profile — the command layer persists before the driver maps, so an
+/// unvalidatable mode must not reach the store (#2020 review). Returns the
+/// canonical (trimmed, lowercased) token; empty counts as absent.
+pub fn check_canonical(raw: &str) -> Result<String, String> {
+    let token = raw.trim().to_ascii_lowercase();
+    if token.is_empty() || CANONICAL_SSL_MODES.contains(&token.as_str()) {
+        Ok(token)
+    } else {
+        Err(format!("unknown ssl mode: {token}"))
     }
 }
 
