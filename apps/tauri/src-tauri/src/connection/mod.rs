@@ -27,6 +27,38 @@ mod sqlite_object_tree;
 pub(crate) mod sqlite_query;
 pub(crate) mod url_sanitize;
 
+/// Statement / execution timeout for streaming queries (#2022).
+///
+/// Postgres gets it as `statement_timeout` and MySQL as
+/// `max_execution_time` (server-side cancellation); SQLite cancels through
+/// its interrupt handle when the deadline elapses. Override with
+/// `QUERYA_QUERY_TIMEOUT_SECS`.
+pub fn query_timeout() -> std::time::Duration {
+    std::env::var("QUERYA_QUERY_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(std::time::Duration::from_secs)
+        .unwrap_or(std::time::Duration::from_secs(30))
+}
+
+/// Test support for the env knob above: cargo runs tests in parallel and
+/// each driver reads `QUERYA_QUERY_TIMEOUT_SECS` at query (or pool) time,
+/// so timeout tests hold this guard across set → work → remove. (#2022)
+#[cfg(test)]
+pub(crate) fn with_query_timeout_env<T>(secs: &str, f: impl FnOnce() -> T) -> T {
+    use std::sync::{Mutex, OnceLock};
+    static GUARD: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = GUARD
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::env::set_var("QUERYA_QUERY_TIMEOUT_SECS", secs);
+    let out = f();
+    std::env::remove_var("QUERYA_QUERY_TIMEOUT_SECS");
+    out
+}
+
 pub use erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
 pub use error::ConnectionError;
 pub use sql_guard::assert_read_only;
