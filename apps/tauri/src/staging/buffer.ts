@@ -13,6 +13,12 @@ export type StagedCellStatus = "clean" | "modified";
 export class StagingBuffer {
   private columns: string[];
   private originalRows: string[][];
+  /**
+   * Unmaterialized query rows — stringified on first access, so a query
+   * the user never edits costs no `String()` per cell (#2045).
+   */
+  private lazySource: unknown[][] | null = null;
+  private materialized = true;
   private primaryKeys: string[];
   private modifiedCells = new Map<number, Map<number, string>>();
   private insertedRows: string[][] = [];
@@ -37,11 +43,51 @@ export class StagingBuffer {
   ): void {
     this.columns = [...columns];
     this.originalRows = rows.map((r) => [...r]);
+    this.lazySource = null;
+    this.materialized = true;
     if (primaryKeys) this.primaryKeys = [...primaryKeys];
     this.modifiedCells.clear();
     this.insertedRows = [];
     this.deletedRowIndices.clear();
     this.revision += 1;
+  }
+
+  /**
+   * Lazy baseline from raw query rows (#2045): the string conversion waits
+   * for the first read that needs strings (setCell, getCellValue,
+   * toApplySnapshot, effectiveRows). Row counts and status queries work
+   * without it.
+   */
+  setLazyBaseline(
+    columns: string[],
+    rows: unknown[][],
+    primaryKeys?: string[],
+  ): void {
+    this.columns = [...columns];
+    this.originalRows = [];
+    this.lazySource = rows;
+    this.materialized = false;
+    if (primaryKeys) this.primaryKeys = [...primaryKeys];
+    this.modifiedCells.clear();
+    this.insertedRows = [];
+    this.deletedRowIndices.clear();
+    this.revision += 1;
+  }
+
+  private ensureOriginalRows(): string[][] {
+    if (!this.materialized && this.lazySource) {
+      this.originalRows = rowsToStrings(this.lazySource);
+      this.lazySource = null;
+      this.materialized = true;
+    }
+    return this.originalRows;
+  }
+
+  /** Baseline length without materializing strings. */
+  private baseRowCount(): number {
+    return this.materialized
+      ? this.originalRows.length
+      : (this.lazySource?.length ?? 0);
   }
 
   getRevision(): number {
@@ -57,7 +103,7 @@ export class StagingBuffer {
   }
 
   totalRowCount(): number {
-    return this.originalRows.length + this.insertedRows.length;
+    return this.baseRowCount() + this.insertedRows.length;
   }
 
   isDirty(): boolean {
@@ -75,17 +121,18 @@ export class StagingBuffer {
   }
 
   getCellValue(row: number, col: number): string {
-    if (row < this.originalRows.length) {
+    const original = this.ensureOriginalRows();
+    if (row < original.length) {
       const staged = this.modifiedCells.get(row)?.get(col);
       if (staged !== undefined) return sanitizeNull(staged);
-      return this.originalRows[row]?.[col] ?? "";
+      return original[row]?.[col] ?? "";
     }
     const insertIdx = row - this.originalRows.length;
     return sanitizeNull(this.insertedRows[insertIdx]?.[col] ?? "");
   }
 
   rowStatus(row: number): StagedRowStatus {
-    if (row >= this.originalRows.length) {
+    if (row >= this.baseRowCount()) {
       return row < this.totalRowCount() ? "inserted" : "unchanged";
     }
     if (this.deletedRowIndices.has(row)) return "deleted";
@@ -96,7 +143,7 @@ export class StagingBuffer {
 
   cellStatus(row: number, col: number): StagedCellStatus {
     if (
-      row < this.originalRows.length &&
+      row < this.baseRowCount() &&
       this.modifiedCells.get(row)?.has(col)
     ) {
       return "modified";
@@ -106,8 +153,9 @@ export class StagingBuffer {
 
   setCell(row: number, col: number, value: string): void {
     if (row < 0 || col < 0) return;
-    if (row < this.originalRows.length) {
-      const orig = this.originalRows[row]?.[col] ?? "";
+    const original = this.ensureOriginalRows();
+    if (row < original.length) {
+      const orig = original[row]?.[col] ?? "";
       if (value === orig) {
         const map = this.modifiedCells.get(row);
         if (map) {
@@ -128,7 +176,7 @@ export class StagingBuffer {
       }
       return;
     }
-    const insertIdx = row - this.originalRows.length;
+    const insertIdx = row - this.baseRowCount();
     const ins = this.insertedRows[insertIdx];
     if (!ins) return;
     while (ins.length <= col) ins.push("");
@@ -144,12 +192,12 @@ export class StagingBuffer {
 
   toggleDeleteRow(row: number): void {
     if (row < 0) return;
-    if (row < this.originalRows.length) {
+    if (row < this.baseRowCount()) {
       if (this.deletedRowIndices.has(row)) this.deletedRowIndices.delete(row);
       else this.deletedRowIndices.add(row);
       this.revision += 1;
     } else {
-      const insertIdx = row - this.originalRows.length;
+      const insertIdx = row - this.baseRowCount();
       if (insertIdx >= 0 && insertIdx < this.insertedRows.length) {
         this.insertedRows.splice(insertIdx, 1);
         this.revision += 1;
@@ -188,10 +236,11 @@ export class StagingBuffer {
         modifiedCells.push({ row, col, value });
       }
     }
+    const original = this.ensureOriginalRows();
     return {
       columns: [...this.columns],
       primaryKeys: [...this.primaryKeys],
-      originalRows: this.originalRows.map((r) => [...r]),
+      originalRows: original.map((r) => [...r]),
       modifiedCells,
       insertedRows: this.insertedRows.map((r) => [...r]),
       deletedRowIndices: [...this.deletedRowIndices],
@@ -204,18 +253,25 @@ export class StagingBuffer {
   }
 
   /** Effective grid values (deleted rows kept for strike-through). */
+  /**
+   * Effective grid values (deleted rows kept for strike-through).
+   * Copy-on-write (#2045): only edited rows are cloned — unedited rows are
+   * shared with the baseline, and nothing mutates them in place (edits go
+   * through modifiedCells).
+   */
   effectiveRows(): string[][] {
+    const original = this.ensureOriginalRows();
     const out: string[][] = [];
-    for (let r = 0; r < this.originalRows.length; r++) {
+    for (let r = 0; r < original.length; r++) {
       const mods = this.modifiedCells.get(r);
       if (mods) {
-        const row = [...(this.originalRows[r] ?? [])];
+        const row = [...(original[r] ?? [])];
         for (const [c, v] of mods) {
           if (c < row.length) row[c] = sanitizeNull(v);
         }
         out.push(row);
       } else {
-        out.push([...(this.originalRows[r] ?? [])]);
+        out.push(original[r] ?? []);
       }
     }
     for (const ins of this.insertedRows) {
