@@ -157,10 +157,12 @@ watch(
           <span v-if="conn?.mock" class="badge">demo</span>
         </p>
       </div>
-      <div class="strip" role="tablist">
+      <div class="strip" role="tablist" aria-label="Table object sections">
         <button
           type="button"
           class="tab"
+          role="tab"
+          :aria-selected="objectTab === 'data'"
           :class="{ active: objectTab === 'data' }"
           data-testid="object-tab-data"
           @click="nav.objectTab = 'data'"
@@ -170,6 +172,8 @@ watch(
         <button
           type="button"
           class="tab"
+          role="tab"
+          :aria-selected="objectTab === 'relations'"
           :class="{ active: objectTab === 'relations' }"
           data-testid="object-tab-relations"
           @click="nav.objectTab = 'relations'"
