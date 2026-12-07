@@ -108,7 +108,11 @@ impl SqliteSession {
                     &self.stream_ctl,
                     &self.disconnecting,
                 );
-                if fired && result.is_ok() {
+                if fired {
+                    // Run for EVERY fired deadline: the probe consumes
+                    // exactly one latched interrupt and is harmless
+                    // otherwise — gating on `is_ok()` could still leave a
+                    // stray for the next statement (#2022 review).
                     let _ = c.query_row("SELECT 1", [], |_| Ok(()));
                 }
                 result
