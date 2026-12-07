@@ -790,8 +790,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
-            <option value="prefer">Prefer — upgrade to TLS when the server supports it</option>
-            <option value="require">Require — fail the connection without TLS</option>
+            <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
+            <option value="require">Require — encrypt; does not verify the certificate</option>
+            <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
+            <option value="verify-full">Verify full — verify CA and the server hostname</option>
             <option value="disable">Disable — plaintext</option>
           </select>
         </label>
@@ -874,8 +876,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
-            <option value="prefer">Prefer — upgrade to TLS when the server supports it</option>
-            <option value="require">Require — fail the connection without TLS</option>
+            <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
+            <option value="require">Require — encrypt; does not verify the certificate</option>
+            <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
+            <option value="verify-full">Verify full — verify CA and the server hostname</option>
             <option value="disable">Disable — plaintext</option>
           </select>
         </label>

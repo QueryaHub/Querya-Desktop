@@ -20,7 +20,7 @@ pub(crate) mod redis;
 pub(crate) mod runtime;
 mod smoke_slice;
 mod sql_guard;
-mod ssl;
+pub(crate) mod ssl;
 mod sqlite;
 mod sqlite_erd;
 mod sqlite_introspect;
