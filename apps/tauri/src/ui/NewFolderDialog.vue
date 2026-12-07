@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
 const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{
   close: [];
   create: [name: string];
@@ -47,6 +51,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="new-folder-dialog"
     @click.self="emit('close')"

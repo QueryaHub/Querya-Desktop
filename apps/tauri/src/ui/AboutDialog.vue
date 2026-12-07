@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { useUpdatesStore } from "../stores/updates";
 import QueryaButton from "./QueryaButton.vue";
 
 const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
 
 const version = ref("…");
@@ -49,6 +53,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="about-dialog"
     @click.self="emit('close')"

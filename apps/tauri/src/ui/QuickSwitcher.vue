@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import { useConnectionsStore } from "../stores/connections";
 import { useObjectTreeStore } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
 
 const connections = useConnectionsStore();
@@ -98,6 +102,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="quick-switcher"
     @click.self="emit('close')"
