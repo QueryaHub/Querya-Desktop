@@ -130,11 +130,12 @@ function glyphSize(node: TreeUiNode): number {
   return TREE_ICON_LEAF; // treeLeaf — 12
 }
 
-/** TreeLoadError Retry — back to idle, then re-fetch (expandNode only
- * fetches from the idle state, objectTree.ts:139-153). */
+/** TreeLoadError Retry — back to idle, then re-fetch. The store action
+ * resolves the ORIGINAL node by id: a filtered tree renders clones
+ * (filterTree spreads), so mutating the rendered node here would leave
+ * the store untouched and the retry invisible (#2063 review). */
 function retryChildren(node: TreeUiNode) {
-  node.children = { s: "idle" };
-  void tree.expandNode(props.connectionId, node);
+  void tree.retryNode(props.connectionId, node.id);
 }
 
 /** Every focusable row button inside the whole tree (root + nested) —
@@ -265,19 +266,25 @@ function onKidsLeave(el: Element, done: () => void, node: TreeUiNode) {
 }
 
 /** Clear the inline morph styles once the transition lands; the timeout
- * guards a zero-height morph, which never fires transitionend. */
+ * guards a zero-height morph, which never fires transitionend. The event
+ * guard ignores transitions that bubble from descendants or belong to a
+ * different property — only this element's own `height` settles the morph
+ * (#2063 review). */
 function settleKids(html: HTMLElement, done: () => void) {
   let settled = false;
-  const finish = () => {
+  const finish = (ev?: TransitionEvent) => {
     if (settled) return;
+    if (ev && (ev.target !== html || ev.propertyName !== "height")) return;
     settled = true;
     html.style.transition = "";
     html.style.height = "";
     html.style.overflow = "";
     done();
   };
-  html.addEventListener("transitionend", finish, { once: true });
-  window.setTimeout(finish, expandDurationMs() + 60);
+  html.addEventListener("transitionend", finish as EventListener, {
+    once: true,
+  });
+  window.setTimeout(() => finish(), expandDurationMs() + 60);
 }
 </script>
 

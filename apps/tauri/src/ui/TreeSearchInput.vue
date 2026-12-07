@@ -50,8 +50,17 @@ const total = computed(() => countAll(roots.value));
 function onGlobalKeydown(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
   if (e.defaultPrevented) return;
+  // A text target owns the key — the SQL editor (CodeMirror contenteditable),
+  // a grid cell or any input keeps its own find semantics (#2063 review,
+  // mirrors the ConnectionsPanel gate; isContentEditable covers the
+  // editor's contenteditable div, which tagName alone misses).
   const target = e.target as HTMLElement | null;
-  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.isContentEditable)
+  ) {
     return;
   }
   e.preventDefault();
