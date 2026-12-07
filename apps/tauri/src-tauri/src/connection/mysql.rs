@@ -4,6 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::runtime;
+use super::url_sanitize::strip_userinfo;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
 use sqlx::{MySql, Pool};
 use std::str::FromStr;
@@ -133,9 +134,15 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
     }
 
     let opts = if host.contains("://") {
-        MySqlConnectOptions::from_str(host).map_err(|e| {
+        let mut opts = MySqlConnectOptions::from_str(host).map_err(|e| {
             ConnectionError::invalid_config(format!("invalid mysql url: {e}"))
-        })?
+        })?;
+        // The command layer strips userinfo off persisted URLs (#2021), so a
+        // resolved password (keyring/typed) must ride on top of the URL here.
+        if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
+            opts = opts.password(pw);
+        }
+        opts
     } else {
         let mut opts = MySqlConnectOptions::new()
             .host(host)
@@ -173,7 +180,7 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
 
     Ok(MysqlSession {
         id,
-        host: host.to_owned(),
+        host: strip_userinfo(host),
         port: params.port,
         database: database.to_owned(),
         user: user.to_owned(),
