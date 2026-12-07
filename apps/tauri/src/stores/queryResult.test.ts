@@ -1,0 +1,168 @@
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// #2033: two overlapping runs share one store — a stale channel (or a slow
+// post-await continuation) must not feed the newer run's rows under its own
+// columns, nor overwrite its status-bar writes.
+
+interface FakeStream {
+  sql: string;
+  onEvent: (ev: QueryEvent) => void;
+  resolve: () => void;
+  reject: (e: unknown) => void;
+}
+
+type QueryEvent = import("../api/query").QueryEvent;
+
+let streams: FakeStream[] = [];
+
+vi.mock("../api/query", () => ({
+  dbExecuteQuery: vi.fn(
+    (_id: string, sql: string, onEvent: (ev: QueryEvent) => void) =>
+      new Promise<void>((resolve, reject) => {
+        streams.push({ sql, onEvent, resolve, reject });
+      }),
+  ),
+}));
+
+vi.mock("../api/connection", () => ({
+  asConnectionError: (e: unknown) =>
+    typeof e === "object" &&
+    e !== null &&
+    (e as { kind?: string }).kind === "needs_confirmation"
+      ? (e as { kind: "needs_confirmation"; message: string })
+      : null,
+  formatConnectionError: (e: unknown) =>
+    e instanceof Error ? e.message : String(e),
+}));
+
+// The connections/nav stores only feed `run()` its target — stub them so the
+// test does not have to drive the whole connect flow.
+vi.mock("./connections", () => ({
+  useConnectionsStore: () => ({
+    byId: new Map([
+      [
+        "c1",
+        { id: "c1", name: "test", driver: "postgres", mock: false },
+      ],
+    ]),
+  }),
+}));
+vi.mock("./shellNav", () => ({
+  useShellNavStore: () => ({ selectedConnectionId: "c1" }),
+}));
+
+import { useQueryResultStore } from "./queryResult";
+import { useShellStatusStore } from "./shellStatus";
+
+// The preferences store reads localStorage and touches document.documentElement
+// at setup (its immediate watch); the node test env has neither.
+const mem = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+};
+(globalThis as Record<string, unknown>).document = {
+  documentElement: { style: { setProperty: () => {} } },
+};
+
+const done = (rowCount: number, elapsedMs: number): QueryEvent => ({
+  type: "done",
+  row_count: rowCount,
+  truncated: false,
+  affected_rows: null,
+  elapsed_ms: elapsedMs,
+});
+
+describe("queryResult generation token (#2033)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+  });
+
+  it("drops events fed by a stale run while a newer run is live", async () => {
+    const query = useQueryResultStore();
+
+    const p1 = query.run("SELECT a");
+    expect(streams).toHaveLength(1);
+    streams[0].onEvent({ type: "columns", names: ["A1"] });
+    streams[0].onEvent({ type: "rows", rows: [["ax"]], offset: 0 });
+
+    // Second run: reset() bumps the generation; run 1's channel is still hot.
+    const p2 = query.run("SELECT b");
+    expect(streams).toHaveLength(2);
+    streams[1].onEvent({ type: "columns", names: ["B1", "B2"] });
+    streams[1].onEvent({
+      type: "rows",
+      rows: [
+        ["by", "bz"],
+        ["cy", "dz"],
+      ],
+      offset: 0,
+    });
+
+    // The stale channel keeps streaming — every event must be dropped.
+    streams[0].onEvent({ type: "rows", rows: [["stale"]], offset: 1 });
+    streams[0].onEvent(done(1, 9));
+
+    expect(query.columns).toEqual(["B1", "B2"]);
+    expect(query.rows).toEqual([
+      ["by", "bz"],
+      ["cy", "dz"],
+    ]);
+    // The stale rows event would have made it 3, the stale `done` would have
+    // clobbered the count to 1 — neither may land.
+    expect(query.rowCount).toBe(2);
+
+    streams[1].onEvent(done(2, 7));
+    streams[0].resolve();
+    streams[1].resolve();
+    await Promise.all([p1, p2]);
+
+    expect(query.rowCount).toBe(2);
+    expect(query.running).toBe(false);
+  });
+
+  it("a stale run does not overwrite the newer run's status bar", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+
+    const p1 = query.run("SELECT a");
+    const p2 = query.run("SELECT b");
+
+    streams[1].onEvent({ type: "columns", names: ["B1"] });
+    streams[1].onEvent({ type: "rows", rows: [["b"]], offset: 0 });
+    streams[1].onEvent(done(1, 3));
+
+    streams[0].onEvent(done(99, 9));
+
+    // Resolve the stale run FIRST: its post-await block must skip the status
+    // writes because the generation moved on.
+    streams[0].resolve();
+    streams[1].resolve();
+    await Promise.all([p1, p2]);
+
+    expect(status.statusMessage).toBe("1 rows · 1 cols · 3 ms");
+    expect(query.running).toBe(false);
+  });
+
+  it("a stale run that rejects does not paint its error", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+
+    const p1 = query.run("SELECT a");
+    const p2 = query.run("SELECT b");
+
+    streams[1].onEvent({ type: "columns", names: ["B1"] });
+    streams[1].onEvent(done(0, 1));
+
+    streams[0].reject(new Error("stale boom"));
+    streams[1].resolve();
+    await Promise.all([p1, p2]);
+
+    expect(query.error).toBeNull();
+    expect(status.statusMessage).toBe("0 rows · 1 cols · 1 ms");
+  });
+});
