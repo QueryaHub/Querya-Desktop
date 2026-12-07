@@ -196,6 +196,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         confirmed = true;
         reset();
         gen = generation.value; // the retry is a fresh run (#2033)
+        // reset() releases `running` with the generation — re-arm it, the
+        // retry is this run's stream now (security review on #2033).
+        running.value = true;
         await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
