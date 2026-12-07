@@ -427,8 +427,14 @@ fn format_interval(v: &PgInterval) -> String {
     }
 }
 
+/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
+/// as strings so grid / staging / WHERE keep the exact id.
 fn json_i64(v: i64) -> serde_json::Value {
-    serde_json::Value::Number(v.into())
+    if v.unsigned_abs() > (1u64 << 53) - 1 {
+        serde_json::Value::String(v.to_string())
+    } else {
+        serde_json::Value::Number(v.into())
+    }
 }
 
 fn f64_json(v: f64) -> serde_json::Value {
@@ -456,6 +462,7 @@ mod tests {
     use crate::connection::manager::ConnectionSession;
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
     use crate::connection::query::QueryEvent;
+    use super::json_i64;
 
     fn live_params() -> Option<PostgresConnectParams> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
@@ -705,5 +712,22 @@ mod tests {
             })
         ));
         session.disconnect().unwrap();
+    }
+
+    #[test]
+    fn big_integers_go_as_strings() {
+        assert_eq!(json_i64(42), serde_json::json!(42));
+        assert_eq!(
+            json_i64(9007199254740991),
+            serde_json::Value::Number(9007199254740991i64.into())
+        );
+        assert_eq!(
+            json_i64(9007199254740993),
+            serde_json::Value::String("9007199254740993".into())
+        );
+        assert_eq!(
+            json_i64(i64::MIN),
+            serde_json::Value::String("-9223372036854775808".into())
+        );
     }
 }

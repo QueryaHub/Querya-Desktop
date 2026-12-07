@@ -183,7 +183,7 @@ fn decode_cell(raw: MySqlValueRef<'_>, kind: CellKind) -> Option<serde_json::Val
             .map(json_i64),
         CellKind::U64 => decode::<u64>(raw.clone())
             .or_else(|| decode::<u32>(raw).map(u64::from))
-            .map(|v| serde_json::Number::from(v).into()),
+            .map(json_u64),
         CellKind::F64 => decode::<f64>(raw.clone())
             .or_else(|| decode::<f32>(raw).map(f64::from))
             .and_then(|v| serde_json::Number::from_f64(v).map(serde_json::Value::Number)),
@@ -219,8 +219,23 @@ where
     T::decode(raw).ok()
 }
 
+/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
+/// as strings so grid / staging / WHERE keep the exact id.
 fn json_i64(v: i64) -> serde_json::Value {
-    serde_json::Value::Number(v.into())
+    if v.unsigned_abs() > (1u64 << 53) - 1 {
+        serde_json::Value::String(v.to_string())
+    } else {
+        serde_json::Value::Number(v.into())
+    }
+}
+
+/// #2035: same precision guard for unsigned integers.
+fn json_u64(v: u64) -> serde_json::Value {
+    if v > (1u64 << 53) - 1 {
+        serde_json::Value::String(v.to_string())
+    } else {
+        serde_json::Value::Number(serde_json::Number::from(v))
+    }
 }
 
 fn bytes_to_hex(bytes: &[u8]) -> String {
@@ -242,6 +257,7 @@ mod tests {
     use crate::connection::manager::ConnectionSession;
     use crate::connection::mysql::{open_mysql, MysqlConnectParams};
     use crate::connection::query::QueryEvent;
+    use super::{json_i64, json_u64};
 
     fn live_params() -> Option<MysqlConnectParams> {
         if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
@@ -309,5 +325,23 @@ mod tests {
             "expected Done row_count=1"
         );
         session.disconnect().ok();
+    }
+
+    #[test]
+    fn big_integers_go_as_strings() {
+        assert_eq!(json_i64(-1), serde_json::json!(-1));
+        assert_eq!(
+            json_i64(9007199254740993),
+            serde_json::Value::String("9007199254740993".into())
+        );
+        assert_eq!(
+            json_u64(9007199254740992),
+            serde_json::Value::String("9007199254740992".into())
+        );
+        assert_eq!(
+            json_u64(u64::MAX),
+            serde_json::Value::String("18446744073709551615".into())
+        );
+        assert_eq!(json_u64(7), serde_json::json!(7));
     }
 }
