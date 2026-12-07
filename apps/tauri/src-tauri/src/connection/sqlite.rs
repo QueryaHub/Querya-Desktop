@@ -4,16 +4,17 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::query::QueryEvent;
-use rusqlite::Connection;
+use rusqlite::{Connection, InterruptHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A streaming connection waits this long for the primary handle's writes to
 /// finish (and vice versa) before surfacing "database is locked" (#2022).
 const STREAM_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Poll granularity of the timeout watcher (#2022 review).
+const WATCHER_TICK: Duration = Duration::from_millis(25);
 
 pub struct SqliteSession {
     id: ConnectionId,
@@ -21,6 +22,10 @@ pub struct SqliteSession {
     path: String,
     /// Shared so query streaming can hold the session Arc without the registry lock.
     conn: Arc<Mutex<Option<Connection>>>,
+    /// Interrupt handle of the in-flight streaming connection — published so
+    /// `disconnect` can stop a long stream instead of waiting it out
+    /// (#2022 review). Shared across clone handles.
+    stream_ctl: Arc<Mutex<Option<InterruptHandle>>>,
 }
 
 impl SqliteSession {
@@ -34,6 +39,7 @@ impl SqliteSession {
             id: self.id.clone(),
             path: self.path.clone(),
             conn: Arc::clone(&self.conn),
+            stream_ctl: Arc::clone(&self.stream_ctl),
         }
     }
 
@@ -88,6 +94,24 @@ impl SqliteSession {
         if self.path == ":memory:" {
             return self.with_connection(|c| stream_with_deadline(c, sql, limit, emit));
         }
+        // Gate like the siblings: a taken (disconnected) session or a
+        // vanished file must error, not silently reopen/recreate the db
+        // (#2022 review).
+        {
+            let guard = self
+                .conn
+                .lock()
+                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
+            if guard.is_none() {
+                return Err(ConnectionError::Disconnected { id: self.id.clone() });
+            }
+        }
+        if !Path::new(&self.path).is_file() {
+            return Err(ConnectionError::io(format!(
+                "sqlite file vanished: {}",
+                self.path
+            )));
+        }
         // A dedicated streaming handle keeps the primary connection — and
         // with it the UI grid on the same database — responsive while a long
         // stream runs (#2022). Readers do not block readers.
@@ -95,7 +119,23 @@ impl SqliteSession {
         stream_conn
             .busy_timeout(STREAM_BUSY_TIMEOUT)
             .map_err(ConnectionError::from)?;
-        stream_with_deadline(&stream_conn, sql, limit, emit)
+        // Publish the interrupt handle so `disconnect` can stop this stream.
+        {
+            let mut ctl = self
+                .stream_ctl
+                .lock()
+                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
+            *ctl = Some(stream_conn.get_interrupt_handle());
+        }
+        let result = stream_with_deadline(&stream_conn, sql, limit, emit);
+        {
+            let mut ctl = self
+                .stream_ctl
+                .lock()
+                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
+            *ctl = None;
+        }
+        result
     }
 }
 
@@ -109,6 +149,17 @@ impl ConnectionSession for SqliteSession {
     }
 
     fn disconnect(&self) -> ConnectionResult<()> {
+        // Stop an in-flight stream first: it runs on its own connection, so
+        // closing the primary would not touch it (#2022 review).
+        {
+            let mut ctl = self
+                .stream_ctl
+                .lock()
+                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
+            if let Some(handle) = ctl.take() {
+                handle.interrupt();
+            }
+        }
         let mut guard = self
             .conn
             .lock()
@@ -153,12 +204,16 @@ pub fn open_sqlite_with_id(
     }
 
     let conn = Connection::open(path)?;
+    // Both handles enforce the same lock-wait budget (#2022 review).
+    conn.busy_timeout(STREAM_BUSY_TIMEOUT)
+        .map_err(ConnectionError::from)?;
     conn.query_row("SELECT 1", [], |_| Ok(()))?;
 
     Ok(SqliteSession {
         id,
         path: path.to_owned(),
         conn: Arc::new(Mutex::new(Some(conn))),
+        stream_ctl: Arc::new(Mutex::new(None)),
     })
 }
 
@@ -174,17 +229,28 @@ fn stream_with_deadline(
 ) -> ConnectionResult<()> {
     let timeout = super::query_timeout();
     let interrupt = c.get_interrupt_handle();
+    let running = Arc::new(AtomicBool::new(true));
+    let running_watcher = Arc::clone(&running);
     let fired = Arc::new(AtomicBool::new(false));
     let fired_watcher = Arc::clone(&fired);
-    let (tx, rx) = mpsc::channel::<()>();
     let watcher = std::thread::spawn(move || {
-        if rx.recv_timeout(timeout).is_err() {
+        // Polling watcher (#2022 review): fires at the deadline only while
+        // the stream is still running — a latched interrupt would otherwise
+        // poison the NEXT statement on this connection.
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            std::thread::sleep(WATCHER_TICK);
+            if !running_watcher.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+        if running_watcher.load(Ordering::SeqCst) {
             interrupt.interrupt();
             fired_watcher.store(true, Ordering::SeqCst);
         }
     });
     let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
-    drop(tx);
+    running.store(false, Ordering::SeqCst);
     let _ = watcher.join();
     match result {
         // rusqlite surfaces the interrupt as a plain "interrupted" — say
@@ -207,6 +273,7 @@ fn stream_with_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use crate::connection::manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
     use std::time::{SystemTime, UNIX_EPOCH};
 
