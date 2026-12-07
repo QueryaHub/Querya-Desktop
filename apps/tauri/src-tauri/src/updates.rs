@@ -10,6 +10,9 @@ use tauri_plugin_updater::UpdaterExt;
 use time::format_description::well_known::Rfc3339;
 use url::Url;
 
+// Single source for the update endpoint (#2057): the plugin's JS `check()`
+// is never called — `update_check` builds its own updater with these
+// per-channel endpoints. `tauri.conf.json` keeps only the pubkey.
 const RELEASES_BASE: &str =
     "https://github.com/QueryaHub/Querya-Desktop/releases/latest/download";
 const STABLE_MANIFEST: &str = "querya-tauri-latest.json";
