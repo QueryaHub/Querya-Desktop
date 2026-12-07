@@ -371,7 +371,9 @@ pub fn profiles_upsert(
     // the connect commands got (#2020 review).
     if let Some(raw) = profile.ssl_mode.as_deref() {
         let canonical = crate::connection::ssl::check_canonical(raw)
-            .map_err(ProfileStoreError::Invalid)?;
+            .map_err(|m| ProfileStoreError::Invalid {
+                    message: m,
+                })?;
         profile.ssl_mode = Some(canonical);
     }
     profile.touch();
@@ -1245,7 +1247,7 @@ pub fn mcp_status(
 
 /// Resolve the bundled/session `querya-mcp` shim path (#2011).
 #[tauri::command]
-pub fn mcp_shim_executable() -> Result<String, String> {
+pub fn mcp_shim_executable() -> Result<String, crate::mcp::McpError> {
     crate::mcp::paths::mcp_shim_executable().map(|p| p.display().to_string())
 }
 
@@ -1276,13 +1278,12 @@ pub async fn ext_host_start(
     executable: String,
     args: Option<Vec<String>>,
     handshake_params: Option<serde_json::Value>,
-) -> Result<crate::extensions::ExtensionSessionInfo, String> {
+) -> Result<crate::extensions::ExtensionSessionInfo, crate::extensions::ExtHostError> {
     let path = std::path::PathBuf::from(executable);
     if !executable_in_catalog(&path, &extension_catalog()) {
-        return Err(format!(
-            "extension executable is not in the catalog: {}",
-            path.display()
-        ));
+        return Err(crate::extensions::ExtHostError::NotInCatalog {
+            executable: path.display().to_string(),
+        });
     }
     host.start(
         session_id,
@@ -1299,7 +1300,7 @@ pub async fn ext_host_call(
     session_id: String,
     method: String,
     params: Option<serde_json::Value>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, crate::extensions::ExtHostError> {
     host.call(&session_id, &method, params).await
 }
 
@@ -1307,7 +1308,7 @@ pub async fn ext_host_call(
 pub async fn ext_host_ping(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
     session_id: String,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, crate::extensions::ExtHostError> {
     host.ping(&session_id).await
 }
 
@@ -1315,14 +1316,14 @@ pub async fn ext_host_ping(
 pub async fn ext_host_stop(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
     session_id: String,
-) -> Result<crate::extensions::ExtensionStopOutcome, String> {
+) -> Result<crate::extensions::ExtensionStopOutcome, crate::extensions::ExtHostError> {
     host.stop(&session_id).await
 }
 
 #[tauri::command]
 pub async fn ext_host_list(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
-) -> Result<Vec<crate::extensions::ExtensionSessionInfo>, String> {
+) -> Result<Vec<crate::extensions::ExtensionSessionInfo>, crate::extensions::ExtHostError> {
     Ok(host.list().await)
 }
 

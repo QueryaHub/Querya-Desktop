@@ -63,7 +63,7 @@ async fn handshake_without_extension_id_fails() {
         )
         .await
         .expect_err("handshake without extensionId must fail");
-    assert!(err.contains("extensionId"), "unexpected error: {err}");
+    assert!(err.to_string().contains("extensionId"), "unexpected error: {err}");
     assert!(host.list().await.is_empty());
 }
 

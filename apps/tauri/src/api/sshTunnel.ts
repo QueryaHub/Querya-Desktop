@@ -75,6 +75,14 @@ export type SshTunnelInfo = {
   remotePort: number;
 };
 
+/** Typed SSH boundary failures from the Rust `SshTunnelError` (#2126). */
+export type SshTunnelError =
+  | { kind: "poisoned" }
+  | { kind: "invalid_config"; message: string }
+  | { kind: "auth_failed"; message: string }
+  | { kind: "connect"; message: string }
+  | { kind: "channel_io"; message: string };
+
 export function emptySshTunnelForm(): SshTunnelForm {
   return {
     enabled: false,

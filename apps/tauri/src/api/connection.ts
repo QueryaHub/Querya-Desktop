@@ -61,6 +61,12 @@ export type ConnectionError =
       message: string;
     };
 
+/** Typed profile-store failures from the Rust `ProfileStoreError` (#2126). */
+export type ProfileStoreError =
+  | { kind: "io"; message: string }
+  | { kind: "db"; message: string }
+  | { kind: "invalid"; message: string };
+
 export type ColumnMeta = {
   name: string;
   data_type: string;
@@ -505,6 +511,9 @@ export function formatConnectionError(err: unknown): string {
   if (err && typeof err === "object") {
     const e = err as Record<string, unknown>;
     if (typeof e.message === "string") return e.message;
+    // Unit-ish tagged variants (McpError::Poisoned & co) carry no message —
+    // render the code instead of "[object Object]" (#2126).
+    if (typeof e.kind === "string") return e.kind;
   }
   return String(err);
 }

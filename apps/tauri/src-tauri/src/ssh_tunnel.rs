@@ -49,15 +49,42 @@ pub struct SshTunnelInfo {
     pub remote_port: u16,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SshTunnelError {
-    pub message: String,
+/// Typed SSH boundary failures — the UI can branch on `kind`, not prose
+/// (#2126; ConnectionError pattern). `AuthFailed` is the class the re-auth
+/// dialog keys on (`isAuthError` markers).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SshTunnelError {
+    /// The tunnel registry mutex was poisoned.
+    Poisoned,
+    /// Request/credential config rejected before any socket was opened.
+    InvalidConfig { message: String },
+    /// Authentication toward the bastion was rejected.
+    AuthFailed { message: String },
+    /// Connect / bind / local-addr failure toward the bastion.
+    Connect { message: String },
+    /// The forwarded channel or its pump hit an IO error.
+    ChannelIo { message: String },
 }
 
 impl SshTunnelError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
+    fn invalid_config(message: impl Into<String>) -> Self {
+        Self::InvalidConfig {
+            message: message.into(),
+        }
+    }
+    fn auth_failed(message: impl Into<String>) -> Self {
+        Self::AuthFailed {
+            message: message.into(),
+        }
+    }
+    fn connect(message: impl Into<String>) -> Self {
+        Self::Connect {
+            message: message.into(),
+        }
+    }
+    fn channel_io(message: impl Into<String>) -> Self {
+        Self::ChannelIo {
             message: message.into(),
         }
     }
@@ -65,7 +92,13 @@ impl SshTunnelError {
 
 impl std::fmt::Display for SshTunnelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        match self {
+            Self::Poisoned => f.write_str("ssh tunnel registry lock poisoned"),
+            Self::InvalidConfig { message } => f.write_str(message),
+            Self::AuthFailed { message } => f.write_str(message),
+            Self::Connect { message } => f.write_str(message),
+            Self::ChannelIo { message } => f.write_str(message),
+        }
     }
 }
 
@@ -162,7 +195,7 @@ impl SshTunnelRegistry {
         let mut guard = self
             .inner
             .lock()
-            .map_err(|_| SshTunnelError::new("ssh tunnel registry lock poisoned"))?;
+            .map_err(|_| SshTunnelError::Poisoned)?;
         guard.insert(info.id.clone(), live);
         Ok(info)
     }
@@ -171,7 +204,7 @@ impl SshTunnelRegistry {
         let mut guard = self
             .inner
             .lock()
-            .map_err(|_| SshTunnelError::new("ssh tunnel registry lock poisoned"))?;
+            .map_err(|_| SshTunnelError::Poisoned)?;
         let Some(live) = guard.remove(id) else {
             return Ok(false);
         };
@@ -194,26 +227,26 @@ impl SshTunnelRegistry {
         let guard = self
             .inner
             .lock()
-            .map_err(|_| SshTunnelError::new("ssh tunnel registry lock poisoned"))?;
+            .map_err(|_| SshTunnelError::Poisoned)?;
         Ok(guard.values().map(|t| t.info.clone()).collect())
     }
 }
 
 fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
     if req.bastion_host.trim().is_empty() {
-        return Err(SshTunnelError::new("bastion host is empty"));
+        return Err(SshTunnelError::invalid_config("bastion host is empty"));
     }
     if req.bastion_port == 0 {
-        return Err(SshTunnelError::new("bastion port is 0"));
+        return Err(SshTunnelError::invalid_config("bastion port is 0"));
     }
     if req.username.trim().is_empty() {
-        return Err(SshTunnelError::new("SSH username is empty"));
+        return Err(SshTunnelError::invalid_config("SSH username is empty"));
     }
     if req.remote_host.trim().is_empty() {
-        return Err(SshTunnelError::new("remote host is empty"));
+        return Err(SshTunnelError::invalid_config("remote host is empty"));
     }
     if req.remote_port == 0 {
-        return Err(SshTunnelError::new("remote port is 0"));
+        return Err(SshTunnelError::invalid_config("remote port is 0"));
     }
     let has_password = req
         .password
@@ -231,9 +264,9 @@ fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
         .map(str::trim)
         .is_some_and(|s| !s.is_empty());
     if !has_password && !has_pem && !has_path {
-        return Err(SshTunnelError::new(
+        return Err(SshTunnelError::invalid_config(
             "SSH auth requires a password or private key",
-        ));
+));
     }
     Ok(())
 }
@@ -259,16 +292,16 @@ async fn open_tunnel(
     };
     let mut session = client::connect(config, addrs, handler)
         .await
-        .map_err(|e| SshTunnelError::new(format!("SSH connect failed: {e}")))?;
+        .map_err(|e| SshTunnelError::connect(format!("SSH connect failed: {e}")))?;
 
     authenticate(&mut session, &request).await?;
 
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
-        .map_err(|e| SshTunnelError::new(format!("bind local forward failed: {e}")))?;
+        .map_err(|e| SshTunnelError::connect(format!("bind local forward failed: {e}")))?;
     let local_addr = listener
         .local_addr()
-        .map_err(|e| SshTunnelError::new(format!("local addr: {e}")))?;
+        .map_err(|e| SshTunnelError::connect(format!("local addr: {e}")))?;
 
     let id = Uuid::new_v4().to_string();
     let info = SshTunnelInfo {
@@ -332,7 +365,7 @@ async fn authenticate(
         .filter(|s| !s.is_empty())
     {
         let key = load_secret_key(Path::new(path), request.private_key_passphrase.as_deref())
-            .map_err(|e| SshTunnelError::new(format!("load private key: {e}")))?;
+            .map_err(|e| SshTunnelError::invalid_config(format!("load private key: {e}")))?;
         return auth_publickey(session, user, key).await;
     }
 
@@ -343,7 +376,7 @@ async fn authenticate(
         .filter(|s| !s.is_empty())
     {
         let key = decode_secret_key(pem, request.private_key_passphrase.as_deref())
-            .map_err(|e| SshTunnelError::new(format!("parse private key: {e}")))?;
+            .map_err(|e| SshTunnelError::invalid_config(format!("parse private key: {e}")))?;
         return auth_publickey(session, user, key).await;
     }
 
@@ -352,14 +385,14 @@ async fn authenticate(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SshTunnelError::new("SSH password is empty"))?;
+        .ok_or_else(|| SshTunnelError::invalid_config("SSH password is empty"))?;
 
     let auth = session
         .authenticate_password(user, password)
         .await
-        .map_err(|e| SshTunnelError::new(format!("SSH password auth failed: {e}")))?;
+        .map_err(|e| SshTunnelError::auth_failed(format!("SSH password auth failed: {e}")))?;
     if !auth.success() {
-        return Err(SshTunnelError::new("SSH password authentication rejected"));
+        return Err(SshTunnelError::auth_failed("SSH password authentication rejected"));
     }
     Ok(())
 }
@@ -372,7 +405,7 @@ async fn auth_publickey(
     let hash = session
         .best_supported_rsa_hash()
         .await
-        .map_err(|e| SshTunnelError::new(format!("SSH key hash negotiate: {e}")))?
+        .map_err(|e| SshTunnelError::auth_failed(format!("SSH key hash negotiate: {e}")))?
         .flatten();
     let auth = session
         .authenticate_publickey(
@@ -380,9 +413,9 @@ async fn auth_publickey(
             PrivateKeyWithHashAlg::new(Arc::new(key), hash),
         )
         .await
-        .map_err(|e| SshTunnelError::new(format!("SSH publickey auth failed: {e}")))?;
+        .map_err(|e| SshTunnelError::auth_failed(format!("SSH publickey auth failed: {e}")))?;
     if !auth.success() {
-        return Err(SshTunnelError::new(
+        return Err(SshTunnelError::auth_failed(
             "SSH public key authentication rejected",
         ));
     }
@@ -404,7 +437,7 @@ async fn relay_one(
             u32::from(origin.port()),
         )
         .await
-        .map_err(|e| SshTunnelError::new(format!("direct-tcpip open failed: {e}")))?;
+        .map_err(|e| SshTunnelError::channel_io(format!("direct-tcpip open failed: {e}")))?;
 
     let mut stream_closed = false;
     let mut buf = vec![0_u8; 65536];
@@ -420,9 +453,9 @@ async fn relay_one(
                         channel
                             .data(&buf[..n])
                             .await
-                            .map_err(|e| SshTunnelError::new(format!("channel write: {e}")))?;
+                            .map_err(|e| SshTunnelError::channel_io(format!("channel write: {e}")))?;
                     }
-                    Err(e) => return Err(SshTunnelError::new(format!("local read: {e}"))),
+                    Err(e) => return Err(SshTunnelError::channel_io(format!("local read: {e}"))),
                 }
             }
             Some(msg) = channel.wait() => {
@@ -431,7 +464,7 @@ async fn relay_one(
                         stream
                             .write_all(data)
                             .await
-                            .map_err(|e| SshTunnelError::new(format!("local write: {e}")))?;
+                            .map_err(|e| SshTunnelError::channel_io(format!("local write: {e}")))?;
                     }
                     ChannelMsg::Eof => {
                         if !stream_closed {
@@ -471,7 +504,7 @@ mod tests {
             remote_port: 5432,
         })
         .unwrap_err();
-        assert!(err.message.contains("bastion host"));
+        assert!(err.to_string().contains("bastion host"));
     }
 
     #[test]
@@ -488,7 +521,7 @@ mod tests {
             remote_port: 5432,
         })
         .unwrap_err();
-        assert!(err.message.contains("password or private key"));
+        assert!(err.to_string().contains("password or private key"));
     }
 
     #[derive(Clone)]
@@ -692,7 +725,7 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(
-                err.message.contains("rejected") || err.message.contains("auth"),
+                err.to_string().contains("rejected") || err.to_string().contains("auth"),
                 "{err}"
             );
             bastion_task.abort();
@@ -795,7 +828,7 @@ mod tests {
                 .await
                 .expect_err("changed key must fail");
             assert!(
-                err.message.to_lowercase().contains("key changed"),
+                err.to_string().to_lowercase().contains("key changed"),
                 "expected a key-changed failure, got: {err}"
             );
 
@@ -847,7 +880,7 @@ mod tests {
                 })
                 .await
                 .expect_err("different-algorithm key must reject");
-            assert!(err.message.to_lowercase().contains("key changed"), "{err}");
+            assert!(err.to_string().to_lowercase().contains("key changed"), "{err}");
             // The pin must not widen: the RSA line survives, no Ed25519 entry appears.
             let content = std::fs::read_to_string(&known_hosts).unwrap();
             assert!(content.contains("ssh-rsa"), "RSA pin lost: {content:?}");

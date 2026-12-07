@@ -6,6 +6,7 @@ import {
   sshTunnelTest,
   type SshTunnelForm,
 } from "../api/sshTunnel";
+import { formatConnectionError } from "../api/connection";
 import QueryaButton from "./QueryaButton.vue";
 
 const form = defineModel<SshTunnelForm>({ required: true });
@@ -63,10 +64,7 @@ async function onTest() {
     testMessage.value = `Tunnel OK · local ${info.localHost}:${info.localPort}`;
   } catch (err) {
     testOk.value = false;
-    testMessage.value =
-      err && typeof err === "object" && "message" in err
-        ? String((err as { message: unknown }).message)
-        : String(err);
+    testMessage.value = formatConnectionError(err);
   } finally {
     testing.value = false;
   }

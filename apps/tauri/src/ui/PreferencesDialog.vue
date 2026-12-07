@@ -17,6 +17,7 @@ import {
   type McpClientKind,
   type McpStatus,
 } from "../api/mcp";
+import { formatConnectionError } from "../api/connection";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
 import {
@@ -183,7 +184,7 @@ async function refreshMcp() {
         "Shim path unavailable, using bare name — the client must find it via PATH.";
     }
   } catch (err) {
-    mcpMsg.value = String(err);
+    mcpMsg.value = formatConnectionError(err);
   }
 }
 
@@ -196,7 +197,7 @@ async function applyMcpEnabled(want: boolean) {
     syncingMcpToggle.value = true;
     prefs.state.mcpEnabled = mcpLive.value.kind === "running";
   } catch (err) {
-    mcpMsg.value = String(err);
+    mcpMsg.value = formatConnectionError(err);
     syncingMcpToggle.value = true;
     prefs.state.mcpEnabled = false;
     await refreshMcp();
@@ -217,7 +218,7 @@ async function copyMcpConfig(kind: McpClientKind) {
     await navigator.clipboard.writeText(text);
     mcpMsg.value = `Copied ${kind} MCP config`;
   } catch (err) {
-    mcpMsg.value = String(err);
+    mcpMsg.value = formatConnectionError(err);
   }
 }
 

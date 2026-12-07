@@ -29,6 +29,26 @@ pub struct UpdateInfo {
     pub date: Option<String>,
 }
 
+/// Typed update-check failure — the UI can branch on `kind` (#2126).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UpdateError {
+    /// The manifest endpoint URL / updater builder rejected the setup.
+    Manifest { message: String },
+    /// The manifest fetch or parse failed.
+    Check { message: String },
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Manifest { message } | Self::Check { message } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for UpdateError {}
+
 /// Checks the channel's update manifest.
 ///
 /// `Ok(None)` means the manifest announced no newer version; a failing
@@ -37,7 +57,7 @@ pub struct UpdateInfo {
 pub async fn update_check(
     app: tauri::AppHandle,
     channel: String,
-) -> Result<Option<UpdateInfo>, String> {
+) -> Result<Option<UpdateInfo>, UpdateError> {
     let manifest = if channel == "dev" {
         DEV_MANIFEST
     } else {
@@ -46,20 +66,30 @@ pub async fn update_check(
     let endpoint = format!("{RELEASES_BASE}/{manifest}");
     let updater = app
         .updater_builder()
-        .endpoints(vec![Url::parse(&endpoint).map_err(|e| e.to_string())?])
-        .map_err(|e| e.to_string())?
+        .endpoints(vec![Url::parse(&endpoint).map_err(|e| UpdateError::Manifest {
+            message: e.to_string(),
+        })?])
+        .map_err(|e| UpdateError::Manifest {
+            message: e.to_string(),
+        })?
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| UpdateError::Manifest {
+            message: e.to_string(),
+        })?;
 
-    match updater.check().await.map_err(|e| e.to_string())? {
+    match updater.check().await.map_err(|e| UpdateError::Check {
+        message: e.to_string(),
+    })? {
         Some(update) => Ok(Some(UpdateInfo {
             version: update.version,
             current_version: update.current_version,
             body: update.body,
-            date: update.date.map(|date| {
+            // A date the formatter rejects is filtered out, not coerced to
+            // `Some("")` — the UI renders `date ?? ""`-style fallbacks.
+            date: update.date.and_then(|date| {
                 date.format(&Rfc3339)
+                    .ok()
                     .map(|formatted| formatted.to_string())
-                    .unwrap_or_default()
             }),
         })),
         None => Ok(None),

@@ -9,6 +9,15 @@ export type McpStatus =
     }
   | { kind: "stopped"; endpointPath: string };
 
+/** Typed MCP boundary failures from the Rust `McpError` (#2126). */
+export type McpError =
+  | { kind: "poisoned" }
+  | { kind: "session_limit" }
+  | { kind: "invalid_token" }
+  | { kind: "shim_missing"; message: string }
+  | { kind: "handshake"; message: string }
+  | { kind: "io"; message: string };
+
 export type McpClientKind = "claude" | "cursor" | "vscode" | "generic";
 
 export async function mcpStart(): Promise<McpStatus> {
