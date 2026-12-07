@@ -1,18 +1,22 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../api/connection", () => ({
-  dbDisconnect: vi.fn(async () => {}),
-  formatConnectionError: (e: unknown) =>
-    e instanceof Error ? e.message : String(e),
-  profilesConnectMysql: vi.fn(),
-  profilesConnectPostgres: vi.fn(),
-  profilesConnectSqlite: vi.fn(),
-  profilesBastionForm: vi.fn(async () => null),
-  profilesDelete: vi.fn(async () => true),
-  profilesList: vi.fn(async () => []),
-  profilesUpsert: vi.fn(async () => {}),
-}));
+vi.mock("../api/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/connection")>();
+  return {
+    ...actual, // pure helpers (isAuthError #2133) stay real
+    dbDisconnect: vi.fn(async () => {}),
+    formatConnectionError: (e: unknown) =>
+      e instanceof Error ? e.message : String(e),
+    profilesConnectMysql: vi.fn(),
+    profilesConnectPostgres: vi.fn(),
+    profilesConnectSqlite: vi.fn(),
+    profilesBastionForm: vi.fn(async () => null),
+    profilesDelete: vi.fn(async () => true),
+    profilesList: vi.fn(async () => []),
+    profilesUpsert: vi.fn(async () => {}),
+  };
+});
 vi.mock("../api/mongo", () => ({ profilesConnectMongo: vi.fn() }));
 vi.mock("../api/redis", () => ({ profilesConnectRedis: vi.fn() }));
 vi.mock("../api/sshTunnel", async (importOriginal) => {
@@ -261,5 +265,66 @@ describe("connections store — SSH reconnect (#2029)", () => {
         },
       }),
     );
+  });
+});
+
+describe("connections store — re-auth on select (#2133)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  async function deadPgConnection() {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.disconnect("pg1");
+    return store;
+  }
+
+  const authFailure = new Error("postgres: password authentication failed");
+
+  it("select opens the re-auth target on an auth-class failure", async () => {
+    const store = await deadPgConnection();
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
+    await store.select("pg1");
+    expect(store.reauthTarget?.id).toBe("pg1");
+  });
+
+  it("submitting a fresh password retries and clears the target", async () => {
+    const store = await deadPgConnection();
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
+    await store.select("pg1");
+    expect(store.reauthTarget?.id).toBe("pg1");
+
+    await store.submitReauthPassword("pg1", "new-pw");
+    expect(store.reauthTarget).toBeNull();
+    // The retry went through the connect command with the new password.
+    const calls = vi.mocked(profilesConnectPostgres).mock.calls;
+    expect(calls[calls.length - 1]?.[0]).toMatchObject({ password: "new-pw" });
+  });
+
+  it("non-auth failures keep the status-bar path (no dialog)", async () => {
+    const store = await deadPgConnection();
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(
+      new Error("postgres: connection refused"),
+    );
+    await store.select("pg1");
+    expect(store.reauthTarget).toBeNull();
   });
 });

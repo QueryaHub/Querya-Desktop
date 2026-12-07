@@ -3,6 +3,7 @@ import { reactive, ref } from "vue";
 import {
   dbDisconnect,
   formatConnectionError,
+  isAuthError,
   profilesConnectMysql,
   profilesConnectPostgres,
   profilesConnectSqlite,
@@ -55,6 +56,10 @@ export type LiveConnection = {
 
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
 const sessionPasswords = reactive(new Map<string, string>());
+
+/** Connection awaiting a fresh password after an auth-class connect
+ * failure — set by `select`, cleared by the re-auth dialog (#2133). */
+const reauthTarget = ref<LiveConnection | null>(null);
 
 /**
  * Session-only SSH forms per profile — disconnect closes the tunnel, but the
@@ -813,10 +818,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (!conn.mock && !conn.connected) {
       try {
         conn = (await ensureConnected(id)) ?? conn;
-      } catch {
-        // Still select so Overview/SQL are reachable; PG may need re-auth.
+      } catch (err) {
+        // Still select so Overview/SQL are reachable. An auth-class
+        // failure offers re-auth right away (Flutter parity, #2133);
+        // other errors keep the status-bar path.
         nav.selectConnection(id);
         status.setConnection(conn.name, endpointLabel(conn));
+        if (isAuthError(err)) reauthTarget.value = conn;
         return;
       }
     }
@@ -828,6 +836,22 @@ export const useConnectionsStore = defineStore("connections", () => {
         : `Connected · ${conn.name}`,
       busy: false,
     });
+  }
+
+  /**
+   * Retry the connection after the user supplied a fresh password (#2133):
+   * the password joins the session cache, then `select` runs the normal
+   * flow — a second auth failure re-opens the dialog through the same
+   * catch, and success gets the usual Connected status.
+   */
+  async function submitReauthPassword(id: string, password: string) {
+    reauthTarget.value = null;
+    sessionPasswords.set(id, password);
+    await select(id);
+  }
+
+  function dismissReauth() {
+    reauthTarget.value = null;
   }
 
   async function moveToFolder(connectionId: string, folderId: string | null) {
@@ -877,6 +901,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     disconnect,
     removeConnection,
     select,
+    reauthTarget,
+    submitReauthPassword,
+    dismissReauth,
     moveToFolder,
     detachFolder,
   };

@@ -29,6 +29,7 @@ import AboutDialog from "./ui/AboutDialog.vue";
 import SduiSampleDialog from "./ui/sdui/SduiSampleDialog.vue";
 import HelloPanelDialog from "./ui/sdui/HelloPanelDialog.vue";
 import NewFolderDialog from "./ui/NewFolderDialog.vue";
+import ReauthPasswordDialog from "./ui/ReauthPasswordDialog.vue";
 import NewConnectionDialog, {
   type MongoConnectPayload,
   type MysqlConnectPayload,
@@ -162,6 +163,12 @@ async function onConnectMongoFromDialog(payload: MongoConnectPayload) {
 
 function onNewFolder() {
   newFolderOpen.value = true;
+}
+
+function onReauthSubmit(password: string) {
+  // The dialog closes itself after submitting; read the target first (#2133).
+  const id = connections.reauthTarget?.id;
+  if (id) void connections.submitReauthPassword(id, password);
 }
 
 function onCreateFolder(name: string) {
@@ -354,6 +361,13 @@ onUnmounted(() => {
       :open="newFolderOpen"
       @close="newFolderOpen = false"
       @create="onCreateFolder"
+    />
+    <!-- Re-auth prompt for an auth-class connect failure (#2133). -->
+    <ReauthPasswordDialog
+      :open="connections.reauthTarget != null"
+      :connection-name="connections.reauthTarget?.name ?? ''"
+      @close="connections.dismissReauth()"
+      @submit="onReauthSubmit"
     />
     <NewConnectionDialog
       v-model:open="newConnectionOpen"
