@@ -241,8 +241,12 @@ jobs:
           # install transcript ("Install Log.txt" in %TEMP%) — when the probe
           # comes up empty it is the only eye-witness.
           echo "install start: $(date -u +%FT%TZ)"
+          # Direct invocation — the cmd/start layer ate a slash from the /D
+          # path (the install landed in `…\_tempquerya-install` with no
+          # separator between RUNNER_TEMP and the target dir). timeout still
+          # fails the step loudly; NO_PATHCONV keeps /S and /D= literal.
           MSYS_NO_PATHCONV=1 timeout -k 10 300 \
-            cmd /c start /wait "" "$SETUP" /S /LOG /D=$INSTALL_DIR \
+            "$SETUP" /S /LOG /D=$INSTALL_DIR \
             || { echo "NSIS silent install failed or timed out"; exit 1; }
           echo "install end: $(date -u +%FT%TZ)"
           # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
@@ -276,12 +280,14 @@ jobs:
               # The NSIS transcript is the eye-witness: it names $INSTDIR and
               # every file it wrote.
               echo "--- NSIS log tail:"
-              for log in "$RUNNER_TEMP"/Install\ Log*.txt "$RUNNER_TEMP"/*.txt; do
-                [ -f "$log" ] || continue
-                echo "== $log"
-                tail -30 "$log" || true
-                break
-              done
+              NSIS_LOG=$(find "$RUNNER_TEMP" -maxdepth 2 -iname "*log*.txt" 2>/dev/null | head -1 || true)
+              if [ -n "$NSIS_LOG" ]; then
+                echo "== $NSIS_LOG"
+                tail -30 "$NSIS_LOG" || true
+              else
+                echo "(no log file in $RUNNER_TEMP)"
+                ls "$RUNNER_TEMP" 2>/dev/null | head -15 || true
+              fi
               # Any Querya-ish exe anywhere on the two drives — catches a
               # productName-named install (`Querya.exe`) and unexpected roots.
               echo "--- any querya exe:"
