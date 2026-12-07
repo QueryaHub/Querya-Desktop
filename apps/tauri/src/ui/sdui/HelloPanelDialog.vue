@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "../useFocusTrap";
 import {
   extHostCall,
   extHostStop,
@@ -13,6 +14,9 @@ import QueryaButton from "../QueryaButton.vue";
 import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 
 const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
 
 const loading = ref(false);
@@ -88,6 +92,7 @@ onUnmounted(() => {
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="hello-panel-dialog"
     @click.self="emit('close')"

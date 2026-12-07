@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
@@ -121,6 +122,9 @@ const CATEGORY_ITEMS: { id: Category; label: string }[] = [
 
 /** Flutter: dialog owns dismiss via Navigator.pop — we mirror with v-model. */
 const open = defineModel<boolean>("open", { required: true });
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => open.value, overlayRef);
 const emit = defineEmits<{
   connectSqlite: [payload: SqliteConnectPayload];
   connectPostgres: [payload: PostgresConnectPayload];
@@ -529,6 +533,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   <Teleport to="body">
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="new-connection-dialog"
     @click.self="dismiss"

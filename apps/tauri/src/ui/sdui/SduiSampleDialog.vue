@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { useFocusTrap } from "../useFocusTrap";
 import {
   SAMPLE_HELLO_PANEL_DESCRIPTOR,
   type SduiActionEvent,
@@ -7,7 +8,10 @@ import {
 import QueryaButton from "../QueryaButton.vue";
 import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 
-defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
 
 const lastAction = ref<string | null>(null);
@@ -31,6 +35,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="sdui-sample-dialog"
     @click.self="emit('close')"
