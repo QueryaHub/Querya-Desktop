@@ -371,6 +371,18 @@ function treeState(connId: string) {
 function onFindHotkey(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
   if (e.defaultPrevented) return;
+  // A text target owns the key: the SQL editor (CodeMirror contenteditable),
+  // a grid cell or any input keeps its own find/copy semantics instead of
+  // losing focus to the sidebar filter (#2063 review, mirrors audit C52).
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
   const treeSearches = panelEl.value
     ? Array.from(
         panelEl.value.querySelectorAll<HTMLElement>(
