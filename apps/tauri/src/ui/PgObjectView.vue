@@ -54,14 +54,14 @@ async function load() {
   }
   loading.value = true;
   error.value = null;
-  status.setQueryMetrics({ message: `Loading ${obj.name}…`, busy: true });
+  status.setBusy(`Loading ${obj.name}…`);
   try {
     detail.value = await dbPostgresObjectDetail(c.id, obj.objectId);
-    status.setQueryMetrics({ message: title.value, busy: false });
+    status.setDone(title.value);
   } catch (err) {
     detail.value = null;
     error.value = formatConnectionError(err);
-    status.setQueryMetrics({ message: error.value, busy: false });
+    status.setError(error.value);
   } finally {
     loading.value = false;
   }

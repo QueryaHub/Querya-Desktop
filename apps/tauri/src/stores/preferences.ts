@@ -69,10 +69,9 @@ function load(): PrefsState {
     // Corrupted or stale storage used to erase every setting silently; the
     // status bar names the reset and the console keeps the raw value.
     console.warn("querya.preferences: reset to defaults", err, raw);
-    useShellStatusStore().setQueryMetrics({
-      message: "Preferences could not be read — reset to defaults",
-      busy: false,
-    });
+    useShellStatusStore().setError(
+      "Preferences could not be read — reset to defaults",
+    );
     return { ...defaults };
   }
 }

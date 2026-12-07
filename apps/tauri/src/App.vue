@@ -182,15 +182,9 @@ function onReauthSubmit(password: string) {
 function onCreateFolder(name: string) {
   try {
     folders.create(name);
-    status.setQueryMetrics({
-      message: `Folder “${name}” created`,
-      busy: false,
-    });
+    status.setDone(`Folder “${name}” created`);
   } catch (err) {
-    status.setQueryMetrics({
-      message: err instanceof Error ? err.message : String(err),
-      busy: false,
-    });
+    status.setError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -227,10 +221,7 @@ function onOpenHelloPanel() {
 }
 
 function onCheckUpdates() {
-  status.setQueryMetrics({
-    message: "Updater stub — check for updates lands with packaging epic",
-    busy: false,
-  });
+  status.setDone("Updater stub — check for updates lands with packaging epic");
 }
 
 function onGoHome() {
@@ -292,15 +283,15 @@ onMounted(async () => {
       version: string;
       os?: string;
     }>("app_info");
-    status.setQueryMetrics({
-      message: `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
-    });
+    status.setDone(
+      `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
+    );
     await connections.hydrate();
     if (preferences.state.checkUpdatesOnStartup) {
       void updates.runCheck(info.version);
     }
   } catch {
-    status.setQueryMetrics({ message: "IPC unavailable" });
+    status.setError("IPC unavailable");
   } finally {
     shell.markReady();
   }

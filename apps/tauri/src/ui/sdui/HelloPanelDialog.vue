@@ -35,10 +35,9 @@ async function teardown() {
     // the status bar instead of swallowing it.
     const outcome = await extHostStop(id).catch(() => undefined);
     if (outcome?.kind === "killed") {
-      useShellStatusStore().setQueryMetrics({
-        message: "Extension did not answer in 5 s — killed",
-        busy: false,
-      });
+      useShellStatusStore().setError(
+        "Extension did not answer in 5 s — killed",
+      );
     }
   }
 }
