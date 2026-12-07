@@ -33,7 +33,8 @@ watch(
       version.value = info.version;
       stack.value = info.stack;
     } catch {
-      version.value = "0.1.0";
+      // A failed app_info must not fabricate a version (#2136).
+      version.value = "unknown";
     }
   },
 );

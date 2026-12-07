@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
+import { formatConnectionError } from "../api/connection";
 import {
   emptySshTunnelForm,
   sshFormIsValid,
@@ -371,8 +372,9 @@ async function browseSqlite() {
       name.value = base.replace(/\.(db|sqlite3?|db3)$/i, "") || base;
     }
   } catch (err) {
-    if (String(err).includes("cancel")) return;
-    error.value = String(err);
+    const formatted = formatConnectionError(err);
+    if (formatted.includes("cancel")) return;
+    error.value = formatted;
   }
 }
 
