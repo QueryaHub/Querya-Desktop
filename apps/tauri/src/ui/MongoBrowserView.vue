@@ -279,7 +279,7 @@ watch(
 
 .field.inline input[type="text"] {
   min-width: 12rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--q-font-mono);
 }
 
 .cols {
@@ -341,7 +341,7 @@ watch(
   border-radius: 8px;
   border: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 88%, #000 12%);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--q-font-mono);
   font-size: 0.78rem;
   line-height: 1.45;
   white-space: pre-wrap;
