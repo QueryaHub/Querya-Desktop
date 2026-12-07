@@ -65,6 +65,20 @@ watch(hits, () => {
   selected.value = 0;
 });
 
+/** id of the highlighted option — the input's aria-activedescendant (#2141). */
+const activeDescendant = computed(() => {
+  const hit = hits.value[selected.value];
+  return hit ? `switcher-opt-${hit.connectionId}:${hit.name}` : undefined;
+});
+
+// Keep the highlighted row visible inside the 320px list (#2141).
+watch(selected, async () => {
+  await nextTick();
+  overlayRef.value
+    ?.querySelector(`[data-idx="${selected.value}"]`)
+    ?.scrollIntoView({ block: "nearest" });
+});
+
 function openHit() {
   const hit = hits.value[selected.value];
   if (!hit) return;
@@ -115,8 +129,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         type="search"
         placeholder="Go to table or view…"
         aria-label="Filter objects"
+        aria-controls="switcher-listbox"
+        :aria-activedescendant="activeDescendant"
       />
-      <ul class="list">
+      <ul class="list" role="listbox" id="switcher-listbox">
         <li v-if="!hits.length" class="empty">
           {{
             connections.items.length
@@ -127,8 +143,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <li
           v-for="(hit, i) in hits"
           :key="`${hit.connectionId}:${hit.name}`"
+          :id="`switcher-opt-${hit.connectionId}:${hit.name}`"
+          :data-idx="i"
+          role="option"
           class="item"
           :class="{ on: i === selected }"
+          :aria-selected="i === selected"
           @mouseenter="selected = i"
           @click="openHit()"
         >
@@ -171,6 +191,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   font: inherit;
   font-size: 14px;
   outline: none;
+}
+
+/* Programmatic focus never matches :focus-visible — plain :focus ring
+ * keeps the highlight visible (#2141). */
+.query:focus {
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--q-primary) 55%, transparent);
 }
 
 .list {
