@@ -105,13 +105,18 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     bump();
   }
 
-  async function applyChanges(): Promise<boolean> {
+  /**
+   * Statements applied, or `null` when nothing was applied (not dirty, no
+   * primary key, apply failed). The old `>= 0` on a usize was a tautology —
+   * callers branch on null-ness, not on a fake boolean (#2127).
+   */
+  async function applyChanges(): Promise<number | null> {
     const buf = buffer.value;
     const t = target.value;
-    if (!buf || !t || !buf.isDirty()) return false;
+    if (!buf || !t || !buf.isDirty()) return null;
     if (t.primaryKeys.length === 0) {
       applyError.value = "Primary key required to save changes";
-      return false;
+      return null;
     }
     saving.value = true;
     applyError.value = null;
@@ -130,10 +135,10 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       });
       buf.revertAll();
       bump();
-      return result.statements_applied >= 0;
+      return result.statementsApplied;
     } catch (err) {
       applyError.value = formatConnectionError(err);
-      return false;
+      return null;
     } finally {
       saving.value = false;
     }

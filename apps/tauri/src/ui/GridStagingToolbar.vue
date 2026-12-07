@@ -37,8 +37,8 @@ function onRevert() {
 }
 
 async function onApply() {
-  const ok = await staging.applyChanges();
-  if (ok) emit("applied");
+  const applied = await staging.applyChanges();
+  if (applied !== null) emit("applied");
 }
 </script>
 
