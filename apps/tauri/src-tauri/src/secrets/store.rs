@@ -11,6 +11,12 @@ fn password_account(profile_id: &str) -> String {
     format!("querya.tauri.v1.conn.{profile_id}.password")
 }
 
+/// Keyring slot for the bastion password/passphrase (#2150) — same
+/// lifecycle as the DB password (written on connect, cleared on delete).
+pub fn bastion_account(profile_id: &str) -> String {
+    format!("querya.tauri.v1.conn.{profile_id}.bastion")
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SecretError {
