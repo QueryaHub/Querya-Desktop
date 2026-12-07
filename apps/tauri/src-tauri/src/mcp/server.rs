@@ -14,6 +14,35 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const MCP_MAX_ROWS: usize = 1000;
+/// Per-cell byte cap (#2027): rows were already capped, but a single 50 MB
+/// TEXT/BLOB cell became a 50 MB pretty-JSON tools/call. Oversized strings
+/// are cut with a marker; 4 KiB per cell keeps the worst case (1000 × 4 KiB)
+/// sane for an LLM payload.
+const MCP_MAX_CELL_BYTES: usize = 4096;
+const MCP_CELL_TRUNCATION_MARK: &str = "…(truncated)";
+
+/// Cut oversized string cells in place; returns whether anything was cut
+/// (#2027). Truncation lands on a character boundary so multi-byte text
+/// stays valid.
+fn cap_cell_bytes(rows: &mut [Vec<serde_json::Value>]) -> bool {
+    let mut truncated = false;
+    for row in rows.iter_mut() {
+        for cell in row.iter_mut() {
+            if let serde_json::Value::String(s) = cell {
+                if s.len() > MCP_MAX_CELL_BYTES {
+                    let keep = MCP_MAX_CELL_BYTES - MCP_CELL_TRUNCATION_MARK.len();
+                    let mut end = keep;
+                    while end > 0 && !s.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    *s = format!("{}{MCP_CELL_TRUNCATION_MARK}", &s[..end]);
+                    truncated = true;
+                }
+            }
+        }
+    }
+    truncated
+}
 
 #[derive(Clone)]
 pub struct QueryaMcpServer {
@@ -54,6 +83,8 @@ struct McpQueryResult {
     rows: Vec<Vec<serde_json::Value>>,
     row_count: u64,
     truncated: bool,
+    /// A cell exceeded [`MCP_MAX_CELL_BYTES`] and was cut (#2027).
+    cells_truncated: bool,
 }
 
 #[tool_router]
@@ -142,11 +173,16 @@ impl QueryaMcpServer {
             return Err(message);
         }
 
+        // Per-cell byte cap (#2027): rows are already limited to
+        // MCP_MAX_ROWS, but one giant cell must not bloat the payload.
+        let cells_truncated = cap_cell_bytes(&mut rows);
+
         ok_json(&McpQueryResult {
             columns,
             rows,
             row_count,
             truncated,
+            cells_truncated,
         })
     }
 }
@@ -204,7 +240,7 @@ mod tests {
     use super::*;
     use crate::connection::ConnectionConfig;
     use crate::mcp::endpoint::McpEndpoint;
-    use crate::mcp::host::{McpController, McpStatus};
+    use crate::mcp::host::{McpController, McpStatus, MAX_INBOUND_MESSAGE_BYTES, MAX_MCP_SESSIONS};
     use serde_json::json;
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -350,6 +386,135 @@ mod tests {
             let _ = ctrl.stop_async().await;
         });
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2027: oversized string cells are cut with the marker on a character
+    /// boundary; small cells and non-strings stay untouched.
+    #[test]
+    fn cap_cell_bytes_truncates_oversized_strings() {
+        let big = "я".repeat(MCP_MAX_CELL_BYTES); // 2-byte chars: the cut must land on a boundary
+        let mut rows = vec![
+            vec![serde_json::Value::String(big)],
+            vec![
+                serde_json::Value::String("short".into()),
+                serde_json::Value::Number(5.into()),
+                serde_json::Value::Null,
+            ],
+        ];
+        let truncated = cap_cell_bytes(&mut rows);
+        assert!(truncated);
+        let cut = rows[0][0].as_str().unwrap();
+        assert!(cut.len() <= MCP_MAX_CELL_BYTES);
+        assert!(cut.ends_with(MCP_CELL_TRUNCATION_MARK));
+        assert_eq!(rows[1][0], serde_json::Value::String("short".into()));
+        assert_eq!(rows[1][1], serde_json::Value::Number(5.into()));
+        assert_eq!(rows[1][2], serde_json::Value::Null);
+    }
+
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-{name}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    async fn start_test_host(
+        registry: Arc<ConnectionRegistry>,
+        dir: &std::path::Path,
+    ) -> (McpController, u16, String) {
+        let ep_path = dir.join("mcp-endpoint.json");
+        let ctrl = McpController::new(Arc::clone(&registry));
+        let status = ctrl.start_async(Some(ep_path.clone())).await.expect("start");
+        let McpStatus::Running { port, .. } = status else {
+            panic!("expected running status");
+        };
+        let endpoint = McpEndpoint::read(&ep_path).unwrap().unwrap();
+        (ctrl, port, endpoint.token)
+    }
+
+    /// #2027: the host caps concurrent sessions — the extra connection gets
+    /// a clean JSON-RPC error instead of an unbounded slot.
+    #[test]
+    fn session_cap_rejects_the_extra_connection() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = test_dir("caps");
+        let registry = Arc::new(ConnectionRegistry::new());
+        crate::connection::runtime::block_on(async {
+            let (_ctrl, port, token) = start_test_host(Arc::clone(&registry), &dir).await;
+            let mut held = Vec::new();
+            for _ in 0..MAX_MCP_SESSIONS {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                s.write_all(format!("{token}\n").as_bytes()).await.unwrap();
+                held.push(s);
+                // Let handle_connection count the slot before the next dial.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let mut extra = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            extra
+                .write_all(format!("{token}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(&mut extra);
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert!(
+                v["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Too many MCP sessions"),
+                "unexpected first line: {line}"
+            );
+            drop(held);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2027: one inbound JSON-RPC message over the cap is refused — the
+    /// connection closes instead of the host buffering megabytes.
+    #[test]
+    fn oversized_inbound_message_is_refused() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = test_dir("caps");
+        let registry = Arc::new(ConnectionRegistry::new());
+        crate::connection::runtime::block_on(async {
+            let (_ctrl, port, token) = start_test_host(Arc::clone(&registry), &dir).await;
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(format!("{token}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let huge = "x".repeat(MAX_INBOUND_MESSAGE_BYTES + 64 * 1024);
+            reader
+                .get_mut()
+                .write_all(format!("{huge}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut line = String::new();
+            let read = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap();
+            // The refused message leaves the rest of the line unread on the
+            // server side, so the close can surface as a clean EOF *or* a
+            // connection reset — both mean "refused".
+            match read {
+                Ok(0) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                other => panic!("expected the refusal, got {other:?} / line {line:?}"),
+            }
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
