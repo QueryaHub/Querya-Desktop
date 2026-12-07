@@ -5,14 +5,21 @@
 //!
 //! Drivers: SQLite (`rusqlite`), Postgres / MySQL (`sqlx` via shared runtime).
 
-use super::dml::{SqlDialect, TableMutationPlan};
+use super::dml::{quote_identifier, SqlDialect, TableMutationPlan};
 use super::StagingBuffer;
 use crate::connection::mysql::MySqlPool;
 use crate::connection::postgres::PgPool;
 use crate::connection::runtime;
 use rusqlite::Connection;
 use serde::Serialize;
+use sqlx::Row;
+use std::collections::BTreeMap;
 use std::fmt;
+
+/// Column name → declared type, read from the live DB at apply time (#2025).
+/// The generator needs types to tell a varchar holding the literal string
+/// "NULL" from SQL NULL; untyped generation collapses the two.
+type ColumnTypes = BTreeMap<String, String>;
 
 /// Outcome of a successful apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,6 +44,10 @@ pub enum ApplyError {
     Transaction {
         message: String,
     },
+    /// Column-type fetch failed and the plan would lose its typing (#2025).
+    Metadata {
+        message: String,
+    },
 }
 
 impl fmt::Display for ApplyError {
@@ -52,6 +63,7 @@ impl fmt::Display for ApplyError {
                 ..
             } => write!(f, "statement {statement_index} failed: {message}"),
             Self::Transaction { message } => write!(f, "transaction error: {message}"),
+            Self::Metadata { message } => write!(f, "column type lookup failed: {message}"),
         }
     }
 }
@@ -106,17 +118,21 @@ pub fn apply_plan_sqlite(
 }
 
 /// Generate DML from `buffer`, apply it, and **only on success** clear staging.
+/// Column types come from the live DB, so a varchar holding the literal
+/// string "NULL" is distinguished from SQL NULL (#2025).
 pub fn apply_staging_sqlite(
     conn: &Connection,
     buffer: &mut StagingBuffer,
     table_name: &str,
     schema: Option<&str>,
 ) -> Result<ApplyResult, ApplyError> {
+    let types = fetch_sqlite_column_types(conn, table_name, schema)?;
     apply_staging_with(
         buffer,
         SqlDialect::Sqlite,
         table_name,
         schema,
+        &types,
         |plan| apply_plan_sqlite(conn, plan),
     )
 }
@@ -166,11 +182,13 @@ pub fn apply_staging_postgres(
     table_name: &str,
     schema: Option<&str>,
 ) -> Result<ApplyResult, ApplyError> {
+    let types = fetch_pg_column_types(pool, table_name, schema)?;
     apply_staging_with(
         buffer,
         SqlDialect::Postgres,
         table_name,
         schema,
+        &types,
         |plan| apply_plan_postgres(pool, plan),
     )
 }
@@ -220,13 +238,117 @@ pub fn apply_staging_mysql(
     table_name: &str,
     schema: Option<&str>,
 ) -> Result<ApplyResult, ApplyError> {
+    let types = fetch_mysql_column_types(pool, table_name, schema)?;
     apply_staging_with(
         buffer,
         SqlDialect::Mysql,
         table_name,
         schema,
+        &types,
         |plan| apply_plan_mysql(pool, plan),
     )
+}
+
+fn fetch_sqlite_column_types(
+    conn: &Connection,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<ColumnTypes, ApplyError> {
+    // pragma_table_info is a table-valued function; an attached schema
+    // qualifies the function (`s.pragma_table_info(?)`) — the 'schema.table'
+    // argument form returns nothing.
+    let source = match schema {
+        Some(s) => format!(
+            "{}.pragma_table_info(?)",
+            quote_identifier(s, SqlDialect::Sqlite)
+        ),
+        None => "pragma_table_info(?)".to_string(),
+    };
+    let mut stmt = conn
+        .prepare(&format!("SELECT name, type FROM {source}"))
+        .map_err(|e| ApplyError::Metadata {
+            message: e.to_string(),
+        })?;
+    let rows = stmt
+        .query_map([table_name], |r| {
+            let name: String = r.get(0)?;
+            let dt: Option<String> = r.get(1)?;
+            Ok((name, dt.unwrap_or_default()))
+        })
+        .map_err(|e| ApplyError::Metadata {
+            message: e.to_string(),
+        })?;
+    let mut out = ColumnTypes::new();
+    for row in rows {
+        let (name, dt) = row.map_err(|e| ApplyError::Metadata {
+            message: e.to_string(),
+        })?;
+        out.insert(name, dt);
+    }
+    Ok(out)
+}
+
+fn fetch_pg_column_types(
+    pool: &PgPool,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<ColumnTypes, ApplyError> {
+    runtime::block_on(async {
+        let rows = sqlx::query(
+            "SELECT a.attname AS name, \
+                    format_type(a.atttypid, a.atttypmod) AS dt \
+             FROM pg_attribute a \
+             JOIN pg_class c ON c.oid = a.attrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE c.relname = $1 \
+               AND n.nspname = COALESCE($2, current_schema()) \
+               AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum",
+        )
+        .bind(table_name)
+        .bind(schema)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ApplyError::Metadata {
+            message: e.to_string(),
+        })?;
+        let mut out = ColumnTypes::new();
+        for r in rows {
+            let name: String = r.get("name");
+            let dt: String = r.get("dt");
+            out.insert(name, dt);
+        }
+        Ok(out)
+    })
+}
+
+fn fetch_mysql_column_types(
+    pool: &MySqlPool,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<ColumnTypes, ApplyError> {
+    runtime::block_on(async {
+        let rows = sqlx::query(
+            "SELECT COLUMN_NAME AS name, DATA_TYPE AS dt \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE()) \
+             ORDER BY ORDINAL_POSITION",
+        )
+        .bind(table_name)
+        .bind(schema)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ApplyError::Metadata {
+            message: e.to_string(),
+        })?;
+        let mut out = ColumnTypes::new();
+        for r in rows {
+            let name: String = r.get("name");
+            let dt: String = r.get("dt");
+            out.insert(name, dt);
+        }
+        Ok(out)
+    })
 }
 
 fn apply_staging_with(
@@ -234,9 +356,11 @@ fn apply_staging_with(
     dialect: SqlDialect,
     table_name: &str,
     schema: Option<&str>,
+    column_types: &ColumnTypes,
     apply: impl FnOnce(&TableMutationPlan) -> Result<ApplyResult, ApplyError>,
 ) -> Result<ApplyResult, ApplyError> {
-    let plan = buffer.generate_mutation_plan(dialect, table_name, schema, None, None);
+    let plan =
+        buffer.generate_mutation_plan(dialect, table_name, schema, Some(column_types), None);
     if plan.is_empty() {
         return Err(ApplyError::EmptyPlan);
     }
@@ -248,7 +372,7 @@ fn apply_staging_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::staging::{StagedRowStatus, StagingBuffer};
+    use crate::staging::{NULL_SENTINEL, StagedRowStatus, StagingBuffer};
     use rusqlite::Connection;
 
     fn open_users_db() -> Connection {
@@ -389,5 +513,56 @@ mod tests {
 
         let users = read_users(&conn);
         assert_eq!(users[2], (3, "Charlie".into(), None));
+    }
+
+    /// #2025: a varchar column holding the literal string "NULL" survives
+    /// apply — the apply path now reads column types from the live DB, so
+    /// the generator quotes 'NULL' in the WHERE clause and in INSERT instead
+    /// of collapsing it with SQL NULL.
+    #[test]
+    fn e2e_literal_null_string_survives_apply() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE notes (note TEXT, rank INTEGER);
+            INSERT INTO notes VALUES ('NULL', 1), (NULL, 2);
+            "#,
+        )
+        .unwrap();
+
+        let mut stmt = conn
+            .prepare("SELECT note, rank FROM notes ORDER BY rank")
+            .unwrap();
+        let rows: Vec<Vec<String>> = stmt
+            .query_map([], |r| {
+                Ok(vec![
+                    r.get::<_, Option<String>>(0)?
+                        .unwrap_or_else(|| NULL_SENTINEL.into()),
+                    r.get::<_, i64>(1)?.to_string(),
+                ])
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        // No primary keys → the WHERE clause falls back to every column.
+        let mut buf = StagingBuffer::new(["note", "rank"], rows, Vec::<String>::new());
+        buf.toggle_delete_row(0); // the literal "NULL" string row
+        buf.add_row(Some(vec!["NULL".into(), "3".into()]));
+
+        let result = apply_staging_sqlite(&conn, &mut buf, "notes", None).unwrap();
+        assert_eq!(result.statements_applied, 2);
+
+        let left: Vec<(Option<String>, i64)> = {
+            let mut stmt = conn
+                .prepare("SELECT note, rank FROM notes ORDER BY rank")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        // The string "NULL" was deleted exactly, the true-NULL row untouched,
+        // and the fresh row kept 'NULL' as a string.
+        assert_eq!(left, vec![(None, 2), (Some("NULL".into()), 3)]);
     }
 }
