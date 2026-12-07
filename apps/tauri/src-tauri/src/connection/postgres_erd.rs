@@ -177,6 +177,11 @@ async fn load_tables_batch(
         is_identity: i32,
     }
 
+    // Class-driven: pg_class is the FROM side with a LEFT JOIN on
+    // pg_attribute, so every existing relation yields at least one row —
+    // existence and relkind are known even for zero-column tables, and
+    // keys with no class row (a sequence name from an FK, say) are absent
+    // instead of being fabricated (#2047 review).
     let rows = sqlx::query(
         "SELECT CASE WHEN ns.nspname = current_schema() THEN c.relname
                 ELSE ns.nspname || '.' || c.relname END AS table_name,
@@ -197,17 +202,17 @@ async fn load_tables_batch(
                 CASE WHEN a.attidentity <> ''
                   OR pg_get_expr(df.adbin, df.adrelid) LIKE 'nextval(%'
                   THEN 1 ELSE 0 END AS is_identity
-         FROM pg_catalog.pg_attribute a
-         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+         FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+         LEFT JOIN pg_catalog.pg_attribute a
+           ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
          LEFT JOIN pg_catalog.pg_constraint pk
            ON pk.conrelid = c.oid AND pk.contype = 'p' AND a.attnum = ANY (pk.conkey)
          LEFT JOIN pg_catalog.pg_attrdef df
            ON df.adrelid = c.oid AND df.adnum = a.attnum
          WHERE ns.nspname = ANY($1) AND c.relname = ANY($2)
            AND c.relkind IN ('r', 'p', 'v', 'm')
-           AND a.attnum > 0 AND NOT a.attisdropped
-         ORDER BY ns.nspname, c.relname, a.attnum",
+         ORDER BY ns.nspname, c.relname, a.attnum NULLS LAST",
     )
     .bind(&schemas)
     .bind(&bares)
@@ -226,8 +231,13 @@ async fn load_tables_batch(
         let entry = grouped
             .entry((schema_name, bare))
             .or_insert_with(|| (table_name, relkind == "v" || relkind == "m", Vec::new()));
+        // Zero-column relations yield one row with NULL attribute fields —
+        // the class entry stands, the column list stays empty.
+        let Some(column_name) = r.get::<Option<String>, _>("column_name") else {
+            continue;
+        };
         entry.2.push(ColRow {
-            column_name: r.get("column_name"),
+            column_name,
             data_type: r.get("data_type"),
             is_pk: r.get("is_pk"),
             is_nullable: r.get("is_nullable"),
@@ -237,16 +247,16 @@ async fn load_tables_batch(
         });
     }
 
-    let mut out: Vec<Option<ErdTable>> = vec![None; keys.len()];
-    let mut columnless: Vec<usize> = Vec::new();
-    for (idx, (schema, bare)) in keys.iter().enumerate() {
+    // Keys keep their requested order; keys without a class row are
+    // dropped (the old load_one_table returned None for them).
+    let mut out = Vec::with_capacity(grouped.len());
+    for (schema, bare) in keys {
         let Some((name, is_view, cols)) =
             grouped.remove(&(schema.clone(), bare.clone()))
         else {
-            columnless.push(idx);
             continue;
         };
-        out[idx] = Some(ErdTable {
+        out.push(ErdTable {
             name,
             schema: Some(schema.clone()),
             columns: cols
@@ -265,32 +275,7 @@ async fn load_tables_batch(
             is_view,
         });
     }
-
-    // Column-less tables produce no rows — qualify their fallback name the
-    // same way the class listing does (bare under current_schema). One
-    // scalar only when such tables exist.
-    if !columnless.is_empty() {
-        let current_schema: String = sqlx::query_scalar("SELECT current_schema()")
-            .fetch_one(pool)
-            .await
-            .map_err(pg_err)?;
-        for idx in columnless {
-            let (schema, bare) = &keys[idx];
-            let name = if schema == &current_schema {
-                bare.clone()
-            } else {
-                format!("{schema}.{bare}")
-            };
-            out[idx] = Some(ErdTable {
-                name,
-                schema: Some(schema.clone()),
-                columns: Vec::new(),
-                is_view: false,
-            });
-        }
-    }
-
-    Ok(out.into_iter().flatten().collect())
+    Ok(out)
 }
 
 fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
