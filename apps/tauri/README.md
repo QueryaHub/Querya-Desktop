@@ -62,16 +62,36 @@ UI-core first: empty hero → **Demo** (offline catalog) or Open SQLite → conn
 | Script | What |
 |--------|------|
 | `pnpm dev` | Vite only (webview HMR) |
+| `pnpm preview` | Serve the production build locally |
 | `pnpm tauri dev` | Full desktop shell |
 | `pnpm build` | `vue-tsc` + Vite production build |
 | `pnpm typecheck` | TypeScript / Vue check |
-| `pnpm test` | Vitest (query stream accumulator smoke) |
+| `pnpm test` | Vitest (store / stream / util suites — 20 files) |
+| `pnpm test:watch` | Vitest watch mode |
+| `pnpm tauri` | Raw `tauri` CLI (pass-through) |
+| `pnpm subset-icons` | Regenerate the icon-font subset (#2048) |
 | `pnpm tauri build` | Native bundles (platform default) |
 | `pnpm tauri:build:linux` | Linux **AppImage** + **`.deb`** only |
 | `pnpm tauri:build:macos` | macOS **`.app`** + **`.dmg`** only |
 | `pnpm tauri:build:windows` | Windows **NSIS** + **MSI** only |
 
 SQLite fixture: [`fixtures/smoke.db`](./fixtures/smoke.db) — exercised by `cargo test` (`connect_introspect_query_fixture`).
+
+### Peer dependencies (glide-data-grid)
+
+`react`, `react-dom`, `react-responsive-carousel`, `marked@^4` and `lodash`
+are **peer dependencies of `@glideapps/glide-data-grid`**, not leftovers:
+glide mounts through React (`ResultGrid.vue` → `createRoot`), and imports
+`marked` (markdown-div cells) and `lodash/clamp|has` internally. Bump them
+only after checking glide's peer ranges in its `package.json` (#2054).
+
+### Icon font weight
+
+The Material Symbols woff2 ships as a **committed subset**
+(`public/fonts/material-symbols-rounded-subset.woff2`, ~370 KB) instead of
+the upstream 5.4 MB — regenerate with `pnpm subset-icons` when the icon set
+changes; the static instance (gvar/HVAR dropped) is load-bearing for the
+liga closure (#2048, #2059).
 
 ### Rust
 
@@ -188,8 +208,11 @@ the `checkUpdatesOnStartup` preference is on — the result feeds the About stat
 line and a *Update vX* chip in the status bar (click opens About). Capability is
 narrowed to `updater:allow-check`; download + install land with the real feed.
 
-- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`
-  (also the plugin-JS `check()` default endpoints).
+- Public key (minisign/Ed25519): `tauri.conf.json` → `plugins.updater.pubkey`.
+  The endpoint URL is single-sourced in `src-tauri/src/updates.rs`
+  (`RELEASES_BASE` + per-channel manifest names) — the config's dead
+  `endpoints` copy was removed (#2057); the plugin-JS `check()` is never
+  called.
 - Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
   machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
   when bundles get signed (see the dual-ship doc, #1910).
@@ -209,12 +232,12 @@ apps/tauri/
   src/stores/          # Pinia stores
   src-tauri/           # Rust / Tauri 2
   src-tauri/src/       # crate root (lib + bin)
-  pnpm-workspace.yaml  # allows esbuild postinstall under pnpm 10+
+  pnpm-workspace.yaml  # allows esbuild/vue-demi postinstall (pnpm 11 allowBuilds key)
 ```
 
 ## Troubleshooting
 
-- **`ERR_PNPM_IGNORED_BUILDS` / missing esbuild** — this package lists `esbuild` under `onlyBuiltDependencies` in `pnpm-workspace.yaml`. Re-run `pnpm install`. On older pnpm, `pnpm approve-builds --all` then reinstall.
+- **`ERR_PNPM_IGNORED_BUILDS` / missing esbuild** — `pnpm-workspace.yaml` gates postinstall scripts through the pnpm 11 `allowBuilds` key (`onlyBuiltDependencies`, the pnpm 9/10 key, is ignored by pnpm 11 — verified by install). Re-run `pnpm install`; on older pnpm use `pnpm approve-builds --all` then reinstall.
 - **`cargo` cannot find webkit** — install the Linux packages above; wrong webkit major (4.0 vs 4.1) is a common miss.
 - **Port 1420 in use** — Vite is fixed to `1420` for Tauri (`vite.config.ts`). Free the port or stop the other process.
 - **Flutter analysis noisy after opening this folder** — open `querya-desktop.code-workspace` (or use root `.vscode/settings.json`) so rust-analyzer links only `apps/tauri/src-tauri`.
