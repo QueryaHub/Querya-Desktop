@@ -174,7 +174,14 @@ const mcpLiveLabel = computed(() => {
 async function refreshMcp() {
   try {
     mcpLive.value = await mcpStatus();
-    mcpShimPath.value = await mcpShimExecutable();
+    const shim = await mcpShimExecutable();
+    mcpShimPath.value = shim.path;
+    // #2132: the bare name only resolves through the client's PATH — say
+    // so, so the copied config stays honest.
+    if (shim.fellBackToBareName) {
+      mcpMsg.value =
+        "Shim path unavailable, using bare name — the client must find it via PATH.";
+    }
   } catch (err) {
     mcpMsg.value = String(err);
   }
