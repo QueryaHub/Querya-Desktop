@@ -216,17 +216,22 @@ impl ConnectionProfile {
     }
 }
 
-#[derive(Debug)]
+/// Tagged like ConnectionError — the old manual Serialize flattened every
+/// variant to a bare string, so the UI could not branch on codes (#2126).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileStoreError {
-    Io(String),
-    Db(String),
-    Invalid(String),
+    Io { message: String },
+    Db { message: String },
+    Invalid { message: String },
 }
 
 impl std::fmt::Display for ProfileStoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Io(m) | Self::Db(m) | Self::Invalid(m) => f.write_str(m),
+            Self::Io { message } | Self::Db { message } | Self::Invalid { message } => {
+                f.write_str(message)
+            }
         }
     }
 }
@@ -235,22 +240,17 @@ impl std::error::Error for ProfileStoreError {}
 
 impl From<rusqlite::Error> for ProfileStoreError {
     fn from(value: rusqlite::Error) -> Self {
-        Self::Db(value.to_string())
+        Self::Db {
+            message: value.to_string(),
+        }
     }
 }
 
 impl From<std::io::Error> for ProfileStoreError {
     fn from(value: std::io::Error) -> Self {
-        Self::Io(value.to_string())
-    }
-}
-
-impl serde::Serialize for ProfileStoreError {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&self.to_string())
+        Self::Io {
+            message: value.to_string(),
+        }
     }
 }
 
@@ -331,10 +331,14 @@ impl ProfileStore {
     /// Insert or replace. Never writes password / connection_string columns.
     pub fn upsert(&self, profile: &ConnectionProfile) -> Result<(), ProfileStoreError> {
         if profile.id.trim().is_empty() {
-            return Err(ProfileStoreError::Invalid("profile id is empty".into()));
+            return Err(ProfileStoreError::Invalid {
+                message: "profile id is empty".into(),
+            });
         }
         if profile.name.trim().is_empty() {
-            return Err(ProfileStoreError::Invalid("profile name is empty".into()));
+            return Err(ProfileStoreError::Invalid {
+                message: "profile name is empty".into(),
+            });
         }
         let conn = self.lock()?;
         conn.execute(
@@ -407,7 +411,9 @@ impl ProfileStore {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ProfileStoreError> {
         self.conn
             .lock()
-            .map_err(|_| ProfileStoreError::Io("profile store lock poisoned".into()))
+            .map_err(|_| ProfileStoreError::Io {
+                message: "profile store lock poisoned".into(),
+            })
     }
 }
 
@@ -792,7 +798,7 @@ mod tests {
         let mut p = ConnectionProfile::new_sqlite("x", "/tmp/x.db");
         p.name = "  ".into();
         let err = store.upsert(&p).unwrap_err();
-        assert!(matches!(err, ProfileStoreError::Invalid(_)));
+        assert!(matches!(err, ProfileStoreError::Invalid { .. }));
         let _ = std::fs::remove_file(&path);
     }
 }
