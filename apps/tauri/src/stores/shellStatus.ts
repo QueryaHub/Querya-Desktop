@@ -1,23 +1,64 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+
+export type QueryMetrics = {
+  rows: number | null;
+  cols: number | null;
+  durationMs: number | null;
+};
+
+/**
+ * One status field, four phases (#2117): the old flat `isBusy` +
+ * `statusMessage` + metrics pile made busy-without-message,
+ * message-after-failure and stale-metrics desyncs representable.
+ */
+export type ShellStatus =
+  | { phase: "idle"; message: string | null }
+  | { phase: "busy"; message: string | null }
+  | { phase: "done"; message: string | null; metrics: QueryMetrics | null }
+  | { phase: "error"; message: string };
 
 /** Flutter QueryaShellStatus — workspaces publish busy/metrics here. */
 export const useShellStatusStore = defineStore("shellStatus", () => {
-  const statusMessage = ref<string | null>(null);
-  const isBusy = ref(false);
-  const rowCount = ref<number | null>(null);
-  const columnCount = ref<number | null>(null);
-  const lastQueryMs = ref<number | null>(null);
+  const status = ref<ShellStatus>({ phase: "idle", message: null });
   const connectionName = ref<string | null>(null);
   const connectionHost = ref<string | null>(null);
   const isReadOnly = ref(false);
 
+  // Derived views for consumers (StatusBar, tests) — the store writes go
+  // through the setters below so a phase can never contradict its message.
+  const statusMessage = computed(() => status.value.message);
+  const isBusy = computed(() => status.value.phase === "busy");
+  const rowCount = computed(() =>
+    status.value.phase === "done"
+      ? (status.value.metrics?.rows ?? null)
+      : null,
+  );
+  const columnCount = computed(() =>
+    status.value.phase === "done"
+      ? (status.value.metrics?.cols ?? null)
+      : null,
+  );
+  const lastQueryMs = computed(() =>
+    status.value.phase === "done"
+      ? (status.value.metrics?.durationMs ?? null)
+      : null,
+  );
+
   function clear() {
-    statusMessage.value = null;
-    isBusy.value = false;
-    rowCount.value = null;
-    columnCount.value = null;
-    lastQueryMs.value = null;
+    status.value = { phase: "idle", message: null };
+  }
+
+  function setBusy(message: string | null = null) {
+    status.value = { phase: "busy", message };
+  }
+
+  function setDone(message: string | null, metrics: QueryMetrics | null = null) {
+    status.value = { phase: "done", message, metrics };
+  }
+
+  function setError(message: string) {
+    status.value = { phase: "error", message };
   }
 
   function setConnection(name: string | null, host: string | null = null) {
@@ -26,21 +67,8 @@ export const useShellStatusStore = defineStore("shellStatus", () => {
     if (!name) clear();
   }
 
-  function setQueryMetrics(opts: {
-    message?: string | null;
-    busy?: boolean;
-    rows?: number | null;
-    cols?: number | null;
-    durationMs?: number | null;
-  }) {
-    if (opts.message !== undefined) statusMessage.value = opts.message;
-    if (opts.busy !== undefined) isBusy.value = opts.busy;
-    if (opts.rows !== undefined) rowCount.value = opts.rows;
-    if (opts.cols !== undefined) columnCount.value = opts.cols;
-    if (opts.durationMs !== undefined) lastQueryMs.value = opts.durationMs;
-  }
-
   return {
+    status,
     statusMessage,
     isBusy,
     rowCount,
@@ -50,7 +78,9 @@ export const useShellStatusStore = defineStore("shellStatus", () => {
     connectionHost,
     isReadOnly,
     clear,
+    setBusy,
+    setDone,
+    setError,
     setConnection,
-    setQueryMetrics,
   };
 });

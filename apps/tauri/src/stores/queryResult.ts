@@ -134,9 +134,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     syncStagingBaseline();
     bump();
     if (opts.message) {
-      useShellStatusStore().setQueryMetrics({
-        message: opts.message,
-        busy: false,
+      useShellStatusStore().setDone(opts.message, {
         rows: opts.rows.length,
         cols: opts.columns.length,
         durationMs: 0,
@@ -152,18 +150,18 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     const conn = id ? connections.byId.get(id) : null;
     if (!id || !conn) {
       error.value = "No active connection";
-      status.setQueryMetrics({ message: error.value, busy: false });
+      status.setError(error.value);
       return;
     }
     if (conn.mock) {
       error.value = "Demo connection — open a table from the sidebar for Data";
-      status.setQueryMetrics({ message: error.value, busy: false });
+      status.setDone(error.value);
       return;
     }
     const trimmed = sql.trim();
     if (!trimmed) {
       error.value = "SQL is empty";
-      status.setQueryMetrics({ message: error.value, busy: false });
+      status.setError(error.value);
       return;
     }
 
@@ -172,7 +170,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     // newer run() that reset the store first owns the status bar (#2033).
     let gen = generation.value;
     running.value = true;
-    status.setQueryMetrics({ message: "Running…", busy: true });
+    status.setBusy("Running…");
     try {
       const prefs = usePreferencesStore();
       // Pref off → skip dialog and send confirmed on the first attempt.
@@ -190,7 +188,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         );
         if (!ok) {
           error.value = "Cancelled";
-          status.setQueryMetrics({ message: error.value, busy: false });
+          status.setDone(error.value);
           return;
         }
         confirmed = true;
@@ -203,30 +201,24 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
       if (error.value) {
-        status.setQueryMetrics({ message: error.value, busy: false });
+        status.setError(error.value);
       } else if (affectedRows.value != null && columns.value.length === 0) {
-        status.setQueryMetrics({
-          message: `${affectedRows.value} rows affected · ${elapsedMs.value ?? 0} ms`,
-          busy: false,
-          rows: affectedRows.value,
-          cols: 0,
-          durationMs: elapsedMs.value,
-        });
+        status.setDone(
+          `${affectedRows.value} rows affected · ${elapsedMs.value ?? 0} ms`,
+          { rows: affectedRows.value, cols: 0, durationMs: elapsedMs.value },
+        );
       } else {
         const trunc = truncated.value ? " (truncated)" : "";
-        status.setQueryMetrics({
-          message: `${rowCount.value} rows · ${columns.value.length} cols · ${elapsedMs.value ?? 0} ms${trunc}`,
-          busy: false,
-          rows: rowCount.value,
-          cols: columns.value.length,
-          durationMs: elapsedMs.value,
-        });
+        status.setDone(
+          `${rowCount.value} rows · ${columns.value.length} cols · ${elapsedMs.value ?? 0} ms${trunc}`,
+          { rows: rowCount.value, cols: columns.value.length, durationMs: elapsedMs.value },
+        );
       }
     } catch (err) {
       if (!isCurrent(gen)) return; // stale failure, newer run is live (#2033)
       const msg = formatConnectionError(err);
       error.value = error.value ?? msg;
-      status.setQueryMetrics({ message: error.value, busy: false });
+      status.setError(error.value);
     } finally {
       if (isCurrent(gen)) running.value = false;
     }
