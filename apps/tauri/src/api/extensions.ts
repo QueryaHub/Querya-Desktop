@@ -38,6 +38,17 @@ export async function extHostCall(
 /** How an extension session's child ended during stop (#2134). */
 export type ExtensionStopOutcome = { kind: "exited" } | { kind: "killed" };
 
+/** Typed extension-host failures from the Rust `ExtHostError` (#2126). */
+export type ExtHostError =
+  | { kind: "alreadyRunning"; sessionId: string }
+  | { kind: "unknownSession"; sessionId: string }
+  | { kind: "notInCatalog"; executable: string }
+  | { kind: "spawn"; message: string }
+  | { kind: "handshake"; message: string }
+  | { kind: "protocol"; message: string }
+  | { kind: "rpc"; message: string }
+  | { kind: "exit"; message: string };
+
 export async function extHostStop(
   sessionId: string,
 ): Promise<ExtensionStopOutcome> {
