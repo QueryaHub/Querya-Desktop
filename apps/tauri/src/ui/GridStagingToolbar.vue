@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import { useGridStagingStore } from "../stores/gridStaging";
+import QueryaButton from "./QueryaButton.vue";
 
 const emit = defineEmits<{
   applied: [];
@@ -48,20 +49,20 @@ async function onApply() {
     :data-dirty="isDirty ? 'true' : 'false'"
   >
     <div class="row-actions">
-      <button
-        type="button"
-        class="ghost"
+      <QueryaButton
+        variant="ghost"
+        size="sm"
         data-testid="staging-add-row"
         :disabled="saving || !hasTarget"
         title="Add new row"
         @click="staging.addRow()"
       >
         Add Row
-      </button>
-      <button
-        type="button"
-        class="ghost"
-        :class="{ danger: hasSelection && !selectedDeleted }"
+      </QueryaButton>
+      <QueryaButton
+        variant="ghost"
+        size="sm"
+        :tone="hasSelection && !selectedDeleted ? 'destructive' : 'normal'"
         data-testid="staging-delete-row"
         :disabled="saving || !hasSelection"
         :title="
@@ -74,44 +75,52 @@ async function onApply() {
         @click="staging.toggleDeleteSelected()"
       >
         {{ selectedDeleted ? "Restore Row" : "Delete Row" }}
-      </button>
+      </QueryaButton>
     </div>
 
     <div class="commit">
-      <span v-if="applyError" class="err" :title="applyError">{{
-        applyError
-      }}</span>
-      <template v-if="isDirty">
-        <span class="badge" data-testid="staging-pending-badge">
+      <!-- Persistent polite live region: the error, the save busy state and
+           the pending count are announced instead of silently swapped in
+           (#2145). The visible busy affordance is the apply button's own
+           spinner (QueryaButton loading), so the speech copy is sr-only. -->
+      <span class="commit-status" aria-live="polite">
+        <span v-if="applyError" class="err" :title="applyError">{{
+          applyError
+        }}</span>
+        <span v-if="saving" class="sr-only">Saving…</span>
+        <span v-if="isDirty" class="badge" data-testid="staging-pending-badge">
           {{ changeCount }} pending
         </span>
-        <button
-          type="button"
-          class="secondary"
-          data-testid="staging-revert"
-          :disabled="saving"
-          title="Discard all pending edits"
-          @click="onRevert"
-        >
-          Revert All
-        </button>
-        <button
-          type="button"
-          class="primary"
-          data-testid="staging-apply"
-          :disabled="!canApply"
-          :title="
-            !target
-              ? 'Open a table to save changes'
-              : !target.primaryKeys.length
-                ? 'Primary key required to save'
-                : 'Save changes'
-          "
-          @click="onApply"
-        >
-          {{ saving ? "Saving…" : "Save Changes" }}
-        </button>
-      </template>
+      </span>
+      <QueryaButton
+        v-if="isDirty"
+        variant="secondary"
+        size="sm"
+        data-testid="staging-revert"
+        :disabled="saving"
+        title="Discard all pending edits"
+        @click="onRevert"
+      >
+        Revert All
+      </QueryaButton>
+      <QueryaButton
+        v-if="isDirty"
+        variant="primary"
+        size="sm"
+        data-testid="staging-apply"
+        :disabled="!canApply"
+        :loading="saving"
+        :title="
+          !target
+            ? 'Open a table to save changes'
+            : !target.primaryKeys.length
+              ? 'Primary key required to save'
+              : 'Save changes'
+        "
+        @click="onApply"
+      >
+        Save Changes
+      </QueryaButton>
     </div>
   </div>
 </template>
@@ -158,54 +167,21 @@ async function onApply() {
   color: var(--q-foreground);
 }
 
+/* Error copy — --q-danger is a token now (#2145), no hex fallback. */
 .err {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--q-danger, #ef4444);
+  color: var(--q-danger);
 }
 
-button {
-  font: inherit;
-  font-size: 12px;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
-  cursor: pointer;
-  background: transparent;
-  color: var(--q-foreground);
-}
-
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.ghost:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-}
-
-.ghost.danger {
-  color: var(--q-danger, #ef4444);
-}
-
-.secondary {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-}
-
-.secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--q-foreground) 14%, transparent);
-}
-
-.primary {
-  background: var(--q-accent, #22d3ee);
-  color: #0c0c0c;
-  font-weight: 600;
-}
-
-.primary:hover:not(:disabled) {
-  filter: brightness(1.05);
+/* Live-region wrapper for the commit cluster; keeps the old .commit gap
+   rhythm between status text, badge and buttons. */
+.commit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 </style>
