@@ -7,9 +7,14 @@
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
-use sqlparser::ast::{ObjectType, Statement};
+use regex::Regex;
+use sqlparser::ast::{
+    Expr, ObjectType, Query, Select, SetExpr, Statement, Visit, Visitor,
+};
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
+use std::ops::ControlFlow;
+use std::sync::OnceLock;
 
 /// Stable rule ids for typed IPC / future audit logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,10 +105,16 @@ pub fn assert_query_allowed(
 /// family, Explain without ANALYZE (ANALYZE runs the statement), and Pragma
 /// reads (no value assignment). Everything else — DML, DDL, transaction
 /// control, SET — is rejected: the MCP client must not mutate through it.
+///
+/// Data-modifying CTEs are walked, not just the top-level shape
+/// (`WITH d AS (DELETE … RETURNING *) SELECT …` mutates, #2026 review),
+/// and the Flutter `_forbiddenFunctions` denylist applies: sequence and
+/// server-side calls (`nextval`, `pg_sleep`, advisory locks, …) are
+/// rejected like any other write.
 pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
     let stmt = parse_single_statement(sql, driver)?;
     let allowed = match &stmt {
-        Statement::Query(_) => true,
+        Statement::Query(q) => query_is_read_only(q),
         Statement::Explain { analyze, .. } => !*analyze,
         Statement::ShowFunctions { .. }
         | Statement::ShowVariable { .. }
@@ -138,6 +149,99 @@ pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
             "read-only: {kind} is not allowed here. run_query accepts              SELECT/WITH, SHOW, EXPLAIN/DESCRIBE (without ANALYZE) and PRAGMA reads."
         ),
     ))
+}
+
+/// Read-only probe for the AST walk (#2026 review): sqlparser's default
+/// [`Visit`] recursion reaches every nested Query/Select — CTE bodies,
+/// derived-table subqueries, scalar subqueries alike — and the probe flags
+/// any write shape it meets, so the gate cannot drift apart from the
+/// recursion again.
+#[derive(Default)]
+struct ReadOnlyProbe {
+    found_write: bool,
+}
+
+impl Visitor for ReadOnlyProbe {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        // DML shapes — including Postgres data-modifying CTE bodies, which
+        // hide their write behind the SELECT shape.
+        if matches!(
+            query.body.as_ref(),
+            SetExpr::Insert(_)
+                | SetExpr::Update(_)
+                | SetExpr::Delete(_)
+                | SetExpr::Merge(_)
+                | SetExpr::Table(_)
+        ) {
+            self.found_write = true;
+        }
+        // Row locks (FOR UPDATE / FOR SHARE) make the read write-adjacent —
+        // Flutter `select_into_or_lock` parity.
+        if !query.locks.is_empty() {
+            self.found_write = true;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<()> {
+        // SELECT ... INTO creates a table (Postgres) or writes a file
+        // (MySQL INTO OUTFILE) — Flutter `select_into_or_lock` parity.
+        if select.into.is_some() {
+            self.found_write = true;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+        // Function side effects — Flutter `_forbiddenFunctions` parity
+        // (#2026 review): a denylisted call anywhere in the tree makes the
+        // query a write over MCP. The AST gives call names directly, so
+        // strings and comments never reach the match.
+        if let Expr::Function(f) = expr {
+            let name = f
+                .name
+                .0
+                .iter()
+                .filter_map(|part| part.as_ident())
+                .map(|id| id.value.to_ascii_uppercase())
+                .collect::<Vec<_>>()
+                .join(".");
+            if forbidden_functions().is_match(&name) {
+                self.found_write = true;
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Flutter `McpSqlGuard._forbiddenFunctions` parity (#2026 review):
+/// server-side calls with side effects are writes over MCP. The regex is
+/// the Flutter pattern verbatim minus the trailing `\s*\(` — an AST
+/// `Function` node is already a call — with `\b` in its place.
+fn forbidden_functions() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        // One raw literal — Rust does not concatenate adjacent raw strings.
+        Regex::new(concat!(
+            r"\b(PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE|",
+            r"PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_STAT_FILE|LO_\w*|",
+            r"QUERY_TO_XML\w*|CURSOR_TO_XML|TABLE_TO_XML\w*|PG_(?:TRY_)?ADVISORY_\w*|PG_SLEEP\w*|",
+            r"NEXTVAL|SETVAL|DBLINK\w*|SET_CONFIG|LOAD_FILE|LOAD_EXTENSION|WRITEFILE|",
+            r"READFILE|FSDIR|SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|",
+            r"PG_STAT_\w*RESET\w*|PG_SWITCH_WAL|PG_CREATE_RESTORE_POINT|PG_LOGICAL_\w*|PG_REPLICATION_\w*|",
+            r"PG_NOTIFY|PG_LS_\w*|PG_PROMOTE|PG_DROP_REPLICATION_SLOT|PG_CREATE_\w*_SLOT|PG_COPY_\w*_SLOT|",
+            r"PG_BACKUP_\w*|PG_START_BACKUP|PG_STOP_BACKUP)\b",
+        ))
+        .expect("forbidden-functions regex compiles")
+    })
+}
+
+fn query_is_read_only(query: &Query) -> bool {
+    let mut probe = ReadOnlyProbe::default();
+    let _ = Visit::visit(query, &mut probe);
+    !probe.found_write
 }
 
 fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
@@ -324,6 +428,84 @@ mod tests {
         read_only_block("EXPLAIN ANALYZE SELECT 1", DriverKind::Postgres);
         read_only_block("SET search_path = public", DriverKind::Postgres);
         read_only_block("BEGIN", DriverKind::Postgres);
+    }
+
+    /// #2026 review: data-modifying CTEs hide writes behind the SELECT
+    /// shape — the gate walks WITH clauses, so pg/mysql cannot mutate
+    /// through MCP (previously only the SQLite read-only handle did).
+    #[test]
+    fn read_only_blocks_data_modifying_ctes() {
+        read_only_block(
+            "WITH d AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM d",
+            DriverKind::Postgres,
+        );
+        read_only_block(
+            "WITH u AS (UPDATE t SET x = 1 RETURNING *) SELECT count(*) FROM u",
+            DriverKind::Postgres,
+        );
+        read_only_block(
+            "WITH i AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM i",
+            DriverKind::Postgres,
+        );
+        // Nested CTEs are walked too.
+        read_only_block(
+            "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT * FROM b) SELECT * FROM a",
+            DriverKind::Postgres,
+        );
+        // Both sides of a set operation are gated.
+        read_only_block(
+            "(SELECT 1) UNION (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d)",
+            DriverKind::Postgres,
+        );
+        // Derived-table subqueries hide writes too — the walk reaches every
+        // nested Query (#2026 review).
+        read_only_block(
+            "SELECT * FROM (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d) x",
+            DriverKind::Postgres,
+        );
+        // SELECT-side writes, Flutter `select_into_or_lock` parity:
+        // SELECT … INTO creates a table, row locks make the read
+        // write-adjacent.
+        read_only_block("SELECT id INTO new_tbl FROM t", DriverKind::Postgres);
+        read_only_block("SELECT * FROM t FOR UPDATE", DriverKind::Postgres);
+        read_only_block("SELECT * FROM t FOR SHARE", DriverKind::Postgres);
+        // …while a read-only subquery in the same position stays allowed.
+        read_only(
+            "SELECT * FROM (SELECT id FROM t) x WHERE id IN (SELECT id FROM t)",
+            DriverKind::Postgres,
+        );
+        // Read-only CTEs still pass, including multi-CTE chains.
+        read_only(
+            "WITH r AS (SELECT id FROM t) SELECT count(*) FROM r",
+            DriverKind::Postgres,
+        );
+        read_only(
+            "WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a, b",
+            DriverKind::Postgres,
+        );
+    }
+
+    /// #2026 review: Flutter `_forbiddenFunctions` parity — sequence and
+    /// server-side calls are writes over MCP.
+    #[test]
+    fn read_only_blocks_forbidden_functions() {
+        read_only_block("SELECT nextval('s')", DriverKind::Postgres);
+        read_only_block("SELECT pg_sleep(1)", DriverKind::Postgres);
+        read_only_block("SELECT lo_import('/tmp/f')", DriverKind::Postgres);
+        read_only_block(
+            "SELECT pg_try_advisory_lock(1)",
+            DriverKind::Postgres,
+        );
+        // Quoted spelling is the same call.
+        read_only_block(r#"SELECT "nextval"('s')"#, DriverKind::Postgres);
+        // A denylisted name inside a CTE still blocks.
+        read_only_block(
+            "WITH s AS (SELECT nextval('seq') AS n) SELECT * FROM s",
+            DriverKind::Postgres,
+        );
+        // Control: allowed functions keep the read allowed.
+        read_only("SELECT count(*) FROM t", DriverKind::Postgres);
+        read_only("SELECT coalesce(max(age), 0) FROM t", DriverKind::Postgres);
     }
 
     #[test]
