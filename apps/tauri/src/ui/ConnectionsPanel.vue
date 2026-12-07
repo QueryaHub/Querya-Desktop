@@ -249,6 +249,7 @@ onUnmounted(() => {
     :class="{ open: shell.sidebarOpen, dragging }"
     :style="panelStyle"
     :aria-hidden="!shell.sidebarOpen"
+    :inert="!shell.sidebarOpen"
   >
     <div class="inner" @contextmenu="onPanelContext">
       <div class="servers-header" data-testid="connections-servers-header">
