@@ -42,12 +42,14 @@ a.q-btn {
   max-width: 100%;
   cursor: pointer;
   user-select: none;
+  /* Motion tokens, not literals — Motion=Off must zero the hover
+     transitions like it does for glass.css and the App zoom (#2147). */
   transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease,
-    filter 0.12s ease,
-    opacity 0.12s ease;
+    background-color var(--q-motion-fast) var(--q-motion-ease),
+    border-color var(--q-motion-fast) var(--q-motion-ease),
+    color var(--q-motion-fast) var(--q-motion-ease),
+    filter var(--q-motion-fast) var(--q-motion-ease),
+    opacity var(--q-motion-fast) var(--q-motion-ease);
 }
 
 .q-btn:focus-visible {
