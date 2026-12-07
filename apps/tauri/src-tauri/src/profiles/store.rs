@@ -1,5 +1,6 @@
 //! App-data SQLite for connection metadata (no passwords / connection strings).
 
+use crate::connection::DriverKind;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -13,8 +14,8 @@ const SCHEMA_VERSION: i32 = 2;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConnectionProfile {
     pub id: String,
-    /// Driver family: `sqlite` | `postgres` | `mysql` | `redis` (… later).
-    pub driver: String,
+    /// Driver family — the typed enum; the column keeps the snake_case text.
+    pub driver: DriverKind,
     pub name: String,
     /// SQLite file path (absolute).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,7 +45,7 @@ impl ConnectionProfile {
         let now = now_rfc3339();
         Self {
             id: Uuid::new_v4().to_string(),
-            driver: "sqlite".into(),
+            driver: DriverKind::Sqlite,
             name: name.into(),
             path: Some(path.into()),
             host: None,
@@ -69,7 +70,7 @@ impl ConnectionProfile {
         let now = now_rfc3339();
         Self {
             id: Uuid::new_v4().to_string(),
-            driver: "postgres".into(),
+            driver: DriverKind::Postgres,
             name: name.into(),
             path: None,
             host: Some(host.into()),
@@ -94,7 +95,7 @@ impl ConnectionProfile {
         let now = now_rfc3339();
         Self {
             id: Uuid::new_v4().to_string(),
-            driver: "mysql".into(),
+            driver: DriverKind::Mysql,
             name: name.into(),
             path: None,
             host: Some(host.into()),
@@ -120,7 +121,7 @@ impl ConnectionProfile {
         let now = now_rfc3339();
         Self {
             id: Uuid::new_v4().to_string(),
-            driver: "redis".into(),
+            driver: DriverKind::Redis,
             name: name.into(),
             path: None,
             host: Some(host.into()),
@@ -146,7 +147,7 @@ impl ConnectionProfile {
         let now = now_rfc3339();
         Self {
             id: Uuid::new_v4().to_string(),
-            driver: "mongo".into(),
+            driver: DriverKind::Mongo,
             name: name.into(),
             path: None,
             host: Some(host.into()),
@@ -281,9 +282,6 @@ impl ProfileStore {
         }
         if profile.name.trim().is_empty() {
             return Err(ProfileStoreError::Invalid("profile name is empty".into()));
-        }
-        if profile.driver.trim().is_empty() {
-            return Err(ProfileStoreError::Invalid("profile driver is empty".into()));
         }
         let conn = self.lock()?;
         conn.execute(

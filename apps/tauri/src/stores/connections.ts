@@ -152,7 +152,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       connected,
     };
   }
-  if (p.driver === "mongo" || p.driver === "mongodb") {
+  if (p.driver === "mongo") {
     const host = p.host?.trim();
     if (!host) return null;
     return {
