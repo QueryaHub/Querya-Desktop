@@ -6,6 +6,7 @@ import {
   extHostStop,
   mountHelloPanel,
 } from "../../api/extensions";
+import { formatConnectionError } from "../../api/connection";
 import { useShellStatusStore } from "../../stores/shellStatus";
 import {
   type SduiActionEvent,
@@ -51,7 +52,7 @@ async function boot() {
     sessionId.value = mounted.sessionId;
     descriptor.value = mounted.descriptor;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = formatConnectionError(err);
     await teardown();
   } finally {
     loading.value = false;
@@ -73,7 +74,7 @@ async function onAction(e: SduiActionEvent) {
       const pong = await extHostCall(sessionId.value, "system.ping");
       lastAction.value = `system.ping → ${JSON.stringify(pong)}`;
     } catch (err) {
-      lastAction.value = err instanceof Error ? err.message : String(err);
+      lastAction.value = formatConnectionError(err);
     }
     return;
   }
