@@ -1082,6 +1082,25 @@ pub fn mcp_shim_executable() -> Result<String, String> {
 }
 
 /// Spawn an extension process and run `system.handshake` (#1903).
+/// The extensions catalog: every binary the view may spawn (#2024 policy).
+/// Today that is the hello-panel sidecar — resolved through
+/// [`crate::extensions::paths::hello_panel_executable`], which itself honours
+/// `QUERYA_HELLO_PANEL_BIN`. New extensions join this list; validation keeps
+/// the spawn surface the catalog rather than the whole disk.
+fn extension_catalog() -> Vec<std::path::PathBuf> {
+    crate::extensions::paths::hello_panel_executable()
+        .into_iter()
+        .collect()
+}
+
+/// Canonical-path membership: a symlink to a catalog binary is the same
+/// binary; unresolvable (not-yet-existing) paths compare as-is.
+fn executable_in_catalog(path: &std::path::Path, catalog: &[std::path::PathBuf]) -> bool {
+    let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let target = canon(path);
+    catalog.iter().any(|allowed| canon(allowed) == target)
+}
+
 #[tauri::command]
 pub async fn ext_host_start(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
@@ -1090,9 +1109,16 @@ pub async fn ext_host_start(
     args: Option<Vec<String>>,
     handshake_params: Option<serde_json::Value>,
 ) -> Result<crate::extensions::ExtensionSessionInfo, String> {
+    let path = std::path::PathBuf::from(executable);
+    if !executable_in_catalog(&path, &extension_catalog()) {
+        return Err(format!(
+            "extension executable is not in the catalog: {}",
+            path.display()
+        ));
+    }
     host.start(
         session_id,
-        std::path::PathBuf::from(executable),
+        path,
         args.unwrap_or_default(),
         handshake_params.unwrap_or(serde_json::json!({})),
     )
@@ -1136,4 +1162,71 @@ pub async fn ext_host_list(
 #[tauri::command]
 pub fn ext_hello_panel_executable() -> Result<String, String> {
     crate::extensions::hello_panel_executable().map(|p| p.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_membership_rejects_foreign_paths() {
+        let allowed = std::path::PathBuf::from("/opt/querya/querya-ext-hello-panel");
+        let catalog = [allowed.clone()];
+        assert!(executable_in_catalog(&allowed, &catalog));
+        assert!(!executable_in_catalog(
+            &std::path::PathBuf::from("/bin/sh"),
+            &catalog
+        ));
+        // An empty catalog rejects everything.
+        assert!(!executable_in_catalog(&allowed, &[]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn catalog_membership_follows_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!(
+            "querya-catalog-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real-ext");
+        std::fs::write(&real, b"#!/bin/sh\n").unwrap();
+        let link = dir.join("link-ext");
+        symlink(&real, &link).unwrap();
+        // The symlink to a catalog binary IS the catalog binary.
+        assert!(executable_in_catalog(&link, std::slice::from_ref(&real)));
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&real);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_membership_normalizes_relative_paths() {
+        // `dir/../ext` and `ext` canonicalize to the same file.
+        let dir = std::env::temp_dir().join(format!(
+            "querya-catalog-rel-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("ext");
+        std::fs::write(&real, b"#!/bin/sh\n").unwrap();
+        // `sub/../ext` canonicalizes to `ext` — canonicalize needs the path
+        // to exist, so `sub` gets created for the walk.
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let roundabout = sub.join("..").join("ext");
+        assert!(executable_in_catalog(&roundabout, std::slice::from_ref(&real)));
+        let _ = std::fs::remove_file(&real);
+        let _ = std::fs::remove_dir(&sub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
