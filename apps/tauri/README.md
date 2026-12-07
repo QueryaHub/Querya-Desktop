@@ -68,6 +68,7 @@ UI-core first: empty hero → **Demo** (offline catalog) or Open SQLite → conn
 | `pnpm test` | Vitest (query stream accumulator smoke) |
 | `pnpm tauri build` | Native bundles (platform default) |
 | `pnpm tauri:build:linux` | Linux **AppImage** + **`.deb`** only |
+| `pnpm tauri:build:macos` | macOS **`.app`** + **`.dmg`** only |
 | `pnpm tauri:build:windows` | Windows **NSIS** + **MSI** only |
 
 SQLite fixture: [`fixtures/smoke.db`](./fixtures/smoke.db) — exercised by `cargo test` (`connect_introspect_query_fixture`).
@@ -111,6 +112,34 @@ Notes:
   with typical desktops (see [Tauri AppImage docs](https://v2.tauri.app/distribute/appimage/)).
 - Flutter installable packages stay on `com.queryahub.querya_desktop`; this Tauri
   client uses `com.queryahub.querya-tauri` so dual-ship does not collide.
+
+## macOS packages (app / dmg)
+
+On macOS, `tauri.macos.conf.json` narrows bundle targets to **app** + **dmg**
+(`.app` under `bundle/macos/`, `.dmg` under `bundle/dmg/`). Minimum system
+version is **10.15** — the same `MACOSX_DEPLOYMENT_TARGET` the Flutter mac
+project uses — with the hardened runtime on and `entitlements.plist` granting
+WKWebView its JIT + unsigned-executable-memory keys.
+
+```bash
+cd apps/tauri
+pnpm install
+pnpm tauri:build:macos
+```
+
+Without signing secrets the bundle stays **unsigned** — fine locally
+(Gatekeeper: right-click → Open). The release workflow supplies:
+
+| Env var | Purpose |
+|---|---|
+| `APPLE_CERTIFICATE` | base64 Developer ID `.p12` — the bundler imports it into a temp keychain |
+| `APPLE_CERTIFICATE_PASSWORD` | the p12 password |
+| `APPLE_ID` + `APPLE_PASSWORD` + `APPLE_TEAM_ID` | notarization via app-specific password |
+| `APPLE_API_KEY` / `APPLE_API_ISSUER` / `APPLE_API_KEY_PATH` | …or the App Store Connect API-key flow |
+
+Config keys `bundle.macOS.signingIdentity` / `providerShortName` stay as
+local overrides; `SKIP_STAPLING=1` skips waiting for the notarization ticket
+(the first notarization can take hours).
 
 ## Windows packages (NSIS / MSI)
 

@@ -40,7 +40,7 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 |---|---|---|
 | Flutter macOS | Developer ID + notarize | Apple secrets в `release.yml` |
 | Tauri updater | minisign (Ed25519) | pubkey — `apps/tauri/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`; приватный — secret `TAURI_SIGNING_PRIVATE_KEY` (репо-secret задан), файл `querya-updater.key` gitignored, живёт на dev-машине — **сделать бэкап** |
-| Tauri macOS | signing/notarize | issue [#1907](https://github.com/QueryaHub/Querya-Desktop/issues/1907) |
+| Tauri macOS | signing/notarize | `APPLE_CERTIFICATE`(+`_PASSWORD`) и `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` (или API-key flow) — таблица в `apps/tauri/README.md` |
 
 Потеря приватного ключа = новые апдейты не подписать (старые установленные версии проверяются pubkey, зашитым в них же).
 
@@ -51,6 +51,7 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 | `.deb` | `Package: querya-desktop` → `/opt/querya-desktop` + `/usr/bin/querya_desktop` | `Package: querya` → `/usr/bin/querya_desktop_tauri` + sidecars (`querya-mcp`, `querya-ext-*`) |
 | `.rpm` | да (`release.yml`) | план — с tauri-release |
 | AppImage | да (`scripts/linux/build_appimage.sh`) | да — job `package-linux` в `tauri-ci.yml` |
+| macOS `.app` / `.dmg` | signed + notarized (`release.yml`: `MACOS_CERTIFICATE_P12` + notarytool) | app + dmg — job `package-macos`; signing/notarize-секреты в README (#1907) |
 | Windows-инсталляторы | Inno Setup `*-windows-setup.exe` (`packaging/windows/querya.iss`) | NSIS `*-setup.exe` + MSI `*.msi` — `tauri.windows.conf.json`, job `package-windows` (#1908); per-user, upgradeCode закреплён |
 | Flatpak / Flathub | да (`org.gnome.Platform//48`, `packaging/linux/flatpak/`) | позже |
 | AUR | `querya-desktop` | позже |
@@ -62,11 +63,11 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 ## Где брать Tauri-артефакты сегодня
 
 1. **Локально:** `cd apps/tauri && pnpm tauri:build:linux` → `target/release/bundle/{appimage,deb}/`.
-2. **CI:** jobs `package-linux` (AppImage + deb, проверка control-метаданных и install smoke test) и `package-windows` (NSIS + MSI) в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускаются на push в `epic/tauri-migration` и вручную (`workflow_dispatch`); артефакты `querya-tauri-linux-packages` / `querya-tauri-windows-packages` (retention 14 дней).
+2. **CI:** jobs `package-linux` (AppImage + deb), `package-windows` (NSIS + MSI) и `package-macos` (app + dmg) в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускаются на push в `epic/tauri-migration` и вручную (`workflow_dispatch`); артефакты `querya-tauri-{linux,windows,macos}-packages` (retention 14 дней). Linux-job проверяет control-метаданные deb и делает install smoke test.
 3. **Формальный релиз** — после первого тега `querya-tauri-vX.Y.Z` и `tauri-release.yml`.
 
 ## Связанное
 
-- [#1854](https://github.com/QueryaHub/Querya-Desktop/issues/1854) — epic packaging & dual-ship (Linux ✅ #1906, updater stub ✅ #1909, macOS #1907, Windows ✅ #1908, этот док ✅ #1910).
+- [#1854](https://github.com/QueryaHub/Querya-Desktop/issues/1854) — epic packaging & dual-ship (Linux ✅ #1906, updater stub ✅ #1909, macOS ✅ #1907, Windows ✅ #1908, этот док ✅ #1910).
 - [#1843](https://github.com/QueryaHub/Querya-Desktop/issues/1843) — зонтичный эпик миграции.
 - [tags-and-releases.md](tags-and-releases.md) — Flutter-теги, beta-канал, promote/rollback.

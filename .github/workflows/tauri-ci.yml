@@ -230,14 +230,30 @@ jobs:
           test "${#SETUPS[@]}" -eq 1 || { echo "expected exactly 1 setup.exe, got ${#SETUPS[@]}"; exit 1; }
           SETUP="${SETUPS[0]}"
           INSTALL_DIR="$RUNNER_TEMP/querya-install"
+          # NSIS dropped the forward slash from a mixed-separator /D value —
+          # both invocation rounds landed in `…\_tempquerya-install` with no
+          # separator. Feed /D a uniform backslash path; the probes keep the
+          # mixed form (MSYS tools accept both).
+          INSTALL_DIR_NSIS=$(printf '%s' "$INSTALL_DIR" | tr '/' '\\')
           # MSYS mangles a bare /S into the path S:\ — the installer then opens
           # its GUI and waits for a phantom user forever (the first dispatch
           # burned its whole 45-min timeout that way). NO_PATHCONV keeps the
           # flags literal; cmd start /wait keeps bash attached to the real
           # process; timeout fails the step loudly instead of eating the job.
+          # /D stays UNQUOTED: NSIS documents the bare value form, and a
+          # quoted /D="…" can leave the quotes inside $INSTDIR — the install
+          # then lands in a directory no probe looks for. /LOG writes the
+          # install transcript ("Install Log.txt" in %TEMP%) — when the probe
+          # comes up empty it is the only eye-witness.
+          echo "install start: $(date -u +%FT%TZ)"
+          # Direct invocation — the cmd/start layer ate a slash from the /D
+          # path (the install landed in `…\_tempquerya-install` with no
+          # separator between RUNNER_TEMP and the target dir). timeout still
+          # fails the step loudly; NO_PATHCONV keeps /S and /D= literal.
           MSYS_NO_PATHCONV=1 timeout -k 10 300 \
-            cmd /c start /wait "" "$SETUP" /S /D="$INSTALL_DIR" \
+            "$SETUP" /S /LOG /D=$INSTALL_DIR_NSIS \
             || { echo "NSIS silent install failed or timed out"; exit 1; }
+          echo "install end: $(date -u +%FT%TZ)"
           # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
           # not productName — derive both lists from cargo metadata so a rename
           # or a new [[bin]] fails this gate instead of rotting here.
@@ -263,8 +279,26 @@ jobs:
               ROOT=$(dirname "$FOUND")
             else
               echo "install diagnostics — pwd: $(pwd)"
-              echo "USERPROFILE=$USERPROFILE LOCALAPPDATA=$LOCALAPPDATA PROGRAMFILES=$PROGRAMFILES"
-              find "$USERPROFILE" -maxdepth 3 -name "*.exe" 2>/dev/null | head -10 || true
+              echo "INSTALL_DIR=$INSTALL_DIR"
+              ls -la "$INSTALL_DIR" 2>/dev/null || echo "INSTALL_DIR absent"
+              echo "USERPROFILE=$USERPROFILE LOCALAPPDATA=$LOCALAPPDATA PROGRAMFILES=$PROGRAMFILES RUNNER_TEMP=$RUNNER_TEMP"
+              # The NSIS transcript is the eye-witness: it names $INSTDIR and
+              # every file it wrote.
+              echo "--- NSIS log tail:"
+              # /LOG writes "Install Log.txt" to the installer's %TEMP%
+              # (LOCALAPPDATA\Temp), which is not RUNNER_TEMP on this runner.
+              NSIS_LOG=$(find "$LOCALAPPDATA/Temp" "$RUNNER_TEMP" -maxdepth 2 -iname "*log*.txt" 2>/dev/null | head -1 || true)
+              if [ -n "$NSIS_LOG" ]; then
+                echo "== $NSIS_LOG"
+                tail -30 "$NSIS_LOG" || true
+              else
+                echo "(no log file in $RUNNER_TEMP)"
+                ls "$RUNNER_TEMP" 2>/dev/null | head -15 || true
+              fi
+              # Any Querya-ish exe anywhere on the two drives — catches a
+              # productName-named install (`Querya.exe`) and unexpected roots.
+              echo "--- any querya exe:"
+              find /d/a /c/Users/runneradmin -maxdepth 6 -iname "*querya*.exe" 2>/dev/null | grep -v "/bundle/" | head -10 || true
             fi
           fi
           test -x "$ROOT/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
@@ -278,5 +312,80 @@ jobs:
           path: |
             apps/tauri/src-tauri/target/release/bundle/nsis/*.exe
             apps/tauri/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+
+  package-macos:
+    name: macOS bundles (app + dmg)
+    # Proves `tauri.macos.conf.json` targets for release (#1907). Heavier than
+    # check/test — keep on epic pushes + manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build app + dmg
+        shell: bash
+        run: |
+          # rust-cache may restore stale bundles; drop them so the asserted
+          # artifacts are provably the ones just built (parity: package-linux).
+          rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
+          pnpm tauri:build:macos
+
+      - name: List bundle artifacts
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.app' \) -print
+          test -n "$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | head -1)"
+          test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' 2>/dev/null | head -1)"
+
+      - name: Inspect app bundle (sidecars beside the main binary)
+        shell: bash
+        run: |
+          APP=$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP" || { echo "no .app bundle"; exit 1; }
+          # Parity with package-linux/windows: the runtime resolves the MCP
+          # shim and the extension host as siblings of the main binary, so
+          # they must land in Contents/MacOS beside it.
+          # Fail closed: a metadata/jq/grep failure kills the step instead
+          # of quietly checking a hardcoded list that may have drifted.
+          BINS=$(cargo metadata --no-deps --format-version 1 \
+            --manifest-path src-tauri/Cargo.toml \
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+          SIDECARS=$(echo "$BINS" | grep '^querya-')
+          test -n "$MAIN_BIN" || { echo "no main bin derived"; exit 1; }
+          test -x "$APP/Contents/MacOS/$MAIN_BIN" || { echo "$MAIN_BIN not in Contents/MacOS"; ls "$APP/Contents/MacOS" || true; exit 1; }
+          for sidecar in $SIDECARS; do
+            test -x "$APP/Contents/MacOS/$sidecar" || { echo "sidecar missing: $sidecar (looked in Contents/MacOS)"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-macos-packages
+          path: |
+            apps/tauri/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/tauri/src-tauri/target/release/bundle/macos/*.app
           if-no-files-found: error
           retention-days: 14
