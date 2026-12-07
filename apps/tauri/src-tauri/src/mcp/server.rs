@@ -114,8 +114,11 @@ impl QueryaMcpServer {
         let mut row_count = 0u64;
         let mut error: Option<String> = None;
 
+        // read_only: the SQLite stream handle opens without write access,
+        // so the database itself is the second gate under assert_read_only
+        // (#2026).
         self.registry
-            .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, |ev| {
+            .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, true, |ev| {
                 match ev {
                     QueryEvent::Columns { names } => columns = names,
                     QueryEvent::Rows {

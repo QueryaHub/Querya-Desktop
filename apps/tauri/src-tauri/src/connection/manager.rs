@@ -262,14 +262,16 @@ impl ConnectionRegistry {
     }
 
     /// Stream a query through the SQLite session API (commands stay thin).
+    /// `read_only` opens the stream handle without write access (#2026).
     pub fn execute_sqlite_query(
         &self,
         id: &ConnectionId,
         sql: &str,
         limit: Option<usize>,
+        read_only: bool,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
-        self.with_sqlite(id, |s| s.execute_streaming(sql, limit, emit))
+        self.with_sqlite(id, |s| s.execute_streaming(sql, limit, read_only, emit))
     }
 
     pub fn with_postgres<T>(
@@ -336,13 +338,16 @@ impl ConnectionRegistry {
     ///
     /// `confirmed` must be true for DROP / TRUNCATE / unconditional DELETE|UPDATE
     /// (see `sql_guard::assert_query_allowed`); otherwise returns
-    /// [`ConnectionError::NeedsConfirmation`].
+    /// [`ConnectionError::NeedsConfirmation`]. `read_only` opens the SQLite
+    /// stream handle without write access — MCP passes true (#2026); the
+    /// server drivers ignore it.
     pub fn execute_query(
         &self,
         id: &ConnectionId,
         sql: &str,
         limit: Option<usize>,
         confirmed: bool,
+        read_only: bool,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
         let driver = self
@@ -353,7 +358,7 @@ impl ConnectionRegistry {
         }
         super::sql_guard::assert_query_allowed(sql, driver, confirmed)?;
         match driver {
-            DriverKind::Sqlite => self.execute_sqlite_query(id, sql, limit, emit),
+            DriverKind::Sqlite => self.execute_sqlite_query(id, sql, limit, read_only, emit),
             DriverKind::Postgres => {
                 self.with_postgres(id, |s| s.execute_streaming(sql, limit, emit))
             }
@@ -643,7 +648,7 @@ mod tests {
             })
             .unwrap();
         let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, false, |_| Ok(()))
+            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, |_| Ok(()))
             .unwrap_err();
         match err {
             ConnectionError::SqlGuard { rule, .. } => {
@@ -676,7 +681,7 @@ mod tests {
             })
             .unwrap();
         let mut events = Vec::new();
-        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), |ev| {
+        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), false, |ev| {
             events.push(ev);
             Ok(())
         })
