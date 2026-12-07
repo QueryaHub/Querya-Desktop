@@ -291,6 +291,14 @@ watch(
   gap: 0.15rem;
 }
 
+/* Row chrome reuses the connection-tree tokens (#2063 / audit C48):
+ * Flutter InkWell borderRadius 4 + hoverColor primary@0.07
+ * (querya_connection_tree_row.dart:128-129); selection = fill primary@0.12
+ * + 1px border primary@0.35 on radius 4 (:335-346), painted as an inset
+ * shadow so selection never shifts the row (SqlObjectTreeNodes.vue:427-430
+ * pattern). The old accent mixes sat ~2 RGB steps from the sidebar bg in
+ * both themes, and --q-accent always resolves, so the #3b82f6 fallback was
+ * dead (docs/ui-audit-2026-12-08.md C48/C60). */
 .col {
   width: 100%;
   text-align: left;
@@ -300,27 +308,35 @@ watch(
   font: inherit;
   font-size: 0.85rem;
   padding: 0.35rem 0.45rem;
-  border-radius: 6px;
+  border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
 
 .col:hover {
-  background: color-mix(in srgb, var(--q-accent, #3b82f6) 12%, transparent);
+  background: var(--q-tree-row-hover);
 }
 
 .col.active {
-  background: color-mix(in srgb, var(--q-accent, #3b82f6) 22%, transparent);
+  background: var(--q-tree-row-selected);
+  box-shadow: inset 0 0 0 1px var(--q-tree-row-selected-border);
+  /* Selected label goes w600 — querya_connection_tree_row.dart:169-174. */
   font-weight: 600;
 }
 
+/* Audit C40 (docs/ui-audit-2026-12-08.md): --q-accent resolves in both
+ * themes (#e4e4e7 light / #27272a dark), so #3b82f6 was dead and
+ * #fff-on-accent measured ≈1.2:1 in light. Flutter filled buttons are the
+ * primary pair: --q-primary / --q-primary-foreground (tokens.css:124-125
+ * light #0e7490/#fff, :154-155 dark #22d3ee/#0a0a0a) — dead hex fallbacks
+ * dropped. */
 .run {
   font: inherit;
   font-size: 0.85rem;
   padding: 0.35rem 0.75rem;
   border-radius: 6px;
   border: 1px solid var(--q-border);
-  background: var(--q-accent, #3b82f6);
-  color: #fff;
+  background: var(--q-primary);
+  color: var(--q-primary-foreground);
   cursor: pointer;
 }
 
@@ -340,7 +356,9 @@ watch(
   padding: 0.75rem;
   border-radius: 8px;
   border: 1px solid var(--q-border);
-  background: color-mix(in srgb, var(--q-surface) 88%, #000 12%);
+  /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
+   * muted token (#f4f4f5 light / #18181b dark), same 88/12 ratio. */
+  background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
   font-size: 0.78rem;
   line-height: 1.45;
@@ -358,7 +376,9 @@ watch(
 
 .err {
   margin: 0;
-  color: #ef4444;
+  /* C60: the only error string in the app not on --q-danger — #ef4444
+   * fails AA on white (tokens.css:44-56). */
+  color: var(--q-danger);
   font-size: 0.85rem;
 }
 </style>
