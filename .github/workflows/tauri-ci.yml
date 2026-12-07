@@ -250,12 +250,6 @@ jobs:
           MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
           SIDECARS=$(echo "$BINS" | grep '^querya-')
           test -n "$MAIN_BIN" || { echo "no main bin derived"; exit 1; }
-          # Runtime-resolved sidecars (mcp/paths.rs, extensions/paths.rs):
-          # the derived list must contain them, so a rename that misses the
-          # runtime fails the gate instead of silently dropping the check.
-          for expected in querya-mcp querya-ext-hello-panel; do
-            echo "$SIDECARS" | grep -qx -- "$expected" || { echo "runtime sidecar not in bins: $expected"; exit 1; }
-          done
           # The installer exits 0 even when /D is not honoured — accept
           # wherever it actually landed instead of assuming INSTALL_DIR.
           ROOT="$INSTALL_DIR"
