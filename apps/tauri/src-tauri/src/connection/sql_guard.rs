@@ -7,9 +7,10 @@
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
-use sqlparser::ast::{ObjectType, Query, SetExpr, Statement};
+use sqlparser::ast::{ObjectType, Query, Select, SetExpr, Statement, Visit, Visitor};
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
+use std::ops::ControlFlow;
 
 /// Stable rule ids for typed IPC / future audit logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,36 +147,54 @@ pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
     ))
 }
 
-/// True when the query body mutates nothing: SELECT / VALUES / parenthesized
-/// and set-operation forms whose every side is read-only. DML shapes —
-/// including the bodies of Postgres data-modifying CTEs — are writes.
-fn set_expr_is_read_only(expr: &SetExpr) -> bool {
-    match expr {
-        SetExpr::Select(_) | SetExpr::Values(_) => true,
-        SetExpr::Query(inner) => query_is_read_only(inner),
-        SetExpr::SetOperation { left, right, .. } => {
-            set_expr_is_read_only(left) && set_expr_is_read_only(right)
+/// Read-only probe for the AST walk (#2026 review): sqlparser's default
+/// [`Visit`] recursion reaches every nested Query/Select — CTE bodies,
+/// derived-table subqueries, scalar subqueries alike — and the probe flags
+/// any write shape it meets, so the gate cannot drift apart from the
+/// recursion again.
+#[derive(Default)]
+struct ReadOnlyProbe {
+    found_write: bool,
+}
+
+impl Visitor for ReadOnlyProbe {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        // DML shapes — including Postgres data-modifying CTE bodies, which
+        // hide their write behind the SELECT shape.
+        if matches!(
+            query.body.as_ref(),
+            SetExpr::Insert(_)
+                | SetExpr::Update(_)
+                | SetExpr::Delete(_)
+                | SetExpr::Merge(_)
+                | SetExpr::Table(_)
+        ) {
+            self.found_write = true;
         }
-        SetExpr::Insert(_)
-        | SetExpr::Update(_)
-        | SetExpr::Delete(_)
-        | SetExpr::Merge(_)
-        | SetExpr::Table(_) => false,
+        // Row locks (FOR UPDATE / FOR SHARE) make the read write-adjacent —
+        // Flutter `select_into_or_lock` parity.
+        if !query.locks.is_empty() {
+            self.found_write = true;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &Select) -> ControlFlow<()> {
+        // SELECT ... INTO creates a table (Postgres) or writes a file
+        // (MySQL INTO OUTFILE) — Flutter `select_into_or_lock` parity.
+        if select.into.is_some() {
+            self.found_write = true;
+        }
+        ControlFlow::Continue(())
     }
 }
 
 fn query_is_read_only(query: &Query) -> bool {
-    // Recurse into every CTE: a data-modifying CTE hides its write behind
-    // the SELECT shape (#2026 review).
-    query
-        .with
-        .as_ref()
-        .is_none_or(|with| {
-            with.cte_tables
-                .iter()
-                .all(|cte| query_is_read_only(&cte.query))
-        })
-        && set_expr_is_read_only(query.body.as_ref())
+    let mut probe = ReadOnlyProbe::default();
+    let _ = Visit::visit(query, &mut probe);
+    !probe.found_write
 }
 
 fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
@@ -389,6 +408,23 @@ mod tests {
         // Both sides of a set operation are gated.
         read_only_block(
             "(SELECT 1) UNION (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d)",
+            DriverKind::Postgres,
+        );
+        // Derived-table subqueries hide writes too — the walk reaches every
+        // nested Query (#2026 review).
+        read_only_block(
+            "SELECT * FROM (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d) x",
+            DriverKind::Postgres,
+        );
+        // SELECT-side writes, Flutter `select_into_or_lock` parity:
+        // SELECT … INTO creates a table, row locks make the read
+        // write-adjacent.
+        read_only_block("SELECT id INTO new_tbl FROM t", DriverKind::Postgres);
+        read_only_block("SELECT * FROM t FOR UPDATE", DriverKind::Postgres);
+        read_only_block("SELECT * FROM t FOR SHARE", DriverKind::Postgres);
+        // …while a read-only subquery in the same position stays allowed.
+        read_only(
+            "SELECT * FROM (SELECT id FROM t) x WHERE id IN (SELECT id FROM t)",
             DriverKind::Postgres,
         );
         // Read-only CTEs still pass, including multi-CTE chains.
