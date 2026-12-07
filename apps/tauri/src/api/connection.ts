@@ -97,7 +97,7 @@ export type ConnectionProfile = {
   bastion_username?: string | null;
   bastion_auth?: string | null;
   bastion_key_path?: string | null;
-  /** Canonical TLS mode (#2020): `prefer` | `require` | `disable`; absent = driver default. */
+  /** Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` | `verify-full` | `disable`; absent = driver default. */
   ssl_mode?: string | null;
   sort_order: number;
   created_at: string;

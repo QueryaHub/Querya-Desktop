@@ -450,7 +450,7 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 bastion_username TEXT,
                 bastion_auth TEXT,
                 bastion_key_path TEXT,
-                -- Canonical TLS mode (#2020): prefer | require | disable.
+                -- Canonical TLS mode (#2020): the connection::ssl vocabulary.
                 ssl_mode TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort

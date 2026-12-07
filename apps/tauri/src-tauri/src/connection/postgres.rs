@@ -113,7 +113,7 @@ pub struct PostgresConnectParams {
     pub user: String,
     pub password: Option<String>,
     pub id: Option<ConnectionId>,
-    /// Canonical ssl mode (`prefer`/`require`/`disable`, #2020); `None` →
+    /// Canonical ssl mode (the `ssl` vocabulary, #2020); `None` →
     /// `Prefer`, and on the URL path whatever `?sslmode=` said.
     pub ssl_mode: Option<String>,
 }
