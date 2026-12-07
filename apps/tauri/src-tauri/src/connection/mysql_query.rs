@@ -3,11 +3,12 @@
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::mysql::MySqlPool;
-use super::query::QueryEvent;
+use super::query::{self, QueryEvent};
 use super::runtime;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
+use serde_json::value::RawValue;
 use sqlx::mysql::{MySqlRow, MySqlTypeInfo, MySqlValueRef};
 use sqlx::{Column, Decode, Executor, Row, TypeInfo, ValueRef};
 use std::time::Instant;
@@ -66,7 +67,10 @@ pub fn execute_streaming(
         emit(QueryEvent::Columns { names })?;
 
         let mut stream = sqlx::query(sql).fetch(&mut *conn);
-        let mut batch: Vec<Vec<serde_json::Value>> = Vec::with_capacity(batch_size);
+        // Cells are written straight into one JSON buffer per batch — no
+        // intermediate Value tree, no per-row Vec (#2043).
+        let mut buf = String::with_capacity(batch_size * 64);
+        let mut row_in_batch = 0usize;
         let mut offset: u64 = 0;
         let mut row_count: u64 = 0;
         let mut truncated = false;
@@ -82,22 +86,38 @@ pub fn execute_streaming(
                 truncated = true;
                 break;
             }
-            batch.push(mysql_row_to_json(&row, &decoders));
+            if row_in_batch == 0 {
+                buf.push('[');
+            } else {
+                buf.push(',');
+            }
+            buf.push('[');
+            for (i, kind) in decoders.iter().enumerate() {
+                if i > 0 {
+                    buf.push(',');
+                }
+                write_mysql_cell(&mut buf, &row, i, *kind);
+            }
+            buf.push(']');
+            row_in_batch += 1;
             row_count += 1;
-            if batch.len() >= batch_size {
-                let rows_out = std::mem::replace(&mut batch, Vec::with_capacity(batch_size));
-                let n = rows_out.len() as u64;
-                emit(QueryEvent::Rows {
-                    rows: rows_out,
+            if row_in_batch >= batch_size {
+                buf.push(']');
+                let ev = QueryEvent::Rows {
+                    rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
                     offset,
-                })?;
-                offset += n;
+                };
+                offset += batch_size as u64;
+                row_in_batch = 0;
+                buf = String::with_capacity(batch_size * 64);
+                emit(ev)?;
             }
         }
 
-        if !batch.is_empty() {
+        if row_in_batch > 0 {
+            buf.push(']');
             emit(QueryEvent::Rows {
-                rows: batch,
+                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
                 offset,
             })?;
         }
@@ -156,61 +176,103 @@ impl CellKind {
     }
 }
 
-fn mysql_row_to_json(row: &MySqlRow, decoders: &[CellKind]) -> Vec<serde_json::Value> {
-    decoders
-        .iter()
-        .enumerate()
-        .map(|(i, kind)| mysql_cell(row, i, *kind))
-        .collect()
-}
-
-fn mysql_cell(row: &MySqlRow, i: usize, kind: CellKind) -> serde_json::Value {
+/// Cell → JSON text written straight into the batch buffer (#2043);
+/// undecodable cells stay `null` like the old `unwrap_or(Value::Null)`.
+fn write_mysql_cell(out: &mut String, row: &MySqlRow, i: usize, kind: CellKind) {
     let Ok(raw) = row.try_get_raw(i) else {
-        return serde_json::Value::Null;
+        out.push_str("null");
+        return;
     };
     if raw.is_null() {
-        return serde_json::Value::Null;
+        out.push_str("null");
+        return;
     }
-    decode_cell(raw.clone(), kind).unwrap_or(serde_json::Value::Null)
+    if !write_mysql_cell_decoded(out, raw.clone(), kind) {
+        out.push_str("null");
+    }
 }
 
-fn decode_cell(raw: MySqlValueRef<'_>, kind: CellKind) -> Option<serde_json::Value> {
+fn write_mysql_cell_decoded(
+    out: &mut String,
+    raw: MySqlValueRef<'_>,
+    kind: CellKind,
+) -> bool {
     match kind {
         CellKind::Bool => decode::<i8>(raw.clone())
             .or_else(|| decode::<bool>(raw).map(i8::from))
-            .map(|v| serde_json::Value::Bool(v != 0)),
+            .is_some_and(|v| {
+                out.push_str(if v != 0 { "true" } else { "false" });
+                true
+            }),
         CellKind::I64 => decode::<i64>(raw.clone())
             .or_else(|| decode::<i32>(raw.clone()).map(i64::from))
             .or_else(|| decode::<i16>(raw).map(i64::from))
-            .map(json_i64),
+            .is_some_and(|v| {
+                query::write_i64_json(out, v);
+                true
+            }),
         CellKind::U64 => decode::<u64>(raw.clone())
             .or_else(|| decode::<u32>(raw).map(u64::from))
-            .map(json_u64),
+            .is_some_and(|v| {
+                query::write_u64_json(out, v);
+                true
+            }),
         CellKind::F64 => decode::<f64>(raw.clone())
             .or_else(|| decode::<f32>(raw).map(f64::from))
-            .and_then(|v| serde_json::Number::from_f64(v).map(serde_json::Value::Number)),
-        CellKind::Decimal => decode::<Decimal>(raw)
-            .map(|v| serde_json::Value::String(v.normalize().to_string())),
-        CellKind::Text => decode::<String>(raw).map(serde_json::Value::String),
-        CellKind::Bytes => {
-            decode::<Vec<u8>>(raw).map(|v| serde_json::Value::String(bytes_to_hex(&v)))
-        }
-        CellKind::Date => {
-            decode::<NaiveDate>(raw).map(|v| serde_json::Value::String(v.to_string()))
-        }
-        CellKind::Time => {
-            decode::<NaiveTime>(raw).map(|v| serde_json::Value::String(v.to_string()))
-        }
-        CellKind::DateTime => decode::<NaiveDateTime>(raw)
-            .map(|v| serde_json::Value::String(v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())),
-        CellKind::Json => decode::<serde_json::Value>(raw.clone()).or_else(|| {
-            decode::<String>(raw).and_then(|s| serde_json::from_str(&s).ok())
-        }),
-        CellKind::Unknown => decode::<String>(raw.clone())
-            .map(serde_json::Value::String)
-            .or_else(|| {
-                decode::<Vec<u8>>(raw).map(|v| serde_json::Value::String(bytes_to_hex(&v)))
+            .is_some_and(|v| {
+                // from_f64 rejection (NaN/inf) → null, old behaviour.
+                query::write_f64_json(out, v);
+                true
             }),
+        CellKind::Decimal => decode::<Decimal>(raw)
+            .is_some_and(|v| {
+                query::write_json_str(out, &v.normalize().to_string());
+                true
+            }),
+        CellKind::Text => decode::<String>(raw)
+            .is_some_and(|v| {
+                query::write_json_str(out, &v);
+                true
+            }),
+        CellKind::Bytes => decode::<Vec<u8>>(raw).is_some_and(|v| {
+            query::write_json_str(out, &bytes_to_hex(&v));
+            true
+        }),
+        CellKind::Date => decode::<NaiveDate>(raw).is_some_and(|v| {
+            query::write_json_str(out, &v.to_string());
+            true
+        }),
+        CellKind::Time => decode::<NaiveTime>(raw).is_some_and(|v| {
+            query::write_json_str(out, &v.to_string());
+            true
+        }),
+        CellKind::DateTime => decode::<NaiveDateTime>(raw).is_some_and(|v| {
+            query::write_json_str(out, &v.format("%Y-%m-%dT%H:%M:%S%.f").to_string());
+            true
+        }),
+        CellKind::Json => {
+            if let Some(v) = decode::<serde_json::Value>(raw.clone()) {
+                query::write_value_json(out, &v);
+                return true;
+            }
+            decode::<String>(raw).is_some_and(|s| {
+                serde_json::from_str::<serde_json::Value>(&s)
+                    .is_ok_and(|v| {
+                        query::write_value_json(out, &v);
+                        true
+                    })
+            })
+        }
+        CellKind::Unknown => {
+            if let Some(s) = decode::<String>(raw.clone()) {
+                query::write_json_str(out, &s);
+                return true;
+            }
+            decode::<Vec<u8>>(raw).is_some_and(|v| {
+                query::write_json_str(out, &bytes_to_hex(&v));
+                true
+            })
+        }
     }
 }
 
@@ -219,25 +281,6 @@ where
     T: Decode<'r, sqlx::MySql>,
 {
     T::decode(raw).ok()
-}
-
-/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
-/// as strings so grid / staging / WHERE keep the exact id.
-fn json_i64(v: i64) -> serde_json::Value {
-    if v.unsigned_abs() > (1u64 << 53) - 1 {
-        serde_json::Value::String(v.to_string())
-    } else {
-        serde_json::Value::Number(v.into())
-    }
-}
-
-/// #2035: same precision guard for unsigned integers.
-fn json_u64(v: u64) -> serde_json::Value {
-    if v > (1u64 << 53) - 1 {
-        serde_json::Value::String(v.to_string())
-    } else {
-        serde_json::Value::Number(serde_json::Number::from(v))
-    }
 }
 
 fn bytes_to_hex(bytes: &[u8]) -> String {
@@ -259,7 +302,7 @@ mod tests {
     use crate::connection::manager::ConnectionSession;
     use crate::connection::mysql::{open_mysql, MysqlConnectParams};
     use crate::connection::query::QueryEvent;
-    use super::{json_i64, json_u64};
+    use super::super::query::{write_i64_json, write_u64_json};
 
     fn live_params() -> Option<MysqlConnectParams> {
         if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
@@ -332,20 +375,21 @@ mod tests {
 
     #[test]
     fn big_integers_go_as_strings() {
-        assert_eq!(json_i64(-1), serde_json::json!(-1));
-        assert_eq!(
-            json_i64(9007199254740993),
-            serde_json::Value::String("9007199254740993".into())
-        );
-        assert_eq!(
-            json_u64(9007199254740992),
-            serde_json::Value::String("9007199254740992".into())
-        );
-        assert_eq!(
-            json_u64(u64::MAX),
-            serde_json::Value::String("18446744073709551615".into())
-        );
-        assert_eq!(json_u64(7), serde_json::json!(7));
+        let mut s = String::new();
+        write_i64_json(&mut s, -1);
+        assert_eq!(s, "-1");
+        s.clear();
+        write_i64_json(&mut s, 9007199254740993);
+        assert_eq!(s, "\"9007199254740993\"");
+        s.clear();
+        write_u64_json(&mut s, 9007199254740992);
+        assert_eq!(s, "\"9007199254740992\"");
+        s.clear();
+        write_u64_json(&mut s, u64::MAX);
+        assert_eq!(s, "\"18446744073709551615\"");
+        s.clear();
+        write_u64_json(&mut s, 7);
+        assert_eq!(s, "7");
     }
 }
 
