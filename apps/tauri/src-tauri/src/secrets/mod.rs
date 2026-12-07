@@ -4,5 +4,6 @@
 mod store;
 
 pub use store::{
+    bastion_account,
     KeyringSecretStore, MemorySecretStore, SecretError, SecretStore, SharedSecretStore,
 };

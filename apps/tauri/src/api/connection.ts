@@ -1,4 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  fromBastionPayload,
+  type SshBastionPayload,
+  type SshTunnelForm,
+} from "./sshTunnel";
 
 export type SchemaObjectKind = "table" | "view";
 
@@ -85,6 +90,13 @@ export type ConnectionProfile = {
   folder_id?: string | null;
   /** The connection runs through an SSH bastion (#2029); host/port are the remote target. */
   ssh_enabled?: boolean;
+  /** Persisted bastion form, non-secret half (#2150); the password or
+   * passphrase lives in the keyring. */
+  bastion_host?: string | null;
+  bastion_port?: number | null;
+  bastion_username?: string | null;
+  bastion_auth?: string | null;
+  bastion_key_path?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -175,6 +187,7 @@ export async function profilesConnectPostgres(opts: {
   tunnelHost?: string | null;
   tunnelPort?: number | null;
   sshEnabled?: boolean;
+  sshBastion?: SshBastionPayload | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_postgres", {
     request: {
@@ -189,6 +202,7 @@ export async function profilesConnectPostgres(opts: {
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
       sshEnabled: opts.sshEnabled ?? null,
+      sshBastion: opts.sshBastion ?? null,
     },
   });
 }
@@ -206,6 +220,7 @@ export async function profilesConnectMysql(opts: {
   tunnelHost?: string | null;
   tunnelPort?: number | null;
   sshEnabled?: boolean;
+  sshBastion?: SshBastionPayload | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mysql", {
     request: {
@@ -220,8 +235,21 @@ export async function profilesConnectMysql(opts: {
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
       sshEnabled: opts.sshEnabled ?? null,
+      sshBastion: opts.sshBastion ?? null,
     },
   });
+}
+
+/** Reconstruct the persisted SSH bastion form (#2150) — `null` when the
+ * profile carries no bastion, so callers can fall back to a direct dial. */
+export async function profilesBastionForm(
+  id: string,
+): Promise<SshTunnelForm | null> {
+  const payload = await invoke<SshBastionPayload | null>(
+    "profiles_bastion_form",
+    { id },
+  );
+  return payload ? fromBastionPayload(payload) : null;
 }
 
 export async function dbDisconnect(id: string): Promise<void> {
