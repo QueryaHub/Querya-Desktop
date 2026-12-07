@@ -27,6 +27,7 @@ vi.mock("../api/sshTunnel", () => ({
 }));
 
 import {
+  dbDisconnect,
   profilesConnectPostgres,
   profilesDelete,
   profilesUpsert,
@@ -155,6 +156,25 @@ describe("connections store — SSH reconnect (#2029)", () => {
     await store.removeConnection("pg1");
     expect(store.byId.has("pg1")).toBe(true);
     expect(useShellStatusStore().statusMessage).toContain("disk on fire");
+    // The row survives with a dead session — ensureConnected must re-open it.
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+  });
+
+  it("keeps the disconnect error visible (#2129)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(dbDisconnect).mockRejectedValueOnce(new Error("socket gone"));
+    await store.disconnect("pg1");
+    const message = useShellStatusStore().statusMessage ?? "";
+    expect(message).toContain("socket gone");
+    expect(message).not.toContain("Disconnected");
   });
 
   it("surfaces a failed detachFolder upsert (#2129)", async () => {
