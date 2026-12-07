@@ -223,6 +223,26 @@ jobs:
           test -n "$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | head -1)"
           test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' 2>/dev/null | head -1)"
 
+      - name: Inspect app bundle (sidecars beside the main binary)
+        shell: bash
+        run: |
+          APP=$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP" || { echo "no .app bundle"; exit 1; }
+          # Parity with package-linux/windows: the runtime resolves the MCP
+          # shim and the extension host as siblings of the main binary, so
+          # they must land in Contents/MacOS beside it.
+          BINS=$(cargo metadata --no-deps --format-version 1 \
+            --manifest-path src-tauri/Cargo.toml \
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name') || BINS=""
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1 || true)
+          test -n "$MAIN_BIN" || MAIN_BIN=querya_desktop_tauri
+          SIDECARS=$(echo "$BINS" | grep '^querya-' || true)
+          test -n "$SIDECARS" || SIDECARS="querya-mcp querya-ext-hello-panel"
+          test -x "$APP/Contents/MacOS/$MAIN_BIN" || { echo "$MAIN_BIN not in Contents/MacOS"; ls "$APP/Contents/MacOS" || true; exit 1; }
+          for sidecar in $SIDECARS; do
+            test -x "$APP/Contents/MacOS/$sidecar" || { echo "sidecar missing: $sidecar (looked in Contents/MacOS)"; exit 1; }
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: querya-tauri-macos-packages
