@@ -44,6 +44,7 @@ fn pg_params() -> Option<PostgresConnectParams> {
         user,
         password: Some(password),
         id: None,
+            ssl_mode: None,
     })
 }
 
@@ -66,6 +67,7 @@ fn mysql_params() -> Option<MysqlConnectParams> {
         user,
         password: Some(password),
         id: None,
+            ssl_mode: None,
     })
 }
 
