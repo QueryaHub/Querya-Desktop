@@ -196,6 +196,17 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     await expandNode(connId, node);
   }
 
+  /** TreeLoadError Retry — reset the node to idle and re-fetch. Resolves
+   * the ORIGINAL by id like toggleExpand: a filtered tree renders clones
+   * (filterTree spreads), so mutating the rendered node would leave the
+   * store untouched and the retry invisible (#2063 review). */
+  async function retryNode(connId: string, nodeId: string) {
+    const node = findNode(stateOf(connId).roots, nodeId);
+    if (!node) return;
+    node.children = { s: "idle" };
+    await expandNode(connId, node);
+  }
+
   function setFilter(connId: string, value: string) {
     stateOf(connId).filter = value;
   }
@@ -282,6 +293,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     loadFor,
     expandNode,
     toggleExpand,
+    retryNode,
     setFilter,
     drop,
     refresh,
