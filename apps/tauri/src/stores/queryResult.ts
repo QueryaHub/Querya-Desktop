@@ -1,6 +1,10 @@
 import { defineStore } from "pinia";
 import { ref, shallowRef } from "vue";
-import { dbExecuteQuery, type QueryEvent } from "../api/query";
+import {
+  dbExecuteQuery,
+  type QueryEvent,
+  type QueryEventHandler,
+} from "../api/query";
 import {
   applyQueryEvent,
   emptyAccumulatedQuery,
@@ -31,8 +35,28 @@ export const useQueryResultStore = defineStore("queryResult", () => {
   const affectedRows = ref<number | null>(null);
   const error = ref<string | null>(null);
 
+  /**
+   * Run token: bumped by every `reset()` / `setSnapshot()` — i.e. whenever a
+   * new result source takes over the store. Stream callbacks and post-await
+   * writes capture `generation` and drop themselves when it no longer matches,
+   * so a stale channel (or a slow `resolvePrimaryKeys`) cannot feed a newer
+   * run's rows under its own columns. (#2033)
+   */
+  const generation = ref(0);
+
   function bump() {
     revision.value += 1;
+  }
+
+  function isCurrent(gen: number) {
+    return gen === generation.value;
+  }
+
+  /** Wraps `feedEvent` for one run: stale-run events are dropped. (#2033) */
+  function guardFeed(gen: number): QueryEventHandler {
+    return (ev) => {
+      if (isCurrent(gen)) feedEvent(ev);
+    };
   }
 
   function bindBuffers() {
@@ -58,6 +82,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
   }
 
   function reset() {
+    generation.value += 1; // invalidates every in-flight run (#2033)
     acc = emptyAccumulatedQuery();
     bindBuffers();
     syncScalars();
@@ -94,6 +119,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     rows: unknown[][];
     message?: string;
   }) {
+    generation.value += 1; // a snapshot is a fresh result source (#2033)
     acc = emptyAccumulatedQuery();
     acc.columns = opts.columns;
     acc.rows = opts.rows;
@@ -138,6 +164,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     }
 
     reset();
+    // This run's token — everything after the awaits below checks it, so a
+    // newer run() that reset the store first owns the status bar (#2033).
+    let gen = generation.value;
     running.value = true;
     status.setQueryMetrics({ message: "Running…", busy: true });
     try {
@@ -145,7 +174,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       // Pref off → skip dialog and send confirmed on the first attempt.
       let confirmed = !prefs.state.confirmDestructive;
       try {
-        await dbExecuteQuery(id, trimmed, feedEvent, { confirmed });
+        await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
       } catch (err) {
         const needs = asConnectionError(err);
         if (needs?.kind !== "needs_confirmation" || confirmed) throw err;
@@ -159,8 +188,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         }
         confirmed = true;
         reset();
-        await dbExecuteQuery(id, trimmed, feedEvent, { confirmed });
+        gen = generation.value; // the retry is a fresh run (#2033)
+        await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
       }
+      if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
       if (error.value) {
         status.setQueryMetrics({ message: error.value, busy: false });
       } else if (affectedRows.value != null && columns.value.length === 0) {
@@ -182,11 +213,12 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         });
       }
     } catch (err) {
+      if (!isCurrent(gen)) return; // stale failure, newer run is live (#2033)
       const msg = formatConnectionError(err);
       error.value = error.value ?? msg;
       status.setQueryMetrics({ message: error.value, busy: false });
     } finally {
-      running.value = false;
+      if (isCurrent(gen)) running.value = false;
     }
   }
 
@@ -200,6 +232,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     elapsedMs,
     affectedRows,
     error,
+    generation,
+    isCurrent,
+    guardFeed,
     reset,
     feedEvent,
     setSnapshot,
