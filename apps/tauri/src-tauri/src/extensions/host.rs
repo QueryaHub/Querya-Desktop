@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
@@ -35,6 +35,10 @@ struct LiveSession {
     rpc: Arc<JsonRpcStdioClient>,
     /// Bounded tail of the child's stderr, fed by the drain task (#2023).
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// The drain task's handle: a grandchild process can inherit the stderr
+    /// fd and keep the read alive after the child exits, so `stop` aborts it
+    /// instead of waiting for EOF that may never come (#2023 review).
+    drain: tokio::task::JoinHandle<()>,
 }
 
 /// In-process registry of running extension sessions.
@@ -91,14 +95,22 @@ impl ExtensionHost {
         // practice (#2023). The task ends on child exit (EOF) or kill.
         let stderr_tail: Arc<Mutex<VecDeque<String>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
-        {
+        let drain = {
             let tail = Arc::clone(&stderr_tail);
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stderr);
                 let mut line = String::new();
                 loop {
                     line.clear();
-                    match reader.read_line(&mut line).await {
+                    // `take` caps the READ itself: one gigantic line cannot
+                    // inflate the allocation before the truncate below
+                    // (security review on #2023). A cut mid-line simply
+                    // continues as the next entry.
+                    match (&mut reader)
+                        .take(STDERR_MAX_LINE as u64)
+                        .read_line(&mut line)
+                        .await
+                    {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
                             if line.len() > STDERR_MAX_LINE {
@@ -116,8 +128,8 @@ impl ExtensionHost {
                         }
                     }
                 }
-            });
-        }
+            })
+        };
 
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
@@ -156,6 +168,7 @@ impl ExtensionHost {
                 child,
                 rpc,
                 stderr_tail,
+                drain,
             },
         );
         Ok(info)
@@ -207,14 +220,18 @@ impl ExtensionHost {
             .await;
         session.rpc.close().await;
 
-        match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
+        let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(format!("wait for extension exit: {e}")),
             Err(_) => {
                 let _ = session.child.kill().await;
                 Ok(())
             }
-        }
+        };
+        // The child is gone; abort the drain even if an inherited stderr fd
+        // (grandchild process) would keep it parked on read (#2023 review).
+        session.drain.abort();
+        outcome
     }
 
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
