@@ -49,10 +49,17 @@ fn persist_bastion(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    if let Some(secret) = form.secret.as_deref().filter(|s| !s.is_empty()) {
-        secrets
-            .set_password(&bastion_account(&profile.id), secret)
-            .map_err(|e| ConnectionError::io(format!("keyring write (bastion): {e}")))?;
+    // The secret slot tracks the form: switching password → privateKey (or
+    // clearing the secret) must not leave a stale secret of the wrong kind
+    // paired with the new auth_type (#2150 review).
+    let slot = bastion_account(&profile.id);
+    match form.secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(secret) => secrets
+            .set_password(&slot, secret)
+            .map_err(|e| ConnectionError::io(format!("keyring write (bastion): {e}")))?,
+        None => {
+            let _ = secrets.delete_password(&slot);
+        }
     }
     Ok(())
 }
