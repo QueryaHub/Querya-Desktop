@@ -32,11 +32,26 @@ export function defaultMcpShimPath(): string {
   return name;
 }
 
-export async function mcpShimExecutable(): Promise<string> {
+/**
+ * Shim executable resolution (#2132): the caller must be able to tell
+ * "resolved next to the desktop binary" from "fell back to the bare name" —
+ * the bare name only works when the client's PATH lookup finds it, and a
+ * copied config should say so instead of pretending.
+ */
+export type McpShimExecutable = {
+  path: string;
+  /** True when the bundled shim was not found — `path` is the bare name. */
+  fellBackToBareName: boolean;
+};
+
+export async function mcpShimExecutable(): Promise<McpShimExecutable> {
   try {
-    return await invoke<string>("mcp_shim_executable");
+    return {
+      path: await invoke<string>("mcp_shim_executable"),
+      fellBackToBareName: false,
+    };
   } catch {
-    return defaultMcpShimPath();
+    return { path: defaultMcpShimPath(), fellBackToBareName: true };
   }
 }
 
