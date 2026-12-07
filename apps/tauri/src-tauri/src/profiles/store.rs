@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +35,20 @@ pub struct ConnectionProfile {
     /// hold the **remote** target, never the ephemeral local forward.
     #[serde(default)]
     pub ssh_enabled: bool,
+    /// Bastion form, non-secret half (#2150): persists across restarts so
+    /// `ensureConnected` can reopen the tunnel without user input. The
+    /// password or passphrase lives in the keyring under `{id}.bastion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_port: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_username: Option<String>,
+    /// `password` | `privateKey` — the form's authType vocabulary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_auth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_key_path: Option<String>,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -54,6 +68,11 @@ impl ConnectionProfile {
             database_name: None,
             folder_id: None,
             ssh_enabled: false,
+            bastion_host: None,
+            bastion_port: None,
+            bastion_username: None,
+            bastion_auth: None,
+            bastion_key_path: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -79,6 +98,11 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            bastion_host: None,
+            bastion_port: None,
+            bastion_username: None,
+            bastion_auth: None,
+            bastion_key_path: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -104,6 +128,11 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            bastion_host: None,
+            bastion_port: None,
+            bastion_username: None,
+            bastion_auth: None,
+            bastion_key_path: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -130,6 +159,11 @@ impl ConnectionProfile {
             database_name: Some(db.to_string()),
             folder_id: None,
             ssh_enabled: false,
+            bastion_host: None,
+            bastion_port: None,
+            bastion_username: None,
+            bastion_auth: None,
+            bastion_key_path: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -156,6 +190,11 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            bastion_host: None,
+            bastion_port: None,
+            bastion_username: None,
+            bastion_auth: None,
+            bastion_key_path: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -250,7 +289,8 @@ impl ProfileStore {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id, driver, name, path, host, port, username, database_name,
-                    folder_id, sort_order, created_at, updated_at, ssh_enabled
+                    folder_id, sort_order, created_at, updated_at, ssh_enabled,
+                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -266,7 +306,8 @@ impl ProfileStore {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT id, driver, name, path, host, port, username, database_name,
-                    folder_id, sort_order, created_at, updated_at, ssh_enabled
+                    folder_id, sort_order, created_at, updated_at, ssh_enabled,
+                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -288,10 +329,12 @@ impl ProfileStore {
             "INSERT INTO connections (
                 id, driver, name, path, host, port, username, database_name,
                 folder_id, sort_order, created_at, updated_at, ssh_enabled,
+                bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
                 password, connection_string
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16, ?17, ?18,
                 NULL, NULL
              )
              ON CONFLICT(id) DO UPDATE SET
@@ -306,6 +349,11 @@ impl ProfileStore {
                 sort_order = excluded.sort_order,
                 updated_at = excluded.updated_at,
                 ssh_enabled = excluded.ssh_enabled,
+                bastion_host = excluded.bastion_host,
+                bastion_port = excluded.bastion_port,
+                bastion_username = excluded.bastion_username,
+                bastion_auth = excluded.bastion_auth,
+                bastion_key_path = excluded.bastion_key_path,
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -322,6 +370,11 @@ impl ProfileStore {
                 profile.created_at,
                 profile.updated_at,
                 profile.ssh_enabled,
+                profile.bastion_host,
+                profile.bastion_port,
+                profile.bastion_username,
+                profile.bastion_auth,
+                profile.bastion_key_path,
             ],
         )?;
         Ok(())
@@ -372,7 +425,13 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 password TEXT,
                 connection_string TEXT,
                 -- SSH bastion flag (#2029): host/port hold the remote target.
-                ssh_enabled INTEGER NOT NULL DEFAULT 0
+                ssh_enabled INTEGER NOT NULL DEFAULT 0,
+                -- Bastion form persistence (#2150); the secret rides the keyring.
+                bastion_host TEXT,
+                bastion_port INTEGER,
+                bastion_username TEXT,
+                bastion_auth TEXT,
+                bastion_key_path TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
              ON connections (sort_order ASC, name ASC);",
@@ -412,6 +471,30 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             params![2],
         )?;
     }
+
+    if current < 3 {
+        // Idempotent, same self-heal as the v2 ssh_enabled ALTER (#2150):
+        // a half-applied migration must not fail the batch.
+        let has_bastion_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'bastion_host'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_bastion_col {
+            conn.execute_batch(
+                "ALTER TABLE connections ADD COLUMN bastion_host TEXT;
+                 ALTER TABLE connections ADD COLUMN bastion_port INTEGER;
+                 ALTER TABLE connections ADD COLUMN bastion_username TEXT;
+                 ALTER TABLE connections ADD COLUMN bastion_auth TEXT;
+                 ALTER TABLE connections ADD COLUMN bastion_key_path TEXT;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![3],
+        )?;
+    }
     Ok(())
 }
 
@@ -430,6 +513,11 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         ssh_enabled: row.get(12)?,
+        bastion_host: row.get(13)?,
+        bastion_port: row.get(14)?,
+        bastion_username: row.get(15)?,
+        bastion_auth: row.get(16)?,
+        bastion_key_path: row.get(17)?,
     })
 }
 
@@ -557,6 +645,45 @@ mod tests {
         let plain = ConnectionProfile::new_postgres("local", "localhost", 5432, "app", "u");
         store.upsert(&plain).unwrap();
         assert!(!store.get(&plain.id).unwrap().unwrap().ssh_enabled);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2150: the bastion form's non-secret half round-trips with the
+    /// profile; the secret rides the keyring (tested at command level).
+    #[test]
+    fn bastion_form_round_trip() {
+        let (store, path) = temp_store();
+        let mut p = ConnectionProfile::new_postgres(
+            "prod",
+            "db.example.com",
+            5432,
+            "app",
+            "u",
+        );
+        p.ssh_enabled = true;
+        p.bastion_host = Some("bastion.example.com".into());
+        p.bastion_port = Some(2222);
+        p.bastion_username = Some("jump".into());
+        p.bastion_auth = Some("privateKey".into());
+        p.bastion_key_path = Some("/keys/jump".into());
+        store.upsert(&p).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got.bastion_host.as_deref(), Some("bastion.example.com"));
+        assert_eq!(got.bastion_port, Some(2222));
+        assert_eq!(got.bastion_username.as_deref(), Some("jump"));
+        assert_eq!(got.bastion_auth.as_deref(), Some("privateKey"));
+        assert_eq!(got.bastion_key_path.as_deref(), Some("/keys/jump"));
+        assert!(got.ssh_enabled);
+
+        // Renames / folder moves round-trip the bastion fields too.
+        let mut again = got.clone();
+        again.name = "prod-renamed".into();
+        store.upsert(&again).unwrap();
+        let got2 = store.get(&p.id).unwrap().unwrap();
+        assert_eq!(got2.bastion_host, got.bastion_host);
+        assert_eq!(got2.bastion_key_path, got.bastion_key_path);
 
         let _ = std::fs::remove_file(&path);
     }
