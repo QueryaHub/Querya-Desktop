@@ -2,6 +2,7 @@ import {
   createElement,
   useCallback,
   useMemo,
+  useRef,
   type ReactElement,
 } from "react";
 import {
@@ -55,6 +56,14 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     onRowActivated,
   } = props;
 
+  // ResultGrid re-creates these closures every render (per streamed chunk);
+  // refs keep the paint callbacks stable across renders without going stale
+  // (#2050).
+  const cellStatusRef = useRef(cellStatus);
+  cellStatusRef.current = cellStatus;
+  const rowStatusRef = useRef(rowStatus);
+  rowStatusRef.current = rowStatus;
+
   // `rows` is the durable in-place buffer — identity is stable while
   // streaming fills it, so a `[columns, rows, width]` memo would size the
   // grid from headers alone and never invalidate (#2044). The length dep
@@ -80,11 +89,13 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
         raw === null ||
         raw === undefined ||
         (typeof raw === "string" && raw === "NULL");
-      const display = isNull ? "NULL" : cellText(raw);
-      const data = isNull ? "" : cellText(raw);
+      // One stringify per cell — the old code called cellText twice, so
+      // object cells were stringified twice per paint (#2050).
+      const text = isNull ? "" : cellText(raw);
+      const display = isNull ? "NULL" : text;
 
-      const staged = cellStatus?.(row, col) === "modified";
-      const rowSt = rowStatus?.(row) ?? "unchanged";
+      const staged = cellStatusRef.current?.(row, col) === "modified";
+      const rowSt = rowStatusRef.current?.(row) ?? "unchanged";
       const themeOverride: Partial<Theme> = {};
       if (isNull) themeOverride.textDark = muted;
       if (staged) {
@@ -111,7 +122,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
 
       return {
         kind: GridCellKind.Text,
-        data,
+        data: text,
         displayData: display,
         allowOverlay: true,
         readonly: !editable,
@@ -119,12 +130,15 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
           Object.keys(themeOverride).length > 0 ? themeOverride : undefined,
       };
     },
-    [rows, muted, accent, surface, baseFont, editable, cellStatus, rowStatus],
+    // cellStatus/rowStatus arrive through refs — ResultGrid re-creates them
+    // every render, and a dep on them rebuilt this callback per chunk
+    // (#2050).
+    [rows, muted, accent, surface, baseFont, editable],
   );
 
   const getRowThemeOverride = useCallback(
     (row: number): Partial<Theme> | undefined => {
-      const rowSt = rowStatus?.(row) ?? "unchanged";
+      const rowSt = rowStatusRef.current?.(row) ?? "unchanged";
       if (rowSt === "deleted") {
         return { bgCell: mixHex(surface, "#ef4444", 0.1) };
       }
@@ -137,7 +151,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       if (row % 2 === 0 || !stripeBg) return undefined;
       return { bgCell: stripeBg };
     },
-    [stripeBg, rowStatus, surface, accent],
+    [stripeBg, surface, accent],
   );
 
   const handleCellEdited = useCallback(
@@ -177,14 +191,30 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   });
 }
 
+const parseRgbCache = new Map<string, [number, number, number] | null>();
+
 function parseRgb(hex: string): [number, number, number] | null {
+  const cached = parseRgbCache.get(hex);
+  if (cached !== undefined) return cached;
   const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return null;
-  const n = parseInt(m[1]!, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const parsed: [number, number, number] | null = m
+    ? (() => {
+        const n = parseInt(m[1]!, 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      })()
+    : null;
+  parseRgbCache.set(hex, parsed);
+  return parsed;
 }
 
+// Theme colours change rarely but rows paint constantly — the per-cell
+// regex parse ran on every repaint for the same handful of pairs (#2050).
+const mixHexCache = new Map<string, string>();
+
 function mixHex(base: string, overlay: string, alpha: number): string {
+  const key = `${base}|${overlay}|${alpha}`;
+  const hit = mixHexCache.get(key);
+  if (hit !== undefined) return hit;
   const b = parseRgb(base);
   const o = parseRgb(overlay.startsWith("#") ? overlay : `#${overlay}`);
   if (!b || !o) return base;
@@ -192,5 +222,7 @@ function mixHex(base: string, overlay: string, alpha: number): string {
   const r = mix(b[0], o[0]);
   const g = mix(b[1], o[1]);
   const bl = mix(b[2], o[2]);
-  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+  const out = `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+  mixHexCache.set(key, out);
+  return out;
 }
