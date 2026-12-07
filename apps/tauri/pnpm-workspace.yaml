@@ -1,6 +1,5 @@
+# pnpm 11 gates postinstall scripts through allowBuilds; onlyBuiltDependencies
+# (pnpm 9/10 key) is dead here — pnpm 11 ignored the builds with it alone.
 allowBuilds:
   esbuild: true
   vue-demi: true
-onlyBuiltDependencies:
-  - esbuild
-  - vue-demi

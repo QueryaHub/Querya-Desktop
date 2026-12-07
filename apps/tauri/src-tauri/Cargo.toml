@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Querya Desktop (Tauri 2)"
 authors = ["QueryaHub"]
 edition = "2021"
+# Toolchain floor (#2059): CI tracks `dtolnay/rust-toolchain@stable`; the
+# pin catches a too-old local toolchain before it becomes a CI surprise.
+rust-version = "1.85"
 default-run = "querya_desktop_tauri"
 
 [lib]
