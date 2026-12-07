@@ -7,7 +7,7 @@
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
-use sqlparser::ast::{ObjectType, Statement};
+use sqlparser::ast::{ObjectType, Query, SetExpr, Statement};
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 
@@ -100,10 +100,16 @@ pub fn assert_query_allowed(
 /// family, Explain without ANALYZE (ANALYZE runs the statement), and Pragma
 /// reads (no value assignment). Everything else — DML, DDL, transaction
 /// control, SET — is rejected: the MCP client must not mutate through it.
+///
+/// Data-modifying CTEs are walked, not just the top-level shape
+/// (`WITH d AS (DELETE … RETURNING *) SELECT …` mutates, #2026 review).
+/// Sequence side effects are the documented escape: `SELECT nextval(…)`
+/// advances a sequence without being a write — same trade-off as the
+/// Flutter guard.
 pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
     let stmt = parse_single_statement(sql, driver)?;
     let allowed = match &stmt {
-        Statement::Query(_) => true,
+        Statement::Query(q) => query_is_read_only(q),
         Statement::Explain { analyze, .. } => !*analyze,
         Statement::ShowFunctions { .. }
         | Statement::ShowVariable { .. }
@@ -138,6 +144,38 @@ pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
             "read-only: {kind} is not allowed here. run_query accepts              SELECT/WITH, SHOW, EXPLAIN/DESCRIBE (without ANALYZE) and PRAGMA reads."
         ),
     ))
+}
+
+/// True when the query body mutates nothing: SELECT / VALUES / parenthesized
+/// and set-operation forms whose every side is read-only. DML shapes —
+/// including the bodies of Postgres data-modifying CTEs — are writes.
+fn set_expr_is_read_only(expr: &SetExpr) -> bool {
+    match expr {
+        SetExpr::Select(_) | SetExpr::Values(_) => true,
+        SetExpr::Query(inner) => query_is_read_only(inner),
+        SetExpr::SetOperation { left, right, .. } => {
+            set_expr_is_read_only(left) && set_expr_is_read_only(right)
+        }
+        SetExpr::Insert(_)
+        | SetExpr::Update(_)
+        | SetExpr::Delete(_)
+        | SetExpr::Merge(_)
+        | SetExpr::Table(_) => false,
+    }
+}
+
+fn query_is_read_only(query: &Query) -> bool {
+    // Recurse into every CTE: a data-modifying CTE hides its write behind
+    // the SELECT shape (#2026 review).
+    query
+        .with
+        .as_ref()
+        .is_none_or(|with| {
+            with.cte_tables
+                .iter()
+                .all(|cte| query_is_read_only(&cte.query))
+        })
+        && set_expr_is_read_only(query.body.as_ref())
 }
 
 fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
@@ -324,6 +362,44 @@ mod tests {
         read_only_block("EXPLAIN ANALYZE SELECT 1", DriverKind::Postgres);
         read_only_block("SET search_path = public", DriverKind::Postgres);
         read_only_block("BEGIN", DriverKind::Postgres);
+    }
+
+    /// #2026 review: data-modifying CTEs hide writes behind the SELECT
+    /// shape — the gate walks WITH clauses, so pg/mysql cannot mutate
+    /// through MCP (previously only the SQLite read-only handle did).
+    #[test]
+    fn read_only_blocks_data_modifying_ctes() {
+        read_only_block(
+            "WITH d AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM d",
+            DriverKind::Postgres,
+        );
+        read_only_block(
+            "WITH u AS (UPDATE t SET x = 1 RETURNING *) SELECT count(*) FROM u",
+            DriverKind::Postgres,
+        );
+        read_only_block(
+            "WITH i AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM i",
+            DriverKind::Postgres,
+        );
+        // Nested CTEs are walked too.
+        read_only_block(
+            "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT * FROM b) SELECT * FROM a",
+            DriverKind::Postgres,
+        );
+        // Both sides of a set operation are gated.
+        read_only_block(
+            "(SELECT 1) UNION (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d)",
+            DriverKind::Postgres,
+        );
+        // Read-only CTEs still pass, including multi-CTE chains.
+        read_only(
+            "WITH r AS (SELECT id FROM t) SELECT count(*) FROM r",
+            DriverKind::Postgres,
+        );
+        read_only(
+            "WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a, b",
+            DriverKind::Postgres,
+        );
     }
 
     #[test]
