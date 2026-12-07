@@ -1,3 +1,4 @@
+import type { ConnectionError } from "./connection";
 import type { QueryEvent } from "./query";
 
 export type AccumulatedQuery = {
@@ -7,7 +8,8 @@ export type AccumulatedQuery = {
   truncated: boolean;
   elapsedMs: number | null;
   affectedRows: number | null;
-  error: string | null;
+  /** Typed stream failure (#2116) — consumers render via formatConnectionError. */
+  error: ConnectionError | null;
 };
 
 export function emptyAccumulatedQuery(): AccumulatedQuery {
@@ -57,7 +59,7 @@ export function applyQueryEvent(
           : ev.affected_rows;
       return state;
     case "error":
-      state.error = ev.message;
+      state.error = ev.error;
       return state;
   }
 }
