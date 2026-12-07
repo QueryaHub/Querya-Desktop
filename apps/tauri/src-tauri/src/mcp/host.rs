@@ -98,23 +98,35 @@ pub enum McpStatus {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpError {
-    pub message: String,
-}
-
-impl McpError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
+/// Typed MCP boundary failures — the UI can branch on `kind`, not prose
+/// (#2126; ConnectionError pattern).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpError {
+    /// The controller mutex was poisoned by another task.
+    Poisoned,
+    /// `MAX_MCP_SESSIONS` reached (#2027) — the session cap error code -32002.
+    SessionLimit,
+    /// The handshake token did not match the endpoint file.
+    InvalidToken,
+    /// `querya-mcp` shim missing or `QUERYA_MCP_SHIM` points nowhere (#2132).
+    ShimMissing { message: String },
+    /// Handshake line timed out, ran past the cap, or was not UTF-8.
+    Handshake { message: String },
+    /// Bind / local-addr / endpoint-write / serve IO.
+    Io { message: String },
 }
 
 impl std::fmt::Display for McpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        match self {
+            Self::Poisoned => f.write_str("mcp controller lock poisoned"),
+            Self::SessionLimit => f.write_str("too many MCP sessions"),
+            Self::InvalidToken => f.write_str("invalid MCP token"),
+            Self::ShimMissing { message } => f.write_str(message),
+            Self::Handshake { message } => f.write_str(message),
+            Self::Io { message } => f.write_str(message),
+        }
     }
 }
 
@@ -154,7 +166,7 @@ impl McpController {
         let guard = self
             .inner
             .lock()
-            .map_err(|_| McpError::new("mcp controller lock poisoned"))?;
+            .map_err(|_| McpError::Poisoned)?;
         let path = McpEndpoint::default_path();
         match guard.as_ref() {
             Some(h) => Ok(McpStatus::Running {
@@ -188,7 +200,7 @@ impl McpController {
             let guard = self
                 .inner
                 .lock()
-                .map_err(|_| McpError::new("mcp controller lock poisoned"))?;
+                .map_err(|_| McpError::Poisoned)?;
             if guard.is_some() {
                 drop(guard);
                 return self.status();
@@ -197,10 +209,10 @@ impl McpController {
 
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(|e| McpError::new(format!("bind MCP loopback: {e}")))?;
+            .map_err(|e| McpError::Io { message: format!("bind MCP loopback: {e}") })?;
         let port = listener
             .local_addr()
-            .map_err(|e| McpError::new(format!("MCP local addr: {e}")))?
+            .map_err(|e| McpError::Io { message: format!("MCP local addr: {e}") })?
             .port();
         let token = McpEndpoint::new_token();
         let endpoint_path = endpoint_path.unwrap_or_else(McpEndpoint::default_path);
@@ -212,7 +224,7 @@ impl McpController {
         };
         endpoint
             .write(&endpoint_path)
-            .map_err(|e| McpError::new(format!("write MCP endpoint: {e}")))?;
+            .map_err(|e| McpError::Io { message: format!("write MCP endpoint: {e}") })?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let session_count = Arc::new(AtomicUsize::new(0));
@@ -257,7 +269,7 @@ impl McpController {
         let mut guard = self
             .inner
             .lock()
-            .map_err(|_| McpError::new("mcp controller lock poisoned"))?;
+            .map_err(|_| McpError::Poisoned)?;
         *guard = Some(RunningHost {
             port,
             endpoint_path: endpoint_path.clone(),
@@ -278,7 +290,7 @@ impl McpController {
             let mut guard = self
                 .inner
                 .lock()
-                .map_err(|_| McpError::new("mcp controller lock poisoned"))?;
+                .map_err(|_| McpError::Poisoned)?;
             guard.take()
         };
         if let Some(h) = running {
@@ -314,7 +326,7 @@ async fn handle_connection(
             .write_all(format!("{err}\n").as_bytes())
             .await;
         let _ = socket.shutdown().await;
-        return Err(McpError::new("invalid MCP token"));
+        return Err(McpError::InvalidToken);
     }
 
     // Session cap (#2027): the fetch_add is atomic per caller, so two
@@ -335,7 +347,7 @@ async fn handle_connection(
         });
         let _ = socket.write_all(format!("{err}\n").as_bytes()).await;
         let _ = socket.shutdown().await;
-        return Err(McpError::new("too many MCP sessions"));
+        return Err(McpError::SessionLimit);
     }
     let _guard = SessionGuard(session_count);
 
@@ -349,7 +361,7 @@ async fn handle_connection(
     let running = server
         .serve(capped)
         .await
-        .map_err(|e| McpError::new(format!("MCP serve failed: {e}")))?;
+        .map_err(|e| McpError::Io { message: format!("MCP serve failed: {e}") })?;
     let _ = running.waiting().await;
     Ok(())
 }
@@ -369,12 +381,12 @@ async fn read_handshake_line(socket: &mut TcpStream) -> Result<String, McpError>
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err(McpError::new("MCP handshake timed out"));
+            return Err(McpError::Handshake { message: "MCP handshake timed out".into() });
         }
         tokio::time::timeout(remaining, socket.read_exact(&mut byte))
             .await
-            .map_err(|_| McpError::new("MCP handshake timed out"))?
-            .map_err(|e| McpError::new(format!("MCP handshake read: {e}")))?;
+            .map_err(|_| McpError::Handshake { message: "MCP handshake timed out".into() })?
+            .map_err(|e| McpError::Handshake { message: format!("MCP handshake read: {e}") })?;
         if byte[0] == b'\n' {
             break;
         }
@@ -382,10 +394,10 @@ async fn read_handshake_line(socket: &mut TcpStream) -> Result<String, McpError>
             buf.push(byte[0]);
         }
         if buf.len() > 4096 {
-            return Err(McpError::new("MCP handshake too long"));
+            return Err(McpError::Handshake { message: "MCP handshake too long".into() });
         }
     }
-    String::from_utf8(buf).map_err(|_| McpError::new("MCP handshake is not UTF-8"))
+    String::from_utf8(buf).map_err(|_| McpError::Handshake { message: "MCP handshake is not UTF-8".into() })
 }
 
 #[cfg(test)]

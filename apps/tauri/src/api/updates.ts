@@ -1,4 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import { formatConnectionError } from "./connection";
+
+/** Typed update-check failures from the Rust `UpdateError` (#2126). */
+export type UpdateError =
+  | { kind: "manifest"; message: string }
+  | { kind: "check"; message: string };
 
 /** Preferences update channel (see `PrefsState.updateChannel`). */
 export type UpdateChannel = "stable" | "dev";
@@ -55,9 +61,6 @@ export async function checkForUpdates(
     const update = await invoke<UpdateInfo | null>("update_check", { channel });
     return describeUpdate(update, update?.currentVersion || fallbackVersion);
   } catch (error) {
-    return {
-      kind: "unavailable",
-      detail: error instanceof Error ? error.message : String(error),
-    };
+    return { kind: "unavailable", detail: formatConnectionError(error) };
   }
 }
