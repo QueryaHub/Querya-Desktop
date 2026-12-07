@@ -6,6 +6,7 @@ import {
   profilesConnectMysql,
   profilesConnectPostgres,
   profilesConnectSqlite,
+  profilesBastionForm,
   profilesDelete,
   profilesList,
   profilesUpsert,
@@ -16,6 +17,7 @@ import { profilesConnectRedis } from "../api/redis";
 import {
   sshTunnelClose,
   sshTunnelOpen,
+  toBastionPayload,
   toOpenRequest,
   type SshTunnelForm,
 } from "../api/sshTunnel";
@@ -416,6 +418,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         tunnelHost: tunnelId ? forward.host : null,
         tunnelPort: tunnelId ? forward.port : null,
         sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
+        sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -496,6 +499,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         tunnelHost: tunnelId ? forward.host : null,
         tunnelPort: tunnelId ? forward.port : null,
         sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
+        sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
         database: opts.database,
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -581,6 +585,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               tunnelHost: tunnelId ? forward.host : null,
               tunnelPort: tunnelId ? forward.port : null,
               sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
+              sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -594,6 +599,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               tunnelHost: tunnelId ? forward.host : null,
               tunnelPort: tunnelId ? forward.port : null,
               sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
+              sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -647,8 +653,12 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     // Prefer in-memory cache; otherwise Rust loads from OS keyring (#1878).
     const password = sessionPasswords.get(id) ?? null;
-    // The SSH form survives disconnect in-session so the tunnel reopens (#2029).
-    const sshForm = sessionSshForms.get(id) ?? null;
+    // The SSH form survives disconnect in-session so the tunnel reopens
+    // (#2029); after a restart the persisted profile columns + keyring
+    // secret reconstruct it — no user input needed (#2150).
+    const sshForm =
+      sessionSshForms.get(id) ??
+      (conn.sshEnabled === true ? await profilesBastionForm(id) : null);
     if (conn.driver === "redis") {
       return connectRedis({
         name: conn.name,

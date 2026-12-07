@@ -8,28 +8,35 @@ vi.mock("../api/connection", () => ({
   profilesConnectMysql: vi.fn(),
   profilesConnectPostgres: vi.fn(),
   profilesConnectSqlite: vi.fn(),
+  profilesBastionForm: vi.fn(async () => null),
   profilesDelete: vi.fn(async () => true),
   profilesList: vi.fn(async () => []),
   profilesUpsert: vi.fn(async () => {}),
 }));
 vi.mock("../api/mongo", () => ({ profilesConnectMongo: vi.fn() }));
 vi.mock("../api/redis", () => ({ profilesConnectRedis: vi.fn() }));
-vi.mock("../api/sshTunnel", () => ({
-  sshTunnelClose: vi.fn(async () => true),
-  sshTunnelOpen: vi.fn(),
-  toOpenRequest: vi.fn((_form: unknown, host: string, port: number) => ({
-    bastionHost: "bastion",
-    bastionPort: 22,
-    username: "su",
-    remoteHost: host,
-    remotePort: port,
-  })),
-}));
+vi.mock("../api/sshTunnel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/sshTunnel")>();
+  return {
+    ...actual, // pure helpers (toBastionPayload) stay real (#2150)
+    sshTunnelClose: vi.fn(async () => true),
+    sshTunnelOpen: vi.fn(),
+    toOpenRequest: vi.fn((_form: unknown, host: string, port: number) => ({
+      bastionHost: "bastion",
+      bastionPort: 22,
+      username: "su",
+      remoteHost: host,
+      remotePort: port,
+    })),
+  };
+});
 
 import {
   dbDisconnect,
+  profilesBastionForm,
   profilesConnectPostgres,
   profilesDelete,
+  profilesList,
   profilesUpsert,
 } from "../api/connection";
 import { useShellStatusStore } from "./shellStatus";
@@ -208,6 +215,51 @@ describe("connections store — SSH reconnect (#2029)", () => {
     await store.moveToFolder("pg1", "folder-9");
     expect(profilesUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ id: "pg1", ssh_enabled: true }),
+    );
+  });
+
+  it("reopens the bastion tunnel from the persisted profile after a restart (#2150)", async () => {
+    // Restart simulation: the in-memory SSH-form cache is empty; hydrate
+    // loads the ssh_enabled profile and ensureConnected must reconstruct
+    // the bastion form from profile columns + keyring secret.
+    vi.mocked(profilesList).mockResolvedValueOnce([
+      {
+        ...pgProfile,
+        // Distinct id: sessionSshForms is module-level and a previous test
+        // cached a form under "pg1" — the restart must be a cache MISS.
+        id: "pg9",
+        ssh_enabled: true,
+        bastion_host: "bastion",
+        bastion_port: 22,
+        bastion_username: "su",
+        bastion_auth: "password",
+        bastion_key_path: null,
+      },
+    ]);
+    vi.mocked(profilesBastionForm).mockResolvedValueOnce(sshForm);
+
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.ensureConnected("pg9");
+
+    expect(profilesBastionForm).toHaveBeenCalledWith("pg9");
+    expect(sshTunnelOpen).toHaveBeenCalledTimes(1);
+    expect(toOpenRequest).toHaveBeenCalledWith(sshForm, "db.example.com", 5432);
+    // The connect persists the reconstructed form back through the payload.
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "db.example.com",
+        tunnelHost: "127.0.0.1",
+        sshEnabled: true,
+        sshBastion: {
+          host: "bastion",
+          port: 22,
+          username: "su",
+          authType: "password",
+          keyPath: null,
+          secret: "sp",
+        },
+      }),
     );
   });
 });

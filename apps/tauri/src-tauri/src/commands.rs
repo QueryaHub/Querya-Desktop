@@ -6,11 +6,63 @@ use crate::connection::{
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
-use crate::secrets::SharedSecretStore;
+use crate::secrets::{SharedSecretStore, bastion_account};
 use crate::staging::{apply_staging_request, ApplyResult, StagingApplyRequest};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
+
+/// Bastion form for persistence (#2150): the non-secret half lands in the
+/// profile columns; `secret` carries the password (password auth) or the
+/// passphrase (key auth) into its keyring slot — one slot suffices because
+/// the form allows exactly one secret.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshBastionForm {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// `password` | `privateKey` — the frontend authType vocabulary.
+    pub auth_type: String,
+    #[serde(default)]
+    pub key_path: Option<String>,
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+/// Persist the bastion form: non-secret half onto the profile, secret into
+/// its keyring slot. Tri-state like `ssh_enabled` (#2029 review): `None`
+/// keeps whatever the profile already persists.
+fn persist_bastion(
+    profile: &mut ConnectionProfile,
+    form: Option<&SshBastionForm>,
+    secrets: &SharedSecretStore,
+) -> Result<(), ConnectionError> {
+    let Some(form) = form else { return Ok(()) };
+    profile.bastion_host = Some(form.host.trim().to_owned());
+    profile.bastion_port = Some(i64::from(form.port));
+    profile.bastion_username = Some(form.username.trim().to_owned());
+    profile.bastion_auth = Some(form.auth_type.clone());
+    profile.bastion_key_path = form
+        .key_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    // The secret slot tracks the form: switching password → privateKey (or
+    // clearing the secret) must not leave a stale secret of the wrong kind
+    // paired with the new auth_type (#2150 review).
+    let slot = bastion_account(&profile.id);
+    match form.secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(secret) => secrets
+            .set_password(&slot, secret)
+            .map_err(|e| ConnectionError::io(format!("keyring write (bastion): {e}")))?,
+        None => {
+            let _ = secrets.delete_password(&slot);
+        }
+    }
+    Ok(())
+}
 
 /// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
 #[derive(Debug, Deserialize)]
@@ -32,6 +84,9 @@ pub struct ConnectPostgresRequest {
     /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
     pub ssh_enabled: Option<bool>,
+    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
+    #[serde(default)]
+    pub ssh_bastion: Option<SshBastionForm>,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -57,6 +112,9 @@ pub struct ConnectRedisRequest {
     /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
     pub ssh_enabled: Option<bool>,
+    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
+    #[serde(default)]
+    pub ssh_bastion: Option<SshBastionForm>,
 }
 
 /// Mongo save+connect args.
@@ -80,6 +138,9 @@ pub struct ConnectMongoRequest {
     /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
     pub ssh_enabled: Option<bool>,
+    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
+    #[serde(default)]
+    pub ssh_bastion: Option<SshBastionForm>,
 }
 
 #[tauri::command]
@@ -311,8 +372,42 @@ pub fn profiles_delete(
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<bool, ProfileStoreError> {
     // Best-effort secret cleanup — profile row is source of truth for "gone".
+    // Both slots: the DB password and the bastion secret (#2150).
     let _ = secrets.delete_password(&id);
+    let _ = secrets.delete_password(&bastion_account(&id));
     store.delete(&id)
+}
+
+/// Reconstruct the SSH bastion form for reconnects after a restart (#2150):
+/// profile columns + the keyring secret slot. `Ok(None)` when no bastion is
+/// persisted, so `ensureConnected` can fall back to a direct dial.
+#[tauri::command]
+pub fn profiles_bastion_form(
+    id: String,
+    store: State<'_, ProfileStore>,
+    secrets: State<'_, SharedSecretStore>,
+) -> Result<Option<SshBastionForm>, ConnectionError> {
+    let profile = store
+        .get(&id)
+        .map_err(|e| ConnectionError::io(e.to_string()))?;
+    let Some(profile) = profile else { return Ok(None) };
+    let Some(host) = profile.bastion_host.as_deref().filter(|h| !h.is_empty()) else {
+        return Ok(None);
+    };
+    let secret = secrets
+        .get_password(&bastion_account(&id))
+        .map_err(|e| ConnectionError::io(format!("keyring read (bastion): {e}")))?;
+    Ok(Some(SshBastionForm {
+        host: host.to_owned(),
+        port: profile.bastion_port.unwrap_or(22).max(1) as u16,
+        username: profile.bastion_username.clone().unwrap_or_default(),
+        auth_type: profile
+            .bastion_auth
+            .clone()
+            .unwrap_or_else(|| "password".to_owned()),
+        key_path: profile.bastion_key_path.clone(),
+        secret,
+    }))
 }
 
 /// Save (or update) a SQLite profile and open a live session under the same id.
@@ -391,6 +486,7 @@ pub fn profiles_connect_postgres(
         tunnel_host,
         tunnel_port,
         ssh_enabled,
+        ssh_bastion,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -457,6 +553,7 @@ pub fn profiles_connect_postgres(
     if let Some(v) = ssh_enabled {
         profile.ssh_enabled = v;
     }
+    persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     profile.touch();
     store
         .upsert(&profile)
@@ -512,6 +609,7 @@ pub fn profiles_connect_mysql(
         tunnel_host,
         tunnel_port,
         ssh_enabled,
+        ssh_bastion,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -578,6 +676,7 @@ pub fn profiles_connect_mysql(
     if let Some(v) = ssh_enabled {
         profile.ssh_enabled = v;
     }
+    persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     profile.touch();
     store
         .upsert(&profile)
@@ -632,6 +731,7 @@ pub fn profiles_connect_redis(
         tunnel_host,
         tunnel_port,
         ssh_enabled,
+        ssh_bastion,
     } = request;
 
     let db: u8 = database
@@ -699,6 +799,7 @@ pub fn profiles_connect_redis(
     if let Some(v) = ssh_enabled {
         profile.ssh_enabled = v;
     }
+    persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     profile.touch();
     store
         .upsert(&profile)
@@ -754,6 +855,7 @@ pub fn profiles_connect_mongo(
         tunnel_host,
         tunnel_port,
         ssh_enabled,
+        ssh_bastion,
     } = request;
 
     let database = {
@@ -833,6 +935,7 @@ pub fn profiles_connect_mongo(
     if let Some(v) = ssh_enabled {
         profile.ssh_enabled = v;
     }
+    persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     profile.touch();
     store
         .upsert(&profile)

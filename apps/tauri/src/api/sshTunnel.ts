@@ -26,6 +26,47 @@ export type SshTunnelOpenRequest = {
   remotePort: number;
 };
 
+/** Wire format of the persisted bastion form (#2150) — mirrors the Rust
+ * `SshBastionForm`: non-secret half + the single keyring secret. */
+export type SshBastionPayload = {
+  host: string;
+  port: number;
+  username: string;
+  authType: string;
+  keyPath?: string | null;
+  secret?: string | null;
+};
+
+/** Form → persisted payload: the secret slot carries the password (password
+ * auth) or the passphrase (key auth) — the form allows exactly one. */
+export function toBastionPayload(ssh: SshTunnelForm): SshBastionPayload {
+  return {
+    host: ssh.host.trim(),
+    port: Number(ssh.port) || 22,
+    username: ssh.username.trim(),
+    authType: ssh.authType,
+    keyPath:
+      ssh.authType === "privateKey" ? ssh.privateKeyPath.trim() || null : null,
+    secret:
+      ssh.authType === "password" ? ssh.password || null : ssh.passphrase || null,
+  };
+}
+
+/** Persisted payload → live form: what `ensureConnected` reopens with
+ * after a restart (#2150). */
+export function fromBastionPayload(p: SshBastionPayload): SshTunnelForm {
+  return {
+    enabled: true,
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    authType: p.authType === "privateKey" ? "privateKey" : "password",
+    password: p.authType === "password" ? (p.secret ?? "") : "",
+    privateKeyPath: p.keyPath ?? "",
+    passphrase: p.authType === "privateKey" ? (p.secret ?? "") : "",
+  };
+}
+
 export type SshTunnelInfo = {
   id: string;
   localHost: string;
