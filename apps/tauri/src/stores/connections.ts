@@ -45,10 +45,19 @@ export type LiveConnection = {
   /** Bastion target as typed by the user (before local forward). */
   sshRemoteHost?: string | null;
   sshRemotePort?: number | null;
+  /** Persisted profile flag (#2029): host/port hold the remote target. */
+  sshEnabled?: boolean;
 };
 
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
 const sessionPasswords = reactive(new Map<string, string>());
+
+/**
+ * Session-only SSH forms per profile — disconnect closes the tunnel, but the
+ * form stays cached so ensureConnected can reopen it (#2029). Persisting
+ * bastion detail across restarts is the follow-up issue.
+ */
+const sessionSshForms = reactive(new Map<string, SshTunnelForm | null>());
 
 function fileName(path: string): string {
   const parts = path.split(/[/\\]/);
@@ -100,6 +109,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       name: p.name,
       path,
       folderId: p.folder_id ?? null,
+      sshEnabled: false,
       connected,
     };
   }
@@ -118,6 +128,9 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       database,
       user,
       folderId: p.folder_id ?? null,
+      sshEnabled: Boolean(p.ssh_enabled),
+      sshRemoteHost: p.ssh_enabled ? host : null,
+      sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
     };
   }
@@ -133,6 +146,9 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       database: p.database_name?.trim() || "0",
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
+      sshEnabled: Boolean(p.ssh_enabled),
+      sshRemoteHost: p.ssh_enabled ? host : null,
+      sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
     };
   }
@@ -148,6 +164,9 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       database: p.database_name?.trim() || "querya",
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
+      sshEnabled: Boolean(p.ssh_enabled),
+      sshRemoteHost: p.ssh_enabled ? host : null,
+      sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
     };
   }
@@ -166,6 +185,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       username: conn.user ?? null,
       database_name: conn.database ?? null,
       folder_id: conn.folderId ?? null,
+      ssh_enabled: conn.sshEnabled === true,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -181,6 +201,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       username: conn.user ?? null,
       database_name: conn.database ?? "0",
       folder_id: conn.folderId ?? null,
+      ssh_enabled: conn.sshEnabled === true,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -196,6 +217,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       username: conn.user ?? null,
       database_name: conn.database ?? "querya",
       folder_id: conn.folderId ?? null,
+      ssh_enabled: conn.sshEnabled === true,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -207,6 +229,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
     name: conn.name,
     path: conn.path ?? null,
     folder_id: conn.folderId ?? null,
+    ssh_enabled: conn.sshEnabled === true,
     sort_order: 0,
     created_at: now,
     updated_at: now,
@@ -388,8 +411,11 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
       const profile = await profilesConnectRedis({
         name,
-        host: forward.host,
-        port: forward.port,
+        host: opts.host,
+        port: opts.port,
+        tunnelHost: tunnelId ? forward.host : null,
+        tunnelPort: tunnelId ? forward.port : null,
+        sshEnabled: opts.ssh?.enabled === true,
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -397,6 +423,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
         driver: "redis",
@@ -410,6 +437,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
+        sshEnabled: opts.ssh?.enabled === true,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -463,8 +491,11 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
       const profile = await profilesConnectMongo({
         name,
-        host: forward.host,
-        port: forward.port,
+        host: opts.host,
+        port: opts.port,
+        tunnelHost: tunnelId ? forward.host : null,
+        tunnelPort: tunnelId ? forward.port : null,
+        sshEnabled: opts.ssh?.enabled === true,
         database: opts.database,
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -473,6 +504,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
         driver: "mongo",
@@ -486,6 +518,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
+        sshEnabled: opts.ssh?.enabled === true,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -543,8 +576,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         driver === "postgres"
           ? await profilesConnectPostgres({
               name,
-              host: forward.host,
-              port: forward.port,
+              host: opts.host,
+              port: opts.port,
+              tunnelHost: tunnelId ? forward.host : null,
+              tunnelPort: tunnelId ? forward.port : null,
+              sshEnabled: opts.ssh?.enabled === true,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -553,8 +589,11 @@ export const useConnectionsStore = defineStore("connections", () => {
             })
           : await profilesConnectMysql({
               name,
-              host: forward.host,
-              port: forward.port,
+              host: opts.host,
+              port: opts.port,
+              tunnelHost: tunnelId ? forward.host : null,
+              tunnelPort: tunnelId ? forward.port : null,
+              sshEnabled: opts.ssh?.enabled === true,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -562,6 +601,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               id: opts.id ?? null,
             });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
         driver,
@@ -575,6 +615,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
+        sshEnabled: opts.ssh?.enabled === true,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -606,6 +647,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     // Prefer in-memory cache; otherwise Rust loads from OS keyring (#1878).
     const password = sessionPasswords.get(id) ?? null;
+    // The SSH form survives disconnect in-session so the tunnel reopens (#2029).
+    const sshForm = sessionSshForms.get(id) ?? null;
     if (conn.driver === "redis") {
       return connectRedis({
         name: conn.name,
@@ -616,6 +659,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         password,
         folderId: conn.folderId,
         id: conn.id,
+        ssh: sshForm,
       });
     }
     if (conn.driver === "mongo") {
@@ -629,6 +673,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         authSource: "admin",
         folderId: conn.folderId,
         id: conn.id,
+        ssh: sshForm,
       });
     }
     const opts = {
@@ -640,6 +685,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       password,
       folderId: conn.folderId,
       id: conn.id,
+      ssh: sshForm,
     };
     return conn.driver === "mysql"
       ? connectMysql(opts)

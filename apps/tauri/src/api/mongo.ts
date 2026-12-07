@@ -36,6 +36,9 @@ export async function profilesConnectMongo(opts: {
   authSource?: string | null;
   folderId?: string | null;
   id?: string | null;
+  tunnelHost?: string | null;
+  tunnelPort?: number | null;
+  sshEnabled?: boolean;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mongo", {
     request: {
@@ -47,6 +50,9 @@ export async function profilesConnectMongo(opts: {
       password: opts.password ?? null,
       authSource: opts.authSource ?? null,
       folderId: opts.folderId ?? null,
+      tunnelHost: opts.tunnelHost ?? null,
+      tunnelPort: opts.tunnelPort ?? null,
+      sshEnabled: opts.sshEnabled ?? false,
       id: opts.id ?? null,
     },
   });
