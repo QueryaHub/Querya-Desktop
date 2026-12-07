@@ -38,6 +38,58 @@ function isSelectable(node: TreeUiNode): boolean {
   return isPgSchemaToolFolder(node);
 }
 
+/** Every focusable row button inside the whole tree (root + nested) —
+ * arrow navigation walks this DOM-order list from any depth (#2142). */
+function treeFocusables(li: HTMLElement): HTMLElement[] {
+  const tree = li.closest(".tree");
+  if (!tree) return [];
+  return Array.from(tree.querySelectorAll<HTMLElement>(".node-main:not([disabled])"));
+}
+
+function onNodeKey(e: KeyboardEvent, node: TreeUiNode) {
+  const li = e.currentTarget as HTMLElement;
+  const focusables = treeFocusables(li);
+  if (!focusables.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  const idx = active ? focusables.indexOf(active) : -1;
+  const chev = li.querySelector<HTMLElement>(".chev.sm");
+  switch (e.key) {
+    case "ArrowDown":
+      e.preventDefault();
+      focusables[Math.min(idx + 1, focusables.length - 1)]?.focus();
+      break;
+    case "ArrowUp":
+      e.preventDefault();
+      focusables[Math.max(idx - 1, 0)]?.focus();
+      break;
+    case "ArrowRight":
+      if (!node.expandable) break;
+      e.preventDefault();
+      if (!node.expanded) {
+        chev?.click();
+      } else if (idx >= 0 && idx + 1 < focusables.length) {
+        focusables[idx + 1]!.focus();
+      }
+      break;
+    case "ArrowLeft":
+      e.preventDefault();
+      if (node.expandable && node.expanded) {
+        chev?.click();
+      } else if (idx > 0) {
+        focusables[idx - 1]!.focus();
+      }
+      break;
+    case "Home":
+      e.preventDefault();
+      focusables[0]?.focus();
+      break;
+    case "End":
+      e.preventDefault();
+      focusables[focusables.length - 1]?.focus();
+      break;
+  }
+}
+
 function isSelected(
   node: TreeUiNode,
   connectionId: string,
@@ -58,7 +110,11 @@ function isSelected(
     v-for="node in nodes"
     :key="node.id"
     class="node"
+    role="treeitem"
+    :aria-level="depth + 1"
+    :aria-expanded="node.expandable ? node.expanded : undefined"
     :style="{ '--depth': depth }"
+    @keydown="onNodeKey($event, node)"
   >
     <div
       class="node-row"
@@ -72,7 +128,7 @@ function isSelected(
         type="button"
         class="chev sm"
         :aria-expanded="node.expanded"
-        :aria-label="`Expand ${node.name}`"
+        :aria-label="`${node.expanded ? 'Collapse' : 'Expand'} ${node.name}`"
         @click="emit('toggle', node, $event)"
       >
         <QueryaIcon
@@ -96,7 +152,7 @@ function isSelected(
         <span class="kind">{{ node.kind }}</span>
       </button>
     </div>
-    <ul v-if="node.expanded" class="kids">
+    <ul v-if="node.expanded" class="kids" role="group">
       <li v-if="node.loading" class="col muted">Loading…</li>
       <li v-else-if="node.error" class="col err">{{ node.error }}</li>
       <SqlObjectTreeNodes
