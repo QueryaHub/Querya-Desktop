@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +49,10 @@ pub struct ConnectionProfile {
     pub bastion_auth: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bastion_key_path: Option<String>,
+    /// Canonical TLS mode persisted per connection (#2020):
+    /// `prefer` | `require` | `disable`; `None` → driver default (prefer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssl_mode: Option<String>,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -73,6 +77,7 @@ impl ConnectionProfile {
             bastion_username: None,
             bastion_auth: None,
             bastion_key_path: None,
+            ssl_mode: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -103,6 +108,7 @@ impl ConnectionProfile {
             bastion_username: None,
             bastion_auth: None,
             bastion_key_path: None,
+            ssl_mode: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -133,6 +139,7 @@ impl ConnectionProfile {
             bastion_username: None,
             bastion_auth: None,
             bastion_key_path: None,
+            ssl_mode: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -164,6 +171,7 @@ impl ConnectionProfile {
             bastion_username: None,
             bastion_auth: None,
             bastion_key_path: None,
+            ssl_mode: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -195,6 +203,7 @@ impl ConnectionProfile {
             bastion_username: None,
             bastion_auth: None,
             bastion_key_path: None,
+            ssl_mode: None,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -290,7 +299,8 @@ impl ProfileStore {
         let mut stmt = conn.prepare(
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
-                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path
+                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
+                    ssl_mode
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -307,7 +317,8 @@ impl ProfileStore {
         conn.query_row(
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
-                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path
+                    bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
+                    ssl_mode
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -330,11 +341,12 @@ impl ProfileStore {
                 id, driver, name, path, host, port, username, database_name,
                 folder_id, sort_order, created_at, updated_at, ssh_enabled,
                 bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
+                ssl_mode,
                 password, connection_string
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
-                ?14, ?15, ?16, ?17, ?18,
+                ?14, ?15, ?16, ?17, ?18, ?19,
                 NULL, NULL
              )
              ON CONFLICT(id) DO UPDATE SET
@@ -357,6 +369,7 @@ impl ProfileStore {
                 bastion_username = COALESCE(excluded.bastion_username, connections.bastion_username),
                 bastion_auth = COALESCE(excluded.bastion_auth, connections.bastion_auth),
                 bastion_key_path = COALESCE(excluded.bastion_key_path, connections.bastion_key_path),
+                ssl_mode = excluded.ssl_mode,
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -378,6 +391,7 @@ impl ProfileStore {
                 profile.bastion_username,
                 profile.bastion_auth,
                 profile.bastion_key_path,
+                profile.ssl_mode,
             ],
         )?;
         Ok(())
@@ -434,7 +448,9 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 bastion_port INTEGER,
                 bastion_username TEXT,
                 bastion_auth TEXT,
-                bastion_key_path TEXT
+                bastion_key_path TEXT,
+                -- Canonical TLS mode (#2020): prefer | require | disable.
+                ssl_mode TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
              ON connections (sort_order ASC, name ASC);",
@@ -501,6 +517,25 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             params![3],
         )?;
     }
+
+    if current < 4 {
+        // Idempotent, same self-heal as the v2 ssh_enabled ALTER (#2020).
+        let has_ssl_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'ssl_mode'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_ssl_col {
+            conn.execute_batch(
+                "ALTER TABLE connections ADD COLUMN ssl_mode TEXT;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![4],
+        )?;
+    }
     Ok(())
 }
 
@@ -524,6 +559,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         bastion_username: row.get(15)?,
         bastion_auth: row.get(16)?,
         bastion_key_path: row.get(17)?,
+        ssl_mode: row.get(18)?,
     })
 }
 
@@ -718,6 +754,34 @@ mod tests {
         assert_eq!(got.bastion_username.as_deref(), Some("su"));
         assert_eq!(got.bastion_auth.as_deref(), Some("password"));
         assert_eq!(got.folder_id.as_deref(), Some("folder-9"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2020: the canonical ssl mode persists like any other profile field,
+    /// survives the ON CONFLICT upsert, and defaults to None (= driver
+    /// default `prefer`).
+    #[test]
+    fn ssl_mode_round_trip() {
+        let (store, path) = temp_store();
+        let mut p = ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        assert!(p.ssl_mode.is_none());
+        p.ssl_mode = Some("require".into());
+        store.upsert(&p).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got.ssl_mode.as_deref(), Some("require"));
+        assert_eq!(store.list().unwrap()[0].ssl_mode.as_deref(), Some("require"));
+
+        // The ON CONFLICT path keeps the mode — rename-style upserts must
+        // not silently wipe it.
+        let mut again = got.clone();
+        again.name = "prod-renamed".into();
+        store.upsert(&again).unwrap();
+        assert_eq!(
+            store.get(&p.id).unwrap().unwrap().ssl_mode.as_deref(),
+            Some("require")
+        );
+
         let _ = std::fs::remove_file(&path);
     }
 
