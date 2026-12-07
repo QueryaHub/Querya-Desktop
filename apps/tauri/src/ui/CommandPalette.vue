@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 import {
   filterCommands,
   type AppCommand,
@@ -9,6 +10,9 @@ const props = defineProps<{
   open: boolean;
   commands: AppCommand[];
 }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -64,6 +68,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="command-palette"
     @click.self="emit('close')"

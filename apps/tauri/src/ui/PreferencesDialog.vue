@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
 import {
   applyTheme,
   readStoredTheme,
@@ -28,6 +29,9 @@ import QueryaButton from "./QueryaButton.vue";
 import { QueryaIcon, type QueryaIconName } from "./icons";
 
 const props = defineProps<{ open: boolean }>();
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
 
 type CategoryId =
@@ -345,6 +349,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <div
     v-if="open"
+    ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="preferences-dialog"
     @click.self="emit('close')"
