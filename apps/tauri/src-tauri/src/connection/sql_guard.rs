@@ -17,6 +17,7 @@ pub enum SqlGuardRule {
     Empty,
     MultiStatement,
     Parse,
+    ReadOnly,
 }
 
 impl serde::Serialize for SqlGuardRule {
@@ -34,6 +35,7 @@ impl SqlGuardRule {
             Self::Empty => "empty_query",
             Self::MultiStatement => "single_statement",
             Self::Parse => "parse_error",
+            Self::ReadOnly => "read_only",
         }
     }
 }
@@ -91,6 +93,51 @@ pub fn assert_query_allowed(
         return Err(ConnectionError::needs_confirmation(kind, message));
     }
     Ok(())
+}
+
+/// Read-only gate for the MCP `run_query` tool (#2018, Flutter
+/// `McpSqlGuard` parity): Query (SELECT / WITH / VALUES / UNION), the Show*
+/// family, Explain without ANALYZE (ANALYZE runs the statement), and Pragma
+/// reads (no value assignment). Everything else — DML, DDL, transaction
+/// control, SET — is rejected: the MCP client must not mutate through it.
+pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
+    let stmt = parse_single_statement(sql, driver)?;
+    let allowed = match &stmt {
+        Statement::Query(_) => true,
+        Statement::Explain { analyze, .. } => !*analyze,
+        Statement::ShowFunctions { .. }
+        | Statement::ShowVariable { .. }
+        | Statement::ShowStatus { .. }
+        | Statement::ShowVariables { .. }
+        | Statement::ShowCreate { .. }
+        | Statement::ShowColumns { .. }
+        | Statement::ShowCatalogs { .. }
+        | Statement::ShowDatabases { .. }
+        | Statement::ShowProcessList { .. }
+        | Statement::ShowSchemas { .. }
+        | Statement::ShowCharset(_)
+        | Statement::ShowObjects(_)
+        | Statement::ShowTables { .. }
+        | Statement::ShowViews { .. }
+        | Statement::ShowCollation { .. } => true,
+        Statement::Pragma { value, .. } => value.is_none(),
+        _ => false,
+    };
+    if allowed {
+        return Ok(());
+    }
+    let kind = stmt
+        .to_string()
+        .split_whitespace()
+        .next()
+        .unwrap_or("statement")
+        .to_owned();
+    Err(ConnectionError::sql_guard(
+        SqlGuardRule::ReadOnly,
+        format!(
+            "read-only: {kind} is not allowed here. run_query accepts              SELECT/WITH, SHOW, EXPLAIN/DESCRIBE (without ANALYZE) and PRAGMA reads."
+        ),
+    ))
 }
 
 fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
@@ -232,6 +279,51 @@ mod tests {
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
         allow_confirmed(sql, driver);
+    }
+
+    fn read_only(sql: &str, driver: DriverKind) {
+        assert_read_only(sql, driver)
+            .unwrap_or_else(|e| panic!("expected read-only allow for {sql:?}: {e}"));
+    }
+
+    fn read_only_block(sql: &str, driver: DriverKind) {
+        let err = assert_read_only(sql, driver).expect_err("expected read-only block");
+        match err {
+            ConnectionError::SqlGuard {
+                rule: SqlGuardRule::ReadOnly,
+                ..
+            } => {}
+            other => panic!("expected ReadOnly guard, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_only_allows_reads() {
+        read_only("SELECT 1", DriverKind::Sqlite);
+        read_only("SELECT * FROM t WHERE id = 1", DriverKind::Postgres);
+        read_only("WITH t AS (SELECT 1) SELECT * FROM t", DriverKind::Postgres);
+        read_only("VALUES (1)", DriverKind::Sqlite);
+        read_only("SHOW TABLES", DriverKind::Mysql);
+        read_only("SHOW DATABASES", DriverKind::Postgres);
+        read_only("EXPLAIN SELECT 1", DriverKind::Postgres);
+        read_only("PRAGMA user_version", DriverKind::Sqlite);
+        // NOTE: function-style pragmas (`PRAGMA table_info(items)`) do not
+        // parse in sqlparser 0.64 and are rejected — describe_table covers
+        // that case for MCP clients.
+    }
+
+    #[test]
+    fn read_only_blocks_writes_and_ddl() {
+        read_only_block("INSERT INTO t VALUES (1)", DriverKind::Sqlite);
+        read_only_block("UPDATE t SET x = 1 WHERE id = 1", DriverKind::Postgres);
+        read_only_block("DELETE FROM t WHERE id = 1", DriverKind::Sqlite);
+        read_only_block("CREATE TABLE t (x INT)", DriverKind::Sqlite);
+        read_only_block("DROP TABLE t", DriverKind::Postgres);
+        read_only_block("TRUNCATE t", DriverKind::Postgres);
+        read_only_block("PRAGMA user_version = 5", DriverKind::Sqlite);
+        read_only_block("EXPLAIN ANALYZE SELECT 1", DriverKind::Postgres);
+        read_only_block("SET search_path = public", DriverKind::Postgres);
+        read_only_block("BEGIN", DriverKind::Postgres);
     }
 
     #[test]
