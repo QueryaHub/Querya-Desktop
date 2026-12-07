@@ -4,6 +4,8 @@ import { ref } from "vue";
 /** Flutter MainContentSplit / AppSettings defaults. */
 const SIDEBAR_KEY = "querya.sidebar.width";
 const SIDEBAR_OPEN_KEY = "querya.sidebar.open";
+// Single source for the sidebar widths (#2058): the CSS side keeps only
+// `--q-sidebar-min` (tokens.css) as the ConnectionsPanel clamp floor.
 export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 500;
 export const SIDEBAR_DEFAULT = 260;
