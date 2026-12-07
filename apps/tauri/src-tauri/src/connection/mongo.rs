@@ -4,6 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::runtime;
+use super::url_sanitize::{strip_userinfo, with_password};
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Document};
 use mongodb::options::{ClientOptions, FindOptions};
@@ -220,8 +221,13 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
         database.to_owned()
     };
 
+    // Persisted URLs are stripped of userinfo by the command layer (#2021) —
+    // re-insert the resolved password so keyring/typed secrets still auth.
     let uri = if host.contains("://") {
-        host.to_owned()
+        match params.password.as_deref().filter(|s| !s.is_empty()) {
+            Some(pw) => with_password(host, params.username.as_deref(), pw),
+            None => host.to_owned(),
+        }
     } else {
         build_uri(
             host,
@@ -258,7 +264,7 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
 
     Ok(MongoSession {
         id,
-        host: host.to_owned(),
+        host: strip_userinfo(host),
         port: params.port,
         database,
         client: Arc::new(Mutex::new(Some(client))),

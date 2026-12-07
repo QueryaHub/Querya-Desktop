@@ -1,3 +1,4 @@
+use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
@@ -392,10 +393,23 @@ pub fn profiles_connect_postgres(
         ssh_enabled,
     } = request;
 
+    // A pasted full URL persists without userinfo; its credentials fill the
+    // form fields they supply and the password joins the keyring path (#2021).
+    let creds = url_creds(&host);
+    let stored_host = strip_userinfo(&host);
+    let user = if user.trim().is_empty() {
+        creds.as_ref()
+            .and_then(|c| c.0.clone())
+            .unwrap_or(user)
+    } else {
+        user
+    };
+    let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{user}@{host}/{database}")
+            format!("{user}@{stored_host}/{database}")
         } else {
             t.to_owned()
         }
@@ -407,7 +421,7 @@ pub fn profiles_connect_postgres(
             .map_err(|e| ConnectionError::io(e.to_string()))?
             .map(|mut p| {
                 p.name = display_name.clone();
-                p.host = Some(host.clone());
+                p.host = Some(stored_host.clone());
                 p.port = Some(i64::from(port));
                 p.database_name = Some(database.clone());
                 p.username = Some(user.clone());
@@ -419,7 +433,7 @@ pub fn profiles_connect_postgres(
             .unwrap_or_else(|| {
                 let mut p = ConnectionProfile::new_postgres(
                     display_name.clone(),
-                    host.clone(),
+                    stored_host.clone(),
                     port,
                     database.clone(),
                     user.clone(),
@@ -431,7 +445,7 @@ pub fn profiles_connect_postgres(
         None => {
             let mut p = ConnectionProfile::new_postgres(
                 display_name,
-                host.clone(),
+                stored_host.clone(),
                 port,
                 database.clone(),
                 user.clone(),
@@ -463,7 +477,7 @@ pub fn profiles_connect_postgres(
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
-    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_host = tunnel_host.unwrap_or_else(|| stored_host.clone());
     let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Postgres {
@@ -500,10 +514,23 @@ pub fn profiles_connect_mysql(
         ssh_enabled,
     } = request;
 
+    // A pasted full URL persists without userinfo; its credentials fill the
+    // form fields they supply and the password joins the keyring path (#2021).
+    let creds = url_creds(&host);
+    let stored_host = strip_userinfo(&host);
+    let user = if user.trim().is_empty() {
+        creds.as_ref()
+            .and_then(|c| c.0.clone())
+            .unwrap_or(user)
+    } else {
+        user
+    };
+    let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{user}@{host}/{database}")
+            format!("{user}@{stored_host}/{database}")
         } else {
             t.to_owned()
         }
@@ -515,7 +542,7 @@ pub fn profiles_connect_mysql(
             .map_err(|e| ConnectionError::io(e.to_string()))?
             .map(|mut p| {
                 p.name = display_name.clone();
-                p.host = Some(host.clone());
+                p.host = Some(stored_host.clone());
                 p.port = Some(i64::from(port));
                 p.database_name = Some(database.clone());
                 p.username = Some(user.clone());
@@ -527,7 +554,7 @@ pub fn profiles_connect_mysql(
             .unwrap_or_else(|| {
                 let mut p = ConnectionProfile::new_mysql(
                     display_name.clone(),
-                    host.clone(),
+                    stored_host.clone(),
                     port,
                     database.clone(),
                     user.clone(),
@@ -539,7 +566,7 @@ pub fn profiles_connect_mysql(
         None => {
             let mut p = ConnectionProfile::new_mysql(
                 display_name,
-                host.clone(),
+                stored_host.clone(),
                 port,
                 database.clone(),
                 user.clone(),
@@ -570,7 +597,7 @@ pub fn profiles_connect_mysql(
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
-    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_host = tunnel_host.unwrap_or_else(|| stored_host.clone());
     let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Mysql {
@@ -619,10 +646,17 @@ pub fn profiles_connect_redis(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    // A pasted full URL persists without userinfo; its credentials fill the
+    // form fields they supply and the password joins the keyring path (#2021).
+    let creds = url_creds(&host);
+    let stored_host = strip_userinfo(&host);
+    let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
+    let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{host}:{port}/{db}")
+            format!("{stored_host}:{port}/{db}")
         } else {
             t.to_owned()
         }
@@ -634,7 +668,7 @@ pub fn profiles_connect_redis(
             .map_err(|e| ConnectionError::io(e.to_string()))?
             .map(|mut p| {
                 p.name = display_name.clone();
-                p.host = Some(host.clone());
+                p.host = Some(stored_host.clone());
                 p.port = Some(i64::from(port));
                 p.database_name = Some(db.to_string());
                 p.username = user.clone();
@@ -646,7 +680,7 @@ pub fn profiles_connect_redis(
             .unwrap_or_else(|| {
                 let mut p = ConnectionProfile::new_redis(
                     display_name.clone(),
-                    host.clone(),
+                    stored_host.clone(),
                     port,
                     db,
                     user.clone(),
@@ -657,7 +691,7 @@ pub fn profiles_connect_redis(
             }),
         None => {
             let mut p =
-                ConnectionProfile::new_redis(display_name, host.clone(), port, db, user.clone());
+                ConnectionProfile::new_redis(display_name, stored_host.clone(), port, db, user.clone());
             p.folder_id = folder_id;
             p
         }
@@ -684,7 +718,7 @@ pub fn profiles_connect_redis(
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
-    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_host = tunnel_host.unwrap_or_else(|| stored_host.clone());
     let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Redis {
@@ -741,10 +775,17 @@ pub fn profiles_connect_mongo(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    // A pasted full URL persists without userinfo; its credentials fill the
+    // form fields they supply and the password joins the keyring path (#2021).
+    let creds = url_creds(&host);
+    let stored_host = strip_userinfo(&host);
+    let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
+    let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{host}:{port}/{database}")
+            format!("{stored_host}:{port}/{database}")
         } else {
             t.to_owned()
         }
@@ -756,7 +797,7 @@ pub fn profiles_connect_mongo(
             .map_err(|e| ConnectionError::io(e.to_string()))?
             .map(|mut p| {
                 p.name = display_name.clone();
-                p.host = Some(host.clone());
+                p.host = Some(stored_host.clone());
                 p.port = Some(i64::from(port));
                 p.database_name = Some(database.clone());
                 p.username = user.clone();
@@ -768,7 +809,7 @@ pub fn profiles_connect_mongo(
             .unwrap_or_else(|| {
                 let mut p = ConnectionProfile::new_mongo(
                     display_name.clone(),
-                    host.clone(),
+                    stored_host.clone(),
                     port,
                     database.clone(),
                     user.clone(),
@@ -780,7 +821,7 @@ pub fn profiles_connect_mongo(
         None => {
             let mut p = ConnectionProfile::new_mongo(
                 display_name,
-                host.clone(),
+                stored_host.clone(),
                 port,
                 database.clone(),
                 user.clone(),
@@ -811,7 +852,7 @@ pub fn profiles_connect_mongo(
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
-    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_host = tunnel_host.unwrap_or_else(|| stored_host.clone());
     let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Mongo {
