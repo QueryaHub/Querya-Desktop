@@ -3,16 +3,22 @@
 use super::rpc::{JsonRpcStdioClient, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound of the stderr diagnostic tail (#2023) — diagnostics, not a log sink.
+const STDERR_TAIL_LINES: usize = 200;
+/// A single overlong stderr line is cut here (char-boundary safe) so one
+/// chatty write cannot inflate the ring buffer's memory.
+const STDERR_MAX_LINE: usize = 4096;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +33,12 @@ struct LiveSession {
     info: ExtensionSessionInfo,
     child: Child,
     rpc: Arc<JsonRpcStdioClient>,
+    /// Bounded tail of the child's stderr, fed by the drain task (#2023).
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// The drain task's handle: a grandchild process can inherit the stderr
+    /// fd and keep the read alive after the child exits, so `stop` aborts it
+    /// instead of waiting for EOF that may never come (#2023 review).
+    drain: tokio::task::JoinHandle<()>,
 }
 
 /// In-process registry of running extension sessions.
@@ -72,6 +84,48 @@ impl ExtensionHost {
             .stdout
             .take()
             .ok_or_else(|| "extension stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "extension stderr unavailable".to_string())?;
+
+        // Drain the stderr pipe into a bounded ring buffer: an unread pipe
+        // fills (~64K) and a chatty extension then blocks mid-write, stalling
+        // every RPC behind its timeout — the session is alive but dead in
+        // practice (#2023). The task ends on child exit (EOF) or kill.
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        let drain = {
+            let tail = Arc::clone(&stderr_tail);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
+                loop {
+                    buf.clear();
+                    // `take` caps the READ in bytes: one gigantic line cannot
+                    // inflate the allocation (security review on #2023). A cut
+                    // mid-character decodes lossily; the remainder continues
+                    // as the next entry.
+                    match (&mut reader)
+                        .take(STDERR_MAX_LINE as u64)
+                        .read_until(b'\n', &mut buf)
+                        .await
+                    {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let line = String::from_utf8_lossy(&buf)
+                                .trim_end_matches(['\n', '\r'])
+                                .to_owned();
+                            let mut ring = tail.lock().await;
+                            if ring.len() >= STDERR_TAIL_LINES {
+                                ring.pop_front();
+                            }
+                            ring.push_back(line);
+                        }
+                    }
+                }
+            })
+        };
 
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
@@ -82,7 +136,13 @@ impl ExtensionHost {
                 HANDSHAKE_TIMEOUT,
             )
             .await
-            .map_err(|e| format!("system.handshake failed: {e}"))?;
+            .map_err(|e| {
+                // The session never lands in the registry — nothing would
+                // abort the drain for us (the child's kill_on_drop closes
+                // the pipe, but an inherited fd could keep it parked).
+                drain.abort();
+                format!("system.handshake failed: {e}")
+            })?;
 
         let extension_id = handshake
             .get("extensionId")
@@ -109,9 +169,21 @@ impl ExtensionHost {
                 info: info.clone(),
                 child,
                 rpc,
+                stderr_tail,
+                drain,
             },
         );
         Ok(info)
+    }
+
+    /// Recent stderr lines captured from the extension process, oldest first
+    /// — bounded diagnostics for the UI/dev console (#2023).
+    pub async fn stderr_tail(&self, session_id: &str) -> Vec<String> {
+        let guard = self.sessions.lock().await;
+        match guard.get(session_id) {
+            Some(session) => session.stderr_tail.lock().await.iter().cloned().collect(),
+            None => Vec::new(),
+        }
     }
 
     pub async fn call(
@@ -150,14 +222,18 @@ impl ExtensionHost {
             .await;
         session.rpc.close().await;
 
-        match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
+        let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(format!("wait for extension exit: {e}")),
             Err(_) => {
                 let _ = session.child.kill().await;
                 Ok(())
             }
-        }
+        };
+        // The child is gone; abort the drain even if an inherited stderr fd
+        // (grandchild process) would keep it parked on read (#2023 review).
+        session.drain.abort();
+        outcome
     }
 
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
