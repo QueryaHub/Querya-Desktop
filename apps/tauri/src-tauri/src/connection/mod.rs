@@ -38,9 +38,15 @@ pub fn query_timeout() -> std::time::Duration {
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|secs| *secs > 0)
+        .map(|secs| secs.min(MAX_TIMEOUT_SECS))
         .map(std::time::Duration::from_secs)
         .unwrap_or(std::time::Duration::from_secs(30))
 }
+
+/// Ceiling for the env override: MySQL's `max_execution_time` is a u32
+/// count of milliseconds, so this is the largest budget every driver can
+/// actually enforce (#2022 review).
+const MAX_TIMEOUT_SECS: u64 = 4_294_967;
 
 /// Test support for the env knob above: cargo runs tests in parallel and
 /// each driver reads `QUERYA_QUERY_TIMEOUT_SECS` at query (or pool) time,
