@@ -13,6 +13,7 @@ import {
 } from "../api/redis";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
+import { QueryaIcon } from "./icons";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -154,8 +155,46 @@ onMounted(() => {
           {{ loading ? "…" : "Scan" }}
         </button>
       </div>
-      <p v-if="scanError" class="err pad">{{ scanError }}</p>
-      <ul class="keys" data-testid="redis-key-list">
+      <!-- Flutter redis_keys_view.dart:585-608 — destructive banner:
+           error_outline icon 16px + message + close ✕ (InkWell clears
+           _error). Icon size follows the banner's 16, not treeError 14
+           (tree_load_error's row icon — that chrome is the deferred
+           sidebar-tree port). -->
+      <div
+        v-if="scanError"
+        class="err banner pad"
+        data-testid="redis-scan-error"
+      >
+        <QueryaIcon name="error" :size="16" />
+        <span class="err-msg">{{ scanError }}</span>
+        <button
+          type="button"
+          class="err-close"
+          aria-label="Dismiss"
+          data-testid="redis-scan-error-dismiss"
+          @click="scanError = null"
+        >
+          ×
+        </button>
+      </div>
+
+      <!-- Flutter redis_keys_view.dart:303-310 — while loading with no
+           keys yet, the content area is a centered QueryaSpinner lg
+           (32px, stroke 3 — querya_spinner.dart:13) + 'Scanning keys...'. -->
+      <div
+        v-if="loading && !metas.length"
+        class="scan-loading"
+        data-testid="redis-loading"
+      >
+        <span class="spinner" aria-hidden="true" />
+        <span>Scanning keys…</span>
+      </div>
+
+      <!-- Gated like Flutter's contentWidget either/or
+           (redis_keys_view.dart:312-354): the list replaces the
+           loading/empty pane, and an empty list must not steal the
+           centered states' flex space. -->
+      <ul v-if="metas.length" class="keys" data-testid="redis-key-list">
         <li v-for="m in metas" :key="m.key">
           <!-- Real buttons, not clickable lis: the key list was
                keyboard-dead (#2144); Enter/Space now select, and the
@@ -172,8 +211,12 @@ onMounted(() => {
           </button>
         </li>
       </ul>
+      <!-- Gated on metas.length so the empty state below owns the
+           continue CTA when the list is empty (Flutter: the load-more
+           button is the list's last item, redis_keys_view.dart:340-354;
+           'Continue scanning' lives inside the empty column, :322-331). -->
       <button
-        v-if="cursor !== 0"
+        v-if="cursor !== 0 && metas.length"
         type="button"
         class="btn more"
         data-testid="redis-scan-more"
@@ -182,7 +225,32 @@ onMounted(() => {
       >
         Scan more
       </button>
-      <p v-if="!metas.length && !loading" class="empty">No keys</p>
+      <!-- Flutter redis_keys_view.dart:313-335 — centered muted text
+           ('No keys found' / 'No keys found in scanned range') plus a
+           'Continue scanning' secondary button while the cursor is open. -->
+      <div
+        v-if="!metas.length && !loading"
+        class="empty-state"
+        data-testid="redis-empty"
+      >
+        <p class="empty-text">
+          {{
+            cursor !== 0
+              ? "No keys found in scanned range"
+              : "No keys found"
+          }}
+        </p>
+        <button
+          v-if="cursor !== 0"
+          type="button"
+          class="btn"
+          data-testid="redis-continue-scan"
+          :disabled="loading"
+          @click="loadKeys(false)"
+        >
+          Continue scanning
+        </button>
+      </div>
     </aside>
 
     <section class="value-pane">
@@ -212,9 +280,25 @@ onMounted(() => {
           </button>
         </header>
 
-        <p v-if="keyError" class="err banner" data-testid="redis-key-error">
-          {{ keyError }}
-        </p>
+        <!-- Dismissable like the Flutter banner (redis_keys_view.dart:
+             600-603 — close ✕ InkWell clears the error). -->
+        <div
+          v-if="keyError"
+          class="err banner"
+          data-testid="redis-key-error"
+        >
+          <QueryaIcon name="error" :size="16" />
+          <span class="err-msg">{{ keyError }}</span>
+          <button
+            type="button"
+            class="err-close"
+            aria-label="Dismiss"
+            data-testid="redis-key-error-dismiss"
+            @click="keyError = null"
+          >
+            ×
+          </button>
+        </div>
         <p v-else-if="loadingKey" class="empty">Loading…</p>
 
         <textarea
@@ -377,9 +461,13 @@ onMounted(() => {
   cursor: default;
 }
 
+/* Audit C41 (docs/ui-audit-2026-12-08.md): #0c0c0c on --q-accent measured
+ * ≈1.30:1 in dark and the #22d3ee fallback was dead (--q-accent always
+ * resolves). Flutter filled buttons use the primary pair
+ * --q-primary / --q-primary-foreground (tokens.css:124-125 / :154-155). */
 .btn.primary {
-  background: var(--q-accent, #22d3ee);
-  color: #0c0c0c;
+  background: var(--q-primary);
+  color: var(--q-primary-foreground);
   font-weight: 600;
 }
 
@@ -414,15 +502,28 @@ onMounted(() => {
   text-align: left;
   background: transparent;
   border: 0;
+  /* Tree-row radius 4 — querya_connection_tree_row.dart:128/337
+   * (InkWell borderRadius 4; selection chrome on the same radius). */
+  border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
 
+/* Audit C48 (docs/ui-audit-2026-12-08.md:347): the accent mixes sat a
+ * couple of RGB steps from --q-sidebar-bg in both themes, and the
+ * #22d3ee fallback was dead. Reuse the tree-row tokens: hover
+ * primary@0.07 (querya_connection_tree_row.dart:129), selection fill
+ * primary@0.12 + 1px border primary@0.35 (:335-346) as an inset shadow so
+ * selection never shifts the row (SqlObjectTreeNodes.vue:427-430 pattern).
+ * Flutter's _KeyTile itself hovers muted@0.15 with no selected state
+ * (redis_keys_view.dart:865) — the sweep routes these rows through the
+ * tree-row tokens instead for cross-tree consistency. */
 .key-row:hover {
-  background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
+  background: var(--q-tree-row-hover);
 }
 
 .key-row.active {
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 22%, transparent);
+  background: var(--q-tree-row-selected);
+  box-shadow: inset 0 0 0 1px var(--q-tree-row-selected-border);
 }
 
 .k-name {
@@ -477,7 +578,9 @@ onMounted(() => {
   text-transform: uppercase;
   padding: 2px 7px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 22%, transparent);
+  /* C60: dead #22d3ee fallback dropped (--q-accent always resolves). The
+   * palette.type1-5 tint belongs to the deferred key-row chrome port. */
+  background: color-mix(in srgb, var(--q-accent) 22%, transparent);
 }
 
 .value-hdr h2 {
@@ -587,20 +690,106 @@ th {
   margin: auto;
 }
 
+/* Empty keys pane — Flutter redis_keys_view.dart:313-335: centered muted
+ * text with a 16px gap to the 'Continue scanning' secondary button, all
+ * wrapped in a 48px padding. */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 48px;
+  text-align: center;
+}
+
+.empty-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+/* Loading pane — Flutter redis_keys_view.dart:303-310: centered
+ * QueryaSpinner lg + 'Scanning keys...' label (12px muted, Gap 8;
+ * querya_spinner.dart:13/71-81). Spinner paints the primary arc on a
+ * faint track like the tree loading rows (SqlObjectTreeNodes.vue:596-604). */
+.scan-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+.spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-top-color: var(--q-primary);
+  border-radius: 999px;
+  animation: redis-spin 0.7s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes redis-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .err {
   margin: 0;
   font-size: 12px;
-  color: var(--q-danger, #ef4444);
+  /* C60: --q-danger always resolves — the #ef4444 fallback was dead. */
+  color: var(--q-danger);
 }
 
-.err.pad {
-  padding: 0 10px 6px;
-}
-
+/* Flutter redis_keys_view.dart:585-608 — destructive@0.1 banner row:
+ * icon + Expanded message + dismiss ✕. Tauri keeps its own 6px radius /
+ * 8px 10px padding geometry (pane chrome, not flagged by the sweep). */
 .err.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 8px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--q-danger, #ef4444) 12%, transparent);
+  background: color-mix(in srgb, var(--q-danger) 12%, transparent);
+}
+
+/* Keys-pane banner inset — aligns with the 8px keys-toolbar padding.
+ * Declared after .err.banner so the shorthand margin wins there. */
+.err.pad {
+  margin: 0 8px 6px;
+}
+
+.err-msg {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Flutter's dismiss is Icons.close_rounded 16px destructive
+ * (redis_keys_view.dart:600-603); the icon registry has no close
+ * ligature, so the × glyph button follows the TabStrip.vue:77-87
+ * precedent (real <button>, aria-label, inherits the banner danger). */
+.err-close {
+  appearance: none;
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.err-close:hover {
+  opacity: 1;
 }
 </style>

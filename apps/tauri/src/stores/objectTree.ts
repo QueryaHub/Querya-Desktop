@@ -280,6 +280,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     stateOf,
     ensureLoaded,
     loadFor,
+    expandNode,
     toggleExpand,
     setFilter,
     drop,

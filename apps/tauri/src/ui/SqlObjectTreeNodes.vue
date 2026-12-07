@@ -4,9 +4,18 @@ import {
   isPgSchemaToolFolder,
   type SelectedObject,
 } from "../stores/shellNav";
-import type { TreeUiNode } from "../stores/objectTree";
-import { QueryaIcon, iconForObjectNode } from "./icons";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import { useConnectionsStore } from "../stores/connections";
+import { QueryaIcon, iconForObjectNode, type QueryaIconName } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 import { capNodes, TREE_ROW_CAP } from "./treeSlice";
+import {
+  TREE_ICON_DB,
+  TREE_ICON_ERROR,
+  TREE_ICON_EXPAND,
+  TREE_ICON_GROUP,
+  TREE_ICON_LEAF,
+} from "./treeTokens";
 
 const props = defineProps<{
   nodes: TreeUiNode[];
@@ -38,6 +47,19 @@ const emit = defineEmits<{
   selectRelation: [node: TreeUiNode];
 }>();
 
+const tree = useObjectTreeStore();
+const conns = useConnectionsStore();
+
+/**
+ * Active search term. filterTree prunes non-matching branches, so an
+ * expandable node that survives with zero loaded children is a group
+ * filtered to empty — it renders the "No matching …" row instead
+ * (Flutter pg_tree.dart:880-886).
+ */
+const q = computed(() =>
+  tree.stateOf(props.connectionId).filter.trim().toLowerCase(),
+);
+
 function isRelation(
   kind: TreeUiNode["kind"],
 ): kind is "table" | "view" | "materialized_view" {
@@ -58,6 +80,63 @@ function isSelectable(node: TreeUiNode): boolean {
   return isPgSchemaToolFolder(node);
 }
 
+/**
+ * Leaf rows — everything below the schema / folder rows. Flutter paints
+ * leaf lists with the leafList indent, the fixed 28px row extent and the
+ * leaf glyph (pg_tree.dart:888-935); group rows size naturally with their
+ * vertical padding (querya_connection_tree_row.dart:63).
+ */
+function isLeafKind(kind: TreeUiNode["kind"]): boolean {
+  return kind !== "schema" && kind !== "folder";
+}
+
+/**
+ * MySQL root rows are databases (information_schema.SCHEMATA) and carry
+ * the database chrome (mysql.dart:458-470: 14px glyph primary@0.7, 12px
+ * foreground label, verticalPadding 4); Postgres roots are schemas
+ * (pg_tree.dart:513-518: 13px glyph primary@0.6). SqlObjectKind has no
+ * database kind, so the connection driver decides.
+ */
+function isDatabaseRow(node: TreeUiNode): boolean {
+  return (
+    node.kind === "schema" &&
+    conns.byId.get(props.connectionId)?.driver === "mysql"
+  );
+}
+
+/** Per-kind row chrome classes — folder rows muted, schema / database
+ * rows foreground with tinted glyphs (the WIP muted ALL group rows;
+ * Flutter differs per kind). */
+function nodeMainClasses(node: TreeUiNode): string[] {
+  if (node.kind === "folder") return ["group"];
+  if (node.kind === "schema") {
+    return isDatabaseRow(node) ? ["db-row"] : ["schema-row"];
+  }
+  return [];
+}
+
+/** The glyph carries the kind — Flutter rows never paint a kind tag. */
+function glyphName(node: TreeUiNode): QueryaIconName {
+  return isDatabaseRow(node)
+    ? "database"
+    : iconForObjectNode(node.kind, node.name);
+}
+
+function glyphSize(node: TreeUiNode): number {
+  if (isDatabaseRow(node)) return TREE_ICON_DB; // treeConnection — 14
+  if (node.kind === "schema" || node.kind === "folder") {
+    return TREE_ICON_GROUP; // treeGroup — 13
+  }
+  return TREE_ICON_LEAF; // treeLeaf — 12
+}
+
+/** TreeLoadError Retry — back to idle, then re-fetch (expandNode only
+ * fetches from the idle state, objectTree.ts:139-153). */
+function retryChildren(node: TreeUiNode) {
+  node.children = { s: "idle" };
+  void tree.expandNode(props.connectionId, node);
+}
+
 /** Every focusable row button inside the whole tree (root + nested) —
  * arrow navigation walks this DOM-order list from any depth (#2142). */
 function treeFocusables(li: HTMLElement): HTMLElement[] {
@@ -76,7 +155,7 @@ function onNodeKey(e: KeyboardEvent, node: TreeUiNode) {
   if (!focusables.length) return;
   const active = document.activeElement as HTMLElement | null;
   const idx = active ? focusables.indexOf(active) : -1;
-  const chev = li.querySelector<HTMLElement>(".chev.sm");
+  const chev = li.querySelector<HTMLElement>(".chev");
   switch (e.key) {
     case "ArrowDown":
       e.preventDefault();
@@ -109,7 +188,7 @@ function onNodeKey(e: KeyboardEvent, node: TreeUiNode) {
       break;
     case "End":
       e.preventDefault();
-      focusables[focusables.length - 1]?.focus();
+      focusables[focusables.length - 1]!.focus();
       break;
   }
 }
@@ -126,6 +205,79 @@ function isSelected(
     selected.name === node.name &&
     selected.kind === node.kind
   );
+}
+
+/* ── Expand / collapse height morph — QueryaAnimatedExpand parity ──────
+ * Flutter morphs the children height over motionDuration(treeExpand) =
+ * standard (200ms) with treeExpandCurve = enter (easeOutCubic), clipped
+ * like Clip.hardEdge, and SKIPS the morph when the estimated child count
+ * exceeds 24 or motion is off (querya_animated_expand.dart:38-60,
+ * querya_motion.dart:25,44). The duration is read back from
+ * --q-motion-standard so the Reduced (halved) / Off (zero) toggles in
+ * motion.css collapse it exactly like Flutter's effectiveDuration. */
+
+/** QueryaAnimatedExpand.skipSizeAnimationAbove / kConnectionTreeEagerThreshold. */
+const TREE_ANIM_SKIP_ABOVE = 24;
+
+function expandDurationMs(): number {
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue("--q-motion-standard")
+    .trim();
+  const n = Number.parseFloat(raw);
+  if (Number.isNaN(n)) return 200;
+  return raw.endsWith("ms") ? n : n * 1000;
+}
+
+function skipKidsMorph(node: TreeUiNode): boolean {
+  const kids = node.children;
+  return (
+    expandDurationMs() <= 0 ||
+    (kids.s === "loaded" && kids.items.length > TREE_ANIM_SKIP_ABOVE)
+  );
+}
+
+function onKidsEnter(el: Element, done: () => void, node: TreeUiNode) {
+  const html = el as HTMLElement;
+  if (skipKidsMorph(node)) return done();
+  html.style.overflow = "hidden"; // Clip.hardEdge parity
+  const target = html.scrollHeight;
+  html.style.height = "0px";
+  void html.offsetHeight; // reflow — the morph must start from 0
+  html.style.transition =
+    "height var(--q-motion-standard) var(--q-motion-ease-enter)";
+  html.style.height = `${target}px`;
+  settleKids(html, done);
+}
+
+function onKidsLeave(el: Element, done: () => void, node: TreeUiNode) {
+  const html = el as HTMLElement;
+  if (skipKidsMorph(node)) return done();
+  html.style.overflow = "hidden";
+  // offsetHeight (not scrollHeight): an interrupted enter leaves an inline
+  // mid-morph height, and collapsing from the current height keeps the
+  // gesture interruptible like Flutter's AnimatedSize.
+  html.style.height = `${html.offsetHeight}px`;
+  void html.offsetHeight;
+  html.style.transition =
+    "height var(--q-motion-standard) var(--q-motion-ease-enter)";
+  html.style.height = "0px";
+  settleKids(html, done);
+}
+
+/** Clear the inline morph styles once the transition lands; the timeout
+ * guards a zero-height morph, which never fires transitionend. */
+function settleKids(html: HTMLElement, done: () => void) {
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    html.style.transition = "";
+    html.style.height = "";
+    html.style.overflow = "";
+    done();
+  };
+  html.addEventListener("transitionend", finish, { once: true });
+  window.setTimeout(finish, expandDurationMs() + 60);
 }
 </script>
 
@@ -144,57 +296,79 @@ function isSelected(
     <div
       class="node-row"
       :class="{
+        leaf: isLeafKind(node.kind),
         selected: isSelected(node, connectionId, selectedObject),
-        column: node.kind === 'column',
       }"
     >
       <button
         v-if="node.expandable"
         type="button"
-        class="chev sm"
+        class="chev"
         :aria-expanded="node.expanded"
         :aria-label="`${node.expanded ? 'Collapse' : 'Expand'} ${node.name}`"
         @click="emit('toggle', node, $event)"
       >
-        <QueryaIcon
-          :name="node.expanded ? 'chevronDown' : 'chevronRight'"
-          :size="12"
-        />
+        <QueryaIcon class="chev-glyph" name="chevronRight" :size="TREE_ICON_EXPAND" />
       </button>
       <span v-else class="chev-spacer" />
       <button
         type="button"
         class="node-main"
+        :class="nodeMainClasses(node)"
         :disabled="!isSelectable(node)"
         @click="isSelectable(node) && emit('selectRelation', node)"
       >
-        <QueryaIcon
-          class="glyph"
-          :name="iconForObjectNode(node.kind, node.name)"
-          :size="13"
-        />
-        <span class="name">{{ node.name }}</span>
-        <span class="kind">{{ node.kind }}</span>
+        <QueryaIcon class="glyph" :name="glyphName(node)" :size="glyphSize(node)" />
+        <!-- Tooltip when the label is long enough to truncate
+             (querya_connection_tree_row.dart:30,40 — _tooltipMinLength 28). -->
+        <span class="name" :title="node.name.length >= 28 ? node.name : undefined">{{ node.name }}</span>
       </button>
     </div>
-    <ul v-if="node.expanded" class="kids" role="group">
-      <li v-if="node.children.s === 'loading'" class="col muted">Loading…</li>
-      <li v-else-if="node.children.s === 'error'" class="col err">
-        {{ node.children.message }}
-      </li>
-      <SqlObjectTreeNodes
-        v-else-if="node.children.s === 'loaded' && node.children.items.length"
-        :nodes="node.children.items"
-        :connection-id="connectionId"
-        :selected-object="selectedObject"
-        :depth="depth + 1"
-        @toggle="(n, e) => emit('toggle', n, e)"
-        @select-relation="(n) => emit('selectRelation', n)"
-      />
-      <li v-else-if="node.children.s === 'loaded'" class="col muted">
-        Empty
-      </li>
-    </ul>
+    <Transition
+      :css="false"
+      @enter="(el, done) => onKidsEnter(el, done, node)"
+      @leave="(el, done) => onKidsLeave(el, done, node)"
+    >
+      <ul v-if="node.expanded" class="kids" role="group">
+        <li v-if="node.children.s === 'loading'" class="loading-row">
+          <span class="spinner" aria-hidden="true" />
+          Loading…
+        </li>
+        <li v-else-if="node.children.s === 'error'" class="error-row">
+          <span class="err-title">
+            <QueryaIcon class="err-ico" name="error" :size="TREE_ICON_ERROR" />
+            <span class="err-title-text">Could not load</span>
+          </span>
+          <span class="err-msg">{{ node.children.message }}</span>
+          <QueryaButton
+            class="err-retry"
+            variant="ghost"
+            size="md"
+            @click="retryChildren(node)"
+          >
+            Retry
+          </QueryaButton>
+        </li>
+        <SqlObjectTreeNodes
+          v-else-if="node.children.s === 'loaded' && node.children.items.length"
+          :nodes="node.children.items"
+          :connection-id="connectionId"
+          :selected-object="selectedObject"
+          :depth="depth + 1"
+          @toggle="(n, e) => emit('toggle', n, e)"
+          @select-relation="(n) => emit('selectRelation', n)"
+        />
+        <li
+          v-else-if="node.children.s === 'loaded' && q"
+          class="empty-filter-row"
+        >
+          No matching {{ node.name.toLowerCase() }}
+        </li>
+        <li v-else-if="node.children.s === 'loaded'" class="empty-db-row">
+          Database is empty
+        </li>
+      </ul>
+    </Transition>
   </li>
   <li v-if="hiddenCount > 0" class="col muted" data-testid="tree-show-more">
     <button type="button" class="more" @click="showAll = true">
@@ -204,6 +378,10 @@ function isSelected(
 </template>
 
 <style scoped>
+/* Tree metrics/colors come from the shared --q-tree-* tokens
+ * (styles/tokens.css, Flutter QueryaTreeTokens parity #2063); icon
+ * pixel sizes from ui/treeTokens.ts (QueryaIconSizes parity). */
+
 .node {
   list-style: none;
 }
@@ -212,16 +390,50 @@ function isSelected(
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-left: calc(var(--depth, 0) * 10px);
-  border-radius: 4px;
+  /* Flutter QueryaTreeTokens.indent — 16px per level (was 10px). */
+  padding-left: calc(var(--depth, 0) * var(--q-tree-indent));
+  border-radius: var(--q-tree-row-radius);
+  /* Selection / hover cross-fade — Flutter _selectionChrome AnimatedContainer
+   * (querya_connection_tree_row.dart:328-356): motionDuration(fast) 120ms +
+   * standardCurve. --q-motion-fast / --q-motion-ease mirror those tokens,
+   * and Reduced / Off collapse the duration through motion.css. */
+  transition: background var(--q-motion-fast) var(--q-motion-ease),
+    box-shadow var(--q-motion-fast) var(--q-motion-ease);
+}
+
+/* LEAF rows only — kConnectionTreeRowExtent 28 is the leaf list's
+ * itemExtent (connections_panel.dart:124 → pg_tree.dart:894,
+ * mysql.dart:719, sqlite.dart:483); schema / folder rows render at natural
+ * height with their vertical padding. Leaf lists also sit leafList − indent
+ * past their group row (pg_tree.dart:890 QueryaTreeIndentGuide(leading:
+ * leafList − indent)), which lands them at the leafList 26px indent. */
+.node-row.leaf {
+  padding-left: calc(
+    var(--depth, 0) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
+      var(--q-tree-indent)
+  );
+  min-height: var(--q-tree-row-h);
+}
+
+/* Hover + selection live on the whole row (chevron + glyph + name):
+ * Flutter's QueryaConnectionTreeRow paints one InkWell / selection
+ * chrome around the entire row, not just the label. Hover primary@0.07,
+ * selected fill primary@0.12 + 1px border primary@0.35, label w600.
+ * The border is an inset shadow so selection never shifts the row. */
+.node-row:hover {
+  background: var(--q-tree-row-hover);
 }
 
 .node-row.selected {
-  background: color-mix(in srgb, var(--q-primary) 14%, transparent);
+  background: var(--q-tree-row-selected);
+  box-shadow: inset 0 0 0 1px var(--q-tree-row-selected-border);
 }
 
-.node-row.column .name {
-  font-weight: 400;
+/* Keyboard-focus tint — InkWell focusColor primary@0.14
+ * (querya_connection_tree_row.dart:130). Deliberately AFTER .selected in
+ * source order: the Material ink draws over the selection decoration. */
+.node-row:focus-within {
+  background: var(--q-tree-row-focus);
 }
 
 .chev,
@@ -244,21 +456,36 @@ function isSelected(
   cursor: default;
 }
 
+/* AnimatedRotation parity: one chevron_right glyph rotating 90° on
+ * toggle — Flutter never swaps the icon, it rotates (treeExpand
+ * 200ms, easeOutCubic = --q-motion-ease-enter). Motion Reduced / Off
+ * collapse the duration through the --q-motion-* vars. */
+.chev-glyph {
+  transition: transform var(--q-motion-standard) var(--q-motion-ease-enter);
+}
+
+.chev[aria-expanded="true"] .chev-glyph {
+  transform: rotate(90deg);
+}
+
 .node-main {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 6px; /* Flutter Gap(6) icon → label */
   appearance: none;
   border: 0;
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  font-size: 12px;
+  /* Leaf + folder row labels are 11px (pg_tree.dart:844-849, 931-934);
+   * schema / database rows are 12px (.schema-row / .db-row below). */
+  font-size: 11px;
   text-align: left;
-  padding: 4px 6px;
-  border-radius: 4px;
+  /* Leaf-row verticalPadding 2 (pg_tree.dart:935); group rows override. */
+  padding: 2px 4px;
+  border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
 
@@ -266,38 +493,193 @@ function isSelected(
   cursor: default;
 }
 
-.node-main:not(:disabled):hover {
-  background: var(--q-accent);
+/* Leaf glyph: 12px primary@0.5 (QueryaTreeTokens.leafIconColor; the
+ * size arrives via the icon prop). */
+.glyph {
+  color: var(--q-tree-leaf-icon);
 }
 
-.glyph {
+/* Folder rows (Tables / Views / …): 13px muted glyph + muted 11px label
+ * (pg_tree.dart:844-849), verticalPadding 3 = QueryaConnectionTreeRow
+ * default (querya_connection_tree_row.dart:63). */
+.node-main.group {
+  padding: 3px 4px;
+}
+
+.node-main.group .glyph {
   color: var(--q-muted-foreground);
 }
 
+.node-main.group .name {
+  color: var(--q-muted-foreground);
+}
+
+/* Schema rows — foreground 12px label + 13px glyph primary@0.6
+ * (pg_tree.dart:513-518), verticalPadding 3 (row default). */
+.node-main.schema-row {
+  padding: 3px 4px;
+  font-size: 12px;
+}
+
+.node-main.schema-row .glyph {
+  color: var(--q-tree-schema-icon);
+}
+
+/* Database rows (MySQL roots — SqlObjectKind has no database kind, the
+ * driver decides): foreground 12px + 14px glyph primary@0.7,
+ * verticalPadding 4 (pg_tree.dart:138-155, mysql.dart:458-470). */
+.node-main.db-row {
+  padding: 4px 4px;
+  font-size: 12px;
+}
+
+.node-main.db-row .glyph {
+  color: var(--q-tree-db-icon);
+}
+
+/* Selected row: glyph turns primary and the label goes w600
+ * (QueryaConnectionTreeRow._selectionChrome + label copyWith). After the
+ * per-kind rules so selection always wins the glyph tint. */
+.node-row.selected .glyph {
+  color: var(--q-primary);
+}
+
+.node-row.selected .name {
+  font-weight: 600;
+}
+
+/* Unselected labels keep the caller's weight — 400
+ * (querya_connection_tree_row.dart:166-175, w600 only on selection). */
 .name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
 }
 
-.kind {
-  flex: 0 0 auto;
-  font-size: 10px;
-  color: var(--q-muted-foreground);
-  text-transform: uppercase;
-}
-
+/* Indent guides — Flutter QueryaTreeIndentGuide: one 1px line per
+ * ancestor band, guideInset inside each band, borderSubtle @ 0.15.
+ * The gradient tile is (depth + 1) bands wide, so exactly depth + 1
+ * lines paint across the whole children block — including the
+ * loading / error / empty rows below. */
 .kids {
   list-style: none;
   margin: 0;
   padding: 0;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px var(--q-tree-indent)
+  );
+  background-position: var(--q-tree-guide-inset) 0;
+  background-size: calc((var(--depth, 0) + 1) * var(--q-tree-indent)) 100%;
+  background-repeat: no-repeat;
+}
+
+/* ConnectionTreeLoadingRow.nested — spinner 10px stroke 1.5 + Gap(6) +
+ * "Loading…" 12px muted, padding left 24 / top+bottom 2
+ * (connection_tree_loading_row.dart:9-52; QueryaTreeTokens
+ * loadingPaddingNested). The connection variant (12px spinner, left 28,
+ * vp 4) renders at the tree root in ConnectionsPanel. */
+.loading-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px var(--q-tree-error-nested);
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+/* QueryaSpinner parity — CircularProgressIndicator: accent-coloured arc
+ * on a faint track, stroke 1.5 (querya_spinner.dart:57-66). */
+.spinner {
+  width: var(--q-tree-spinner-nested);
+  height: var(--q-tree-spinner-nested);
+  border: var(--q-tree-spinner-stroke) solid
+    color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-top-color: var(--q-primary);
+  border-radius: 999px;
+  animation: tree-spin 0.7s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes tree-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* TreeLoadError port (tree_load_error.dart:39-88) — error icon 14
+ * destructive + 12px destructive title, 11px muted message, ghost Retry;
+ * errorPaddingNested = left 24 / top 4 / bottom 8
+ * (querya_tree_tokens.dart:53-63). */
+.error-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 4px 8px var(--q-tree-error-nested);
+}
+
+.err-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--q-destructive);
+  font-size: 12px;
+}
+
+/* Title: maxLines 2 + ellipsis (tree_load_error.dart:57-66). */
+.err-title-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.err-msg {
+  margin-top: 6px; /* Gap(6) after the title row */
+  font-size: 11px; /* detailFontSize */
+  line-height: 1.35;
+  color: var(--q-muted-foreground);
+}
+
+.err-retry {
+  margin-top: 6px; /* SizedBox(height: 6) before the Retry button */
+}
+
+/* "No matching …" — 12px muted (xSmall), top 4 / bottom 6, at the
+ * leafList indent (pg_tree.dart:880-886 emptyFilterPadding;
+ * querya_text.dart:18). Depth-aware: --depth is inherited from the
+ * group's node, and +1 band puts the row exactly on the leaf list it
+ * would have shown — 26px (leafList) at the first band. */
+.empty-filter-row {
+  padding: 4px 4px 6px
+    calc(
+      (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
+        var(--q-tree-indent)
+    );
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+/* "Database is empty" — 12px muted, left 12 / top 4 / bottom 4
+ * (connections_panel_sqlite.dart:338-344). */
+.empty-db-row {
+  padding: 4px 4px 4px 12px;
+  font-size: 12px;
+  color: var(--q-muted-foreground);
 }
 
 .col {
-  padding: 2px 8px 2px calc(var(--depth, 0) * 10px + 28px);
+  /* "Show N more" extends the capped leaf list — align it with the leaf
+   * rows one band in (--depth is inherited from the group's node; the
+   * leafList − indent offset matches .node-row.leaf). */
+  padding: 2px 8px 2px
+    calc(
+      (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
+        var(--q-tree-indent)
+    );
   font-size: 11px;
 }
 
@@ -314,14 +696,10 @@ function isSelected(
   font-size: 11px;
   cursor: pointer;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-tree-row-radius);
 }
 
 .more:hover {
-  background: var(--q-accent);
-}
-
-.err {
-  color: var(--q-destructive);
+  background: var(--q-tree-row-hover);
 }
 </style>
