@@ -64,16 +64,19 @@ fn stream_rows(
     let mut truncated = false;
 
     loop {
-        if row_count as usize >= limit {
-            truncated = true;
-            break;
-        }
-
         let row = match rows.next() {
             Ok(Some(r)) => r,
             Ok(None) => break,
             Err(e) => return Err(e.into()),
         };
+
+        // Fetch first, then check — the flag must mean "a (limit+1)th row
+        // exists", not "we reached the limit" (#2031). Exactly-`limit` rows
+        // end via `Ok(None)` above and stay untruncated.
+        if row_count as usize >= limit {
+            truncated = true;
+            break;
+        }
 
         let mut cells = Vec::with_capacity(col_count);
         for i in 0..col_count {
@@ -217,6 +220,56 @@ mod tests {
             }) => {
                 assert_eq!(*row_count, 4);
                 assert!(*truncated);
+            }
+            other => panic!("expected Done, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exactly_limit_rows_are_not_truncated() {
+        // #2031 boundary: a result of exactly `limit` rows has no tail —
+        // `truncated` must stay false (the loop probes past the limit).
+        let (events, ok) = collect("SELECT n FROM nums WHERE n <= 4 ORDER BY n", Some(4));
+        assert!(ok);
+        match events.last() {
+            Some(QueryEvent::Done {
+                row_count,
+                truncated,
+                ..
+            }) => {
+                assert_eq!(*row_count, 4);
+                assert!(!*truncated);
+            }
+            other => panic!("expected Done, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn limit_plus_one_rows_truncated() {
+        // Mirror of the boundary above: one row past the limit → flag set.
+        let (events, ok) = collect("SELECT n FROM nums ORDER BY n", Some(10));
+        assert!(ok);
+        match events.last() {
+            Some(QueryEvent::Done {
+                row_count,
+                truncated,
+                ..
+            }) => {
+                assert_eq!(*row_count, 10);
+                assert!(!*truncated); // 10 rows, limit 10 → no tail
+            }
+            other => panic!("expected Done, got {other:?}"),
+        }
+        let (events, ok) = collect("SELECT n FROM nums ORDER BY n", Some(9));
+        assert!(ok);
+        match events.last() {
+            Some(QueryEvent::Done {
+                row_count,
+                truncated,
+                ..
+            }) => {
+                assert_eq!(*row_count, 9);
+                assert!(*truncated); // 10 rows, limit 9 → tail of 1
             }
             other => panic!("expected Done, got {other:?}"),
         }
