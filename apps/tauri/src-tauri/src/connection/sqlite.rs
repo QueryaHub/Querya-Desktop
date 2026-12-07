@@ -87,10 +87,17 @@ impl SqliteSession {
         })
     }
 
+    /// Stream a query on a dedicated handle.
+    ///
+    /// `read_only` opens the stream handle without write access (MCP path —
+    /// the database itself rejects accidental writes, defence in depth under
+    /// the SQL-level read-only gate, #2026). It is ignored for `:memory:`:
+    /// that branch runs on the primary handle anyway.
     pub fn execute_streaming(
         &self,
         sql: &str,
         limit: Option<usize>,
+        read_only: bool,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
         // An in-memory database cannot be reopened — stream on the primary
@@ -133,10 +140,16 @@ impl SqliteSession {
         // with it the UI grid on the same database — responsive while a long
         // stream runs (#2022). Readers do not block readers. No CREATE flag:
         // a vanished file errors instead of being silently recreated, and
-        // the check is atomic with the open (#2022 review TOCTOU).
+        // the check is atomic with the open (#2022 review TOCTOU). A
+        // read-only caller (MCP, #2026) opens the handle without write
+        // access — the SQL guard stays the first gate, this is the second.
         let stream_conn = Connection::open_with_flags(
             &self.path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE,
+            if read_only {
+                OpenFlags::SQLITE_OPEN_READ_ONLY
+            } else {
+                OpenFlags::SQLITE_OPEN_READ_WRITE
+            },
         )
         .map_err(ConnectionError::from)?;
         stream_conn
@@ -441,7 +454,7 @@ mod tests {
         // CTE must interrupt through the handle, not hang. The guard keeps
         // the knob from racing the parallel pg/mysql timeout tests.
         let result = crate::connection::with_query_timeout_env("1", || {
-            session.execute_streaming(HEAVY_CTE, None, |_| Ok(()))
+            session.execute_streaming(HEAVY_CTE, None, false, |_| Ok(()))
         });
         match result {
             Err(ConnectionError::Driver { driver, message }) => {
@@ -466,7 +479,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let heavy = session.clone_handle();
         let streamer = std::thread::spawn(move || {
-            let outcome = heavy.execute_streaming(HEAVY_CTE, None, |_| Ok(()));
+            let outcome = heavy.execute_streaming(HEAVY_CTE, None, false, |_| Ok(()));
             let _ = tx.send(outcome.is_ok());
         });
 
@@ -483,6 +496,90 @@ mod tests {
              it was serialized behind the mutex"
         );
         let _ = streamer.join();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2026: an external writer holding the write lock must not produce an
+    /// instant SQLITE_BUSY — the user connection waits its busy_timeout
+    /// budget instead.
+    #[test]
+    fn external_writer_makes_the_grid_wait_not_fail() {
+        let path = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+                .unwrap();
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+
+        // An external writer opens the same file and holds RESERVED for a
+        // while (BEGIN IMMEDIATE takes the write lock up front).
+        let writer_path = path.clone();
+        let releaser = std::thread::spawn(move || {
+            let writer = Connection::open(&writer_path).unwrap();
+            writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            writer.execute_batch("COMMIT").unwrap();
+        });
+
+        // The grid write path (stream handle) must wait for the external
+        // writer instead of failing instantly.
+        let started = Instant::now();
+        session
+            .execute_streaming(
+                "INSERT INTO t (id, v) VALUES (1, 'x')",
+                None,
+                false,
+                |_| Ok(()),
+            )
+            .expect("write must wait for the external writer, not BUSY");
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert!(
+            waited >= Duration::from_millis(200),
+            "expected a lock wait, only waited {waited:?}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2026: a read-only stream handle (the MCP path) lets the database
+    /// itself reject writes — defence in depth under the SQL-level
+    /// read-only gate.
+    #[test]
+    fn read_only_stream_rejects_writes() {
+        let path = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+                .unwrap();
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+
+        let err = session
+            .execute_streaming(
+                "INSERT INTO t (id, v) VALUES (1, 'x')",
+                None,
+                true,
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        match err {
+            ConnectionError::Driver { message, .. } => {
+                assert!(message.contains("readonly"), "unexpected message: {message}");
+            }
+            other => panic!("expected a readonly error, got {other:?}"),
+        }
+        // The writable handle of the same session still writes.
+        session
+            .execute_streaming(
+                "INSERT INTO t (id, v) VALUES (2, 'y')",
+                None,
+                false,
+                |_| Ok(()),
+            )
+            .expect("read-write stream still writes");
         let _ = std::fs::remove_file(&path);
     }
 }

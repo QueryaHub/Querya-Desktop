@@ -1170,7 +1170,9 @@ pub async fn db_execute_query(
 ) -> Result<(), ConnectionError> {
     let limit = limit.map(|n| n as usize);
     let confirmed = confirmed.unwrap_or(false);
-    registry.execute_query(&id, &sql, limit, confirmed, |ev| {
+    // The UI stream handle keeps write access — DML runs here too
+    // (#2026; MCP passes read_only=true from its own call site).
+    registry.execute_query(&id, &sql, limit, confirmed, false, |ev| {
         on_event
             .send(ev)
             .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))
