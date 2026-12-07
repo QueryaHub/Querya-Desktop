@@ -339,8 +339,12 @@ impl ConnectionRegistry {
     /// `confirmed` must be true for DROP / TRUNCATE / unconditional DELETE|UPDATE
     /// (see `sql_guard::assert_query_allowed`); otherwise returns
     /// [`ConnectionError::NeedsConfirmation`]. `read_only` opens the SQLite
-    /// stream handle without write access — MCP passes true (#2026); the
-    /// server drivers ignore it.
+    /// stream handle without write access — MCP passes true (#2026).
+    ///
+    /// The DB-level gate is **SQLite-only**: pg/mysql run on pooled sessions
+    /// the UI also writes through, so a per-query read-only transaction is
+    /// not worth its weight there — `assert_read_only` above stays the only
+    /// gate for those drivers. Callers must not assume uniform enforcement.
     pub fn execute_query(
         &self,
         id: &ConnectionId,
@@ -359,6 +363,9 @@ impl ConnectionRegistry {
         super::sql_guard::assert_query_allowed(sql, driver, confirmed)?;
         match driver {
             DriverKind::Sqlite => self.execute_sqlite_query(id, sql, limit, read_only, emit),
+            // Server drivers: `read_only` is intentionally not plumbed —
+            // pooled sessions are shared with UI writes, so the SQL-level
+            // assert_read_only above is the only gate (#2026 review).
             DriverKind::Postgres => {
                 self.with_postgres(id, |s| s.execute_streaming(sql, limit, emit))
             }
