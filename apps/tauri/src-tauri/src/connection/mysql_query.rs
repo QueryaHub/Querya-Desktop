@@ -347,3 +347,66 @@ mod tests {
         assert_eq!(json_u64(7), serde_json::json!(7));
     }
 }
+
+#[cfg(test)]
+mod timeout_tests {
+    use crate::connection::mysql::{open_mysql, MysqlConnectParams};
+
+    /// `SET SESSION max_execution_time` from #2022 must cancel a heavy
+    /// SELECT server-side. Gated on a live MySQL like the other live tests.
+    const HEAVY_CTE: &str = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 3000000) SELECT count(*) FROM cnt";
+
+    fn live_params() -> Option<MysqlConnectParams> {
+        if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
+            return None;
+        }
+        let host = std::env::var("QUERYA_MYSQL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_MYSQL_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(3306);
+        let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
+        let password =
+            std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        Some(MysqlConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
+            id: None,
+        })
+    }
+
+    #[test]
+    fn live_mysql_statement_timeout_fires() {
+        let Some(params) = live_params() else {
+            eprintln!("skip mysql timeout test (QUERYA_SKIP_MYSQL)");
+            return;
+        };
+        // The budget is captured when the pool's after_connect runs, so the
+        // env knob must be set BEFORE opening (#2022); the guard keeps it
+        // from racing the parallel timeout tests.
+        let outcome: Option<Result<(), crate::connection::ConnectionError>> =
+            crate::connection::with_query_timeout_env("1", || {
+                match open_mysql(params) {
+                    Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
+                    Err(e) => {
+                        eprintln!("skip mysql timeout test: {e}");
+                        None
+                    }
+                }
+            });
+        let Some(result) = outcome else { return };
+        let err = match result {
+            Ok(()) => panic!("expected the CTE to exceed the 1s budget"),
+            Err(e) => e,
+        };
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("exceeded") || msg.contains("timeout"),
+            "unexpected error: {msg}"
+        );
+    }
+}
