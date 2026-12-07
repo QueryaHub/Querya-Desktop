@@ -167,7 +167,7 @@ impl QueryaMcpServer {
                         row_count = n;
                         truncated = t;
                     }
-                    QueryEvent::Error { message } => error = Some(message),
+                    QueryEvent::Error { error: err } => error = Some(err.to_string()),
                 }
                 Ok(())
             })

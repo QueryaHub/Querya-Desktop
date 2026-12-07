@@ -20,7 +20,9 @@ pub enum QueryEvent {
         affected_rows: Option<u64>,
         elapsed_ms: u64,
     },
+    /// Typed stream failure — the same [`super::error::ConnectionError`]
+    /// every command path carries, so TS can branch on `kind` (#2116).
     Error {
-        message: String,
+        error: super::error::ConnectionError,
     },
 }
