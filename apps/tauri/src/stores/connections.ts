@@ -27,16 +27,10 @@ import { useFoldersStore } from "./folders";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 
-export type LiveConnection = {
+/** Fields every driver carries. */
+type LiveConnectionBase = {
   id: string;
-  driver: "sqlite" | "postgres" | "mysql" | "redis" | "mongo";
   name: string;
-  /** SQLite file path. */
-  path?: string;
-  host?: string;
-  port?: number;
-  database?: string;
-  user?: string;
   /** Offline UI demo — no Rust session. */
   mock?: boolean;
   /** Optional SERVERS folder id. */
@@ -50,9 +44,49 @@ export type LiveConnection = {
   sshRemotePort?: number | null;
   /** Persisted profile flag (#2029): host/port hold the remote target. */
   sshEnabled?: boolean;
-  /** Canonical TLS mode from the profile (#2020). */
-  sslMode?: string | null;
 };
+
+/**
+ * One variant per driver family (#2118): the flat optional pile made
+ * `driver:"sqlite"` with a filled `host` representable. `postgres|mysql`
+ * and `redis|mongo` are separate variants — both groups share connect
+ * plumbing (`connectServerDriver`, `isNosqlBrowser`), and narrowing on
+ * `driver` picks the right one.
+ */
+export type LiveConnection =
+  | (LiveConnectionBase & {
+      driver: "sqlite";
+      /** SQLite file path. */
+      path: string;
+    })
+  | (LiveConnectionBase & {
+      driver: "postgres" | "mysql";
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      /** Canonical TLS mode from the profile (#2020). */
+      sslMode?: string | null;
+    })
+  | (LiveConnectionBase & {
+      driver: "redis" | "mongo";
+      host: string;
+      port: number;
+      database: string;
+      user?: string;
+      /** Canonical TLS mode from the profile (#2020). */
+      sslMode?: string | null;
+    });
+
+/**
+ * Searchable target text, driver-aware (#2118): sqlite → its path,
+ * servers → `host:port/database`. Generic UI (panel search) probes this
+ * instead of the union's per-variant fields.
+ */
+export function connTargetText(conn: LiveConnection): string {
+  if (conn.driver === "sqlite") return conn.path;
+  return `${conn.host}:${conn.port}/${conn.database}`;
+}
 
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
 const sessionPasswords = reactive(new Map<string, string>());
@@ -200,74 +234,55 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
   return null;
 }
 
+/** Exhaustive per-variant mapping (#2118) — port defaults live in the
+ * union's required `port`, so the round-trip cannot silently re-default. */
 function toProfile(conn: LiveConnection): ConnectionProfile {
   const now = String(Math.floor(Date.now() / 1000));
-  if (conn.driver === "postgres" || conn.driver === "mysql") {
-    return {
-      id: conn.id,
-      driver: conn.driver,
-      name: conn.name,
-      host: conn.host ?? null,
-      port: conn.port ?? (conn.driver === "mysql" ? 3306 : 5432),
-      username: conn.user ?? null,
-      database_name: conn.database ?? null,
-      folder_id: conn.folderId ?? null,
-      ssh_enabled: conn.sshEnabled === true,
-      // Folder moves / detaches round-trip through toProfile — dropping this
-      // would silently downgrade the persisted TLS mode (#2020 review).
-      ssl_mode: conn.sslMode ?? null,
-      sort_order: 0,
-      created_at: now,
-      updated_at: now,
-    };
-  }
-  if (conn.driver === "redis") {
-    return {
-      id: conn.id,
-      driver: "redis",
-      name: conn.name,
-      host: conn.host ?? null,
-      port: conn.port ?? 6379,
-      username: conn.user ?? null,
-      database_name: conn.database ?? "0",
-      folder_id: conn.folderId ?? null,
-      ssh_enabled: conn.sshEnabled === true,
-      // Symmetry with the server branches: the round-trip must not drop the
-      // persisted TLS mode when redis grows its own (#2020 review).
-      ssl_mode: conn.sslMode ?? null,
-      sort_order: 0,
-      created_at: now,
-      updated_at: now,
-    };
-  }
-  if (conn.driver === "mongo") {
-    return {
-      id: conn.id,
-      driver: "mongo",
-      name: conn.name,
-      host: conn.host ?? null,
-      port: conn.port ?? 27017,
-      username: conn.user ?? null,
-      database_name: conn.database ?? "querya",
-      folder_id: conn.folderId ?? null,
-      ssh_enabled: conn.sshEnabled === true,
-      ssl_mode: conn.sslMode ?? null,
-      sort_order: 0,
-      created_at: now,
-      updated_at: now,
-    };
-  }
-  return {
+  const base = {
     id: conn.id,
-    driver: "sqlite",
     name: conn.name,
-    path: conn.path ?? null,
     folder_id: conn.folderId ?? null,
-    ssh_enabled: conn.sshEnabled === true,
     sort_order: 0,
     created_at: now,
     updated_at: now,
   };
+  switch (conn.driver) {
+    case "sqlite":
+      return {
+        ...base,
+        driver: "sqlite",
+        path: conn.path,
+        ssh_enabled: conn.sshEnabled === true,
+      };
+    case "postgres":
+    case "mysql":
+      return {
+        ...base,
+        driver: conn.driver,
+        host: conn.host,
+        port: conn.port,
+        username: conn.user,
+        database_name: conn.database,
+        ssh_enabled: conn.sshEnabled === true,
+        // Folder moves / detaches round-trip through toProfile — dropping
+        // this would silently downgrade the persisted TLS mode (#2020).
+        ssl_mode: conn.sslMode ?? null,
+      };
+    case "redis":
+    case "mongo":
+      return {
+        ...base,
+        driver: conn.driver,
+        host: conn.host,
+        port: conn.port,
+        username: conn.user ?? null,
+        database_name: conn.database,
+        ssh_enabled: conn.sshEnabled === true,
+        // Symmetry with the server branches: the round-trip must not drop
+        // the persisted TLS mode (#2020 review).
+        ssl_mode: conn.sslMode ?? null,
+      };
+  }
 }
 
 /** Saved / live sessions shown in SERVERS (Flutter connections list). */
