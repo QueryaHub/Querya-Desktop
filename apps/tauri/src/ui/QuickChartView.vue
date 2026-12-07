@@ -22,6 +22,7 @@ import {
   rowsToChartStrings,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
+import { useQueryaMotion } from "../motion";
 
 echarts.use([
   BarChart,
@@ -59,6 +60,32 @@ const dark = computed(() =>
   document.documentElement.classList.contains("dark") ||
   window.matchMedia("(prefers-color-scheme: dark)").matches,
 );
+
+const motion = useQueryaMotion();
+
+/**
+ * Chart entry animation follows the motion level (#2146): echarts
+ * defaults to ~1000ms regardless. `reduced` halves it (the app-wide
+ * rule), `off` disables the animation entirely.
+ */
+const animationMs = computed(() =>
+  motion.level.value === "off"
+    ? 0
+    : motion.level.value === "reduced"
+      ? 500
+      : 1000,
+);
+
+/**
+ * Screen-reader summary of the canvas (#2146) — echarts paints pixels,
+ * so the chart needs a spoken stand-in: kind, point count, max value.
+ */
+const chartSummary = computed(() => {
+  const pts = series.value.points;
+  if (pts.length === 0) return `${chartType.value} chart — no data`;
+  const max = Math.max(...pts.map((p) => p.value));
+  return `${chartType.value} chart, ${pts.length} points, max ${max}`;
+});
 
 function recomputeDefaults() {
   const nums = numeric.value;
@@ -128,6 +155,7 @@ function renderChart() {
       series: series.value,
       title: title.value,
       dark: dark.value,
+      animationMs: animationMs.value,
     }),
     true,
   );
@@ -145,6 +173,9 @@ watch(
 watch([chartType, labelCol, valueCol, aggregation, topN, series], () =>
   renderChart(),
 );
+
+// A motion-level change re-renders so the new animation duration applies.
+watch(() => motion.level.value, () => renderChart());
 
 onMounted(() => {
   recomputeDefaults();
@@ -167,12 +198,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="quick-chart" data-testid="quick-chart">
     <div class="controls">
-      <div class="types" role="tablist">
+      <div class="types" role="tablist" aria-label="Chart type">
         <button
           v-for="t in (['bar', 'line', 'pie'] as const)"
           :key="t"
           type="button"
           class="tab"
+          role="tab"
+          :aria-selected="chartType === t"
           :class="{ active: chartType === t }"
           :data-testid="`chart-type-${t}`"
           @click="chartType = t"
@@ -267,7 +300,16 @@ onBeforeUnmount(() => {
     <p v-if="!numeric.length" class="empty" data-testid="chart-empty">
       No numeric columns to chart.
     </p>
-    <div v-else ref="host" class="canvas" data-testid="chart-canvas" />
+    <!-- role=img collapses the canvas subtree into one labelled node for
+         screen readers — the summary says what the pixels show (#2146). -->
+    <div
+      v-else
+      ref="host"
+      class="canvas"
+      data-testid="chart-canvas"
+      role="img"
+      :aria-label="chartSummary"
+    />
     <p v-if="series.droppedRows" class="hint">
       Showing first {{ series.points.length }} points ·
       {{ series.droppedRows }} omitted

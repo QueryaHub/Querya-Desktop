@@ -73,6 +73,12 @@ onMounted(() => {
         history(),
         sql(),
         theme,
+        // The CM6 textbox is otherwise unnamed; the placeholder vanishes
+        // once the editor has content, so the label carries the hint too
+        // (#2146).
+        EditorView.contentAttributes.of({
+          "aria-label": "SQL editor — Ctrl/Cmd+Enter to run",
+        }),
         placeholder("SELECT …  (Ctrl/Cmd+Enter to run)"),
         editable.of(EditorView.editable.of(!props.disabled)),
         keymap.of([
