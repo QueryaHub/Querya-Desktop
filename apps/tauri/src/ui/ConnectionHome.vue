@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+} from "vue";
 import { storeToRefs } from "pinia";
 import {
   dbSqliteOverview,
@@ -11,10 +18,18 @@ import { useShellNavStore } from "../stores/shellNav";
 import { useObjectTreeStore } from "../stores/objectTree";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
-import SqlWorkspace from "./SqlWorkspace.vue";
+// CodeMirror / driver panes load on demand — the home surface must not
+// carry them in the initial chunk (#2048).
+const SqlWorkspace = defineAsyncComponent(
+  () => import("./SqlWorkspace.vue"),
+);
 import TabStrip from "./TabStrip.vue";
-import RedisBrowserView from "./RedisBrowserView.vue";
-import MongoBrowserView from "./MongoBrowserView.vue";
+const RedisBrowserView = defineAsyncComponent(
+  () => import("./RedisBrowserView.vue"),
+);
+const MongoBrowserView = defineAsyncComponent(
+  () => import("./MongoBrowserView.vue"),
+);
 import { QueryaIcon } from "./icons";
 import ErdView from "./erd/ErdView.vue";
 
