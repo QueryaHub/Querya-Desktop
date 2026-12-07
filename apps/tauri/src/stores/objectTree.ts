@@ -11,9 +11,16 @@ import { useShellNavStore } from "./shellNav";
 
 export type TreeUiNode = SqlObjectNode & {
   expanded: boolean;
-  loading: boolean;
-  children: TreeUiNode[] | null;
-  error: string | null;
+  /**
+   * One field, four states (#2117): the old `loading` + `children: T[]|null`
+   * + `error` pile made loading∧error, expanded∧¬children and the null-vs-[]
+   * convention representable at once.
+   */
+  children:
+    | { s: "idle" }
+    | { s: "loading" }
+    | { s: "loaded"; items: TreeUiNode[] }
+    | { s: "error"; message: string };
 };
 
 type ConnTreeState = {
@@ -38,17 +45,15 @@ function toUi(nodes: SqlObjectNode[]): TreeUiNode[] {
   return nodes.map((n) => ({
     ...n,
     expanded: false,
-    loading: false,
-    children: n.expandable ? null : [],
-    error: null,
+    children: n.expandable ? ({ s: "idle" } as const) : { s: "loaded" as const, items: [] },
   }));
 }
 
 function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
   for (const n of nodes) {
     if (n.id === id) return n;
-    if (n.children) {
-      const hit = findNode(n.children, id);
+    if (n.children.s === "loaded") {
+      const hit = findNode(n.children.items, id);
       if (hit) return hit;
     }
   }
@@ -61,13 +66,14 @@ export function filterTree(nodes: TreeUiNode[], q: string): TreeUiNode[] {
   const out: TreeUiNode[] = [];
   for (const n of nodes) {
     const nameHit = n.name.toLowerCase().includes(q);
-    const kids = n.children ? filterTree(n.children, q) : null;
+    const kids =
+      n.children.s === "loaded" ? filterTree(n.children.items, q) : null;
     const kidHit = (kids?.length ?? 0) > 0;
     if (nameHit || kidHit) {
       out.push({
         ...n,
         expanded: nameHit || kidHit || n.expanded,
-        children: kids ?? n.children,
+        children: kids ? { s: "loaded", items: kids } : n.children,
       });
     }
   }
@@ -86,7 +92,7 @@ function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
   function walk(nodes: TreeUiNode[]) {
     for (const n of nodes) {
       if (isRelationKind(n.kind)) out.push(n);
-      if (n.children) walk(n.children);
+      if (n.children.s === "loaded") walk(n.children.items);
     }
   }
   walk(roots);
@@ -132,16 +138,17 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   async function expandNode(connId: string, node: TreeUiNode) {
     node.expanded = true;
-    if (node.children) return;
-    node.loading = true;
-    node.error = null;
+    // Only the idle state fetches — loaded and error views are stable, the
+    // Refresh button re-runs the whole tree.
+    if (node.children.s !== "idle") return;
+    node.children = { s: "loading" };
     try {
-      node.children = toUi(await fetchChildren(connId, node.id));
+      node.children = {
+        s: "loaded",
+        items: toUi(await fetchChildren(connId, node.id)),
+      };
     } catch (err) {
-      node.error = formatConnectionError(err);
-      node.children = [];
-    } finally {
-      node.loading = false;
+      node.children = { s: "error", message: formatConnectionError(err) };
     }
   }
 

@@ -28,10 +28,9 @@ function load(): ConnectionFolder[] {
     // Corrupted or stale storage used to erase every folder silently; the
     // status bar names the reset and the console keeps the raw value.
     console.warn("querya.folders: reset to empty", err, raw);
-    useShellStatusStore().setQueryMetrics({
-      message: "Connection folders could not be read — reset to empty",
-      busy: false,
-    });
+    useShellStatusStore().setError(
+      "Connection folders could not be read — reset to empty",
+    );
     return [];
   }
 }

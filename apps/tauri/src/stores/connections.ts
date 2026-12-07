@@ -313,16 +313,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       }
       hydrated.value = true;
       if (items.value.length > 0) {
-        status.setQueryMetrics({
-          message: `${items.value.length} saved connection${items.value.length === 1 ? "" : "s"}`,
-          busy: false,
-        });
+        status.setDone(
+          `${items.value.length} saved connection${items.value.length === 1 ? "" : "s"}`,
+        );
       }
     } catch (err) {
-      status.setQueryMetrics({
-        message: formatConnectionError(err),
-        busy: false,
-      });
+      status.setError(formatConnectionError(err));
     }
   }
 
@@ -345,10 +341,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     nav.setExpanded(conn.id, true);
     nav.selectConnection(conn.id);
     status.setConnection(conn.name, "Demo (offline)");
-    status.setQueryMetrics({
-      message: "Demo catalog · UI core (no live DB)",
-      busy: false,
-    });
+    status.setDone("Demo catalog · UI core (no live DB)");
     return conn;
   }
 
@@ -359,10 +352,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
     const name = opts?.name?.trim() || fileName(path);
-    status.setQueryMetrics({
-      busy: true,
-      message: `Opening ${fileName(path)}…`,
-    });
+    status.setBusy(`Opening ${fileName(path)}…`);
     try {
       const profile = await profilesConnectSqlite({
         name,
@@ -382,14 +372,11 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, conn.path ?? path);
-      status.setQueryMetrics({
-        busy: false,
-        message: `Connected · ${conn.name}`,
-      });
+      status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       const msg = formatConnectionError(err);
-      status.setQueryMetrics({ busy: false, message: msg });
+      status.setError(msg);
       throw err;
     }
   }
@@ -439,21 +426,17 @@ export const useConnectionsStore = defineStore("connections", () => {
     const nav = useShellNavStore();
     const name =
       opts.name.trim() || `${opts.host}:${opts.port}/${opts.database ?? "0"}`;
-    status.setQueryMetrics({
-      busy: true,
-      message: opts.ssh?.enabled
+    status.setBusy(
+      opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
         : `Connecting Redis ${opts.host}:${opts.port}…`,
-    });
+    );
     let tunnelId: string | null = null;
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
-        status.setQueryMetrics({
-          busy: true,
-          message: `Connecting Redis via SSH ${forward.host}:${forward.port}…`,
-        });
+        status.setBusy(`Connecting Redis via SSH ${forward.host}:${forward.port}…`);
       }
       const profile = await profilesConnectRedis({
         name,
@@ -491,15 +474,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
-      status.setQueryMetrics({
-        busy: false,
-        message: `Connected · ${conn.name}`,
-      });
+      status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setQueryMetrics({ busy: false, message: msg });
+      status.setError(msg);
       throw err;
     }
   }
@@ -521,21 +501,17 @@ export const useConnectionsStore = defineStore("connections", () => {
     const name =
       opts.name.trim() ||
       `${opts.host}:${opts.port}/${opts.database}`;
-    status.setQueryMetrics({
-      busy: true,
-      message: opts.ssh?.enabled
+    status.setBusy(
+      opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
         : `Connecting Mongo ${opts.host}:${opts.port}…`,
-    });
+    );
     let tunnelId: string | null = null;
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
-        status.setQueryMetrics({
-          busy: true,
-          message: `Connecting Mongo via SSH ${forward.host}:${forward.port}…`,
-        });
+        status.setBusy(`Connecting Mongo via SSH ${forward.host}:${forward.port}…`);
       }
       const profile = await profilesConnectMongo({
         name,
@@ -574,15 +550,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
-      status.setQueryMetrics({
-        busy: false,
-        message: `Connected · ${conn.name}`,
-      });
+      status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setQueryMetrics({ busy: false, message: msg });
+      status.setError(msg);
       throw err;
     }
   }
@@ -607,21 +580,17 @@ export const useConnectionsStore = defineStore("connections", () => {
     const name =
       opts.name.trim() ||
       `${opts.user}@${opts.host}/${opts.database}`;
-    status.setQueryMetrics({
-      busy: true,
-      message: opts.ssh?.enabled
+    status.setBusy(
+      opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
         : `Connecting ${opts.host}:${opts.port}…`,
-    });
+    );
     let tunnelId: string | null = null;
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
-        status.setQueryMetrics({
-          busy: true,
-          message: `Connecting via SSH ${forward.host}:${forward.port}…`,
-        });
+        status.setBusy(`Connecting via SSH ${forward.host}:${forward.port}…`);
       }
       const profile =
         driver === "postgres"
@@ -677,15 +646,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
-      status.setQueryMetrics({
-        busy: false,
-        message: `Connected · ${conn.name}`,
-      });
+      status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setQueryMetrics({ busy: false, message: msg });
+      status.setError(msg);
       throw err;
     }
   }
@@ -768,7 +734,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       // #2129: the finally below still cleans the UI; say why it failed —
       // and keep the error visible instead of overwriting it below.
       failed = true;
-      status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
+      status.setError(formatConnectionError(err));
     } finally {
       if (conn?.sshTunnelId) {
         await sshTunnelClose(conn.sshTunnelId).catch(() => undefined);
@@ -783,10 +749,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       if (nav.selectedConnectionId === id) {
         status.setConnection(conn?.name ?? null, conn ? endpointLabel(conn) : null);
         if (!failed) {
-          status.setQueryMetrics({
-            message: conn ? `Disconnected · ${conn.name}` : "No connection",
-            busy: false,
-          });
+          status.setDone(conn ? `Disconnected · ${conn.name}` : "No connection");
         }
       }
     }
@@ -819,7 +782,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         // session.
         conn.connected = false;
         conn.sshTunnelId = null;
-        status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
+        status.setError(formatConnectionError(err));
       }
     }
     if (!deleted) return;
@@ -832,10 +795,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         next?.name ?? null,
         next ? endpointLabel(next) : null,
       );
-      status.setQueryMetrics({
-        message: next ? `Connected · ${next.name}` : "No connection",
-        busy: false,
-      });
+      status.setDone(next ? `Connected · ${next.name}` : "No connection");
     }
   }
 
@@ -868,12 +828,11 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     nav.selectConnection(id);
     status.setConnection(conn.name, endpointLabel(conn));
-    status.setQueryMetrics({
-      message: conn.mock
+    status.setDone(
+      conn.mock
         ? "Demo catalog · UI core (no live DB)"
         : `Connected · ${conn.name}`,
-      busy: false,
-    });
+    );
   }
 
   /**
@@ -907,10 +866,7 @@ export const useConnectionsStore = defineStore("connections", () => {
           // The reconstruction failed — keep the dialog open and say why
           // instead of throwing into the void (#2133 review). The caller
           // (`void submitReauthPassword`) has no rejection path.
-          useShellStatusStore().setQueryMetrics({
-            busy: false,
-            message: formatConnectionError(err),
-          });
+          useShellStatusStore().setError(formatConnectionError(err));
           reauthTarget.value = { conn, credential: "ssh" };
           return;
         }
@@ -983,10 +939,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       await profilesUpsert(toProfile(conn));
     } catch (err) {
       const status = useShellStatusStore();
-      status.setQueryMetrics({
-        message: formatConnectionError(err),
-        busy: false,
-      });
+      status.setError(formatConnectionError(err));
     }
   }
 
@@ -998,7 +951,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         if (!c.mock) {
           void profilesUpsert(toProfile(c)).catch((err) => {
             // #2129: moveToFolder already surfaces errors; detachFolder was the asymmetry.
-            status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
+            status.setError(formatConnectionError(err));
           });
         }
       }
