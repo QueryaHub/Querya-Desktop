@@ -415,7 +415,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         port: opts.port,
         tunnelHost: tunnelId ? forward.host : null,
         tunnelPort: tunnelId ? forward.port : null,
-        sshEnabled: opts.ssh?.enabled === true,
+        sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -437,7 +437,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: opts.ssh?.enabled === true,
+        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -495,7 +495,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         port: opts.port,
         tunnelHost: tunnelId ? forward.host : null,
         tunnelPort: tunnelId ? forward.port : null,
-        sshEnabled: opts.ssh?.enabled === true,
+        sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
         database: opts.database,
         username: opts.username ?? null,
         password: opts.password ?? null,
@@ -518,7 +518,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: opts.ssh?.enabled === true,
+        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -580,7 +580,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               port: opts.port,
               tunnelHost: tunnelId ? forward.host : null,
               tunnelPort: tunnelId ? forward.port : null,
-              sshEnabled: opts.ssh?.enabled === true,
+              sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -593,7 +593,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               port: opts.port,
               tunnelHost: tunnelId ? forward.host : null,
               tunnelPort: tunnelId ? forward.port : null,
-              sshEnabled: opts.ssh?.enabled === true,
+              sshEnabled: opts.ssh ? opts.ssh.enabled === true : undefined,
               database: opts.database,
               user: opts.user,
               password: opts.password ?? null,
@@ -615,7 +615,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: opts.ssh?.enabled === true,
+        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
