@@ -508,7 +508,12 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     if (step.value !== "pick") goBack();
     else dismiss();
-  } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+  } else if (e.key === "Enter") {
+    // Enter confirms the step — bare or with Ctrl/Cmd. A focused
+    // button/link/select already handles Enter natively; firing the
+    // primary action too would double-run it (#2140).
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, select")) return;
     e.preventDefault();
     if (step.value === "pick" && canNext.value) goNext();
     else if (step.value === "sqlite" && canSaveSqlite.value) submitSqlite();
