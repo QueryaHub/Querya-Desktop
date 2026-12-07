@@ -1,8 +1,9 @@
 //! SQLite execute + batched row streaming (rusqlite).
 
 use super::error::{ConnectionError, ConnectionResult};
-use super::query::QueryEvent;
+use super::query::{self, QueryEvent};
 use rusqlite::{types::ValueRef, Connection, Statement};
+use serde_json::value::RawValue;
 use std::time::Instant;
 
 const DEFAULT_BATCH: usize = 256;
@@ -58,7 +59,10 @@ fn stream_rows(
 ) -> ConnectionResult<()> {
     let mut rows = stmt.query([])?;
 
-    let mut batch: Vec<Vec<serde_json::Value>> = Vec::with_capacity(batch_size);
+    // Cells are written straight into one JSON buffer per batch — no
+    // intermediate Value tree, no per-row Vec (#2043).
+    let mut buf = String::with_capacity(batch_size * 64);
+    let mut row_in_batch = 0usize;
     let mut offset: u64 = 0;
     let mut row_count: u64 = 0;
     let mut truncated = false;
@@ -78,30 +82,42 @@ fn stream_rows(
             break;
         }
 
-        let mut cells = Vec::with_capacity(col_count);
-        for i in 0..col_count {
-            let v = row.get_ref(i)?;
-            cells.push(value_ref_to_json(v));
+        if row_in_batch == 0 {
+            buf.push('[');
+        } else {
+            buf.push(',');
         }
-        batch.push(cells);
+        buf.push('[');
+        for i in 0..col_count {
+            if i > 0 {
+                buf.push(',');
+            }
+            let v = row.get_ref(i)?;
+            write_value_ref(&mut buf, v);
+        }
+        buf.push(']');
+        row_in_batch += 1;
         row_count += 1;
 
-        if batch.len() >= batch_size {
-            let rows_out = std::mem::take(&mut batch);
-            let n = rows_out.len() as u64;
-            emit(QueryEvent::Rows {
-                rows: rows_out,
+        if row_in_batch >= batch_size {
+            buf.push(']');
+            let ev = QueryEvent::Rows {
+                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
                 offset,
-            })?;
-            offset += n;
-            // `take` leaves capacity 0 — re-reserve so the next batch does not grow from empty.
-            batch.reserve(batch_size);
+            };
+            offset += batch_size as u64;
+            row_in_batch = 0;
+            // Re-seed with the same capacity discipline the old
+            // Vec-per-batch path had.
+            buf = String::with_capacity(batch_size * 64);
+            emit(ev)?;
         }
     }
 
-    if !batch.is_empty() {
+    if row_in_batch > 0 {
+        buf.push(']');
         emit(QueryEvent::Rows {
-            rows: batch,
+            rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
             offset,
         })?;
     }
@@ -115,36 +131,26 @@ fn stream_rows(
     Ok(())
 }
 
-/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
-/// as strings so grid / staging / WHERE keep the exact id.
-fn json_i64(v: i64) -> serde_json::Value {
-    if v.unsigned_abs() > (1u64 << 53) - 1 {
-        serde_json::Value::String(v.to_string())
-    } else {
-        serde_json::Value::Number(v.into())
-    }
-}
-
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
-fn value_ref_to_json(v: ValueRef<'_>) -> serde_json::Value {
+/// Cell → JSON text, written straight into the batch buffer (#2043).
+fn write_value_ref(out: &mut String, v: ValueRef<'_>) {
     match v {
-        ValueRef::Null => serde_json::Value::Null,
-        ValueRef::Integer(i) => json_i64(i),
+        ValueRef::Null => out.push_str("null"),
+        ValueRef::Integer(i) => query::write_i64_json(out, i),
         ValueRef::Real(f) => {
             if f.is_finite() {
-                serde_json::json!(f)
+                query::write_f64_json(out, f);
             } else {
-                serde_json::Value::String(f.to_string())
+                // sqlite keeps non-finite reals as strings (#2035 parity).
+                query::write_json_str(out, &f.to_string());
             }
         }
         ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
-            Ok(s) => serde_json::Value::String(s.to_owned()),
-            Err(_) => {
-                serde_json::Value::String(String::from_utf8_lossy(bytes).into_owned())
-            }
+            Ok(s) => query::write_json_str(out, s),
+            Err(_) => query::write_json_str(out, &String::from_utf8_lossy(bytes)),
         },
         ValueRef::Blob(bytes) => {
             let mut hex = String::with_capacity(2 + bytes.len() * 2);
@@ -154,7 +160,7 @@ fn value_ref_to_json(v: ValueRef<'_>) -> serde_json::Value {
                 let _ = write!(hex, "{b:02x}");
             }
             hex.push('\'');
-            serde_json::Value::String(hex)
+            query::write_json_str(out, &hex);
         }
     }
 }
@@ -302,7 +308,9 @@ mod tests {
         assert!(ok);
         for ev in &events {
             if let QueryEvent::Rows { rows, .. } = ev {
-                assert!(rows.len() <= 3);
+                let parsed: Vec<serde_json::Value> =
+                    serde_json::from_str(rows.get()).unwrap();
+                assert!(parsed.len() <= 3);
             }
         }
     }
@@ -326,10 +334,44 @@ mod tests {
 
     #[test]
     fn big_integers_go_as_strings() {
-        assert_eq!(json_i64(42), serde_json::json!(42));
+        let mut small = String::new();
+        query::write_i64_json(&mut small, 42);
+        assert_eq!(small, "42");
+        let mut big = String::new();
+        query::write_i64_json(&mut big, 9007199254740993);
+        assert_eq!(big, "\"9007199254740993\"");
+    }
+
+    /// #2043: the batch buffer must serialize to the same JSON shape the
+    /// old `Vec<Vec<Value>>` path produced (golden bytes on a fixture db).
+    #[test]
+    fn batch_json_matches_value_tree_shape() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t(i INTEGER, f REAL, s TEXT, b BLOB, n NULL);
+             INSERT INTO t VALUES (1, 2.5, 'a\"b', X'ff', NULL), (9007199254740993, -0.5, NULL, NULL, NULL);",
+        )
+        .unwrap();
+        let (events, ok) = {
+            let mut events = Vec::new();
+            let ok = execute_streaming(&conn, "SELECT * FROM t", None, Some(10), |ev| {
+                events.push(ev);
+                Ok(())
+            })
+            .is_ok();
+            (events, ok)
+        };
+        assert!(ok);
+        let rows_json = events
+            .iter()
+            .find_map(|e| match e {
+                QueryEvent::Rows { rows, .. } => Some(rows.get().to_owned()),
+                _ => None,
+            })
+            .expect("rows batch");
         assert_eq!(
-            json_i64(9007199254740993),
-            serde_json::Value::String("9007199254740993".into())
+            rows_json,
+            r#"[[1,2.5,"a\"b","X'ff'",null],["9007199254740993",-0.5,null,null,null]]"#
         );
     }
 }

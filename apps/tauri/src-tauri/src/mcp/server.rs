@@ -1,8 +1,8 @@
 //! MCP tools: `list_connections` and `run_query` over the live ConnectionManager.
 
 use crate::connection::{
-    assert_read_only, ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind,
-    QueryEvent,
+    assert_read_only, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
+    DriverKind, QueryEvent,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -157,7 +157,12 @@ impl QueryaMcpServer {
                         rows: chunk,
                         offset: _,
                     } => {
-                        rows.extend(chunk);
+                        // The stream ships pre-serialized batches (#2043);
+                        // the MCP result is built as a Value tree anyway.
+                        let parsed: Vec<Vec<serde_json::Value>> =
+                            serde_json::from_str(chunk.get())
+                                .map_err(|e| ConnectionError::io(e.to_string()))?;
+                        rows.extend(parsed);
                     }
                     QueryEvent::Done {
                         row_count: n,
