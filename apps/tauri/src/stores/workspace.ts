@@ -25,6 +25,12 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   ]);
   const activeId = ref("tab-1");
   const sqlBuffers = ref<Record<string, string>>({});
+  /**
+   * Last saved/opened snapshot per tab — the dirty registry. A tab is dirty
+   * when its buffer differs; `requestClose` guards on it and a future
+   * Save-.sql action calls `markSaved` (guard registry parity, #2076).
+   */
+  const savedSql = ref<Record<string, string>>({});
 
   const activeTab = computed(
     () => tabs.value.find((t) => t.id === activeId.value) ?? null,
@@ -37,6 +43,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   function ensureSql(id: string, seed = DEFAULT_SQL) {
     if (!(id in sqlBuffers.value)) {
       sqlBuffers.value[id] = seed;
+      savedSql.value[id] = seed; // fresh tab starts clean
     }
   }
 
@@ -47,6 +54,28 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   function setSql(id: string, sql: string) {
     // In-place — avoid `{ ...buffers }` identity churn on every keystroke.
     sqlBuffers.value[id] = sql;
+  }
+
+  function isDirty(id: string): boolean {
+    return id in sqlBuffers.value && sqlBuffers.value[id] !== savedSql.value[id];
+  }
+
+  function markSaved(id: string) {
+    if (id in sqlBuffers.value) savedSql.value[id] = sqlBuffers.value[id];
+  }
+
+  /** Close through the unsaved-changes guard (#2076). */
+  function requestClose(id: string) {
+    const tab = tabs.value.find((t) => t.id === id);
+    if (!tab) return;
+    if (
+      tab.kind === "sql" &&
+      isDirty(id) &&
+      !window.confirm(`"${tab.title}" has unsaved changes. Close anyway?`)
+    ) {
+      return;
+    }
+    closeTab(id);
   }
 
   function addTab(partial?: Partial<Pick<WorkspaceTab, "title" | "kind">>) {
@@ -65,6 +94,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     const idx = tabs.value.findIndex((t) => t.id === id);
     if (idx < 0) return;
     delete sqlBuffers.value[id];
+    delete savedSql.value[id];
     if (tabs.value.length === 1) {
       const welcome = { id: nextId(), title: "Welcome", kind: "welcome" as const };
       tabs.value = [welcome];
@@ -87,8 +117,11 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     activate,
     addTab,
     closeTab,
+    requestClose,
     ensureSql,
     sqlFor,
     setSql,
+    isDirty,
+    markSaved,
   };
 });
