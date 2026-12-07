@@ -564,7 +564,8 @@ void main() {
       expect(mysql.statements.first.sql, 'INSERT INTO `t` () VALUES ()');
     });
 
-    test('resolves primary key with case-insensitive casing (e.g. ID vs id)', () {
+    test('resolves primary key with case-insensitive casing (e.g. ID vs id)',
+        () {
       final plan = TableMutationEngine.generatePlan(
         dialect: SqlDialect.postgres,
         tableName: 'users',
@@ -591,7 +592,9 @@ void main() {
       );
     });
 
-    test('resolves primary key and column names when enclosed in quotes or with different casing', () {
+    test(
+        'resolves primary key and column names when enclosed in quotes or with different casing',
+        () {
       final plan = TableMutationEngine.generatePlan(
         dialect: SqlDialect.postgres,
         tableName: 'accounts',
@@ -626,7 +629,8 @@ void main() {
       expect(TableMutationEngine.normalizeIdentifier('user_id'), 'user_id');
     });
 
-    test('preserves literal string NULL in WHERE clause for text primary key', () {
+    test('preserves literal string NULL in WHERE clause for text primary key',
+        () {
       final plan = TableMutationEngine.generatePlan(
         dialect: SqlDialect.postgres,
         tableName: 'codes',
@@ -642,7 +646,8 @@ void main() {
         deletedRowIndices: const {},
         columnMeta: {
           'code': const TableColumnMeta(name: 'code', dataType: 'varchar'),
-          'description': const TableColumnMeta(name: 'description', dataType: 'text'),
+          'description':
+              const TableColumnMeta(name: 'description', dataType: 'text'),
         },
       );
 
@@ -655,7 +660,9 @@ void main() {
       );
     });
 
-    test('uses IS NULL in WHERE clause when value is kNullSentinel in text column', () {
+    test(
+        'uses IS NULL in WHERE clause when value is kNullSentinel in text column',
+        () {
       final plan = TableMutationEngine.generatePlan(
         dialect: SqlDialect.postgres,
         tableName: 'codes',
@@ -671,7 +678,8 @@ void main() {
         deletedRowIndices: const {},
         columnMeta: {
           'code': const TableColumnMeta(name: 'code', dataType: 'varchar'),
-          'description': const TableColumnMeta(name: 'description', dataType: 'text'),
+          'description':
+              const TableColumnMeta(name: 'description', dataType: 'text'),
         },
       );
 
@@ -684,7 +692,9 @@ void main() {
       );
     });
 
-    test('preserves literal string NULL in unkeyed row match-all WHERE clause for text columns', () {
+    test(
+        'preserves literal string NULL in unkeyed row match-all WHERE clause for text columns',
+        () {
       final plan = TableMutationEngine.generatePlan(
         dialect: SqlDialect.mysql,
         tableName: 'logs',
@@ -709,6 +719,65 @@ void main() {
         stmt.sql,
         "DELETE FROM `logs` WHERE `tag` = 'NULL' AND `status` = 'null'",
       );
+    });
+
+    test('point/interval columns are quoted while numeric keeps bare (#2025)',
+        () {
+      final plan = TableMutationEngine.generatePlan(
+        dialect: SqlDialect.postgres,
+        tableName: 't',
+        columns: const ['p', 'dur', 'n'],
+        primaryKeys: const [],
+        originalRows: const [
+          ['(1,2)', '1 day', '3.5'],
+        ],
+        modifiedCells: const {
+          0: {0: '1.5', 1: '1.5', 2: '1.5'},
+        },
+        insertedRows: const [],
+        deletedRowIndices: const {},
+        columnDataTypes: const {
+          'p': 'point',
+          'dur': 'interval',
+          'n': 'numeric(10,2)',
+        },
+      );
+      expect(plan.statementCount, 1);
+      expect(
+        plan.statements.first.sql,
+        'UPDATE "t" SET "p" = \'1.5\', "dur" = \'1.5\', "n" = 1.5 '
+        'WHERE "p" = \'(1,2)\' AND "dur" = \'1 day\' AND "n" = 3.5',
+      );
+    });
+
+    test('untypedPlanColumns scopes to plan-referenced columns (#2187)', () {
+      // The typeless `raw` column is untouched by the plan — it must not
+      // block the apply.
+      final allowed = TableMutationEngine.untypedPlanColumns(
+        columns: const ['id', 'note', 'raw'],
+        primaryKeys: const ['id'],
+        modifiedCells: const {
+          0: {1: 'b'},
+        },
+        insertedRows: const [],
+        columnDataTypes: const {
+          'id': 'integer',
+          'note': 'text',
+        },
+      );
+      expect(allowed, isEmpty);
+
+      // The typeless column IS referenced — it is named.
+      final blocked = TableMutationEngine.untypedPlanColumns(
+        columns: const ['x', 'y'],
+        primaryKeys: const [],
+        modifiedCells: const {
+          0: {0: 'b'},
+        },
+        insertedRows: const [],
+        columnDataTypes: const {'y': 'integer'},
+      );
+      expect(blocked, ['x']);
     });
   });
 }
