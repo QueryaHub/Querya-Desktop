@@ -48,6 +48,10 @@ function treeFocusables(li: HTMLElement): HTMLElement[] {
 
 function onNodeKey(e: KeyboardEvent, node: TreeUiNode) {
   const li = e.currentTarget as HTMLElement;
+  // Keydown bubbles and every ancestor li carries this handler: the
+  // deepest li owns the press, ancestors bail — otherwise one ArrowDown
+  // walks the focus list twice (#2142 review).
+  if (li.querySelector(".kids")?.contains(e.target as Node)) return;
   const focusables = treeFocusables(li);
   if (!focusables.length) return;
   const active = document.activeElement as HTMLElement | null;
@@ -113,6 +117,7 @@ function isSelected(
     role="treeitem"
     :aria-level="depth + 1"
     :aria-expanded="node.expandable ? node.expanded : undefined"
+    :aria-selected="isSelected(node, connectionId, selectedObject) || undefined"
     :style="{ '--depth': depth }"
     @keydown="onNodeKey($event, node)"
   >
