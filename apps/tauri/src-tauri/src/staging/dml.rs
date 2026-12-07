@@ -244,6 +244,57 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
     }
 }
 
+/// Column names the plan's literals depend on but whose declared type is
+/// missing or empty: modified cells (UPDATE SET), every column when rows are
+/// inserted, and the WHERE columns — primary keys, or all of them when no PK
+/// matches (mirroring `build_where_clause`'s fallback). The apply boundary
+/// gates on this list; a typeless column the plan never touches cannot
+/// degrade literals (#2187 review).
+pub fn untyped_plan_columns(input: &GeneratePlanInput<'_>) -> Vec<String> {
+    let mut needed: BTreeSet<usize> = BTreeSet::new();
+    for mods in input.modified_cells.values() {
+        needed.extend(mods.keys().copied());
+    }
+    if !input.inserted_rows.is_empty() {
+        needed.extend(0..input.columns.len());
+    }
+    let pk_positions: Vec<usize> = input
+        .primary_keys
+        .iter()
+        .filter_map(|pk| {
+            input
+                .columns
+                .iter()
+                .position(|c| c == pk)
+                .or_else(|| {
+                    let norm = normalize_identifier(pk);
+                    input
+                        .columns
+                        .iter()
+                        .position(|c| normalize_identifier(c) == norm)
+                })
+        })
+        .collect();
+    if pk_positions.is_empty() {
+        needed.extend(0..input.columns.len());
+    } else {
+        needed.extend(pk_positions);
+    }
+    input
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| needed.contains(i))
+        .map(|(_, col)| col.clone())
+        .filter(|col| {
+            !matches!(
+                lookup_data_type(input.column_data_types, col),
+                Some(dt) if !dt.trim().is_empty()
+            )
+        })
+        .collect()
+}
+
 pub fn quote_identifier(identifier: &str, dialect: SqlDialect) -> String {
     match dialect {
         SqlDialect::Mysql => format!("`{}`", identifier.replace('`', "``")),
