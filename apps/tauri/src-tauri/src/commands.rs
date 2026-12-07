@@ -87,6 +87,10 @@ pub struct ConnectPostgresRequest {
     /// Bastion form for persistence (#2150); `None` keeps the persisted form.
     #[serde(default)]
     pub ssh_bastion: Option<SshBastionForm>,
+    /// Canonical TLS mode (#2020): `prefer` | `require` | `disable`.
+    /// Tri-state like `ssh_enabled` — `None` keeps the persisted value.
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -169,6 +173,7 @@ pub fn db_connect_postgres(
         user,
         password,
         id,
+        ssl_mode: None,
     })
 }
 
@@ -189,6 +194,7 @@ pub fn db_connect_mysql(
         user,
         password,
         id,
+        ssl_mode: None,
     })
 }
 
@@ -487,6 +493,7 @@ pub fn profiles_connect_postgres(
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
+        ssl_mode,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -501,6 +508,12 @@ pub fn profiles_connect_postgres(
         user
     };
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
+    // Tri-state like ssh_enabled (#2029 review): absent keeps whatever the
+    // profile persists; blank counts as absent.
+    let ssl_mode = ssl_mode
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
 
     let display_name = {
         let t = name.trim();
@@ -554,6 +567,9 @@ pub fn profiles_connect_postgres(
         profile.ssh_enabled = v;
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
+    if let Some(v) = ssl_mode {
+        profile.ssl_mode = Some(v);
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -584,6 +600,7 @@ pub fn profiles_connect_postgres(
             user,
             password,
             id: Some(profile.id.clone()),
+            ssl_mode: profile.ssl_mode.clone(),
         })?;
     }
     Ok(profile)
@@ -610,6 +627,7 @@ pub fn profiles_connect_mysql(
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
+        ssl_mode,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -624,6 +642,12 @@ pub fn profiles_connect_mysql(
         user
     };
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
+
+    // Tri-state like ssh_enabled (#2029 review): absent keeps whatever the
+    // profile persists; blank counts as absent.
+    let ssl_mode = ssl_mode
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
 
     let display_name = {
         let t = name.trim();
@@ -677,6 +701,9 @@ pub fn profiles_connect_mysql(
         profile.ssh_enabled = v;
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
+    if let Some(v) = ssl_mode {
+        profile.ssl_mode = Some(v);
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -706,6 +733,7 @@ pub fn profiles_connect_mysql(
             user,
             password,
             id: Some(profile.id.clone()),
+            ssl_mode: profile.ssl_mode.clone(),
         })?;
     }
     Ok(profile)

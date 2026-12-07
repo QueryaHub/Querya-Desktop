@@ -113,6 +113,9 @@ pub struct PostgresConnectParams {
     pub user: String,
     pub password: Option<String>,
     pub id: Option<ConnectionId>,
+    /// Canonical ssl mode (`prefer`/`require`/`disable`, #2020); `None` →
+    /// `Prefer`, and on the URL path whatever `?sslmode=` said.
+    pub ssl_mode: Option<String>,
 }
 
 /// Open a Postgres pool and return a live session.
@@ -133,6 +136,16 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         return Err(ConnectionError::invalid_config("postgres port is 0"));
     }
 
+    // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
+    // wins over the URL's own `?sslmode=` (the form is the source of truth).
+    let ssl_from_form = match params.ssl_mode.as_deref() {
+        Some(raw) => Some(
+            super::ssl::pg_ssl_mode(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
+
     // Also accept full URLs in host for power users (`postgres://…`).
     let opts = if host.contains("://") {
         let mut opts = PgConnectOptions::from_str(host).map_err(|e| {
@@ -145,6 +158,9 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
             opts = opts.password(pw);
         }
+        if let Some(ssl) = ssl_from_form {
+            opts = opts.ssl_mode(ssl);
+        }
         opts
     } else {
         let mut opts = PgConnectOptions::new()
@@ -152,8 +168,9 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
             .port(params.port)
             .username(user)
             .database(database)
-            // No TLS feature wired yet — Disable matches local docker compose.
-            .ssl_mode(PgSslMode::Disable);
+            // TLS by default (#2020) — `prefer` upgrades when the server
+            // offers it and degrades to plaintext otherwise.
+            .ssl_mode(ssl_from_form.unwrap_or(PgSslMode::Prefer));
         if let Some(pw) = params.password.as_deref() {
             opts = opts.password(pw);
         }

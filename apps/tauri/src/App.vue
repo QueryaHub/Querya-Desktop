@@ -103,6 +103,7 @@ async function onConnectPostgresFromDialog(payload: PostgresConnectPayload) {
       user: payload.user,
       password: payload.password,
       ssh: payload.ssh,
+      sslMode: payload.sslMode ?? null,
     });
   } catch {
     // status already set in store
@@ -119,6 +120,7 @@ async function onConnectMysqlFromDialog(payload: MysqlConnectPayload) {
       user: payload.user,
       password: payload.password,
       ssh: payload.ssh,
+      sslMode: payload.sslMode ?? null,
     });
   } catch {
     // status already set in store
