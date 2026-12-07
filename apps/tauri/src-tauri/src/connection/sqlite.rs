@@ -315,9 +315,14 @@ fn stream_with_deadline(
     let fired_now = fired.load(Ordering::SeqCst);
     let mapped = match result {
         // rusqlite surfaces the interrupt as a plain "interrupted" — say
-        // what actually happened instead.
+        // what actually happened instead. Attribution: when the session was
+        // disconnecting, the interrupt may be the disconnect's, not the
+        // deadline's (#2022 review watcher TOCTOU) — keep the generic
+        // error there instead of mislabelling it a timeout.
         Err(ConnectionError::Driver { message, .. })
-            if fired_now && message.contains("interrupt") =>
+            if fired_now
+                && !gone.load(Ordering::SeqCst)
+                && message.contains("interrupt") =>
         {
             Err(ConnectionError::driver(
                 DriverKind::Sqlite,
