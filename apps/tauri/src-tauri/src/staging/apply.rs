@@ -249,6 +249,23 @@ pub fn apply_staging_mysql(
     )
 }
 
+/// An empty lookup means the table is not at the fetched location (renamed,
+/// dropped, or schema mismatch). Generating untyped then would silently
+/// resurrect the literal-"NULL" bug — fail loudly instead (#2025 review).
+fn require_found(
+    types: ColumnTypes,
+    table_name: &str,
+) -> Result<ColumnTypes, ApplyError> {
+    if types.is_empty() {
+        return Err(ApplyError::Metadata {
+            message: format!(
+                "no column types for table {table_name:?} — gone or schema mismatch"
+            ),
+        });
+    }
+    Ok(types)
+}
+
 fn fetch_sqlite_column_types(
     conn: &Connection,
     table_name: &str,
@@ -285,7 +302,7 @@ fn fetch_sqlite_column_types(
         })?;
         out.insert(name, dt);
     }
-    Ok(out)
+    require_found(out, table_name)
 }
 
 fn fetch_pg_column_types(
@@ -318,7 +335,7 @@ fn fetch_pg_column_types(
             let dt: String = r.get("dt");
             out.insert(name, dt);
         }
-        Ok(out)
+        require_found(out, table_name)
     })
 }
 
@@ -347,7 +364,7 @@ fn fetch_mysql_column_types(
             let dt: String = r.get("dt");
             out.insert(name, dt);
         }
-        Ok(out)
+        require_found(out, table_name)
     })
 }
 
@@ -564,5 +581,21 @@ mod tests {
         // The string "NULL" was deleted exactly, the true-NULL row untouched,
         // and the fresh row kept 'NULL' as a string.
         assert_eq!(left, vec![(None, 2), (Some("NULL".into()), 3)]);
+    }
+
+    /// #2025 review: an empty type lookup (table gone / schema mismatch) is
+    /// a loud Metadata error, not a silently untyped plan.
+    #[test]
+    fn e2e_missing_table_errors_not_untyped() {
+        let conn = Connection::open_in_memory().unwrap();
+        let mut buf = StagingBuffer::new(["a"], vec![vec!["1".to_string()]], ["a"]);
+        buf.set_cell(0, 0, "2");
+        let err = apply_staging_sqlite(&conn, &mut buf, "ghosts", None).unwrap_err();
+        match err {
+            ApplyError::Metadata { message } => {
+                assert!(message.contains("ghosts"), "unexpected: {message}");
+            }
+            other => panic!("expected Metadata, got {other:?}"),
+        }
     }
 }
