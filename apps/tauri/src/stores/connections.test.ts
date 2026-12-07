@@ -1,0 +1,155 @@
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../api/connection", () => ({
+  dbDisconnect: vi.fn(async () => {}),
+  formatConnectionError: (e: unknown) =>
+    e instanceof Error ? e.message : String(e),
+  profilesConnectMysql: vi.fn(),
+  profilesConnectPostgres: vi.fn(),
+  profilesConnectSqlite: vi.fn(),
+  profilesDelete: vi.fn(async () => true),
+  profilesList: vi.fn(async () => []),
+  profilesUpsert: vi.fn(async () => {}),
+}));
+vi.mock("../api/mongo", () => ({ profilesConnectMongo: vi.fn() }));
+vi.mock("../api/redis", () => ({ profilesConnectRedis: vi.fn() }));
+vi.mock("../api/sshTunnel", () => ({
+  sshTunnelClose: vi.fn(async () => true),
+  sshTunnelOpen: vi.fn(),
+  toOpenRequest: vi.fn((_form: unknown, host: string, port: number) => ({
+    bastionHost: "bastion",
+    bastionPort: 22,
+    username: "su",
+    remoteHost: host,
+    remotePort: port,
+  })),
+}));
+
+import { profilesConnectPostgres, profilesUpsert } from "../api/connection";
+import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
+import { useConnectionsStore } from "./connections";
+
+// The folders store reads localStorage at setup; the node test env has none.
+const mem = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+};
+
+const pgProfile = {
+  id: "pg1",
+  driver: "postgres",
+  name: "prod",
+  host: "db.example.com",
+  port: 5432,
+  username: "u",
+  database_name: "app",
+  folder_id: null,
+  sort_order: 0,
+  created_at: "0",
+  updated_at: "0",
+  ssh_enabled: true,
+};
+
+const sshForm = {
+  enabled: true,
+  host: "bastion",
+  port: 22,
+  username: "su",
+  authType: "password" as const,
+  password: "sp",
+  privateKeyPath: "",
+  passphrase: "",
+};
+
+describe("connections store — SSH reconnect (#2029)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  it("persists the real host with a tunnel override on connect", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+
+    expect(sshTunnelOpen).toHaveBeenCalledTimes(1);
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "db.example.com",
+        tunnelHost: "127.0.0.1",
+        tunnelPort: 54321,
+        sshEnabled: true,
+      }),
+    );
+  });
+
+  it("reopens the tunnel toward the remote target after disconnect", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    await store.disconnect("pg1");
+    expect(sshTunnelClose).toHaveBeenCalledWith("t1");
+
+    await store.ensureConnected("pg1");
+
+    expect(sshTunnelOpen).toHaveBeenCalledTimes(2);
+    expect(profilesConnectPostgres).toHaveBeenCalledTimes(2);
+    // The reconnect targets the REMOTE host, never the stale local forward.
+    expect(toOpenRequest).toHaveBeenLastCalledWith(
+      sshForm,
+      "db.example.com",
+      5432,
+    );
+    expect(profilesConnectPostgres).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        host: "db.example.com",
+        tunnelHost: "127.0.0.1",
+        sshEnabled: true,
+      }),
+    );
+  });
+
+  it("keeps ssh_enabled across folder-style upserts", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    await store.moveToFolder("pg1", "folder-9");
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pg1", ssh_enabled: true }),
+    );
+  });
+});
