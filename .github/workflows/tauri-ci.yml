@@ -242,13 +242,14 @@ jobs:
           # not productName — derive both lists from cargo metadata so a rename
           # or a new [[bin]] fails this gate instead of rotting here.
           # The manifest lives in src-tauri/, not in the job working directory.
+          # Fail closed: a metadata/jq/grep failure kills the step instead
+          # of quietly checking a hardcoded list that may have drifted.
           BINS=$(cargo metadata --no-deps --format-version 1 \
             --manifest-path src-tauri/Cargo.toml \
-            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name') || BINS=""
-          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1 || true)
-          test -n "$MAIN_BIN" || MAIN_BIN=querya_desktop_tauri
-          SIDECARS=$(echo "$BINS" | grep '^querya-' || true)
-          test -n "$SIDECARS" || SIDECARS="querya-mcp querya-ext-hello-panel"
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+          SIDECARS=$(echo "$BINS" | grep '^querya-')
+          test -n "$MAIN_BIN" || { echo "no main bin derived"; exit 1; }
           # The installer exits 0 even when /D is not honoured — accept
           # wherever it actually landed instead of assuming INSTALL_DIR.
           ROOT="$INSTALL_DIR"
