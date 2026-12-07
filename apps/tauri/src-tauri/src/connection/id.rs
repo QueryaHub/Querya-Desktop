@@ -1,5 +1,7 @@
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::str::FromStr;
 use uuid::Uuid;
 
 /// Opaque live-connection handle shared across IPC and drivers.
@@ -67,6 +69,36 @@ impl DriverKind {
 impl fmt::Display for DriverKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for DriverKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "sqlite" => Ok(Self::Sqlite),
+            "postgres" => Ok(Self::Postgres),
+            "mysql" => Ok(Self::Mysql),
+            "redis" => Ok(Self::Redis),
+            // "mongodb" is the legacy row spelling; the wire value is "mongo".
+            "mongo" | "mongodb" => Ok(Self::Mongo),
+            other => Err(format!("unknown driver: {other}")),
+        }
+    }
+}
+
+impl FromSql for DriverKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let raw = <String as FromSql>::column_result(value)?;
+        Self::from_str(&raw)
+            .map_err(|e| FromSqlError::Other(Box::new(std::io::Error::other(e))))
+    }
+}
+
+impl ToSql for DriverKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.as_str()))
     }
 }
 

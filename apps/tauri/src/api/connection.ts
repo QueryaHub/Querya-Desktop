@@ -75,7 +75,7 @@ export type TableSchema = {
 /** Flutter LocalDb connection row (non-secret fields only). */
 export type ConnectionProfile = {
   id: string;
-  driver: string;
+  driver: "sqlite" | "postgres" | "mysql" | "redis" | "mongo";
   name: string;
   path?: string | null;
   host?: string | null;

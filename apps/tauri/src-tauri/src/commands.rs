@@ -1,5 +1,6 @@
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
+    DriverKind,
     ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView, RedisScanPage,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
@@ -340,7 +341,7 @@ pub fn profiles_connect_sqlite(
                 p.name = display_name.clone();
                 p.path = Some(path.clone());
                 p.folder_id = folder_id.clone();
-                p.driver = "sqlite".into();
+                p.driver = DriverKind::Sqlite;
                 p
             })
             .unwrap_or_else(|| {
@@ -411,7 +412,7 @@ pub fn profiles_connect_postgres(
                 p.database_name = Some(database.clone());
                 p.username = Some(user.clone());
                 p.folder_id = folder_id.clone();
-                p.driver = "postgres".into();
+                p.driver = DriverKind::Postgres;
                 p.path = None;
                 p
             })
@@ -519,7 +520,7 @@ pub fn profiles_connect_mysql(
                 p.database_name = Some(database.clone());
                 p.username = Some(user.clone());
                 p.folder_id = folder_id.clone();
-                p.driver = "mysql".into();
+                p.driver = DriverKind::Mysql;
                 p.path = None;
                 p
             })
@@ -638,7 +639,7 @@ pub fn profiles_connect_redis(
                 p.database_name = Some(db.to_string());
                 p.username = user.clone();
                 p.folder_id = folder_id.clone();
-                p.driver = "redis".into();
+                p.driver = DriverKind::Redis;
                 p.path = None;
                 p
             })
@@ -760,7 +761,7 @@ pub fn profiles_connect_mongo(
                 p.database_name = Some(database.clone());
                 p.username = user.clone();
                 p.folder_id = folder_id.clone();
-                p.driver = "mongo".into();
+                p.driver = DriverKind::Mongo;
                 p.path = None;
                 p
             })
