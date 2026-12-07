@@ -166,9 +166,17 @@ function onNewFolder() {
 }
 
 function onReauthSubmit(password: string) {
-  // The dialog closes itself after submitting; read the target first (#2133).
-  const id = connections.reauthTarget?.id;
-  if (id) void connections.submitReauthPassword(id, password);
+  // The dialog closes itself after submitting; read the target first
+  // (#2133) — the credential it failed on decides which slot the
+  // retry writes.
+  const target = connections.reauthTarget;
+  if (target) {
+    void connections.submitReauthPassword(
+      target.conn.id,
+      password,
+      target.credential,
+    );
+  }
 }
 
 function onCreateFolder(name: string) {
@@ -365,7 +373,7 @@ onUnmounted(() => {
     <!-- Re-auth prompt for an auth-class connect failure (#2133). -->
     <ReauthPasswordDialog
       :open="connections.reauthTarget != null"
-      :connection-name="connections.reauthTarget?.name ?? ''"
+      :connection-name="connections.reauthTarget?.conn.name ?? ''"
       @close="connections.dismissReauth()"
       @submit="onReauthSubmit"
     />
