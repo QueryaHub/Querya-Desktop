@@ -60,6 +60,13 @@ struct RunningHost {
 pub struct McpController {
     registry: Arc<ConnectionRegistry>,
     inner: Mutex<Option<RunningHost>>,
+    /// Serializes `start_async` / `stop_async`: the check-then-store on
+    /// `inner` must have a single owner, or two concurrent starts both
+    /// pass the `is_some()` check and the loser overwrites the winner's
+    /// `RunningHost` (its listener + accept task leak, `stop` kills only
+    /// the survivor). The second caller waits, then observes the slot the
+    /// first one filled. Same class as the Flutter fix #1563. (#2032)
+    starting: tokio::sync::Mutex<()>,
 }
 
 impl McpController {
@@ -67,6 +74,7 @@ impl McpController {
         Self {
             registry,
             inner: Mutex::new(None),
+            starting: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -100,6 +108,10 @@ impl McpController {
         &self,
         endpoint_path: Option<PathBuf>,
     ) -> Result<McpStatus, McpError> {
+        // Reserve the start: concurrent callers queue here instead of racing
+        // the check-then-store below (#2032).
+        let _serialize = self.starting.lock().await;
+
         {
             let guard = self
                 .inner
@@ -186,6 +198,10 @@ impl McpController {
     }
 
     pub(crate) async fn stop_async(&self) -> Result<McpStatus, McpError> {
+        // Same serialization as start (#2032): stopping while a start is
+        // mid-flight would otherwise take the empty slot, let the start
+        // finish, and leave the host running after "stop".
+        let _serialize = self.starting.lock().await;
         let running = {
             let mut guard = self
                 .inner
@@ -398,6 +414,52 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
             assert_eq!(v["error"]["code"], -32001);
             let _ = ctrl.stop_async().await;
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2032: two concurrent starts must leave exactly one host — the loser
+    /// waits, observes the winner's slot, and never binds/writes its own.
+    #[test]
+    fn concurrent_starts_reserve_one_host() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            eprintln!("skip mcp concurrent test (QUERYA_SKIP_MCP)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-race-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ep1 = dir.join("ep1.json");
+        let ep2 = dir.join("ep2.json");
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = Arc::new(McpController::new(Arc::new(ConnectionRegistry::new())));
+            let c1 = Arc::clone(&ctrl);
+            let c2 = Arc::clone(&ctrl);
+            let (r1, r2) = tokio::join!(
+                c1.start_async(Some(ep1.clone())),
+                c2.start_async(Some(ep2.clone())),
+            );
+            let s1 = r1.expect("first start");
+            let s2 = r2.expect("second start");
+            let McpStatus::Running { port: p1, .. } = &s1 else {
+                panic!("first start: expected running status");
+            };
+            let McpStatus::Running { port: p2, .. } = &s2 else {
+                panic!("second start: expected running status");
+            };
+            // One host: both calls report the same running port, and the
+            // loser did not write its own endpoint file.
+            assert_eq!(p1, p2, "both starts must report the same host");
+            assert!(McpEndpoint::read(&ep1).unwrap().is_some());
+            assert!(McpEndpoint::read(&ep2).unwrap().is_none());
+
+            let stopped = ctrl.stop_async().await.expect("stop");
+            assert!(matches!(stopped, McpStatus::Stopped { .. }));
         });
 
         let _ = std::fs::remove_dir_all(&dir);
