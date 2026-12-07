@@ -138,8 +138,10 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         let mut opts = PgConnectOptions::from_str(host).map_err(|e| {
             ConnectionError::invalid_config(format!("invalid postgres url: {e}"))
         })?;
-        // The command layer strips userinfo off persisted URLs (#2021), so a
-        // resolved password (keyring/typed) must ride on top of the URL here.
+        // Persisted URLs are stripped of userinfo by the command layer and the
+        // form fields are the source of truth (#2021) — re-apply them so a
+        // stripped URL + resolved password/user still connects.
+        opts = opts.username(user).database(database);
         if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
             opts = opts.password(pw);
         }
