@@ -23,4 +23,27 @@ describe("sizeGlideColumns", () => {
     });
     expect(cols.every((c) => c.grow === 0)).toBe(true);
   });
+
+  /// #2044: the grid mounts on the columns event with an empty buffer —
+  /// widths must grow once the streamed rows land, not stay header-sized.
+  it("re-sizes from content that arrives after mount", () => {
+    const atMount = sizeGlideColumns({
+      columns: ["id", "payload"],
+      rows: [],
+      viewportWidth: 1200,
+    });
+    // The stream grows the SAME buffer in place — the length dep is the
+    // invalidation signal, so only the recomputation matters here.
+    const rows: unknown[][] = [];
+    rows.push([1, "x".repeat(120)]);
+    const afterStream = sizeGlideColumns({
+      columns: ["id", "payload"],
+      rows,
+      viewportWidth: 1200,
+    });
+    const atMountPayload = atMount[1]!;
+    const streamedPayload = afterStream[1]!;
+    expect(streamedPayload.width).toBeGreaterThan(atMountPayload.width);
+    expect(streamedPayload.width).toBe(280); // clamped to MAX_COLUMN_WIDTH
+  });
 });

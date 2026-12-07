@@ -55,9 +55,14 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     onRowActivated,
   } = props;
 
+  // `rows` is the durable in-place buffer — identity is stable while
+  // streaming fills it, so a `[columns, rows, width]` memo would size the
+  // grid from headers alone and never invalidate (#2044). The length dep
+  // is the streaming signal: batches grow the buffer; resets replace it
+  // (identity change); staging paths hand a fresh array every time.
   const gridColumns = useMemo(
     () => sizeGlideColumns({ columns, rows, viewportWidth: width }),
-    [columns, rows, width],
+    [columns, rows, rows.length, width],
   );
 
   const muted = theme.textMedium ?? theme.textLight ?? "#94a3b8";
