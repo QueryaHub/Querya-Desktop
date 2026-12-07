@@ -348,6 +348,12 @@ pub fn format_literal(value: &str, dialect: SqlDialect, data_type_name: Option<&
                 return trimmed.to_string();
             }
         }
+        // Known non-numeric type (point, interval, a stray "1.5" in a bool
+        // column): the column decides — plain numbers get quoted here
+        // instead of falling through to the untyped bare inlining (#2025).
+        if is_plain_number(trimmed) {
+            return format_string_literal(value, dialect);
+        }
     }
 
     if value == "NULL" || value == "null" {
@@ -423,9 +429,29 @@ fn is_bool_type(dt: &str) -> bool {
 
 fn is_numeric_type(dt: &str) -> bool {
     let lower = dt.to_ascii_lowercase();
-    ["int", "float", "double", "decimal", "numeric", "real", "serial", "number"]
-        .iter()
-        .any(|k| lower.contains(k))
+    // Base name with params / array suffix stripped: `numeric(10,2)` →
+    // `numeric`, `int4[]` → `int4`.
+    let base = lower.split(['(', '[']).next().unwrap_or("").trim();
+    // Whole-word family match, not loose `contains`: `point` and `interval`
+    // contain "int" yet are not numeric, so `1.5` must not inline bare into
+    // them (#2025).
+    const EXACT_NUMERIC: [&str; 12] = [
+        "integer", "double", "double precision", "decimal", "numeric", "real",
+        "number", "tinyint", "smallint", "bigint", "mediumint", "money",
+    ];
+    if EXACT_NUMERIC.contains(&base) {
+        return true;
+    }
+    // Digit-suffixed families: int, int2/4/8, float4/8, serial2/4/8.
+    for prefix in ["int", "float", "serial"] {
+        if let Some(rest) = base.strip_prefix(prefix) {
+            if rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    // Prefixed serials: bigserial, smallserial.
+    base.ends_with("serial")
 }
 
 fn is_binary_type(dt: &str) -> bool {
@@ -794,6 +820,43 @@ mod tests {
         assert_eq!(
             plan.statements[0].sql,
             r#"UPDATE "t" SET "note" = 'NULL' WHERE "id" = 1"#
+        );
+    }
+
+    /// #2025: `point` / `interval` contain "int" yet are not numeric —
+    /// their values are quoted; a real numeric column keeps bare inlining.
+    #[test]
+    fn point_and_interval_columns_get_quoted_literals() {
+        let mut types = BTreeMap::new();
+        types.insert("p".into(), "point".into());
+        types.insert("dur".into(), "interval".into());
+        types.insert("n".into(), "numeric(10,2)".into());
+        let cols = vec!["p".into(), "dur".into(), "n".into()];
+        let rows = vec![vec!["(1,2)".into(), "1 day".into(), "3.5".into()]];
+        let mut mods = BTreeMap::new();
+        let mut row0 = BTreeMap::new();
+        row0.insert(0, "1.5".into());
+        row0.insert(1, "1.5".into());
+        row0.insert(2, "1.5".into());
+        mods.insert(0, row0);
+        let pks: Vec<String> = vec![];
+        let plan = generate_plan(GeneratePlanInput {
+            dialect: SqlDialect::Postgres,
+            table_name: "t",
+            schema: None,
+            columns: &cols,
+            primary_keys: &pks,
+            original_rows: &rows,
+            modified_cells: &mods,
+            inserted_rows: &[],
+            deleted_row_indices: &BTreeSet::new(),
+            column_data_types: Some(&types),
+            column_meta: None,
+        });
+        assert_eq!(plan.statement_count(), 1);
+        assert_eq!(
+            plan.statements[0].sql,
+            r#"UPDATE "t" SET "p" = '1.5', "dur" = '1.5', "n" = 1.5 WHERE "p" = '(1,2)' AND "dur" = '1 day' AND "n" = 3.5"#
         );
     }
 }
