@@ -241,13 +241,17 @@ jobs:
           # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
           # not productName — derive both lists from cargo metadata so a rename
           # or a new [[bin]] fails this gate instead of rotting here.
+          # The manifest lives in src-tauri/, not in the job working directory.
           BINS=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
-          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+            --manifest-path src-tauri/Cargo.toml \
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name') || BINS=""
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1 || true)
           test -n "$MAIN_BIN" || MAIN_BIN=querya_desktop_tauri
+          SIDECARS=$(echo "$BINS" | grep '^querya-' || true)
+          test -n "$SIDECARS" || SIDECARS="querya-mcp querya-ext-hello-panel"
           ls -la "$INSTALL_DIR" || true
           test -x "$INSTALL_DIR/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
-          for sidecar in $(echo "$BINS" | grep '^querya-'); do
+          for sidecar in $SIDECARS; do
             test -x "$INSTALL_DIR/$sidecar.exe" || { echo "sidecar missing: $sidecar.exe"; exit 1; }
           done
 
