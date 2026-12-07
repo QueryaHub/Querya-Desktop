@@ -371,8 +371,8 @@ class _SaveFailedDialogState extends material.State<_SaveFailedDialog> {
                 QueryaButton.secondary(
                   label: _copied ? 'Copied' : 'Copy details',
                   icon: _copied
-                        ? material.Icons.check_rounded
-                        : material.Icons.copy_rounded,
+                      ? material.Icons.check_rounded
+                      : material.Icons.copy_rounded,
                   onPressed: _copy,
                   size: QueryaControlSize.md,
                 ),
@@ -449,6 +449,25 @@ Future<TableViewApplyOutcome> applyTableViewStagedChanges({
     columnMeta: columnMeta,
   );
   if (plan.isEmpty) return const TableViewApplyOutcome.noop();
+
+  // Typing guard (#2025 review, Rust mirror): columns the plan types must
+  // have a declared type — a typeless one would silently degrade literals.
+  // With unknown types (null map) there is nothing to check.
+  if (columnDataTypes != null) {
+    final untyped = TableMutationEngine.untypedPlanColumns(
+      columns: buffer.columns,
+      primaryKeys: primaryKeys,
+      modifiedCells: buffer.modifiedCells,
+      insertedRows: buffer.insertedRows,
+      columnDataTypes: columnDataTypes,
+    );
+    if (untyped.isNotEmpty) {
+      return TableViewApplyOutcome.failed(
+        'No declared type for column(s) ${untyped.join(', ')} — '
+        'the plan would lose its typing.',
+      );
+    }
+  }
 
   final confirmed = await showDmlPreviewDialog(context: context, plan: plan);
   if (confirmed != true) return const TableViewApplyOutcome.cancelled();
