@@ -25,6 +25,7 @@ mod sqlite_erd;
 mod sqlite_introspect;
 mod sqlite_object_tree;
 pub(crate) mod sqlite_query;
+pub(crate) mod url_sanitize;
 
 pub use erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
 pub use error::ConnectionError;
