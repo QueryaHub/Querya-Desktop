@@ -279,7 +279,12 @@ fn build_uri(
     password: Option<&str>,
     auth_source: Option<&str>,
 ) -> String {
-    let auth_db = auth_source.unwrap_or("admin");
+    // The database path segment and the authSource query value go through
+    // the same percent-encoding as the credentials: a db name with `/`,
+    // `?`, `#` or a space used to break URI parsing or silently retarget
+    // the connection (#2026).
+    let auth_db = urlencoding_user(auth_source.unwrap_or("admin"));
+    let db = urlencoding_user(database);
     match (username.filter(|s| !s.is_empty()), password) {
         (Some(user), Some(pw)) if !pw.is_empty() => {
             format!(
@@ -288,7 +293,7 @@ fn build_uri(
                 urlencoding_user(pw),
                 host,
                 port,
-                database,
+                db,
                 auth_db
             )
         }
@@ -297,10 +302,10 @@ fn build_uri(
             urlencoding_user(user),
             host,
             port,
-            database,
+            db,
             auth_db
         ),
-        _ => format!("mongodb://{host}:{port}/{database}"),
+        _ => format!("mongodb://{host}:{port}/{db}"),
     }
 }
 
@@ -347,6 +352,36 @@ mod tests {
             auth_source: None,
             id: None,
         }
+    }
+
+    /// #2026: the database segment and authSource are percent-encoded like
+    /// the credentials — a weird db name must not break URI parsing or
+    /// silently retarget the connection.
+    #[test]
+    fn build_uri_encodes_database_and_auth_source() {
+        let uri = build_uri(
+            "127.0.0.1",
+            27017,
+            "my db/a?b#c",
+            Some("user name"),
+            Some("p@ss:word"),
+            Some("auth source"),
+        );
+        assert_eq!(
+            uri,
+            "mongodb://user%20name:p%40ss%3Aword@127.0.0.1:27017/\
+             my%20db%2Fa%3Fb%23c?authSource=auth%20source"
+        );
+        // The no-credentials branch encodes the database too.
+        assert_eq!(
+            build_uri("h", 27017, "a/b c", None, None, None),
+            "mongodb://h:27017/a%2Fb%20c"
+        );
+        // The user-only branch encodes database + authSource as well.
+        assert_eq!(
+            build_uri("h", 27017, "db", Some("u"), None, Some("a b")),
+            "mongodb://u@h:27017/db?authSource=a%20b"
+        );
     }
 
     #[test]
