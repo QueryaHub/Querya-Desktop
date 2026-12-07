@@ -698,6 +698,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     const conn = byId.get(id);
     try {
       if (conn && !conn.mock && conn.connected) await dbDisconnect(id);
+    } catch (err) {
+      // #2129: the finally below still cleans the UI; say why it failed.
+      status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
     } finally {
       if (conn?.sshTunnelId) {
         await sshTunnelClose(conn.sshTunnelId).catch(() => undefined);
@@ -723,8 +726,11 @@ export const useConnectionsStore = defineStore("connections", () => {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
     const conn = byId.get(id);
-    try {
-      if (conn && !conn.mock) {
+    // #2129: a failed profilesDelete must not paint "removed" — the row
+    // survives and the error surfaces in the status bar.
+    let deleted = true;
+    if (conn && !conn.mock) {
+      try {
         if (conn.connected) {
           try {
             await dbDisconnect(id);
@@ -736,9 +742,13 @@ export const useConnectionsStore = defineStore("connections", () => {
           await sshTunnelClose(conn.sshTunnelId).catch(() => undefined);
         }
         await profilesDelete(id);
+      } catch (err) {
+        deleted = false;
+        status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
       }
-    } finally {
-      remove(id);
+    }
+    if (!deleted) return;
+    {
       if (nav.selectedConnectionId === id) {
         const next = items.value[0] ?? null;
         if (next) nav.selectConnection(next.id);
@@ -798,10 +808,16 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   function detachFolder(folderId: string) {
+    const status = useShellStatusStore();
     for (const c of items.value) {
       if (c.folderId === folderId) {
         c.folderId = null;
-        if (!c.mock) void profilesUpsert(toProfile(c));
+        if (!c.mock) {
+          void profilesUpsert(toProfile(c)).catch((err) => {
+            // #2129: moveToFolder already surfaces errors; detachFolder was the asymmetry.
+            status.setQueryMetrics({ busy: false, message: formatConnectionError(err) });
+          });
+        }
       }
     }
   }

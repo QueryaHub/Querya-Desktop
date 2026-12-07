@@ -26,7 +26,12 @@ vi.mock("../api/sshTunnel", () => ({
   })),
 }));
 
-import { profilesConnectPostgres, profilesUpsert } from "../api/connection";
+import {
+  profilesConnectPostgres,
+  profilesDelete,
+  profilesUpsert,
+} from "../api/connection";
+import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
 import { useConnectionsStore } from "./connections";
 
@@ -134,6 +139,39 @@ describe("connections store — SSH reconnect (#2029)", () => {
         sshEnabled: true,
       }),
     );
+  });
+
+  it("keeps the connection when profilesDelete fails (#2129)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesDelete).mockRejectedValueOnce(new Error("disk on fire"));
+    await store.removeConnection("pg1");
+    expect(store.byId.has("pg1")).toBe(true);
+    expect(useShellStatusStore().statusMessage).toContain("disk on fire");
+  });
+
+  it("surfaces a failed detachFolder upsert (#2129)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.moveToFolder("pg1", "folder-1");
+    vi.mocked(profilesUpsert).mockRejectedValueOnce(new Error("lock busy"));
+    store.detachFolder("folder-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useShellStatusStore().statusMessage).toContain("lock busy");
   });
 
   it("keeps ssh_enabled across folder-style upserts", async () => {
