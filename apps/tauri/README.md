@@ -69,6 +69,7 @@ UI-core first: empty hero → **Demo** (offline catalog) or Open SQLite → conn
 | `pnpm tauri build` | Native bundles (platform default) |
 | `pnpm tauri:build:linux` | Linux **AppImage** + **`.deb`** only |
 | `pnpm tauri:build:macos` | macOS **`.app`** + **`.dmg`** only |
+| `pnpm tauri:build:windows` | Windows **NSIS** + **MSI** only |
 
 SQLite fixture: [`fixtures/smoke.db`](./fixtures/smoke.db) — exercised by `cargo test` (`connect_introspect_query_fixture`).
 
@@ -139,6 +140,38 @@ Without signing secrets the bundle stays **unsigned** — fine locally
 Config keys `bundle.macOS.signingIdentity` / `providerShortName` stay as
 local overrides; `SKIP_STAPLING=1` skips waiting for the notarization ticket
 (the first notarization can take hours).
+
+## Windows packages (NSIS / MSI)
+
+On Windows, `tauri.windows.conf.json` narrows bundle targets to **NSIS** and
+**MSI** (base config keeps `"all"` elsewhere):
+
+- **WebView2:** `downloadBootstrapper` (silent) — the installer fetches
+  WebView2 when it is missing.
+- **NSIS:** per-user install (no admin rights; bundler default `CurrentUser`),
+  bundle icon as the installer icon, Start Menu folder `Querya`.
+- **MSI:** `upgradeCode` pinned (`9330c2c5-32af-5033-a3c7-7c4e5f72002d`, from
+  `pnpm tauri inspect wix-upgrade-code`). Keep it identical across releases —
+  otherwise Windows treats updates as a different app and installs side by side.
+- **Signing:** deferred until a code-signing certificate exists
+  (`windows.signCommand` / `certificateThumbprint`).
+
+```bash
+cd apps/tauri
+pnpm install
+pnpm tauri:build:windows
+```
+
+Artifacts:
+
+```text
+src-tauri/target/release/bundle/nsis/Querya_*_x64-setup.exe
+src-tauri/target/release/bundle/msi/Querya_*_x64_en-US.msi
+```
+
+CI: the `package-windows` job (windows-latest) builds both and uploads
+`querya-tauri-windows-packages` — same gating as `package-linux` (epic pushes +
+manual runs).
 
 ## Updater (stub)
 
