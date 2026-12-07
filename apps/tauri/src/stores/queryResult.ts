@@ -83,6 +83,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
 
   function reset() {
     generation.value += 1; // invalidates every in-flight run (#2033)
+    // Release the flag with the token: a superseding source (e.g. a mock
+    // table load that never sets `running`) starts from a clean idle state,
+    // and the stale run's gated `finally` below no longer owns it.
+    running.value = false;
     acc = emptyAccumulatedQuery();
     bindBuffers();
     syncScalars();
@@ -178,6 +182,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       } catch (err) {
         const needs = asConnectionError(err);
         if (needs?.kind !== "needs_confirmation" || confirmed) throw err;
+        // A run already superseded must not pop a dialog or write "Cancelled"
+        // over the newer run's state.
+        if (!isCurrent(gen)) return;
         const ok = window.confirm(
           `${needs.message}\n\nRun this statement anyway?`,
         );
