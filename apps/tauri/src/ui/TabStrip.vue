@@ -13,7 +13,13 @@ const stripStyle = computed(() => ({
 
 function onClose(e: MouseEvent, id: string) {
   e.stopPropagation();
-  workspace.closeTab(id);
+  workspace.requestClose(id); // unsaved-changes guard (#2076)
+}
+
+function onCloseKey(e: KeyboardEvent, id: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  workspace.requestClose(id);
 }
 </script>
 
@@ -31,6 +37,13 @@ function onClose(e: MouseEvent, id: string) {
         :data-testid="`tab-${tab.id}`"
         @click="workspace.activate(tab.id)"
       >
+        <span
+          v-if="workspace.isDirty(tab.id)"
+          class="dirty"
+          aria-label="Unsaved changes"
+          data-testid="tab-dirty"
+          >●</span
+        >
         <span class="title">{{ tab.title }}</span>
         <span
           class="close"
@@ -38,7 +51,7 @@ function onClose(e: MouseEvent, id: string) {
           tabindex="0"
           aria-label="Close tab"
           @click="onClose($event, tab.id)"
-          @keydown.enter.prevent="workspace.closeTab(tab.id)"
+          @keydown.enter="onCloseKey($event, tab.id)"
         >
           ×
         </span>
@@ -113,6 +126,13 @@ function onClose(e: MouseEvent, id: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dirty {
+  flex: none;
+  font-size: 0.5rem;
+  line-height: 1;
+  color: var(--q-primary);
 }
 
 .close {
