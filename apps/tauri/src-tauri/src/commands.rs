@@ -389,6 +389,9 @@ pub fn profiles_delete(
     // Both slots: the DB password and the bastion secret (#2150). A failed
     // delete is logged, not swallowed silently (#2135): an orphaned keyring
     // entry otherwise surfaces only at the next login on that slot.
+    // The log is stderr (same idiom as ssh_tunnel.rs) — in a packaged GUI it
+    // usually lands nowhere, but routing it through a real sink is deferred
+    // to the logging-epic decision on tauri-plugin-log vs a dedicated sink.
     for slot in [id.clone(), bastion_account(&id)] {
         if let Err(e) = secrets.delete_password(&slot) {
             eprintln!("keyring delete (profile {slot}): {e}");
