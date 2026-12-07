@@ -367,6 +367,43 @@ describe("connections store — re-auth on select (#2133)", () => {
     expect(dbCalls[dbCalls.length - 1]?.[0]).toMatchObject({ password: "p" });
   });
 
+  it("a rejected ssh retry rolls the form secret back", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    await store.disconnect("pg1");
+    vi.mocked(sshTunnelOpen)
+      .mockRejectedValueOnce(new Error("SSH password auth failed: first"))
+      .mockRejectedValueOnce(new Error("SSH password auth failed: again"))
+      .mockResolvedValue({
+        id: "t3",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+      });
+
+    await store.select("pg1");
+    expect(store.reauthTarget?.credential).toBe("ssh");
+    await store.submitReauthPassword("pg1", "new-ssh", "ssh");
+    // Rejected again — the dialog re-opens and the secret rolls back.
+    expect(store.reauthTarget?.credential).toBe("ssh");
+
+    await store.select("pg1");
+    const calls = vi.mocked(toOpenRequest).mock.calls;
+    const form = calls[calls.length - 1]?.[0] as
+      | { password?: string }
+      | undefined;
+    expect(form?.password).toBe("sp");
+  });
+
   it("removing the connection clears a stale dialog target", async () => {
     const store = await deadPgConnection();
     vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(authFailure);
