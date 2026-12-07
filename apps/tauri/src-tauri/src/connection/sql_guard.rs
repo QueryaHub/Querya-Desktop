@@ -9,7 +9,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use regex::Regex;
 use sqlparser::ast::{
-    Expr, ObjectType, Query, Select, SetExpr, Statement, Visit, Visitor,
+    Expr, ObjectName, ObjectType, Query, Select, SetExpr, Statement, TableFactor, Visit, Visitor,
 };
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
@@ -200,20 +200,45 @@ impl Visitor for ReadOnlyProbe {
         // query a write over MCP. The AST gives call names directly, so
         // strings and comments never reach the match.
         if let Expr::Function(f) = expr {
-            let name = f
-                .name
-                .0
-                .iter()
-                .filter_map(|part| part.as_ident())
-                .map(|id| id.value.to_ascii_uppercase())
-                .collect::<Vec<_>>()
-                .join(".");
-            if forbidden_functions().is_match(&name) {
+            if forbidden_functions().is_match(&call_name(&f.name)) {
                 self.found_write = true;
             }
         }
         ControlFlow::Continue(())
     }
+
+    fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<()> {
+        // FROM-position calls are calls too: `SELECT * FROM nextval('s')`
+        // advances a sequence exactly like the expression form (#2185
+        // review — the denylist must not drift apart from the walk).
+        // sqlparser 0.64 parses a table-valued call as a Table factor
+        // WITH args (None = plain table), so both shapes are checked.
+        match factor {
+            // `Table { args: Some(_) }` — a table-valued call: sqlparser
+            // parses `FROM nextval('s')` as a Table factor with args.
+            TableFactor::Function { name, .. }
+            | TableFactor::Table {
+                name,
+                args: Some(_),
+                ..
+            } if forbidden_functions().is_match(&call_name(name)) => {
+                self.found_write = true;
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Uppercased dotted call name — the denylist match key for both
+/// expression calls and FROM-position table functions (#2185 review).
+fn call_name(name: &ObjectName) -> String {
+    name.0
+        .iter()
+        .filter_map(|part| part.as_ident())
+        .map(|id| id.value.to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Flutter `McpSqlGuard._forbiddenFunctions` parity (#2026 review):
@@ -503,9 +528,17 @@ mod tests {
             "WITH s AS (SELECT nextval('seq') AS n) SELECT * FROM s",
             DriverKind::Postgres,
         );
-        // Control: allowed functions keep the read allowed.
+        // FROM-position calls are calls too (#2185 review).
+        read_only_block("SELECT * FROM nextval('s')", DriverKind::Postgres);
+        read_only_block("SELECT * FROM pg_sleep(1)", DriverKind::Postgres);
+        // Control: allowed functions keep the read allowed — including a
+        // FROM-position table function outside the denylist.
         read_only("SELECT count(*) FROM t", DriverKind::Postgres);
         read_only("SELECT coalesce(max(age), 0) FROM t", DriverKind::Postgres);
+        read_only(
+            "SELECT * FROM generate_series(1, 5)",
+            DriverKind::Postgres,
+        );
     }
 
     #[test]
@@ -654,3 +687,4 @@ mod tests {
         assert_eq!(json["danger"], "drop");
     }
 }
+
