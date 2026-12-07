@@ -151,14 +151,20 @@ onMounted(() => {
       </div>
       <p v-if="scanError" class="err pad">{{ scanError }}</p>
       <ul class="keys" data-testid="redis-key-list">
-        <li
-          v-for="m in metas"
-          :key="m.key"
-          :class="{ active: selectedKey === m.key }"
-          @click="selectKey(m.key)"
-        >
-          <span class="k-name">{{ m.key }}</span>
-          <span class="k-type">{{ m.keyType }}</span>
+        <li v-for="m in metas" :key="m.key">
+          <!-- Real buttons, not clickable lis: the key list was
+               keyboard-dead (#2144); Enter/Space now select, and the
+               selected row announces itself via aria-current. -->
+          <button
+            type="button"
+            class="key-row"
+            :class="{ active: selectedKey === m.key }"
+            :aria-current="selectedKey === m.key ? 'true' : undefined"
+            @click="selectKey(m.key)"
+          >
+            <span class="k-name">{{ m.key }}</span>
+            <span class="k-type">{{ m.keyType }}</span>
+          </button>
         </li>
       </ul>
       <button
@@ -378,19 +384,31 @@ onMounted(() => {
 }
 
 .keys li {
+  /* The button owns the row styling (#2144). */
+  display: flex;
+}
+
+.key-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
+  min-width: 0;
   padding: 6px 10px;
   font-size: 12px;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
   cursor: pointer;
 }
 
-.keys li:hover {
+.key-row:hover {
   background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
 }
 
-.keys li.active {
+.key-row.active {
   background: color-mix(in srgb, var(--q-accent, #22d3ee) 22%, transparent);
 }
 
