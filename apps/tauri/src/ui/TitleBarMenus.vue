@@ -33,12 +33,21 @@ function toggle(id: Exclude<MenuId, null>) {
   openMenu.value = openMenu.value === id ? null : id;
 }
 
-function close() {
+function close(restoreFocus = false) {
+  const id = openMenu.value;
   openMenu.value = null;
+  if (!restoreFocus || !id) return;
+  // Menu-bar pattern: Escape/act returns focus to the top button that
+  // opened the menu instead of dropping it on <body> (#2142 review).
+  const tops = document.querySelectorAll<HTMLElement>(
+    "[data-menubar] button.top",
+  );
+  const topIdx = TOP_IDS.indexOf(id);
+  if (topIdx >= 0) tops[topIdx]?.focus();
 }
 
 function act(fn: () => void) {
-  close();
+  close(true);
   fn();
 }
 
@@ -59,7 +68,7 @@ function menuItems(): HTMLElement[] {
 
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
-    close();
+    close(true);
     return;
   }
   if (!openMenu.value) return;
@@ -71,12 +80,14 @@ function onKey(e: KeyboardEvent) {
     case "ArrowDown":
       if (!items.length) return;
       e.preventDefault();
-      items[(idx + 1) % items.length]!.focus();
+      // Focus outside the item list (e.g. the top button): start from
+      // the first item instead of wrapping past the end (#2142 review).
+      items[idx < 0 ? 0 : (idx + 1) % items.length]!.focus();
       break;
     case "ArrowUp":
       if (!items.length) return;
       e.preventDefault();
-      items[(idx - 1 + items.length) % items.length]!.focus();
+      items[idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length]!.focus();
       break;
     case "ArrowRight":
       // Menu-bar pattern: move to the next top-level menu.

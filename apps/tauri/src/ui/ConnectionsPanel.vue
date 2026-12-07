@@ -288,6 +288,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="chev"
+                :disabled="row.forceOpen"
                 :aria-expanded="row.folder.expanded || row.forceOpen"
                 :aria-label="`${row.folder.expanded || row.forceOpen ? 'Collapse' : 'Expand'} ${row.folder.name}`"
                 @click="onFolderExpand(row.folder.id, $event)"
@@ -410,7 +411,7 @@ onUnmounted(() => {
                   <p v-else-if="treeState(c.id).error" class="hint err">
                     {{ treeState(c.id).error }}
                   </p>
-                  <ul v-else class="nodes" role="tree" aria-label="Object tree">
+                  <ul v-else class="nodes" role="tree" :aria-label="`Object tree for ${c.name}`">
                     <SqlObjectTreeNodes
                       :nodes="tree.filteredRootsFor(c.id)"
                       :connection-id="c.id"
@@ -525,7 +526,7 @@ onUnmounted(() => {
               <p v-else-if="treeState(c.id).error" class="hint err">
                 {{ treeState(c.id).error }}
               </p>
-              <ul v-else class="nodes" role="tree" aria-label="Object tree">
+              <ul v-else class="nodes" role="tree" :aria-label="`Object tree for ${c.name}`">
                 <SqlObjectTreeNodes
                   :nodes="tree.filteredRootsFor(c.id)"
                   :connection-id="c.id"
@@ -678,6 +679,11 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   cursor: pointer;
   padding: 0;
+}
+
+/* Filter-forced folders cannot collapse while filtering (#2142 review). */
+.chev:disabled {
+  cursor: default;
 }
 
 .conn-main {
