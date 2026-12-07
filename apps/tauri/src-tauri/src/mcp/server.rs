@@ -116,7 +116,8 @@ impl QueryaMcpServer {
 
         // read_only: the SQLite stream handle opens without write access,
         // so the database itself is the second gate under assert_read_only
-        // (#2026).
+        // (#2026; SQLite-file only — pg/mysql keep the SQL gate, see
+        // ConnectionRegistry::execute_query).
         self.registry
             .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, true, |ev| {
                 match ev {
