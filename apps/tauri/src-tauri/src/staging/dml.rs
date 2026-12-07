@@ -474,7 +474,7 @@ fn is_blank_insert_cell(value: &str) -> bool {
     value == NULL_SENTINEL || value.trim().is_empty()
 }
 
-fn lookup_data_type(
+pub(super) fn lookup_data_type(
     types: Option<&BTreeMap<String, String>>,
     col_name: &str,
 ) -> Option<String> {
