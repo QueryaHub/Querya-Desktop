@@ -155,6 +155,11 @@ impl SqliteSession {
         stream_conn
             .busy_timeout(STREAM_BUSY_TIMEOUT)
             .map_err(ConnectionError::from)?;
+        // Page cache is per-connection; WAL itself is file-level and
+        // already set by the primary handle (#2052).
+        stream_conn
+            .execute_batch("PRAGMA cache_size = -16384")
+            .map_err(ConnectionError::from)?;
         let (result, _fired) = stream_with_deadline(
             &stream_conn,
             sql,
@@ -237,6 +242,15 @@ pub fn open_sqlite_with_id(
     let conn = Connection::open(path)?;
     // Both handles enforce the same lock-wait budget (#2022 review).
     conn.busy_timeout(STREAM_BUSY_TIMEOUT)
+        .map_err(ConnectionError::from)?;
+    // #2052: WAL + a sane page cache. WAL is file-level (persisted in the
+    // header) and lets concurrent readers run while a writer holds the
+    // write lock; best effort — a read-only or unwritable directory just
+    // keeps the current journal mode.
+    let _: String = conn
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .unwrap_or_default();
+    conn.execute_batch("PRAGMA cache_size = -16384")
         .map_err(ConnectionError::from)?;
     conn.query_row("SELECT 1", [], |_| Ok(()))?;
 
@@ -514,14 +528,19 @@ mod tests {
         let session = open_sqlite(&path_str).expect("open");
 
         // An external writer opens the same file and holds RESERVED for a
-        // while (BEGIN IMMEDIATE takes the write lock up front).
+        // while (BEGIN IMMEDIATE takes the write lock up front). The channel
+        // handshake keeps the test deterministic: the stream only starts
+        // once the writer demonstrably holds the lock.
         let writer_path = path.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let releaser = std::thread::spawn(move || {
             let writer = Connection::open(&writer_path).unwrap();
             writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+            ready_tx.send(()).unwrap();
             std::thread::sleep(Duration::from_millis(300));
             writer.execute_batch("COMMIT").unwrap();
         });
+        ready_rx.recv().expect("writer signals it holds the lock");
 
         // The grid write path (stream handle) must wait for the external
         // writer instead of failing instantly.
@@ -540,6 +559,80 @@ mod tests {
             waited >= Duration::from_millis(200),
             "expected a lock wait, only waited {waited:?}"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2052: pragmas are applied at open — WAL is file-level, the page
+    /// cache is raised above SQLite's 2 MB default.
+    #[test]
+    fn pragmas_applied_on_open() {
+        let path = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+                .unwrap();
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+        let mode: String = session
+            .with_connection(|c| {
+                c.query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                    .map_err(ConnectionError::from)
+            })
+            .expect("pragma journal_mode");
+        assert_eq!(mode.to_lowercase(), "wal", "WAL must be on after open");
+        let cache: i64 = session
+            .with_connection(|c| {
+                c.query_row("PRAGMA cache_size", [], |r| r.get(0))
+                    .map_err(ConnectionError::from)
+            })
+            .expect("pragma cache_size");
+        assert_eq!(cache, -16384, "page cache must be the configured budget");
+        session.disconnect().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2052: with WAL on, a reader runs while an external writer holds an
+    /// open write transaction — no instant BUSY, no waiting.
+    #[test]
+    fn wal_reader_runs_during_an_external_writer() {
+        let path = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);
+                 INSERT INTO t VALUES (1, 'committed');",
+            )
+            .unwrap();
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite(&path_str).expect("open");
+
+        // External writer: BEGIN IMMEDIATE + INSERT, left uncommitted.
+        let writer_path = path.clone();
+        let releaser = std::thread::spawn(move || {
+            let writer = Connection::open(&writer_path).unwrap();
+            writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+            writer
+                .execute_batch("INSERT INTO t VALUES (2, 'pending')")
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            writer.execute_batch("COMMIT").unwrap();
+        });
+
+        // The reader must NOT serialize behind the write transaction: it
+        // reads the pre-transaction snapshot and finishes immediately.
+        let started = Instant::now();
+        session
+            .execute_streaming("SELECT v FROM t", None, false, |_| Ok(()))
+            .expect("read must not BUSY behind the writer");
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert!(
+            waited < Duration::from_millis(250),
+            "WAL readers must not wait for the writer, waited {waited:?}"
+        );
+        session.disconnect().unwrap();
         let _ = std::fs::remove_file(&path);
     }
 
