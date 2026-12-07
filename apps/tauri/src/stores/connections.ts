@@ -3,6 +3,7 @@ import { reactive, ref } from "vue";
 import {
   dbDisconnect,
   formatConnectionError,
+  isAuthError,
   profilesConnectMysql,
   profilesConnectPostgres,
   profilesConnectSqlite,
@@ -56,6 +57,20 @@ export type LiveConnection = {
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
 const sessionPasswords = reactive(new Map<string, string>());
 
+/** Annotate a thrown error with the credential whose check failed — the
+ * re-auth dialog writes the slot that actually rejected (#2133 review).
+ * Non-enumerable: it rides along without changing serialization. */
+function markCredential(err: unknown, credential: "ssh"): unknown {
+  if (typeof err === "object" && err !== null) {
+    Object.defineProperty(err, "queryaCredential", {
+      value: credential,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return err;
+}
+
 /**
  * Session-only SSH forms per profile — disconnect closes the tunnel, but the
  * form stays cached so ensureConnected can reopen it (#2029). Persisting
@@ -95,12 +110,17 @@ async function openSshIfNeeded(
   if (!ssh?.enabled) {
     return { host: remoteHost, port: remotePort, tunnelId: null };
   }
-  const info = await sshTunnelOpen(toOpenRequest(ssh, remoteHost, remotePort));
-  return {
-    host: info.localHost,
-    port: info.localPort,
-    tunnelId: info.id,
-  };
+  try {
+    const info = await sshTunnelOpen(toOpenRequest(ssh, remoteHost, remotePort));
+    return {
+      host: info.localHost,
+      port: info.localPort,
+      tunnelId: info.id,
+    };
+  } catch (err) {
+    // The bastion rejected, not the database (#2133 review).
+    throw markCredential(err, "ssh");
+  }
 }
 
 function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
@@ -255,6 +275,14 @@ export const useConnectionsStore = defineStore("connections", () => {
   const items = ref<LiveConnection[]>([]);
   const byId = reactive(new Map<string, LiveConnection>());
   const hydrated = ref(false);
+  /** Connection awaiting a re-auth secret after an auth-class connect
+   * failure, and WHICH credential failed — a bastion rejection must not
+   * overwrite the DB password slot (#2133 review). Store-scoped so it
+   * cannot outlive a test instance. */
+  const reauthTarget = ref<{
+    conn: LiveConnection;
+    credential: "db" | "ssh";
+  } | null>(null);
 
   function upsert(conn: LiveConnection) {
     const list = items.value;
@@ -267,6 +295,8 @@ export const useConnectionsStore = defineStore("connections", () => {
   function remove(id: string) {
     byId.delete(id);
     sessionPasswords.delete(id);
+    // A dialog target must not outlive its connection (#2133 review).
+    if (reauthTarget.value?.conn.id === id) reauthTarget.value = null;
     const list = items.value;
     const i = list.findIndex((c) => c.id === id);
     if (i >= 0) list.splice(i, 1);
@@ -676,9 +706,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     // The SSH form survives disconnect in-session so the tunnel reopens
     // (#2029); after a restart the persisted profile columns + keyring
     // secret reconstruct it — no user input needed (#2150).
+    const cachedForm = sessionSshForms.get(id) ?? null;
     const sshForm =
-      sessionSshForms.get(id) ??
+      cachedForm ??
       (conn.sshEnabled === true ? await profilesBastionForm(id) : null);
+    // Cache the reconstruction: the re-auth dialog's ssh branch merges the
+    // corrected secret into the cached form (#2133 review).
+    if (!cachedForm && sshForm) sessionSshForms.set(id, sshForm);
     if (conn.driver === "redis") {
       return connectRedis({
         name: conn.name,
@@ -813,10 +847,22 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (!conn.mock && !conn.connected) {
       try {
         conn = (await ensureConnected(id)) ?? conn;
-      } catch {
-        // Still select so Overview/SQL are reachable; PG may need re-auth.
+      } catch (err) {
+        // Still select so Overview/SQL are reachable. An auth-class
+        // failure offers re-auth right away (Flutter parity, #2133);
+        // other errors keep the status-bar path. The annotation from
+        // openSshIfNeeded tells which credential rejected — the dialog
+        // must retry THAT slot, not blindly the DB password.
         nav.selectConnection(id);
         status.setConnection(conn.name, endpointLabel(conn));
+        if (isAuthError(err)) {
+          const credential =
+            typeof err === "object" && err !== null &&
+            (err as { queryaCredential?: string }).queryaCredential === "ssh"
+              ? ("ssh" as const)
+              : ("db" as const);
+          reauthTarget.value = { conn, credential };
+        }
         return;
       }
     }
@@ -828,6 +874,103 @@ export const useConnectionsStore = defineStore("connections", () => {
         : `Connected · ${conn.name}`,
       busy: false,
     });
+  }
+
+  /**
+   * Retry the connection after the user supplied a fresh secret (#2133):
+   * it lands in the slot that actually failed, then `select` runs the
+   * normal flow — a second auth failure re-opens the dialog through the
+   * same catch, and success gets the usual Connected status.
+   */
+  async function submitReauthPassword(
+    id: string,
+    password: string,
+    credential: "db" | "ssh" = "db",
+  ) {
+    const conn = byId.get(id);
+    if (!conn) {
+      // The connection went away while the dialog was open (#2133 review).
+      reauthTarget.value = null;
+      return;
+    }
+    reauthTarget.value = null;
+    if (credential === "ssh") {
+      // The bastion secret lives in the cached form — ensureConnected
+      // caches the reconstruction, but fetch it here too in case the
+      // dialog raced a path that did not (#2133 review). The keyring
+      // slot (`{id}.bastion`) is rewritten by the next profiles_connect.
+      let form = sessionSshForms.get(id) ?? null;
+      if (!form && conn.sshEnabled === true) {
+        try {
+          form = await profilesBastionForm(id);
+        } catch (err) {
+          // The reconstruction failed — keep the dialog open and say why
+          // instead of throwing into the void (#2133 review). The caller
+          // (`void submitReauthPassword`) has no rejection path.
+          useShellStatusStore().setQueryMetrics({
+            busy: false,
+            message: formatConnectionError(err),
+          });
+          reauthTarget.value = { conn, credential: "ssh" };
+          return;
+        }
+      }
+      if (!form) {
+        // Nothing to merge into — still run the retry (#2133 review).
+        await select(id);
+        return;
+      }
+      const prevForm = form;
+      sessionSshForms.set(id, {
+        ...form,
+        ...(form.authType === "privateKey"
+          ? { passphrase: password }
+          : { password }),
+      });
+      await select(id);
+      // Mirror of the db rollback: a second rejection restores the
+      // previous secret. A non-auth failure keeps the new one — it was
+      // not proven wrong, and the dialog re-opens on the next auth
+      // failure anyway (#2133 review).
+      const reopened = reauthTargetNow();
+      if (
+        reopened != null &&
+        reopened.conn.id === id &&
+        reopened.credential === "ssh"
+      ) {
+        sessionSshForms.set(id, prevForm);
+      }
+      return;
+    }
+    const prev = sessionPasswords.get(id) ?? null;
+    sessionPasswords.set(id, password);
+    await select(id);
+    // Re-read through a function: TS would otherwise keep the earlier
+    // `reauthTarget.value = null` narrowing across the await.
+    const reopened = reauthTargetNow();
+    if (reopened != null && reopened.conn.id === id) {
+      // Rejected again — roll the cache back so a typo does not ride
+      // silently into later auto-reconnects (#2133 review). The dialog
+      // select() re-opened asks for the secret again.
+      // Accepted gap (#2133 review): a NON-auth failure keeps the new
+      // secret — it was not proven wrong, and the dialog re-opens on
+      // the next auth failure anyway.
+      if (prev == null) sessionPasswords.delete(id);
+      else sessionPasswords.set(id, prev);
+    }
+  }
+
+  function dismissReauth() {
+    reauthTarget.value = null;
+  }
+
+  /** Re-read the dialog target without the assignment narrowing above
+   * leaking into the caller (#2133 review). */
+  function reauthTargetNow(): {
+    conn: LiveConnection;
+    credential: "db" | "ssh";
+  } | null {
+    return reauthTarget.value;
   }
 
   async function moveToFolder(connectionId: string, folderId: string | null) {
@@ -877,6 +1020,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     disconnect,
     removeConnection,
     select,
+    reauthTarget,
+    submitReauthPassword,
+    dismissReauth,
     moveToFolder,
     detachFolder,
   };
