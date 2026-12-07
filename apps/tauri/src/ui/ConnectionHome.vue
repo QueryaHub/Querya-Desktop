@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import {
   dbSqliteOverview,
@@ -9,8 +9,10 @@ import {
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import { useObjectTreeStore } from "../stores/objectTree";
+import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
 import SqlWorkspace from "./SqlWorkspace.vue";
+import TabStrip from "./TabStrip.vue";
 import RedisBrowserView from "./RedisBrowserView.vue";
 import MongoBrowserView from "./MongoBrowserView.vue";
 import { QueryaIcon } from "./icons";
@@ -19,6 +21,7 @@ import ErdView from "./erd/ErdView.vue";
 const connections = useConnectionsStore();
 const nav = useShellNavStore();
 const tree = useObjectTreeStore();
+const workspace = useWorkspaceStore();
 const { homeTab, selectedConnectionId } = storeToRefs(nav);
 
 const conn = computed(() =>
@@ -157,6 +160,31 @@ function openRelation(o: { id: string; name: string; kind: string; schema?: stri
     schema: o.schema,
   });
 }
+
+// Workspace tab keyboard (#2076, Flutter parity): Ctrl/Cmd+T opens,
+// Ctrl/Cmd+W closes through the unsaved-changes guard, Ctrl/Cmd+Tab (Shift
+// reverses) cycles. Only while the SQL workspace is on screen.
+function onWorkspaceKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || homeTab.value !== "sql") return;
+  const key = e.key.toLowerCase();
+  if (key === "t") {
+    e.preventDefault();
+    workspace.addTab();
+  } else if (key === "w") {
+    e.preventDefault();
+    workspace.requestClose(workspace.activeId);
+  } else if (e.key === "Tab") {
+    const ids = workspace.tabs.map((t) => t.id);
+    if (ids.length < 2) return;
+    e.preventDefault();
+    const cur = ids.indexOf(workspace.activeId);
+    const step = e.shiftKey ? -1 : 1;
+    workspace.activate(ids[(cur + step + ids.length) % ids.length]);
+  }
+}
+
+onMounted(() => window.addEventListener("keydown", onWorkspaceKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 </script>
 
 <template>
@@ -383,7 +411,10 @@ function openRelation(o: { id: string; name: string; kind: string; schema?: stri
       class="sql-park"
       data-testid="home-sql"
     >
-      <SqlWorkspace />
+      <TabStrip />
+      <div class="sql-workspace-holder">
+        <SqlWorkspace />
+      </div>
     </div>
 
     <div
@@ -704,6 +735,16 @@ h1 {
 
 .sql-park,
 .erd-park {
+  flex: 1;
+  min-height: 0;
+}
+
+.sql-park {
+  display: flex;
+  flex-direction: column;
+}
+
+.sql-workspace-holder {
   flex: 1;
   min-height: 0;
 }
