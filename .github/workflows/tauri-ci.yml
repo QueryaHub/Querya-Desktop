@@ -257,13 +257,14 @@ jobs:
             # `|| true`: find exits 1 when a search dir is absent, and
             # pipefail + set -e would kill the step silently before the
             # diagnostics print.
-            FOUND=$(find "$LOCALAPPDATA/Programs" "$RUNNER_TEMP" "$LOCALAPPDATA" -maxdepth 4 \
-              -name "${MAIN_BIN}.exe" 2>/dev/null | head -1 || true)
+            FOUND=$(find "$USERPROFILE" "$PROGRAMFILES" "$PROGRAMFILES(X86)" "$LOCALAPPDATA" "$RUNNER_TEMP" \
+              -maxdepth 5 -name "${MAIN_BIN}.exe" 2>/dev/null | head -1 || true)
             if [ -n "$FOUND" ]; then
               ROOT=$(dirname "$FOUND")
             else
-              echo "install diagnostics — RUNNER_TEMP:"; ls -la "$RUNNER_TEMP" 2>/dev/null | head
-              echo "install diagnostics — LOCALAPPDATA/Programs:"; ls -la "$LOCALAPPDATA/Programs" 2>/dev/null | head
+              echo "install diagnostics — pwd: $(pwd)"
+              echo "USERPROFILE=$USERPROFILE LOCALAPPDATA=$LOCALAPPDATA PROGRAMFILES=$PROGRAMFILES"
+              find "$USERPROFILE" -maxdepth 3 -name "*.exe" 2>/dev/null | head -10 || true
             fi
           fi
           test -x "$ROOT/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
