@@ -9,6 +9,7 @@ import {
   redisSet,
   type RedisKeyMeta,
   type RedisKeyView,
+  type Ttl,
 } from "../api/redis";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
@@ -35,11 +36,16 @@ const canSave = computed(
     view.value?.keyType === "string" && valueDirty.value && !saving.value,
 );
 
-function ttlLabel(ttl: number): string {
-  if (ttl < 0) return "no expiry";
-  if (ttl < 60) return `${ttl}s`;
-  if (ttl < 3600) return `${Math.floor(ttl / 60)}m`;
-  return `${Math.floor(ttl / 3600)}h`;
+function ttlLabel(ttl: Ttl): string {
+  if (ttl.kind === "absent") {
+    // Key vanished between SCAN and TTL — the -2 label fix lives in #2088.
+    return "no expiry";
+  }
+  if (ttl.kind === "noExpiry") return "no expiry";
+  const secs = ttl.seconds;
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  return `${Math.floor(secs / 3600)}h`;
 }
 
 async function loadKeys(reset: boolean) {
@@ -87,7 +93,7 @@ async function selectKey(key: string) {
   try {
     const payload = await redisReadKey(id, key);
     view.value = payload;
-    stringEdit.value = payload.stringValue ?? "";
+    stringEdit.value = payload.keyType === "string" ? (payload.value ?? "") : "";
   } catch (err) {
     view.value = null;
     stringEdit.value = "";
@@ -106,8 +112,8 @@ async function saveValue() {
   try {
     await redisSet(id, key, stringEdit.value);
     valueDirty.value = false;
-    if (view.value) {
-      view.value = { ...view.value, stringValue: stringEdit.value };
+    if (view.value?.keyType === "string") {
+      view.value = { ...view.value, value: stringEdit.value };
     }
   } catch (err) {
     keyError.value = formatConnectionError(err);
@@ -189,7 +195,7 @@ onMounted(() => {
                 v-if="view"
                 class="type-pill"
                 data-testid="redis-key-type"
-                >{{ view.keyType }}</span
+                >{{ view.keyType === "unsupported" ? view.raw : view.keyType }}</span
               >
               <h2 data-testid="redis-selected-key">{{ selectedKey }}</h2>
             </div>
@@ -234,13 +240,13 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="f in view.hashFields" :key="f.field">
+              <tr v-for="f in view.fields" :key="f.field">
                 <td>{{ f.field }}</td>
                 <td>{{ f.value }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!view.hashFields.length" class="empty">Empty hash</p>
+          <p v-if="!view.fields.length" class="empty">Empty hash</p>
         </div>
 
         <ul
@@ -248,11 +254,11 @@ onMounted(() => {
           class="members"
           data-testid="redis-list"
         >
-          <li v-for="(item, i) in view.listValues" :key="i">
+          <li v-for="(item, i) in view.values" :key="i">
             <span class="idx">{{ i }}</span>
             {{ item }}
           </li>
-          <li v-if="!view.listValues.length" class="empty">Empty list</li>
+          <li v-if="!view.values.length" class="empty">Empty list</li>
         </ul>
 
         <ul
@@ -260,8 +266,8 @@ onMounted(() => {
           class="members"
           data-testid="redis-set"
         >
-          <li v-for="m in view.setMembers" :key="m">{{ m }}</li>
-          <li v-if="!view.setMembers.length" class="empty">Empty set</li>
+          <li v-for="m in view.members" :key="m">{{ m }}</li>
+          <li v-if="!view.members.length" class="empty">Empty set</li>
         </ul>
 
         <div
@@ -277,13 +283,13 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="z in view.zsetMembers" :key="z.member">
+              <tr v-for="z in view.members" :key="z.member">
                 <td>{{ z.score }}</td>
                 <td>{{ z.member }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!view.zsetMembers.length" class="empty">Empty zset</p>
+          <p v-if="!view.members.length" class="empty">Empty zset</p>
         </div>
 
         <p
@@ -291,8 +297,9 @@ onMounted(() => {
           class="empty center"
           data-testid="redis-unsupported"
         >
-          Unsupported type “{{ view.keyType }}” — string / hash / list / set /
-          zset only in this stub.
+          Unsupported type “{{
+            view.keyType === "unsupported" ? view.raw : view.keyType
+          }}” — string / hash / list / set / zset only in this stub.
         </p>
       </template>
       <p v-else class="empty center">Select a key to view its value</p>
