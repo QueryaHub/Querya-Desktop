@@ -83,6 +83,8 @@ export type ConnectionProfile = {
   username?: string | null;
   database_name?: string | null;
   folder_id?: string | null;
+  /** The connection runs through an SSH bastion (#2029); host/port are the remote target. */
+  ssh_enabled?: boolean;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -170,6 +172,9 @@ export async function profilesConnectPostgres(opts: {
   password?: string | null;
   folderId?: string | null;
   id?: string | null;
+  tunnelHost?: string | null;
+  tunnelPort?: number | null;
+  sshEnabled?: boolean;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_postgres", {
     request: {
@@ -181,6 +186,9 @@ export async function profilesConnectPostgres(opts: {
       password: opts.password ?? null,
       folderId: opts.folderId ?? null,
       id: opts.id ?? null,
+      tunnelHost: opts.tunnelHost ?? null,
+      tunnelPort: opts.tunnelPort ?? null,
+      sshEnabled: opts.sshEnabled ?? null,
     },
   });
 }
@@ -195,6 +203,9 @@ export async function profilesConnectMysql(opts: {
   password?: string | null;
   folderId?: string | null;
   id?: string | null;
+  tunnelHost?: string | null;
+  tunnelPort?: number | null;
+  sshEnabled?: boolean;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mysql", {
     request: {
@@ -206,6 +217,9 @@ export async function profilesConnectMysql(opts: {
       password: opts.password ?? null,
       folderId: opts.folderId ?? null,
       id: opts.id ?? null,
+      tunnelHost: opts.tunnelHost ?? null,
+      tunnelPort: opts.tunnelPort ?? null,
+      sshEnabled: opts.sshEnabled ?? null,
     },
   });
 }

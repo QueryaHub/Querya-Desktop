@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -30,6 +30,10 @@ pub struct ConnectionProfile {
     /// SERVERS folder id (frontend string id; not a LocalDb integer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// The connection runs through an SSH bastion (#2029): `host`/`port` then
+    /// hold the **remote** target, never the ephemeral local forward.
+    #[serde(default)]
+    pub ssh_enabled: bool,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -48,6 +52,7 @@ impl ConnectionProfile {
             username: None,
             database_name: None,
             folder_id: None,
+            ssh_enabled: false,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -72,6 +77,7 @@ impl ConnectionProfile {
             username: Some(user.into()),
             database_name: Some(database.into()),
             folder_id: None,
+            ssh_enabled: false,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -96,6 +102,7 @@ impl ConnectionProfile {
             username: Some(user.into()),
             database_name: Some(database.into()),
             folder_id: None,
+            ssh_enabled: false,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -121,6 +128,7 @@ impl ConnectionProfile {
             username,
             database_name: Some(db.to_string()),
             folder_id: None,
+            ssh_enabled: false,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -146,6 +154,7 @@ impl ConnectionProfile {
             username,
             database_name: Some(database.into()),
             folder_id: None,
+            ssh_enabled: false,
             sort_order: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -240,7 +249,7 @@ impl ProfileStore {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id, driver, name, path, host, port, username, database_name,
-                    folder_id, sort_order, created_at, updated_at
+                    folder_id, sort_order, created_at, updated_at, ssh_enabled
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -256,7 +265,7 @@ impl ProfileStore {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT id, driver, name, path, host, port, username, database_name,
-                    folder_id, sort_order, created_at, updated_at
+                    folder_id, sort_order, created_at, updated_at, ssh_enabled
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -280,11 +289,11 @@ impl ProfileStore {
         conn.execute(
             "INSERT INTO connections (
                 id, driver, name, path, host, port, username, database_name,
-                folder_id, sort_order, created_at, updated_at,
+                folder_id, sort_order, created_at, updated_at, ssh_enabled,
                 password, connection_string
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                ?9, ?10, ?11, ?12,
+                ?9, ?10, ?11, ?12, ?13,
                 NULL, NULL
              )
              ON CONFLICT(id) DO UPDATE SET
@@ -298,6 +307,7 @@ impl ProfileStore {
                 folder_id = excluded.folder_id,
                 sort_order = excluded.sort_order,
                 updated_at = excluded.updated_at,
+                ssh_enabled = excluded.ssh_enabled,
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -313,6 +323,7 @@ impl ProfileStore {
                 profile.sort_order,
                 profile.created_at,
                 profile.updated_at,
+                profile.ssh_enabled,
             ],
         )?;
         Ok(())
@@ -342,8 +353,7 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
             [],
             |r| r.get(0),
-        )
-        .unwrap_or(0);
+        )?;
 
     if current < 1 {
         conn.execute_batch(
@@ -362,7 +372,9 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 updated_at TEXT NOT NULL,
                 -- Reserved for schema parity with Flutter; always NULL (secrets → keyring).
                 password TEXT,
-                connection_string TEXT
+                connection_string TEXT,
+                -- SSH bastion flag (#2029): host/port hold the remote target.
+                ssh_enabled INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
              ON connections (sort_order ASC, name ASC);",
@@ -370,6 +382,36 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![SCHEMA_VERSION],
+        )?;
+    }
+
+    // Re-read: a fresh database just ran v1 with SCHEMA_VERSION = 2 and
+    // already has the column; the ALTER below is for pre-v2 databases only.
+    let current: i32 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )?;
+
+    if current < 2 {
+        // Idempotent: a half-applied migration (column present, version row
+        // missing) self-heals instead of failing the ALTER.
+        let has_ssh_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'ssh_enabled'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_ssh_col {
+            conn.execute_batch(
+                "ALTER TABLE connections
+                 ADD COLUMN ssh_enabled INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![2],
         )?;
     }
     Ok(())
@@ -389,6 +431,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         sort_order: row.get(9)?,
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
+        ssh_enabled: row.get(12)?,
     })
 }
 
@@ -454,6 +497,33 @@ mod tests {
         assert!(store.delete(&p.id).unwrap());
         assert!(store.list().unwrap().is_empty());
         assert!(!store.delete(&p.id).unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ssh_enabled_round_trip() {
+        let (store, path) = temp_store();
+        let mut p = ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        p.ssh_enabled = true;
+        store.upsert(&p).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert!(got.ssh_enabled);
+        assert_eq!(got.host.as_deref(), Some("db.example.com"));
+        assert!(store.list().unwrap()[0].ssh_enabled);
+
+        // The ON CONFLICT path keeps the flag — move-to-folder style upserts
+        // must not silently wipe it (#2029).
+        let mut again = got.clone();
+        again.name = "prod-renamed".into();
+        store.upsert(&again).unwrap();
+        assert!(store.get(&p.id).unwrap().unwrap().ssh_enabled);
+
+        // Default stays false for non-SSH profiles.
+        let plain = ConnectionProfile::new_postgres("local", "localhost", 5432, "app", "u");
+        store.upsert(&plain).unwrap();
+        assert!(!store.get(&plain.id).unwrap().unwrap().ssh_enabled);
+
         let _ = std::fs::remove_file(&path);
     }
 

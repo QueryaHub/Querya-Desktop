@@ -22,6 +22,14 @@ pub struct ConnectPostgresRequest {
     pub password: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
+    /// Ephemeral local-forward target when the connection runs through an SSH
+    /// bastion (#2029); the profile keeps host/port as the real remote target.
+    pub tunnel_host: Option<String>,
+    pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
+    #[serde(default)]
+    pub ssh_enabled: Option<bool>,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -39,6 +47,14 @@ pub struct ConnectRedisRequest {
     pub password: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
+    /// Ephemeral local-forward target when the connection runs through an SSH
+    /// bastion (#2029); the profile keeps host/port as the real remote target.
+    pub tunnel_host: Option<String>,
+    pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
+    #[serde(default)]
+    pub ssh_enabled: Option<bool>,
 }
 
 /// Mongo save+connect args.
@@ -54,6 +70,14 @@ pub struct ConnectMongoRequest {
     pub auth_source: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
+    /// Ephemeral local-forward target when the connection runs through an SSH
+    /// bastion (#2029); the profile keeps host/port as the real remote target.
+    pub tunnel_host: Option<String>,
+    pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
+    #[serde(default)]
+    pub ssh_enabled: Option<bool>,
 }
 
 #[tauri::command]
@@ -362,6 +386,9 @@ pub fn profiles_connect_postgres(
         password,
         folder_id,
         id,
+        tunnel_host,
+        tunnel_port,
+        ssh_enabled,
     } = request;
 
     let display_name = {
@@ -412,6 +439,9 @@ pub fn profiles_connect_postgres(
             p
         }
     };
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -430,10 +460,14 @@ pub fn profiles_connect_postgres(
             .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
     };
 
+    // An open SSH forward is the connect target; the profile keeps the real
+    // remote host/port so reconnects can reopen the tunnel (#2029).
+    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Postgres {
-            host,
-            port,
+            host: connect_host,
+            port: connect_port,
             database,
             user,
             password,
@@ -460,6 +494,9 @@ pub fn profiles_connect_mysql(
         password,
         folder_id,
         id,
+        tunnel_host,
+        tunnel_port,
+        ssh_enabled,
     } = request;
 
     let display_name = {
@@ -510,6 +547,9 @@ pub fn profiles_connect_mysql(
             p
         }
     };
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -527,10 +567,14 @@ pub fn profiles_connect_mysql(
             .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
     };
 
+    // An open SSH forward is the connect target; the profile keeps the real
+    // remote host/port so reconnects can reopen the tunnel (#2029).
+    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Mysql {
-            host,
-            port,
+            host: connect_host,
+            port: connect_port,
             database,
             user,
             password,
@@ -557,6 +601,9 @@ pub fn profiles_connect_redis(
         password,
         folder_id,
         id,
+        tunnel_host,
+        tunnel_port,
+        ssh_enabled,
     } = request;
 
     let db: u8 = database
@@ -614,6 +661,9 @@ pub fn profiles_connect_redis(
             p
         }
     };
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -631,10 +681,14 @@ pub fn profiles_connect_redis(
             .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
     };
 
+    // An open SSH forward is the connect target; the profile keeps the real
+    // remote host/port so reconnects can reopen the tunnel (#2029).
+    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Redis {
-            host,
-            port,
+            host: connect_host,
+            port: connect_port,
             password,
             username: user,
             db: Some(db),
@@ -662,6 +716,9 @@ pub fn profiles_connect_mongo(
         auth_source,
         folder_id,
         id,
+        tunnel_host,
+        tunnel_port,
+        ssh_enabled,
     } = request;
 
     let database = {
@@ -731,6 +788,9 @@ pub fn profiles_connect_mongo(
             p
         }
     };
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -748,10 +808,14 @@ pub fn profiles_connect_mongo(
             .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
     };
 
+    // An open SSH forward is the connect target; the profile keeps the real
+    // remote host/port so reconnects can reopen the tunnel (#2029).
+    let connect_host = tunnel_host.unwrap_or_else(|| host.clone());
+    let connect_port = tunnel_port.unwrap_or(port);
     if !registry.is_connected(&ConnectionId::from(profile.id.as_str())) {
         registry.connect(ConnectionConfig::Mongo {
-            host,
-            port,
+            host: connect_host,
+            port: connect_port,
             database,
             username: user,
             password,
