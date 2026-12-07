@@ -193,6 +193,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? null,
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      // Folder moves / detaches round-trip through toProfile — dropping this
+      // would silently downgrade the persisted TLS mode (#2020 review).
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -209,6 +212,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? "0",
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      // Symmetry with the server branches: the round-trip must not drop the
+      // persisted TLS mode when redis grows its own (#2020 review).
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -225,6 +231,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? "querya",
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
