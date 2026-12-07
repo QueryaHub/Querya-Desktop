@@ -64,6 +64,9 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   const stripeBg = theme.bgCellMedium;
   const accent = theme.accentColor ?? "#22d3ee";
   const surface = theme.bgCell ?? "#0c0c0c";
+  // Glide merges a per-cell themeOverride and re-derives baseFontFull from
+  // baseFontStyle, so a weight/style prefix here changes the drawn font.
+  const baseFont = theme.baseFontStyle ?? "13px";
 
   const getCellContent = useCallback(
     ([col, row]: Item): GridCell => {
@@ -82,15 +85,23 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       if (staged) {
         themeOverride.bgCell = mixHex(surface, accent, 0.22);
       }
+      // Second channel beyond the background tint (#2146): the staging
+      // states were colour-only. Bold marks live (new/edited) content,
+      // italic marks voided (deleted) rows — both survive greyscale. The
+      // row state wins over the cell-level signal.
       if (rowSt === "deleted") {
         themeOverride.textDark = muted;
         themeOverride.bgCell = mixHex(surface, "#ef4444", 0.14);
+        themeOverride.baseFontStyle = `italic ${baseFont}`;
       } else if (rowSt === "inserted") {
         themeOverride.bgCell = mixHex(
           staged ? (themeOverride.bgCell as string) || surface : surface,
           "#22c55e",
           0.14,
         );
+        themeOverride.baseFontStyle = `bold ${baseFont}`;
+      } else if (staged) {
+        themeOverride.baseFontStyle = `bold ${baseFont}`;
       }
 
       return {
@@ -103,7 +114,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
           Object.keys(themeOverride).length > 0 ? themeOverride : undefined,
       };
     },
-    [rows, muted, accent, surface, editable, cellStatus, rowStatus],
+    [rows, muted, accent, surface, baseFont, editable, cellStatus, rowStatus],
   );
 
   const getRowThemeOverride = useCallback(

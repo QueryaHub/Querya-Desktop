@@ -18,10 +18,12 @@ const mode = ref<ResultViewMode>("grid");
 
 <template>
   <div class="result-view" data-testid="result-view-pane">
-    <div class="strip" role="tablist">
+    <div class="strip" role="tablist" aria-label="Result view mode">
       <button
         type="button"
         class="tab"
+        role="tab"
+        :aria-selected="mode === 'grid'"
         :class="{ active: mode === 'grid' }"
         data-testid="result-mode-grid"
         @click="mode = 'grid'"
@@ -31,6 +33,8 @@ const mode = ref<ResultViewMode>("grid");
       <button
         type="button"
         class="tab"
+        role="tab"
+        :aria-selected="mode === 'charts'"
         :class="{ active: mode === 'charts' }"
         data-testid="result-mode-charts"
         @click="mode = 'charts'"
