@@ -113,6 +113,7 @@ async function onTest() {
           type="button"
           class="tab"
           :class="{ active: form.authType === 'password' }"
+          :aria-pressed="form.authType === 'password'"
           @click="form.authType = 'password'"
         >
           Password
@@ -121,6 +122,7 @@ async function onTest() {
           type="button"
           class="tab"
           :class="{ active: form.authType === 'privateKey' }"
+          :aria-pressed="form.authType === 'privateKey'"
           @click="form.authType = 'privateKey'"
         >
           Private key
