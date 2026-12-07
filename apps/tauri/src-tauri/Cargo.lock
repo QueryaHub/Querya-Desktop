@@ -4548,6 +4548,7 @@ dependencies = [
  "mongodb",
  "rand 0.10.4",
  "redis",
+ "regex",
  "rmcp",
  "rusqlite",
  "russh",
