@@ -12,9 +12,9 @@ function node(
     kind: "table",
     expandable: children !== null,
     expanded: false,
-    loading: false,
-    children,
-    error: null,
+    children: children
+      ? { s: "loaded", items: children }
+      : { s: "idle" },
   };
 }
 

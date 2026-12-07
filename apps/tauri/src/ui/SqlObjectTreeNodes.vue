@@ -158,18 +158,22 @@ function isSelected(
       </button>
     </div>
     <ul v-if="node.expanded" class="kids" role="group">
-      <li v-if="node.loading" class="col muted">Loading…</li>
-      <li v-else-if="node.error" class="col err">{{ node.error }}</li>
+      <li v-if="node.children.s === 'loading'" class="col muted">Loading…</li>
+      <li v-else-if="node.children.s === 'error'" class="col err">
+        {{ node.children.message }}
+      </li>
       <SqlObjectTreeNodes
-        v-else-if="node.children?.length"
-        :nodes="node.children"
+        v-else-if="node.children.s === 'loaded' && node.children.items.length"
+        :nodes="node.children.items"
         :connection-id="connectionId"
         :selected-object="selectedObject"
         :depth="depth + 1"
         @toggle="(n, e) => emit('toggle', n, e)"
         @select-relation="(n) => emit('selectRelation', n)"
       />
-      <li v-else-if="node.children" class="col muted">Empty</li>
+      <li v-else-if="node.children.s === 'loaded'" class="col muted">
+        Empty
+      </li>
     </ul>
   </li>
 </template>
