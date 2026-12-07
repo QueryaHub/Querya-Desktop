@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, reactive, watch } from "vue";
+import { useShellStatusStore } from "./shellStatus";
 
 const STORAGE_KEY = "querya.folders.v1";
 
@@ -13,8 +14,9 @@ export type ConnectionFolder = {
 type Stored = { folders: { id: string; name: string }[] };
 
 function load(): ConnectionFolder[] {
+  // Read outside the try so a parse failure can log the raw value (#2131).
+  const raw = localStorage.getItem(STORAGE_KEY);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Stored;
     return (parsed.folders ?? []).map((f) => ({
@@ -22,7 +24,14 @@ function load(): ConnectionFolder[] {
       name: f.name,
       expanded: true,
     }));
-  } catch {
+  } catch (err) {
+    // Corrupted or stale storage used to erase every folder silently; the
+    // status bar names the reset and the console keeps the raw value.
+    console.warn("querya.folders: reset to empty", err, raw);
+    useShellStatusStore().setQueryMetrics({
+      message: "Connection folders could not be read — reset to empty",
+      busy: false,
+    });
     return [];
   }
 }
