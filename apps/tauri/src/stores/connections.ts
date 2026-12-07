@@ -706,9 +706,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     // The SSH form survives disconnect in-session so the tunnel reopens
     // (#2029); after a restart the persisted profile columns + keyring
     // secret reconstruct it — no user input needed (#2150).
+    const cachedForm = sessionSshForms.get(id) ?? null;
     const sshForm =
-      sessionSshForms.get(id) ??
+      cachedForm ??
       (conn.sshEnabled === true ? await profilesBastionForm(id) : null);
+    // Cache the reconstruction: the re-auth dialog's ssh branch merges the
+    // corrected secret into the cached form (#2133 review).
+    if (!cachedForm && sshForm) sessionSshForms.set(id, sshForm);
     if (conn.driver === "redis") {
       return connectRedis({
         name: conn.name,
@@ -891,19 +895,39 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     reauthTarget.value = null;
     if (credential === "ssh") {
-      // The bastion secret lives in the cached form — the keyring slot
-      // (`{id}.bastion`) is rewritten by the next profiles_connect. The
-      // authType decides which field carries it.
-      const form = sessionSshForms.get(id);
-      if (form) {
-        sessionSshForms.set(id, {
-          ...form,
-          ...(form.authType === "privateKey"
-            ? { passphrase: password }
-            : { password }),
-        });
+      // The bastion secret lives in the cached form — ensureConnected
+      // caches the reconstruction, but fetch it here too in case the
+      // dialog raced a path that did not (#2133 review). The keyring
+      // slot (`{id}.bastion`) is rewritten by the next profiles_connect.
+      let form = sessionSshForms.get(id) ?? null;
+      if (!form && conn.sshEnabled === true) {
+        form = await profilesBastionForm(id);
       }
+      if (!form) {
+        // Nothing to merge into — still run the retry (#2133 review).
+        await select(id);
+        return;
+      }
+      const prevForm = form;
+      sessionSshForms.set(id, {
+        ...form,
+        ...(form.authType === "privateKey"
+          ? { passphrase: password }
+          : { password }),
+      });
       await select(id);
+      // Mirror of the db rollback: a second rejection restores the
+      // previous secret. A non-auth failure keeps the new one — it was
+      // not proven wrong, and the dialog re-opens on the next auth
+      // failure anyway (#2133 review).
+      const reopened = reauthTargetNow();
+      if (
+        reopened != null &&
+        reopened.conn.id === id &&
+        reopened.credential === "ssh"
+      ) {
+        sessionSshForms.set(id, prevForm);
+      }
       return;
     }
     const prev = sessionPasswords.get(id) ?? null;
@@ -916,6 +940,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       // Rejected again — roll the cache back so a typo does not ride
       // silently into later auto-reconnects (#2133 review). The dialog
       // select() re-opened asks for the secret again.
+      // Accepted gap (#2133 review): a NON-auth failure keeps the new
+      // secret — it was not proven wrong, and the dialog re-opens on
+      // the next auth failure anyway.
       if (prev == null) sessionPasswords.delete(id);
       else sessionPasswords.set(id, prev);
     }
