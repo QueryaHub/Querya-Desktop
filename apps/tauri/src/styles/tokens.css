@@ -27,13 +27,18 @@
   --q-hairline-alpha: 0.22;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
-     mono mirrors QueryaTypography.monoFontFamilyFallback (Cascadia Code
-     first, per-OS fallbacks, CJK tail). */
+     mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
+     first, per-OS fallbacks, the generic `monospace`, THEN the CJK tail
+     (#1553 order: querya_typography.dart:19-58 — the CJK families must
+     come after the generic so CJK text skips the engine's per-paragraph
+     font search). */
   --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
   --q-font-mono: "Cascadia Code", Consolas, Menlo, "SF Mono", Monaco,
-    "Fira Code", "Ubuntu Mono", "DejaVu Sans Mono", "Courier New",
-    "Noto Sans Mono CJK SC", "Noto Sans CJK SC", "PingFang SC",
-    "Microsoft YaHei", ui-monospace, monospace;
+    "Fira Code", "Ubuntu Mono", "DejaVu Sans Mono", "Courier New", monospace,
+    "Noto Sans Mono CJK SC", "Noto Sans Mono CJK JP", "Noto Sans Mono CJK KR",
+    "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
+    "WenQuanYi Micro Hei", "PingFang SC", "Hiragino Sans",
+    "Apple SD Gothic Neo", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic";
   --q-text-xs: 0.75rem;
   --q-text-sm: 0.875rem;
   --q-text-md: 1rem;
@@ -49,6 +54,63 @@
      drift (light #dc2626 clears 4.5:1 on white; the #ef4444 fallback did
      not, at 3.8:1). */
   --q-danger: var(--q-destructive);
+}
+
+/* Connection tree — Flutter QueryaTreeTokens / QueryaIconSizes / the
+ * connections_panel chrome (#2063). Shared by the connection sidebar
+ * (ConnectionsPanel.vue) and the object tree (SqlObjectTreeNodes.vue):
+ * change a value here, not in component CSS. The color-mix tokens read
+ * the per-theme --q-primary / --q-border / --q-muted, so one definition
+ * covers light + dark. Icon pixel sizes live in ui/treeTokens.ts. */
+:root {
+  /* Indent geometry (px). */
+  --q-tree-indent: 16px; /* QueryaTreeTokens.indent — one level */
+  --q-tree-under-connection: 20px; /* QueryaTreeTokens.underConnection */
+  --q-tree-leaf-list: 26px; /* QueryaTreeTokens.leafList */
+  --q-tree-folder-indent: 24px; /* _FolderTile indent-guide step */
+  --q-tree-row-h: 28px; /* kConnectionTreeRowExtent — fixed row extent */
+  --q-tree-guide-inset: 8px; /* QueryaTreeTokens.guideInset */
+
+  /* Indent guides: 1px lines on borderSubtle @ guideAlpha (0.15). */
+  --q-tree-guide: color-mix(in srgb, var(--q-border) 15%, transparent);
+
+  /* Row states: InkWell hover primary@0.07; _selectionChrome selected
+   * fill primary@0.12 + 1px border primary@0.35 on radius 4; keyboard
+   * focusColor primary@0.14 (querya_connection_tree_row.dart:129-132). */
+  --q-tree-row-hover: color-mix(in srgb, var(--q-primary) 7%, transparent);
+  --q-tree-row-selected: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  --q-tree-row-selected-border: color-mix(
+    in srgb,
+    var(--q-primary) 35%,
+    transparent
+  );
+  --q-tree-row-focus: color-mix(in srgb, var(--q-primary) 14%, transparent);
+  --q-tree-row-radius: 4px;
+
+  /* Leaf-row glyph tint — QueryaTreeTokens.leafIconColor (primary@0.5). */
+  --q-tree-leaf-icon: color-mix(in srgb, var(--q-primary) 50%, transparent);
+
+  /* Per-kind row glyph tints — pg_tree.dart:143 (database primary@0.7) and
+   * :515 (schema primary@0.6); mysql.dart:463 matches the database tint. */
+  --q-tree-schema-icon: color-mix(in srgb, var(--q-primary) 60%, transparent);
+  --q-tree-db-icon: color-mix(in srgb, var(--q-primary) 70%, transparent);
+
+  /* Loading / error row insets — QueryaTreeTokens.errorNested (24) /
+   * errorConnection (28), querya_tree_tokens.dart:27-30. */
+  --q-tree-error-nested: 24px;
+  --q-tree-error-connection: 28px;
+
+  /* Inline spinner — QueryaTreeTokens.spinnerNested/Connection + stroke
+   * (querya_tree_tokens.dart:35-38; connection_tree_loading_row.dart). */
+  --q-tree-spinner-nested: 10px;
+  --q-tree-spinner-connection: 12px;
+  --q-tree-spinner-stroke: 1.5px;
+
+  /* Selected-connection pill — _sidebarConnectionShell: fill primary@0.16
+   * + border primary@0.26 on radius 20. */
+  --q-tree-pill-fill: color-mix(in srgb, var(--q-primary) 16%, transparent);
+  --q-tree-pill-border: color-mix(in srgb, var(--q-primary) 26%, transparent);
+  --q-tree-pill-radius: 20px;
 }
 
 /* Light — QueryaTheme.lightDefault / QueryaUiColors */
