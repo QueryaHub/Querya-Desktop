@@ -2,8 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useUpdatesStore } from "../stores/updates";
 import QueryaButton from "./QueryaButton.vue";
+
+const PROJECT_URL = "https://github.com/QueryaHub/Querya-Desktop";
 
 const props = defineProps<{ open: boolean }>();
 
@@ -64,7 +67,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <h2>Querya</h2>
       <p class="ver">Version {{ version }}</p>
       <p class="desc">A lightweight desktop SQL/NoSQL client.</p>
-      <p class="meta">{{ stack }} · Fluid + Liquid Glass · MIT License</p>
+      <p class="meta">
+        {{ stack }} · Fluid + Liquid Glass · MIT License ·
+        <!-- The opener plugin's first consumer (#2056) — links open in the
+             system browser instead of the webview. -->
+        <button type="button" class="link" @click="openUrl(PROJECT_URL)">
+          Project home
+        </button>
+      </p>
       <p v-if="updates.lastCheck" class="update" data-testid="about-update-status">
         {{ updateLabel }}
       </p>
@@ -139,6 +149,18 @@ h2 {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
+}
+
+.link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--q-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .card :deep(.q-btn) {
