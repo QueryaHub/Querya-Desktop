@@ -145,7 +145,8 @@ impl MongoSession {
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
 
-                let mut documents = Vec::new();
+                // Capacity hint: the cursor is bounded by `limit` (#2052).
+                let mut documents = Vec::with_capacity(limit.try_into().unwrap_or(0));
                 while let Some(doc) = cursor
                     .try_next()
                     .await
