@@ -35,6 +35,8 @@ export type PostgresConnectPayload = {
   user: string;
   password: string;
   ssh?: SshTunnelForm;
+  /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
+  sslMode?: string;
 };
 
 export type MysqlConnectPayload = {
@@ -46,6 +48,8 @@ export type MysqlConnectPayload = {
   user: string;
   password: string;
   ssh?: SshTunnelForm;
+  /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
+  sslMode?: string;
 };
 
 export type RedisConnectPayload = {
@@ -161,6 +165,8 @@ const port = ref("5432");
 const database = ref("querya");
 const user = ref("querya");
 const password = ref("querya");
+/** Canonical TLS mode for server drivers (#2020). */
+const sslMode = ref("prefer");
 const authSource = ref("admin");
 const ssh = ref<SshTunnelForm>(emptySshTunnelForm());
 const error = ref<string | null>(null);
@@ -240,6 +246,7 @@ function reset() {
   database.value = "querya";
   user.value = "querya";
   password.value = "querya";
+  sslMode.value = "prefer";
   authSource.value = "admin";
   ssh.value = emptySshTunnelForm();
   error.value = null;
@@ -412,6 +419,7 @@ function submitPostgres() {
     user: u,
     password: password.value,
     ssh: sshPayload(),
+    sslMode: sslMode.value,
   });
 }
 
@@ -498,6 +506,7 @@ function submitMysql() {
     user: u,
     password: password.value,
     ssh: sshPayload(),
+    sslMode: sslMode.value,
   });
 }
 
@@ -778,6 +787,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p class="hint-inline">
           Password is stored in the OS keyring (not in the profile database).
         </p>
+        <label class="field">
+          <span>SSL mode</span>
+          <select v-model="sslMode" data-testid="ssl-mode">
+            <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
+            <option value="require">Require — encrypt; does not verify the certificate</option>
+            <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
+            <option value="verify-full">Verify full — verify CA and the server hostname</option>
+            <option value="disable">Disable — plaintext</option>
+          </select>
+        </label>
+        <p class="hint-inline">
+          Verify modes trust the platform CA store; a per-connection CA file
+          arrives with the certificate work.
+        </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
@@ -853,6 +876,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </label>
         <p class="hint-inline">
           Password is stored in the OS keyring (not in the profile database).
+        </p>
+        <label class="field">
+          <span>SSL mode</span>
+          <select v-model="sslMode" data-testid="ssl-mode">
+            <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
+            <option value="require">Require — encrypt; does not verify the certificate</option>
+            <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
+            <option value="verify-full">Verify full — verify CA and the server hostname</option>
+            <option value="disable">Disable — plaintext</option>
+          </select>
+        </label>
+        <p class="hint-inline">
+          Verify modes trust the platform CA store; a per-connection CA file
+          arrives with the certificate work.
         </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <p v-if="error" class="err">{{ error }}</p>
@@ -1335,7 +1372,8 @@ h2 {
   color: var(--q-muted-foreground);
 }
 
-.field input {
+.field input,
+.field select {
   height: 36px;
   border-radius: 8px;
   border: 1px solid var(--q-border);
