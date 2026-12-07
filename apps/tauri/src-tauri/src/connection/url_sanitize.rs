@@ -10,6 +10,12 @@
 //! String surgery over full URL parsing on purpose: the scheme stays whatever
 //! the user typed (`mongodb+srv`, `rediss`, …) and a half-pasted URL still
 //! round-trips into the driver's own parser instead of failing here.
+//!
+//! Accepted leak (documented per #2021 review): a literal `/` inside the
+//! USERNAME (`postgres://a/b:c@h`) fails the fallback's colon-before-slash
+//! guard and passes through unstripped — every driver's own parser cuts the
+//! authority at that same `/`, so the credential would leak into the path
+//! there too. An exotic enough shape that the URL round-trip beats guessing.
 
 /// True when the pasted value is a full connection URL (not a bare host).
 pub fn is_url(raw: &str) -> bool {
