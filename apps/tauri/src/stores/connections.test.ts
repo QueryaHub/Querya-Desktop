@@ -47,7 +47,7 @@ const mem = new Map<string, string>();
 
 const pgProfile = {
   id: "pg1",
-  driver: "postgres",
+  driver: "postgres" as const,
   name: "prod",
   host: "db.example.com",
   port: 5432,
