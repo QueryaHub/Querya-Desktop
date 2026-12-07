@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { defineAsyncComponent, ref } from "vue";
 import { storeToRefs } from "pinia";
 import { useQueryResultStore } from "../stores/queryResult";
 import ResultGrid from "./ResultGrid.vue";
-import QuickChartView from "./QuickChartView.vue";
+// echarts loads only when the Charts tab opens (#2048).
+const QuickChartView = defineAsyncComponent(
+  () => import("./QuickChartView.vue"),
+);
 
 const emit = defineEmits<{
   applied: [];

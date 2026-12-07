@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
 import { storeToRefs } from "pinia";
@@ -19,8 +19,6 @@ import StatusBar from "./ui/StatusBar.vue";
 import WorkspaceEmptyHero from "./ui/WorkspaceEmptyHero.vue";
 import QueryaDivider from "./ui/QueryaDivider.vue";
 import ConnectionHome from "./ui/ConnectionHome.vue";
-import TableObjectView from "./ui/TableObjectView.vue";
-import PgObjectView from "./ui/PgObjectView.vue";
 import PreferencesDialog from "./ui/PreferencesDialog.vue";
 import CommandPalette from "./ui/CommandPalette.vue";
 import QuickSwitcher from "./ui/QuickSwitcher.vue";
@@ -232,6 +230,15 @@ function onGoHome() {
 function onOpenRecent(id: string) {
   connections.select(id);
 }
+
+// The table/object surfaces mount on demand — glide, react and the
+// chart/flow vendors stay out of the boot chunk (#2048).
+const TableObjectView = defineAsyncComponent(
+  () => import("./ui/TableObjectView.vue"),
+);
+const PgObjectView = defineAsyncComponent(
+  () => import("./ui/PgObjectView.vue"),
+);
 
 const commands = computed<AppCommand[]>(() =>
   buildCoreCommands({
