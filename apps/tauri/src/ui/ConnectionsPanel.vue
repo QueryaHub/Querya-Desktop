@@ -13,6 +13,7 @@ import { useQueryaMotion } from "../motion";
 import SplitHandle from "./SplitHandle.vue";
 import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
+import TreeSearchInput from "./TreeSearchInput.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 
 const emit = defineEmits<{
@@ -395,6 +396,7 @@ onUnmounted(() => {
                 >
                   <div class="tree-header">
                     <span class="tree-label">OBJECTS</span>
+                    <TreeSearchInput :connection-id="c.id" />
                     <button
                       type="button"
                       class="refresh"
@@ -410,7 +412,7 @@ onUnmounted(() => {
                   </p>
                   <ul v-else class="nodes">
                     <SqlObjectTreeNodes
-                      :nodes="treeState(c.id).roots"
+                      :nodes="tree.filteredRootsFor(c.id)"
                       :connection-id="c.id"
                       :selected-object="selectedObject"
                       :depth="0"
@@ -509,6 +511,7 @@ onUnmounted(() => {
             >
               <div class="tree-header">
                 <span class="tree-label">OBJECTS</span>
+                <TreeSearchInput :connection-id="c.id" />
                 <button
                   type="button"
                   class="refresh"
@@ -524,7 +527,7 @@ onUnmounted(() => {
               </p>
               <ul v-else class="nodes">
                 <SqlObjectTreeNodes
-                  :nodes="treeState(c.id).roots"
+                  :nodes="tree.filteredRootsFor(c.id)"
                   :connection-id="c.id"
                   :selected-object="selectedObject"
                   :depth="0"
