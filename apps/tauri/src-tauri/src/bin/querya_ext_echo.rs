@@ -9,6 +9,17 @@ fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
+    // `--flood-stderr`: write ~300 KB to stderr BEFORE the RPC loop. The host
+    // pipe buffer is ~64 KB, so without a reader the child blocks here and
+    // never answers the handshake — the flood test's regression signal (#2023).
+    if std::env::args().any(|a| a == "--flood-stderr") {
+        let mut stderr = io::stderr();
+        for i in 0..5_000 {
+            let _ = writeln!(stderr, "flood line {i}: {}", "x".repeat(40));
+        }
+        let _ = stderr.flush();
+    }
+
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
             break;
