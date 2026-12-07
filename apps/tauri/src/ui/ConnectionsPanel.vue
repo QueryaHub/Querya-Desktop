@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref } from "vue";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "../stores/shell";
-import { useConnectionsStore } from "../stores/connections";
+import { connTargetText, useConnectionsStore } from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
 import {
   isPgSchemaToolFolder,
@@ -50,9 +50,9 @@ const filteredConnections = computed(() => {
   if (!q) return items.value;
   return items.value.filter((c) => {
     if (c.name.toLowerCase().includes(q)) return true;
-    if (c.path?.toLowerCase().includes(q)) return true;
-    if (c.host?.toLowerCase().includes(q)) return true;
-    if (c.database?.toLowerCase().includes(q)) return true;
+    // Driver-aware target text (#2118): the LiveConnection union no
+    // longer has a universal `path`/`host`/`database` to probe.
+    if (connTargetText(c).toLowerCase().includes(q)) return true;
     return false;
   });
 });
