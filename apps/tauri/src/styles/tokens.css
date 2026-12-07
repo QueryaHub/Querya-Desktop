@@ -71,7 +71,10 @@
   --q-secondary: #f4f4f5;
   --q-secondary-foreground: #0f172a;
   --q-muted: #f4f4f5;
-  --q-muted-foreground: #64748b;
+  /* slate-500 measured 4.33:1 on --q-sidebar-bg — below AA for the
+     10–12px tree/meta copy. One shade darker keeps the hue and clears
+     4.5:1 on sidebar (4.91) and surface (5.40) (#2147). */
+  --q-muted-foreground: #5d6b82;
   --q-accent: #e4e4e7;
   --q-accent-foreground: #0f172a;
   --q-destructive: #dc2626;
