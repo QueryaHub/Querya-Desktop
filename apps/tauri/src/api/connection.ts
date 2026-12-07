@@ -188,7 +188,7 @@ export async function profilesConnectPostgres(opts: {
       id: opts.id ?? null,
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
-      sshEnabled: opts.sshEnabled ?? false,
+      sshEnabled: opts.sshEnabled ?? null,
     },
   });
 }
@@ -219,7 +219,7 @@ export async function profilesConnectMysql(opts: {
       id: opts.id ?? null,
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
-      sshEnabled: opts.sshEnabled ?? false,
+      sshEnabled: opts.sshEnabled ?? null,
     },
   });
 }

@@ -75,7 +75,7 @@ export async function profilesConnectRedis(opts: {
       folderId: opts.folderId ?? null,
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
-      sshEnabled: opts.sshEnabled ?? false,
+      sshEnabled: opts.sshEnabled ?? null,
       id: opts.id ?? null,
     },
   });

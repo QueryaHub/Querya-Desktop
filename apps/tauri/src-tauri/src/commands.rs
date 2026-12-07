@@ -26,8 +26,10 @@ pub struct ConnectPostgresRequest {
     /// bastion (#2029); the profile keeps host/port as the real remote target.
     pub tunnel_host: Option<String>,
     pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
-    pub ssh_enabled: bool,
+    pub ssh_enabled: Option<bool>,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -49,8 +51,10 @@ pub struct ConnectRedisRequest {
     /// bastion (#2029); the profile keeps host/port as the real remote target.
     pub tunnel_host: Option<String>,
     pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
-    pub ssh_enabled: bool,
+    pub ssh_enabled: Option<bool>,
 }
 
 /// Mongo save+connect args.
@@ -70,8 +74,10 @@ pub struct ConnectMongoRequest {
     /// bastion (#2029); the profile keeps host/port as the real remote target.
     pub tunnel_host: Option<String>,
     pub tunnel_port: Option<u16>,
+    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
+    /// reconnect without the cached SSH form cannot wipe it.
     #[serde(default)]
-    pub ssh_enabled: bool,
+    pub ssh_enabled: Option<bool>,
 }
 
 #[tauri::command]
@@ -433,7 +439,9 @@ pub fn profiles_connect_postgres(
             p
         }
     };
-    profile.ssh_enabled = ssh_enabled;
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -539,7 +547,9 @@ pub fn profiles_connect_mysql(
             p
         }
     };
-    profile.ssh_enabled = ssh_enabled;
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -651,7 +661,9 @@ pub fn profiles_connect_redis(
             p
         }
     };
-    profile.ssh_enabled = ssh_enabled;
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -776,7 +788,9 @@ pub fn profiles_connect_mongo(
             p
         }
     };
-    profile.ssh_enabled = ssh_enabled;
+    if let Some(v) = ssh_enabled {
+        profile.ssh_enabled = v;
+    }
     profile.touch();
     store
         .upsert(&profile)

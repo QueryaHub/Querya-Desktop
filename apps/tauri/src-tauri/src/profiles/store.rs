@@ -353,8 +353,7 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
             [],
             |r| r.get(0),
-        )
-        .unwrap_or(0);
+        )?;
 
     if current < 1 {
         conn.execute_batch(
@@ -393,14 +392,23 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
             [],
             |r| r.get(0),
-        )
-        .unwrap_or(0);
+        )?;
 
     if current < 2 {
-        conn.execute_batch(
-            "ALTER TABLE connections
-             ADD COLUMN ssh_enabled INTEGER NOT NULL DEFAULT 0;",
+        // Idempotent: a half-applied migration (column present, version row
+        // missing) self-heals instead of failing the ALTER.
+        let has_ssh_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'ssh_enabled'",
+            [],
+            |r| r.get(0),
         )?;
+        if !has_ssh_col {
+            conn.execute_batch(
+                "ALTER TABLE connections
+                 ADD COLUMN ssh_enabled INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![2],
