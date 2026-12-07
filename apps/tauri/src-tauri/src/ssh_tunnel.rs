@@ -1,11 +1,15 @@
 //! Local SSH port forwarding via `russh` (`ssh -L` parity for SQL drivers).
 
 use russh::client::{self, Config};
+use russh::keys::known_hosts::{
+    check_known_hosts, check_known_hosts_path, known_host_keys, known_host_keys_path,
+    learn_known_hosts, learn_known_hosts_path,
+};
 use russh::keys::{decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,16 +71,52 @@ impl std::fmt::Display for SshTunnelError {
 
 impl std::error::Error for SshTunnelError {}
 
-struct ClientHandler;
+struct ClientHandler {
+    /// Pinned known_hosts file; `None` → the user's `~/.ssh/known_hosts`.
+    known_hosts: Option<PathBuf>,
+    host: String,
+    port: u16,
+}
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &PublicKeyOrCertificate,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        // TOFU for the first Tauri slice — fingerprint pinning lands with secrets UX.
+        // TOFU pinning (#2019): match the recorded key, learn it on first
+        // contact, fail on a changed key (russh::Error::KeyChanged surfaces
+        // through client::connect as a tunnel-open failure).
+        let pubkey = server_public_key.public_key();
+        let known = match &self.known_hosts {
+            Some(path) => {
+                check_known_hosts_path(&self.host, self.port, &pubkey, path)?
+            }
+            None => check_known_hosts(&self.host, self.port, &pubkey)?,
+        };
+        if known {
+            return Ok(true);
+        }
+        // `Ok(false)` also covers «host recorded with a different key
+        // algorithm» — distinguish it from a truly unseen host so the pin
+        // never widens silently (a stale RSA line would keep validating
+        // alongside the new Ed25519 one via any()).
+        let recorded = match &self.known_hosts {
+            Some(path) => known_host_keys_path(&self.host, self.port, path)?,
+            None => known_host_keys(&self.host, self.port)?,
+        };
+        if !recorded.is_empty() {
+            return Err(russh::Error::KeyChanged {
+                line: recorded.first().map(|(line, _)| *line).unwrap_or(1),
+            });
+        }
+        match &self.known_hosts {
+            Some(path) => {
+                learn_known_hosts_path(&self.host, self.port, &pubkey, path)?
+            }
+            None => learn_known_hosts(&self.host, self.port, &pubkey)?,
+        }
         Ok(true)
     }
 }
@@ -92,11 +132,21 @@ struct LiveTunnel {
 #[derive(Default)]
 pub struct SshTunnelRegistry {
     inner: Mutex<HashMap<String, LiveTunnel>>,
+    /// Pinned host keys file; `None` → `~/.ssh/known_hosts`.
+    known_hosts: Option<PathBuf>,
 }
 
 impl SshTunnelRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Pin against a specific known_hosts file (tests; `None` = ~/.ssh).
+    pub fn with_known_hosts(path: impl Into<PathBuf>) -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+            known_hosts: Some(path.into()),
+        }
     }
 
     pub fn open(&self, request: SshTunnelOpenRequest) -> Result<SshTunnelInfo, SshTunnelError> {
@@ -108,7 +158,7 @@ impl SshTunnelRegistry {
         request: SshTunnelOpenRequest,
     ) -> Result<SshTunnelInfo, SshTunnelError> {
         validate(&request)?;
-        let (info, live) = open_tunnel(request).await?;
+        let (info, live) = open_tunnel(request, self.known_hosts.clone()).await?;
         let mut guard = self
             .inner
             .lock()
@@ -190,6 +240,7 @@ fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
 
 async fn open_tunnel(
     request: SshTunnelOpenRequest,
+    known_hosts: Option<PathBuf>,
 ) -> Result<(SshTunnelInfo, LiveTunnel), SshTunnelError> {
     let config = Arc::new(Config {
         nodelay: true,
@@ -201,7 +252,12 @@ async fn open_tunnel(
         request.bastion_host.trim().to_owned(),
         request.bastion_port,
     );
-    let mut session = client::connect(config, addrs, ClientHandler)
+    let handler = ClientHandler {
+        known_hosts,
+        host: request.bastion_host.trim().to_owned(),
+        port: request.bastion_port,
+    };
+    let mut session = client::connect(config, addrs, handler)
         .await
         .map_err(|e| SshTunnelError::new(format!("SSH connect failed: {e}")))?;
 
@@ -510,6 +566,16 @@ mod tests {
         }
     }
 
+    fn temp_known_hosts(tag: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "querya-known-hosts-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::File::create(&path).ok();
+        path
+    }
+
     async fn spawn_echo_backend() -> (u16, JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -566,7 +632,8 @@ mod tests {
             // Give the bastion a beat to accept.
             tokio::time::sleep(Duration::from_millis(50)).await;
 
-            let registry = SshTunnelRegistry::new();
+            let known_hosts = temp_known_hosts("echo");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
             let info = registry
                 .open_async(SshTunnelOpenRequest {
                     bastion_host: "127.0.0.1".into(),
@@ -596,6 +663,7 @@ mod tests {
             assert!(registry.close(&info.id).unwrap());
             backend_task.abort();
             bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
         });
     }
 
@@ -607,7 +675,8 @@ mod tests {
         crate::connection::runtime::block_on(async {
             let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
             tokio::time::sleep(Duration::from_millis(50)).await;
-            let registry = SshTunnelRegistry::new();
+            let known_hosts = temp_known_hosts("badpw");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
             let err = registry
                 .open_async(SshTunnelOpenRequest {
                     bastion_host: "127.0.0.1".into(),
@@ -627,6 +696,180 @@ mod tests {
                 "{err}"
             );
             bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
         });
+    }
+
+    #[test]
+    fn tofu_first_open_learns_the_key() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("learn");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let request = SshTunnelOpenRequest {
+                bastion_host: "127.0.0.1".into(),
+                bastion_port,
+                username: "querya".into(),
+                password: Some("tunnel".into()),
+                private_key_pem: None,
+                private_key_path: None,
+                private_key_passphrase: None,
+                remote_host: "127.0.0.1".into(),
+                remote_port: backend_port,
+            };
+
+            let first = registry
+                .open_async(SshTunnelOpenRequest {
+                    remote_port: backend_port,
+                    ..clone_request(&request)
+                })
+                .await
+                .expect("first open");
+            let content = std::fs::read_to_string(&known_hosts).unwrap();
+            assert!(
+                content.contains("127.0.0.1"),
+                "known_hosts not learned: {content:?}"
+            );
+
+            // A second tunnel to the same key passes the pinned check.
+            let second = registry
+                .open_async(SshTunnelOpenRequest {
+                    remote_port: backend_port,
+                    ..clone_request(&request)
+                })
+                .await
+                .expect("second open");
+
+            assert!(registry.close(&first.id).unwrap());
+            assert!(registry.close(&second.id).unwrap());
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    #[test]
+    fn tofu_changed_key_rejects_the_connection() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("changed");
+            // Pre-learn a stranger key for the same host:port.
+            let stranger = russh::keys::PrivateKey::random(
+                &mut rand::rng(),
+                russh::keys::Algorithm::Ed25519,
+            )
+            .unwrap();
+            learn_known_hosts_path(
+                "127.0.0.1",
+                bastion_port,
+                stranger.public_key(),
+                &known_hosts,
+            )
+            .unwrap();
+
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let err = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    private_key_pem: None,
+                    private_key_path: None,
+                    private_key_passphrase: None,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                })
+                .await
+                .expect_err("changed key must fail");
+            assert!(
+                err.message.to_lowercase().contains("key changed"),
+                "expected a key-changed failure, got: {err}"
+            );
+
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    #[test]
+    fn tofu_different_algorithm_key_rejects() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("algomix");
+            // The Ed25519 bastion meets a recorded RSA key: check() says
+            // "no match", but the host IS recorded — the pin must fail,
+            // not learn a second entry alongside.
+            let stranger = russh::keys::PrivateKey::random(
+                &mut rand::rng(),
+                russh::keys::Algorithm::Rsa { hash: None },
+            )
+            .unwrap();
+            learn_known_hosts_path(
+                "127.0.0.1",
+                bastion_port,
+                stranger.public_key(),
+                &known_hosts,
+            )
+            .unwrap();
+
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let err = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    private_key_pem: None,
+                    private_key_path: None,
+                    private_key_passphrase: None,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                })
+                .await
+                .expect_err("different-algorithm key must reject");
+            assert!(err.message.to_lowercase().contains("key changed"), "{err}");
+            // The pin must not widen: the RSA line survives, no Ed25519 entry appears.
+            let content = std::fs::read_to_string(&known_hosts).unwrap();
+            assert!(content.contains("ssh-rsa"), "RSA pin lost: {content:?}");
+            assert!(!content.contains("ed25519"), "pin widened: {content:?}");
+
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    fn clone_request(r: &SshTunnelOpenRequest) -> SshTunnelOpenRequest {
+        SshTunnelOpenRequest {
+            bastion_host: r.bastion_host.clone(),
+            bastion_port: r.bastion_port,
+            username: r.username.clone(),
+            password: r.password.clone(),
+            private_key_pem: None,
+            private_key_path: None,
+            private_key_passphrase: None,
+            remote_host: r.remote_host.clone(),
+            remote_port: r.remote_port,
+        }
     }
 }
