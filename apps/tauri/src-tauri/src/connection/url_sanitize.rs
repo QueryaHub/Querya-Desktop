@@ -36,13 +36,17 @@ fn userinfo_and_tail(raw: &str) -> Option<(&str, &str)> {
         return Some((&rest[..at], &rest[at + "@" .len()..]));
     }
     // Fallback: cut at the last '@' anywhere in the remainder. The tail then
-    // starts at the real host; everything before it is userinfo. Require a
-    // ':' in the userinfo — without one an '@' in the PATH is not userinfo
-    // (`redis://h/2@x` has no credentials to strip).
+    // starts at the real host; everything before it is userinfo. Fire only
+    // for a genuine `user:password` pushed past the delimiter: the ':' must
+    // come BEFORE the first '/' of the userinfo (`u:p/ss` yes, `path/x:y`
+    // no), and an '@' in the plain path stays untouched (`redis://h/2@x`).
     let at = rest.rfind('@')?;
     let userinfo = &rest[..at];
     let host_and_tail = &rest[at + "@" .len()..];
-    if !userinfo.contains(':')
+    let colon = userinfo.find(':')?;
+    if userinfo
+        .find('/')
+        .is_some_and(|slash| slash < colon)
         || host_and_tail.is_empty()
         || host_and_tail.contains(char::is_whitespace)
     {
@@ -117,15 +121,34 @@ pub fn with_password(raw: &str, user: Option<&str>, password: &str) -> String {
 }
 
 /// Percent-encode everything outside the URL userinfo unreserved set.
+///
+/// Existing valid `%XX` escapes pass through untouched — the keyring may
+/// hold entries written before `url_creds` started decoding (#2021 review),
+/// and re-encoding those would double the `%`. A password that literally
+/// contains `%40` typed raw therefore travels as `%40` (decodes to `@` on
+/// the far side); the URL-creds path decodes first, so both sources land on
+/// the same wire form.
 fn pct_encode(s: &str) -> String {
+    let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && hex_val(bytes[i + 1]).is_some()
+            && hex_val(bytes[i + 2]).is_some()
+        {
+            out.push_str(&s[i..i + 3]);
+            i += 3;
+            continue;
         }
+        match bytes[i] {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(bytes[i] as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", bytes[i])),
+        }
+        i += 1;
     }
     out
 }
@@ -199,6 +222,19 @@ mod tests {
         // …but an '@' in the PATH with no `user:password` structure is not
         // userinfo — the URL passes through untouched.
         assert_eq!(strip_userinfo("redis://h/2@x"), "redis://h/2@x");
+        // A ':' AFTER the first '/' means the '@' belongs to the path, not
+        // to userinfo (`db/app:x@y` keeps its shape) — review tightening.
+        assert_eq!(strip_userinfo("postgres://db/app:x@y"), "postgres://db/app:x@y");
+    }
+
+    #[test]
+    fn with_password_is_idempotent_for_encoded_secrets() {
+        // Keyring entries written before url_creds started decoding hold the
+        // percent-encoded form; re-encoding must not double the '%'.
+        let encoded = with_password("redis://h:6379/2", None, "p%40ss");
+        assert_eq!(encoded, "redis://:p%40ss@h:6379/2");
+        // The unencoded form encodes once — both land on the same wire value.
+        assert_eq!(with_password("redis://h:6379/2", None, "p@ss"), encoded);
     }
 
     #[test]
@@ -271,8 +307,15 @@ mod tests {
 
     #[test]
     fn pct_round_trip() {
-        for s in ["", "p@ss:word/", "plain", "%40", "ключ", "a b%c"] {
-            assert_eq!(pct_decode(&pct_encode(s)), s, "round trip failed for {s:?}");
+        // A bare "%40" is NOT in the list: the idempotent encoder (review on
+        // #2021) reads it as an already-encoded '@' — that is the documented
+        // trade-off, covered by `with_password_is_idempotent_for_encoded_secrets`.
+        for s in ["", "p@ss:word/", "plain", "%zz", "100%", "ключ", "a b%c"] {
+            assert_eq!(
+                pct_decode(&pct_encode(s)),
+                s,
+                "round trip failed for {s:?}"
+            );
         }
     }
 }
