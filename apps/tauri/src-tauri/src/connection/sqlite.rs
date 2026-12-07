@@ -4,7 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::query::QueryEvent;
-use rusqlite::{Connection, InterruptHandle};
+use rusqlite::{Connection, InterruptHandle, OpenFlags};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,10 +22,13 @@ pub struct SqliteSession {
     path: String,
     /// Shared so query streaming can hold the session Arc without the registry lock.
     conn: Arc<Mutex<Option<Connection>>>,
-    /// Interrupt handle of the in-flight streaming connection — published so
-    /// `disconnect` can stop a long stream instead of waiting it out
-    /// (#2022 review). Shared across clone handles.
-    stream_ctl: Arc<Mutex<Option<InterruptHandle>>>,
+    /// Interrupt handles of the in-flight streams — one entry PER stream, so
+    /// concurrent streams neither clobber nor clear each other's control and
+    /// `disconnect` stops all of them (#2022 review). Shared across clones.
+    stream_ctl: Arc<Mutex<Vec<Arc<InterruptHandle>>>>,
+    /// Set by `disconnect` before it interrupts: a stream published after
+    /// the drain sees this and stops itself (#2022 review TOCTOU).
+    disconnecting: Arc<AtomicBool>,
 }
 
 impl SqliteSession {
@@ -40,6 +43,7 @@ impl SqliteSession {
             path: self.path.clone(),
             conn: Arc::clone(&self.conn),
             stream_ctl: Arc::clone(&self.stream_ctl),
+            disconnecting: Arc::clone(&self.disconnecting),
         }
     }
 
@@ -90,13 +94,32 @@ impl SqliteSession {
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
         // An in-memory database cannot be reopened — stream on the primary
-        // handle and keep the mutex for the run.
+        // handle and keep the mutex for the run. The stray-interrupt probe
+        // below absorbs the one edge the polling watcher cannot: the stream
+        // finished within a tick of the deadline, the interrupt landed on an
+        // idle connection, and the NEXT statement would eat it (#2022 review).
         if self.path == ":memory:" {
-            return self.with_connection(|c| stream_with_deadline(c, sql, limit, emit));
+            return self.with_connection(|c| {
+                let (result, fired) = stream_with_deadline(
+                    c,
+                    sql,
+                    limit,
+                    emit,
+                    &self.stream_ctl,
+                    &self.disconnecting,
+                );
+                if fired {
+                    // Run for EVERY fired deadline: the probe consumes
+                    // exactly one latched interrupt and is harmless
+                    // otherwise — gating on `is_ok()` could still leave a
+                    // stray for the next statement (#2022 review).
+                    let _ = c.query_row("SELECT 1", [], |_| Ok(()));
+                }
+                result
+            });
         }
-        // Gate like the siblings: a taken (disconnected) session or a
-        // vanished file must error, not silently reopen/recreate the db
-        // (#2022 review).
+        // Gate like the siblings: a taken (disconnected) session must error,
+        // not silently reopen (#2022 review).
         {
             let guard = self
                 .conn
@@ -106,35 +129,27 @@ impl SqliteSession {
                 return Err(ConnectionError::Disconnected { id: self.id.clone() });
             }
         }
-        if !Path::new(&self.path).is_file() {
-            return Err(ConnectionError::io(format!(
-                "sqlite file vanished: {}",
-                self.path
-            )));
-        }
         // A dedicated streaming handle keeps the primary connection — and
         // with it the UI grid on the same database — responsive while a long
-        // stream runs (#2022). Readers do not block readers.
-        let stream_conn = Connection::open(&self.path).map_err(ConnectionError::from)?;
+        // stream runs (#2022). Readers do not block readers. No CREATE flag:
+        // a vanished file errors instead of being silently recreated, and
+        // the check is atomic with the open (#2022 review TOCTOU).
+        let stream_conn = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(ConnectionError::from)?;
         stream_conn
             .busy_timeout(STREAM_BUSY_TIMEOUT)
             .map_err(ConnectionError::from)?;
-        // Publish the interrupt handle so `disconnect` can stop this stream.
-        {
-            let mut ctl = self
-                .stream_ctl
-                .lock()
-                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
-            *ctl = Some(stream_conn.get_interrupt_handle());
-        }
-        let result = stream_with_deadline(&stream_conn, sql, limit, emit);
-        {
-            let mut ctl = self
-                .stream_ctl
-                .lock()
-                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
-            *ctl = None;
-        }
+        let (result, _fired) = stream_with_deadline(
+            &stream_conn,
+            sql,
+            limit,
+            emit,
+            &self.stream_ctl,
+            &self.disconnecting,
+        );
         result
     }
 }
@@ -149,16 +164,19 @@ impl ConnectionSession for SqliteSession {
     }
 
     fn disconnect(&self) -> ConnectionResult<()> {
-        // Stop an in-flight stream first: it runs on its own connection, so
-        // closing the primary would not touch it (#2022 review).
+        // Mark, then stop in-flight streams: file branches run on dedicated
+        // connections, the :memory: branch holds the primary's mutex —
+        // closing the primary alone would touch neither (#2022 review).
+        self.disconnecting.store(true, Ordering::SeqCst);
         {
-            let mut ctl = self
+            let mut live = self
                 .stream_ctl
                 .lock()
-                .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
-            if let Some(handle) = ctl.take() {
+                .map_err(|_| ConnectionError::io("sqlite stream-ctl lock poisoned"))?;
+            for handle in live.iter() {
                 handle.interrupt();
             }
+            live.clear();
         }
         let mut guard = self
             .conn
@@ -213,38 +231,66 @@ pub fn open_sqlite_with_id(
         id,
         path: path.to_owned(),
         conn: Arc::new(Mutex::new(Some(conn))),
-        stream_ctl: Arc::new(Mutex::new(None)),
+        stream_ctl: Arc::new(Mutex::new(Vec::new())),
+        disconnecting: Arc::new(AtomicBool::new(false)),
     })
 }
 
 /// Run a stream, cancelling it through SQLite's interrupt handle when
-/// [`super::query_timeout`] elapses (#2022). The watcher thread fires the
-/// interrupt once at the deadline; dropping `tx` stops it when the stream
-/// finishes first, and the join keeps the thread from leaking.
+/// [`super::query_timeout`] elapses (#2022). Returns the outcome plus
+/// whether the deadline actually fired (the `:memory:` branch needs that
+/// for the stray-interrupt probe).
+///
+/// The handle publishes into `ctl` for the duration of the run: concurrent
+/// streams each own one entry, `disconnect` interrupts all of them, and a
+/// stream published after the drain sees `gone` and stops itself (#2022
+/// review). The polling watcher fires at the deadline only while the stream
+/// is still running — a latched interrupt would otherwise poison the next
+/// statement on this connection.
 fn stream_with_deadline(
     c: &Connection,
     sql: &str,
     limit: Option<usize>,
     emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
-) -> ConnectionResult<()> {
+    ctl: &Arc<Mutex<Vec<Arc<InterruptHandle>>>>,
+    gone: &Arc<AtomicBool>,
+) -> (ConnectionResult<()>, bool) {
     let timeout = super::query_timeout();
-    let interrupt = c.get_interrupt_handle();
+    let published = Arc::new(c.get_interrupt_handle());
+    {
+        let mut live = match ctl.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                return (
+                    Err(ConnectionError::io("sqlite stream-ctl lock poisoned")),
+                    false,
+                )
+            }
+        };
+        live.push(Arc::clone(&published));
+    }
+    // disconnect() may have drained before this publish — stop immediately.
+    if gone.load(Ordering::SeqCst) {
+        published.interrupt();
+    }
+
     let running = Arc::new(AtomicBool::new(true));
     let running_watcher = Arc::clone(&running);
+    let gone_watcher = Arc::clone(gone);
     let fired = Arc::new(AtomicBool::new(false));
     let fired_watcher = Arc::clone(&fired);
+    let interrupt = Arc::clone(&published);
     let watcher = std::thread::spawn(move || {
-        // Polling watcher (#2022 review): fires at the deadline only while
-        // the stream is still running — a latched interrupt would otherwise
-        // poison the NEXT statement on this connection.
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             std::thread::sleep(WATCHER_TICK);
-            if !running_watcher.load(Ordering::SeqCst) {
+            if !running_watcher.load(Ordering::SeqCst)
+                || gone_watcher.load(Ordering::SeqCst)
+            {
                 return;
             }
         }
-        if running_watcher.load(Ordering::SeqCst) {
+        if running_watcher.load(Ordering::SeqCst) && !gone_watcher.load(Ordering::SeqCst) {
             interrupt.interrupt();
             fired_watcher.store(true, Ordering::SeqCst);
         }
@@ -252,11 +298,31 @@ fn stream_with_deadline(
     let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
     running.store(false, Ordering::SeqCst);
     let _ = watcher.join();
-    match result {
+    {
+        let mut live = match ctl.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                // The stream outcome outranks a poisoned control lock —
+                // still report the poison, without losing the result.
+                return (
+                    Err(ConnectionError::io("sqlite stream-ctl lock poisoned")),
+                    fired.load(Ordering::SeqCst),
+                );
+            }
+        };
+        live.retain(|h| !Arc::ptr_eq(h, &published));
+    }
+    let fired_now = fired.load(Ordering::SeqCst);
+    let mapped = match result {
         // rusqlite surfaces the interrupt as a plain "interrupted" — say
-        // what actually happened instead.
+        // what actually happened instead. Attribution: when the session was
+        // disconnecting, the interrupt may be the disconnect's, not the
+        // deadline's (#2022 review watcher TOCTOU) — keep the generic
+        // error there instead of mislabelling it a timeout.
         Err(ConnectionError::Driver { message, .. })
-            if fired.load(Ordering::SeqCst) && message.contains("interrupt") =>
+            if fired_now
+                && !gone.load(Ordering::SeqCst)
+                && message.contains("interrupt") =>
         {
             Err(ConnectionError::driver(
                 DriverKind::Sqlite,
@@ -267,7 +333,8 @@ fn stream_with_deadline(
             ))
         }
         other => other,
-    }
+    };
+    (mapped, fired_now)
 }
 
 #[cfg(test)]
