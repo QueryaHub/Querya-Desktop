@@ -1305,26 +1305,11 @@ pub async fn ext_host_call(
 }
 
 #[tauri::command]
-pub async fn ext_host_ping(
-    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
-    session_id: String,
-) -> Result<serde_json::Value, crate::extensions::ExtHostError> {
-    host.ping(&session_id).await
-}
-
-#[tauri::command]
 pub async fn ext_host_stop(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
     session_id: String,
 ) -> Result<crate::extensions::ExtensionStopOutcome, crate::extensions::ExtHostError> {
     host.stop(&session_id).await
-}
-
-#[tauri::command]
-pub async fn ext_host_list(
-    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
-) -> Result<Vec<crate::extensions::ExtensionSessionInfo>, crate::extensions::ExtHostError> {
-    Ok(host.list().await)
 }
 
 /// Resolve the sample hello-panel extension executable (#1905).
