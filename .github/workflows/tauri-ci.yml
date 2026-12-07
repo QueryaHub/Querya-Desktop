@@ -231,13 +231,14 @@ jobs:
           # Parity with package-linux/windows: the runtime resolves the MCP
           # shim and the extension host as siblings of the main binary, so
           # they must land in Contents/MacOS beside it.
+          # Fail closed: a metadata/jq/grep failure kills the step instead
+          # of quietly checking a hardcoded list that may have drifted.
           BINS=$(cargo metadata --no-deps --format-version 1 \
             --manifest-path src-tauri/Cargo.toml \
-            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name') || BINS=""
-          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1 || true)
-          test -n "$MAIN_BIN" || MAIN_BIN=querya_desktop_tauri
-          SIDECARS=$(echo "$BINS" | grep '^querya-' || true)
-          test -n "$SIDECARS" || SIDECARS="querya-mcp querya-ext-hello-panel"
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+          SIDECARS=$(echo "$BINS" | grep '^querya-')
+          test -n "$MAIN_BIN" || { echo "no main bin derived"; exit 1; }
           test -x "$APP/Contents/MacOS/$MAIN_BIN" || { echo "$MAIN_BIN not in Contents/MacOS"; ls "$APP/Contents/MacOS" || true; exit 1; }
           for sidecar in $SIDECARS; do
             test -x "$APP/Contents/MacOS/$sidecar" || { echo "sidecar missing: $sidecar (looked in Contents/MacOS)"; exit 1; }
