@@ -69,6 +69,7 @@ watch(
       :elements-selectable="true"
       :min-zoom="0.2"
       :max-zoom="2"
+      :only-render-visible-elements="true"
       fit-view-on-init
       class="flow"
     >
