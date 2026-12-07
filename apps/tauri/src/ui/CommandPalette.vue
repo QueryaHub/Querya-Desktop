@@ -22,6 +22,21 @@ const input = ref<HTMLInputElement | null>(null);
 
 const hits = computed(() => filterCommands(props.commands, query.value));
 
+/** id of the highlighted option — the input's aria-activedescendant (#2141). */
+const activeDescendant = computed(() => {
+  const cmd = hits.value[selected.value];
+  return cmd ? `palette-opt-${cmd.id}` : undefined;
+});
+
+// Keep the highlighted row visible: 50 hits inside a 320px max-height list
+// scroll away from the selection otherwise (#2141).
+watch(selected, async () => {
+  await nextTick();
+  overlayRef.value
+    ?.querySelector(`[data-idx="${selected.value}"]`)
+    ?.scrollIntoView({ block: "nearest" });
+});
+
 watch(
   () => props.open,
   async (v) => {
@@ -81,12 +96,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         type="search"
         placeholder="Type a command…"
         aria-label="Filter commands"
+        aria-controls="palette-listbox"
+        :aria-activedescendant="activeDescendant"
       />
-      <ul class="list" role="listbox">
+      <ul class="list" role="listbox" id="palette-listbox">
         <li v-if="!hits.length" class="empty">No matching commands</li>
         <li
           v-for="(cmd, i) in hits"
           :key="cmd.id"
+          :id="`palette-opt-${cmd.id}`"
+          :data-idx="i"
           role="option"
           class="item"
           :class="{ on: i === selected }"
@@ -133,6 +152,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   font: inherit;
   font-size: 14px;
   outline: none;
+}
+
+/* The input is focused programmatically, so :focus-visible never matches —
+ * a plain :focus ring keeps the highlight visible (#2141). */
+.query:focus {
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--q-primary) 55%, transparent);
 }
 
 .list {
