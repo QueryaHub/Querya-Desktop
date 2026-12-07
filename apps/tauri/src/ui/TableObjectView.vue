@@ -36,16 +36,16 @@ async function resolvePrimaryKeys(
   tableName: string,
   objectId?: string,
 ): Promise<string[]> {
-  try {
-    if (objectId) {
-      const schema = await dbDescribeObject(connectionId, objectId);
-      return schema.primary_keys ?? [];
-    }
-    const schema = await dbListColumns(connectionId, tableName);
+  // No catch here (#2130): a failed describe/list propagates to
+  // loadTableData's handler, so the status bar names the real cause
+  // instead of the toolbar blaming a missing primary key. A genuinely
+  // PK-less schema still resolves to [] and keeps that wording.
+  if (objectId) {
+    const schema = await dbDescribeObject(connectionId, objectId);
     return schema.primary_keys ?? [];
-  } catch {
-    return [];
   }
+  const schema = await dbListColumns(connectionId, tableName);
+  return schema.primary_keys ?? [];
 }
 
 async function loadTableData() {
