@@ -4,5 +4,5 @@ pub mod host;
 pub mod paths;
 pub mod rpc;
 
-pub use host::{ExtensionHost, ExtensionSessionInfo};
+pub use host::{ExtensionHost, ExtensionSessionInfo, ExtensionStopOutcome};
 pub use paths::hello_panel_executable;
