@@ -137,8 +137,10 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
         let mut opts = MySqlConnectOptions::from_str(host).map_err(|e| {
             ConnectionError::invalid_config(format!("invalid mysql url: {e}"))
         })?;
-        // The command layer strips userinfo off persisted URLs (#2021), so a
-        // resolved password (keyring/typed) must ride on top of the URL here.
+        // Persisted URLs are stripped of userinfo by the command layer and the
+        // form fields are the source of truth (#2021) — re-apply them so a
+        // stripped URL + resolved password/user still connects.
+        opts = opts.username(user).database(database);
         if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
             opts = opts.password(pw);
         }
