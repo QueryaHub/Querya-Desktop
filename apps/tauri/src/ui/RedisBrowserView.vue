@@ -291,12 +291,16 @@ onMounted(() => {
           <p v-if="!view.members.length" class="empty">Empty zset</p>
         </div>
 
-        <p v-else-if="view.keyType === 'none'" class="empty center" data-testid="redis-none">
+        <p
+          v-else-if="view && view.keyType === 'none'"
+          class="empty center"
+          data-testid="redis-none"
+        >
           Key expired or was deleted
         </p>
 
         <p
-          v-else-if="view"
+          v-else-if="view && view.keyType === 'unsupported'"
           class="empty center"
           data-testid="redis-unsupported"
         >
