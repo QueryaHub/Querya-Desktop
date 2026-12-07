@@ -498,6 +498,42 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// #2021: a pasted URL keeps no credentials in the persisted host —
+    /// the password rides the keyring, the host column stays sanitized.
+    #[test]
+    fn persisted_url_host_has_no_credentials() {
+        use crate::connection::url_sanitize::{strip_userinfo, url_creds};
+        let (store, path) = temp_store();
+        let pasted = "postgres://bob:s3cret@db.example.com:5432/app";
+        let creds = url_creds(pasted).expect("userinfo");
+        assert_eq!(creds.1.as_deref(), Some("s3cret"));
+        let p = ConnectionProfile::new_postgres(
+            "pg-url",
+            strip_userinfo(pasted),
+            5432,
+            "app",
+            creds.0.unwrap_or_default(),
+        );
+        store.upsert(&p).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(
+            got.host.as_deref(),
+            Some("postgres://db.example.com:5432/app")
+        );
+        // The whole row must not contain the secret either.
+        let conn = Connection::open(&path).unwrap();
+        let host: String = conn
+            .query_row(
+                "SELECT host FROM connections WHERE id = ?1",
+                params![p.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!host.contains("s3cret"));
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn ssh_enabled_round_trip() {
         let (store, path) = temp_store();
