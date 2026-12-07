@@ -1,7 +1,8 @@
 //! MCP tools: `list_connections` and `run_query` over the live ConnectionManager.
 
 use crate::connection::{
-    ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind, QueryEvent,
+    assert_read_only, ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind,
+    QueryEvent,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -83,7 +84,7 @@ impl QueryaMcpServer {
     }
 
     #[tool(
-        description = "Run a single read-only SQL statement on a live connection. Only SELECT / WITH / PRAGMA (schema) / EXPLAIN (no ANALYZE) / SHOW / DESCRIBE / VALUES."
+        description = "Run a single read-only SQL statement on a live connection. Only SELECT / WITH / VALUES / SHOW / EXPLAIN (no ANALYZE) / DESCRIBE / PRAGMA reads (no assignment)."
     )]
     fn run_query(
         &self,
@@ -103,6 +104,9 @@ impl QueryaMcpServer {
                 driver.as_str()
             ));
         }
+        // Read-only gate (#2018): the tool description always promised it,
+        // the destructive guard alone let INSERT/UPDATE…WHERE/DDL through.
+        assert_read_only(&args.sql, driver).map_err(|e| e.to_string())?;
 
         let mut columns = Vec::new();
         let mut rows = Vec::new();
@@ -311,6 +315,35 @@ mod tests {
             let qv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
             let qtext = qv["result"]["content"][0]["text"].as_str().unwrap();
             assert!(qtext.contains("alpha") && qtext.contains("beta"), "{qtext}");
+
+            // #2018: the read-only gate rejects writes over MCP.
+            let insert = json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_query",
+                    "arguments": {
+                        "connection_id": "fixture-sqlite",
+                        "sql": "INSERT INTO items (name) VALUES ('gamma')"
+                    }
+                }
+            });
+            reader
+                .get_mut()
+                .write_all(format!("{insert}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let iv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert!(
+                iv.to_string().contains("read-only"),
+                "INSERT was not rejected: {iv}"
+            );
 
             let _ = ctrl.stop_async().await;
         });
