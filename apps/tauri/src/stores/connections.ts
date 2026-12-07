@@ -49,6 +49,8 @@ export type LiveConnection = {
   sshRemotePort?: number | null;
   /** Persisted profile flag (#2029): host/port hold the remote target. */
   sshEnabled?: boolean;
+  /** Canonical TLS mode from the profile (#2020). */
+  sslMode?: string | null;
 };
 
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
@@ -131,6 +133,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       user,
       folderId: p.folder_id ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
+      sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
       sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
@@ -149,6 +152,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
+      sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
       sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
@@ -167,6 +171,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
+      sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
       sshRemotePort: p.ssh_enabled && p.port != null ? Number(p.port) : null,
       connected,
@@ -188,6 +193,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? null,
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      // Folder moves / detaches round-trip through toProfile — dropping this
+      // would silently downgrade the persisted TLS mode (#2020 review).
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -204,6 +212,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? "0",
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      // Symmetry with the server branches: the round-trip must not drop the
+      // persisted TLS mode when redis grows its own (#2020 review).
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -220,6 +231,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
       database_name: conn.database ?? "querya",
       folder_id: conn.folderId ?? null,
       ssh_enabled: conn.sshEnabled === true,
+      ssl_mode: conn.sslMode ?? null,
       sort_order: 0,
       created_at: now,
       updated_at: now,
@@ -362,6 +374,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
+    sslMode?: string | null;
   }) {
     return connectServerDriver("postgres", opts);
   }
@@ -376,6 +389,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
+    sslMode?: string | null;
   }) {
     return connectServerDriver("mysql", opts);
   }
@@ -441,6 +455,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
         sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        sslMode: profile.ssl_mode ?? null,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -523,6 +538,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
         sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        sslMode: profile.ssl_mode ?? null,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -553,6 +569,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       folderId?: string | null;
       id?: string | null;
       ssh?: SshTunnelForm | null;
+      sslMode?: string | null;
     },
   ) {
     const status = useShellStatusStore();
@@ -591,6 +608,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               password: opts.password ?? null,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
+              sslMode: opts.sslMode ?? null,
             })
           : await profilesConnectMysql({
               name,
@@ -605,6 +623,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               password: opts.password ?? null,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
+              sslMode: opts.sslMode ?? null,
             });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
@@ -622,6 +641,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
         sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        sslMode: profile.ssl_mode ?? null,
       };
       upsert(conn);
       nav.setExpanded(conn.id, true);
@@ -696,6 +716,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       folderId: conn.folderId,
       id: conn.id,
       ssh: sshForm,
+      sslMode: conn.sslMode ?? null,
     };
     return conn.driver === "mysql"
       ? connectMysql(opts)

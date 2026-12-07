@@ -33,6 +33,9 @@ pub enum ConnectionConfig {
         password: Option<String>,
         #[serde(default)]
         id: Option<String>,
+        /// Canonical ssl mode from the profile (#2020); `None` → Prefer.
+        #[serde(default)]
+        ssl_mode: Option<String>,
     },
     Mysql {
         host: String,
@@ -43,6 +46,9 @@ pub enum ConnectionConfig {
         password: Option<String>,
         #[serde(default)]
         id: Option<String>,
+        /// Canonical ssl mode from the profile (#2020); `None` → Preferred.
+        #[serde(default)]
+        ssl_mode: Option<String>,
     },
     Redis {
         host: String,
@@ -139,6 +145,7 @@ impl ConnectionRegistry {
                 user,
                 password,
                 id,
+                ssl_mode,
             } => {
                 let session = super::postgres::open_postgres(super::postgres::PostgresConnectParams {
                     host,
@@ -147,6 +154,7 @@ impl ConnectionRegistry {
                     user,
                     password,
                     id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
+                    ssl_mode,
                 })?;
                 Ok(Arc::new(session) as SessionArc)
             }
@@ -157,6 +165,7 @@ impl ConnectionRegistry {
                 user,
                 password,
                 id,
+                ssl_mode,
             } => {
                 let session = super::mysql::open_mysql(super::mysql::MysqlConnectParams {
                     host,
@@ -165,6 +174,7 @@ impl ConnectionRegistry {
                     user,
                     password,
                     id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
+                    ssl_mode,
                 })?;
                 Ok(Arc::new(session) as SessionArc)
             }
@@ -592,6 +602,7 @@ mod tests {
                 user: "u".into(),
                 password: None,
                 id: None,
+                ssl_mode: None,
             })
             .unwrap_err();
         assert!(matches!(err, ConnectionError::InvalidConfig { .. }));
@@ -608,6 +619,7 @@ mod tests {
                 user: "querya".into(),
                 password: Some("querya".into()),
                 id: None,
+                ssl_mode: None,
             })
             .unwrap_err();
         assert!(matches!(err, ConnectionError::InvalidConfig { .. }));
