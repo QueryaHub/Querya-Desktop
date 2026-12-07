@@ -136,6 +136,22 @@ jobs:
           rm -rf src-tauri/target/release/bundle/deb src-tauri/target/release/bundle/appimage
           pnpm tauri:build:linux
 
+      - name: Trim AppImage duplicates (#2051)
+        run: |
+          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)
+          APPDIR=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppDir' | head -1)
+          test -n "$APPIMAGE" && test -n "$APPDIR"
+          BEFORE=$(stat -c%s "$APPIMAGE")
+          TRIMMED="${APPIMAGE%.AppImage}.trimmed.AppImage"
+          apps/tauri/scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
+          AFTER=$(stat -c%s "$TRIMMED")
+          echo "AppImage: $BEFORE → $AFTER bytes"
+          # The encoder libs + duplicate soname chains are ~35 MB
+          # uncompressed; compression absorbs most of it, but the artifact
+          # must still come out smaller, never larger.
+          test "$AFTER" -lt "$BEFORE" || { echo "trim did not shrink the AppImage"; exit 1; }
+          mv "$TRIMMED" "$APPIMAGE"
+
       - name: List bundle artifacts
         run: |
           find src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -print
