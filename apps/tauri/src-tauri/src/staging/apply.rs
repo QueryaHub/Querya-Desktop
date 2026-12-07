@@ -5,7 +5,10 @@
 //!
 //! Drivers: SQLite (`rusqlite`), Postgres / MySQL (`sqlx` via shared runtime).
 
-use super::dml::{lookup_data_type, quote_identifier, SqlDialect, TableMutationPlan};
+use super::dml::{
+    generate_plan, untyped_plan_columns, quote_identifier, GeneratePlanInput, SqlDialect,
+    TableMutationPlan,
+};
 use super::StagingBuffer;
 use crate::connection::mysql::MySqlPool;
 use crate::connection::postgres::PgPool;
@@ -376,21 +379,29 @@ fn apply_staging_with(
     column_types: &ColumnTypes,
     apply: impl FnOnce(&TableMutationPlan) -> Result<ApplyResult, ApplyError>,
 ) -> Result<ApplyResult, ApplyError> {
-    // Per-column guard (#2025 review): the emptiness check alone lets a
-    // column missing from the map — or typeless, e.g. a bare SQLite
-    // column — slip back to untyped literal generation, the exact silent
-    // degradation the fetch exists to prevent.
-    let untyped: Vec<&str> = buffer
-        .columns()
-        .iter()
-        .filter(|col| {
-            !matches!(
-                lookup_data_type(Some(column_types), col),
-                Some(dt) if !dt.trim().is_empty()
-            )
-        })
-        .map(String::as_str)
-        .collect();
+    let input = GeneratePlanInput {
+        dialect,
+        table_name,
+        schema,
+        columns: buffer.columns(),
+        primary_keys: buffer.primary_keys(),
+        original_rows: buffer.original_rows(),
+        modified_cells: buffer.modified_cells(),
+        inserted_rows: buffer.inserted_rows(),
+        deleted_row_indices: buffer.deleted_row_indices(),
+        column_data_types: Some(column_types),
+        column_meta: None,
+    };
+    // Typing guard, scoped to the columns the plan actually types
+    // (#2187 review): an untouched typeless column (bare SQLite, an
+    // expression alias) must not block the apply; one that produces a
+    // literal must not degrade silently. EmptyPlan stays the first outcome
+    // for a clean buffer.
+    let untyped = untyped_plan_columns(&input);
+    let plan = generate_plan(input);
+    if plan.is_empty() {
+        return Err(ApplyError::EmptyPlan);
+    }
     if !untyped.is_empty() {
         return Err(ApplyError::Metadata {
             message: format!(
@@ -398,11 +409,6 @@ fn apply_staging_with(
                 untyped.join(", ")
             ),
         });
-    }
-    let plan =
-        buffer.generate_mutation_plan(dialect, table_name, schema, Some(column_types), None);
-    if plan.is_empty() {
-        return Err(ApplyError::EmptyPlan);
     }
     let result = apply(&plan)?;
     buffer.revert_all();
@@ -623,6 +629,40 @@ mod tests {
             }
             other => panic!("expected Metadata, got {other:?}"),
         }
+    }
+
+    /// #2187 review: a clean buffer still yields EmptyPlan — the typing
+    /// guard only fires for plans that actually type a column.
+    #[test]
+    fn e2e_clean_buffer_empty_plan_wins_over_typeless() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (x, y INTEGER);")
+            .unwrap();
+        let rows = vec![vec!["a".to_string(), "1".to_string()]];
+        let mut buf = StagingBuffer::new(["x", "y"], rows, Vec::<String>::new());
+        let err = apply_staging_sqlite(&conn, &mut buf, "t", None).unwrap_err();
+        assert_eq!(err, ApplyError::EmptyPlan);
+    }
+
+    /// #2187 review: the guard is scoped — a typeless column the plan never
+    /// touches does not block an update that types other columns.
+    #[test]
+    fn e2e_untyped_column_outside_plan_is_allowed() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, note TEXT, raw);
+             INSERT INTO t VALUES (1, 'a', 'zzz');",
+        )
+        .unwrap();
+        let rows = vec![vec![
+            "1".to_string(),
+            "a".to_string(),
+            "zzz".to_string(),
+        ]];
+        let mut buf = StagingBuffer::new(["id", "note", "raw"], rows, ["id"]);
+        buf.set_cell(0, 1, "b"); // note — typed TEXT; raw stays untouched
+        let result = apply_staging_sqlite(&conn, &mut buf, "t", None).unwrap();
+        assert_eq!(result.statements_applied, 1);
     }
 
     /// #2025 review: an empty type lookup (table gone / schema mismatch) is
