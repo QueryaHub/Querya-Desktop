@@ -235,8 +235,11 @@ jobs:
           # burned its whole 45-min timeout that way). NO_PATHCONV keeps the
           # flags literal; cmd start /wait keeps bash attached to the real
           # process; timeout fails the step loudly instead of eating the job.
+          # /D stays UNQUOTED: NSIS documents the bare value form, and a
+          # quoted /D="…" can leave the quotes inside $INSTDIR — the install
+          # then lands in a directory no probe looks for.
           MSYS_NO_PATHCONV=1 timeout -k 10 300 \
-            cmd /c start /wait "" "$SETUP" /S /D="$INSTALL_DIR" \
+            cmd /c start /wait "" "$SETUP" /S /D=$INSTALL_DIR \
             || { echo "NSIS silent install failed or timed out"; exit 1; }
           # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
           # not productName — derive both lists from cargo metadata so a rename
@@ -263,8 +266,18 @@ jobs:
               ROOT=$(dirname "$FOUND")
             else
               echo "install diagnostics — pwd: $(pwd)"
+              echo "INSTALL_DIR=$INSTALL_DIR"
+              ls -la "$INSTALL_DIR" 2>/dev/null || echo "INSTALL_DIR absent"
               echo "USERPROFILE=$USERPROFILE LOCALAPPDATA=$LOCALAPPDATA PROGRAMFILES=$PROGRAMFILES"
-              find "$USERPROFILE" -maxdepth 3 -name "*.exe" 2>/dev/null | head -10 || true
+              # Any Querya-ish exe under the usual roots — catches a
+              # productName-named install (`Querya.exe`) too, not just the
+              # cargo-bin name.
+              find "$USERPROFILE/AppData/Local" "$USERPROFILE/AppData/Roaming" \
+                "$PROGRAMFILES" -maxdepth 5 -iname "*querya*.exe" 2>/dev/null | head -10 || true
+              echo "LOCALAPPDATA contents:"
+              ls "$LOCALAPPDATA" 2>/dev/null | head -25 || true
+              echo "Program Files contents:"
+              ls "$PROGRAMFILES" 2>/dev/null | grep -i querya || echo "(no querya in Program Files)"
             fi
           fi
           test -x "$ROOT/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
