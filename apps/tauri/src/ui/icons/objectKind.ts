@@ -14,11 +14,29 @@ const FOLDER_ICONS: Record<string, QueryaIconName> = {
   Types: "type",
 };
 
+/**
+ * Per-(kind,name) memo (#2046): a 1000-table schema re-resolves the same
+ * handful of mappings on every tree render. Bounded — schemas are small,
+ * and the cap keeps a pathological tree from growing it forever.
+ */
+const iconMemo = new Map<string, QueryaIconName>();
+const ICON_MEMO_CAP = 2000;
+
 /** Map a tree node to a Querya icon (Flutter `QueryaIcons` parity). */
 export function iconForObjectNode(
   kind: SqlObjectKind,
   name?: string,
 ): QueryaIconName {
+  const key = `${kind}\u0000${name ?? ""}`;
+  const hit = iconMemo.get(key);
+  if (hit !== undefined) return hit;
+  const icon = resolveIcon(kind, name);
+  if (iconMemo.size >= ICON_MEMO_CAP) iconMemo.clear();
+  iconMemo.set(key, icon);
+  return icon;
+}
+
+function resolveIcon(kind: SqlObjectKind, name?: string): QueryaIconName {
   if (kind === "folder") {
     return (name && FOLDER_ICONS[name]) || "folder";
   }
