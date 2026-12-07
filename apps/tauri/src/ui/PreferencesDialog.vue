@@ -158,6 +158,19 @@ function setMcpShared(id: string, on: boolean) {
   prefs.state.mcpSharedIds = [...set];
 }
 
+const mcpStoppedLabel =
+  "Stopped — enable to expose Querya tools to MCP clients";
+
+const mcpLiveLabel = computed(() => {
+  const st = mcpLive.value;
+  if (!st) return mcpStoppedLabel;
+  if (st.kind === "running") {
+    const sessions = st.sessionCount === 1 ? "" : "s";
+    return `Running · port ${st.port} · ${st.sessionCount} session${sessions}`;
+  }
+  return mcpStoppedLabel;
+});
+
 async function refreshMcp() {
   try {
     mcpLive.value = await mcpStatus();
@@ -174,7 +187,7 @@ async function applyMcpEnabled(want: boolean) {
   try {
     mcpLive.value = want ? await mcpStart() : await mcpStop();
     syncingMcpToggle.value = true;
-    prefs.state.mcpEnabled = mcpLive.value.running;
+    prefs.state.mcpEnabled = mcpLive.value.kind === "running";
   } catch (err) {
     mcpMsg.value = String(err);
     syncingMcpToggle.value = true;
@@ -206,7 +219,7 @@ watch(
   async ([open, cat]) => {
     if (!open || cat !== "mcp") return;
     await refreshMcp();
-    if (prefs.state.mcpEnabled && !mcpLive.value?.running) {
+    if (prefs.state.mcpEnabled && mcpLive.value?.kind !== "running") {
       await applyMcpEnabled(true);
     }
   },
@@ -677,11 +690,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             <label class="switch-row">
               <div class="switch-copy">
                 <span class="t">Enable MCP server</span>
-                <span class="s">{{
-                  mcpLive?.running
-                    ? `Running · port ${mcpLive.port ?? "—"} · ${mcpLive.sessionCount} session${mcpLive.sessionCount === 1 ? "" : "s"}`
-                    : "Stopped — enable to expose Querya tools to MCP clients"
-                }}</span>
+                <span class="s">{{ mcpLiveLabel }}</span>
               </div>
               <input
                 type="checkbox"
