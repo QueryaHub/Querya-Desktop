@@ -69,7 +69,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     rowCount.value = acc.rowCount || acc.rows.length;
     elapsedMs.value = acc.elapsedMs;
     affectedRows.value = acc.affectedRows;
-    error.value = acc.error;
+    // acc.error is typed (#2116); rendering goes through the shared
+    // formatter so the status bar shows the same text as a rejected invoke.
+    error.value = acc.error ? formatConnectionError(acc.error) : null;
   }
 
   function syncStagingBaseline() {
@@ -110,7 +112,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       syncScalars();
     }
     if (ev.type === "error") {
-      error.value = acc.error;
+      error.value = acc.error ? formatConnectionError(acc.error) : null;
       useGridStagingStore().clear();
     } else if (ev.type === "done") {
       syncStagingBaseline();
