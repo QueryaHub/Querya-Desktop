@@ -39,3 +39,22 @@ pub fn mcp_shim_executable() -> Result<PathBuf, String> {
         "{NAME} not found next to the app (build --bin querya-mcp or set QUERYA_MCP_SHIM)"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::NAME;
+
+    #[test]
+    fn sidecar_is_a_declared_bin() {
+        let manifest = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+        )
+        .expect("read Cargo.toml");
+        let stem = NAME.strip_suffix(".exe").unwrap_or(NAME);
+        assert!(
+            manifest.contains(&format!("name = \"{stem}\"")),
+            "{NAME} is not a declared [[bin]] — the package jobs assert it \
+             sits beside the app binary"
+        );
+    }
+}
