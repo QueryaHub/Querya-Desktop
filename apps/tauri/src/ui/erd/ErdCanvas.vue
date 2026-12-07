@@ -8,6 +8,7 @@ import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/controls/dist/style.css";
 import type { ErdSchema } from "../../api/connection";
+import { useQueryaMotion } from "../../motion";
 import ErdTableNode from "./ErdTableNode.vue";
 import { schemaToFlow, type ErdTableNodeData } from "./layout";
 
@@ -23,9 +24,12 @@ const edges = ref<Edge[]>([]);
 const nodeTypes = { erdTable: markRaw(ErdTableNode) };
 
 const { fitView, onNodesInitialized } = useVueFlow({ id: FLOW_ID });
+// The fitView pan duration follows the motion level: 200 full / 100
+// reduced / 0 off — a hard-coded 200 ignored the preference (#2147).
+const motion = useQueryaMotion();
 
 onNodesInitialized(() => {
-  void fitView({ padding: 0.15, duration: 200 });
+  void fitView({ padding: 0.15, duration: motion.duration("standard") });
 });
 
 const empty = computed(
@@ -44,7 +48,7 @@ watch(
     nodes.value = mapped.nodes;
     edges.value = mapped.edges;
     await nextTick();
-    void fitView({ padding: 0.15, duration: 200 });
+    void fitView({ padding: 0.15, duration: motion.duration("standard") });
   },
   { immediate: true },
 );
