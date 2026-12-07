@@ -1306,7 +1306,7 @@ pub async fn ext_host_ping(
 pub async fn ext_host_stop(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
     session_id: String,
-) -> Result<(), String> {
+) -> Result<crate::extensions::ExtensionStopOutcome, String> {
     host.stop(&session_id).await
 }
 

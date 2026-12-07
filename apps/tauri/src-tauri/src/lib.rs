@@ -16,7 +16,7 @@ pub use connection::{
 };
 pub use profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 pub use secrets::{KeyringSecretStore, MemorySecretStore, SecretError, SecretStore, SharedSecretStore};
-pub use extensions::{ExtensionHost, ExtensionSessionInfo};
+pub use extensions::{ExtensionHost, ExtensionSessionInfo, ExtensionStopOutcome};
 pub use mcp::{McpController, McpError, McpStatus};
 pub use ssh_tunnel::{
     SshTunnelError, SshTunnelInfo, SshTunnelOpenRequest, SshTunnelRegistry,
