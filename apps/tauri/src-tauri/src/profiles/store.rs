@@ -349,11 +349,14 @@ impl ProfileStore {
                 sort_order = excluded.sort_order,
                 updated_at = excluded.updated_at,
                 ssh_enabled = excluded.ssh_enabled,
-                bastion_host = excluded.bastion_host,
-                bastion_port = excluded.bastion_port,
-                bastion_username = excluded.bastion_username,
-                bastion_auth = excluded.bastion_auth,
-                bastion_key_path = excluded.bastion_key_path,
+                -- COALESCE: folder-move style upserts arrive from a
+                -- LiveConnection that carries no bastion fields; without
+                -- this they would NULL out the persisted form (#2150 review).
+                bastion_host = COALESCE(excluded.bastion_host, connections.bastion_host),
+                bastion_port = COALESCE(excluded.bastion_port, connections.bastion_port),
+                bastion_username = COALESCE(excluded.bastion_username, connections.bastion_username),
+                bastion_auth = COALESCE(excluded.bastion_auth, connections.bastion_auth),
+                bastion_key_path = COALESCE(excluded.bastion_key_path, connections.bastion_key_path),
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -475,9 +478,12 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
     if current < 3 {
         // Idempotent, same self-heal as the v2 ssh_enabled ALTER (#2150):
         // a half-applied migration must not fail the batch.
+        // Gate on the LAST column of the batch: a partial application (crash
+        // between ALTERs) must re-run the whole batch, not skip it
+        // (#2150 review).
         let has_bastion_col: bool = conn.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
-             WHERE name = 'bastion_host'",
+             WHERE name = 'bastion_key_path'",
             [],
             |r| r.get(0),
         )?;
@@ -685,6 +691,33 @@ mod tests {
         assert_eq!(got2.bastion_host, got.bastion_host);
         assert_eq!(got2.bastion_key_path, got.bastion_key_path);
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2150 review: a folder-move upsert arrives from a LiveConnection that
+    /// carries no bastion fields — the COALESCE upsert must preserve the
+    /// persisted form instead of NULLing it.
+    #[test]
+    fn folder_move_upsert_preserves_bastion() {
+        let (store, path) = temp_store();
+        let mut p = ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        p.bastion_host = Some("bastion".into());
+        p.bastion_port = Some(22);
+        p.bastion_username = Some("su".into());
+        p.bastion_auth = Some("password".into());
+        store.upsert(&p).unwrap();
+
+        let mut moved = ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        moved.id = p.id.clone();
+        moved.folder_id = Some("folder-9".into());
+        store.upsert(&moved).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got.bastion_host.as_deref(), Some("bastion"));
+        assert_eq!(got.bastion_port, Some(22));
+        assert_eq!(got.bastion_username.as_deref(), Some("su"));
+        assert_eq!(got.bastion_auth.as_deref(), Some("password"));
+        assert_eq!(got.folder_id.as_deref(), Some("folder-9"));
         let _ = std::fs::remove_file(&path);
     }
 
