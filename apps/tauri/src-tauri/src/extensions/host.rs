@@ -99,32 +99,28 @@ impl ExtensionHost {
             let tail = Arc::clone(&stderr_tail);
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stderr);
-                let mut line = String::new();
+                let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
                 loop {
-                    line.clear();
-                    // `take` caps the READ itself: one gigantic line cannot
-                    // inflate the allocation before the truncate below
-                    // (security review on #2023). A cut mid-line simply
-                    // continues as the next entry.
+                    buf.clear();
+                    // `take` caps the READ in bytes: one gigantic line cannot
+                    // inflate the allocation (security review on #2023). A cut
+                    // mid-character decodes lossily; the remainder continues
+                    // as the next entry.
                     match (&mut reader)
                         .take(STDERR_MAX_LINE as u64)
-                        .read_line(&mut line)
+                        .read_until(b'\n', &mut buf)
                         .await
                     {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
-                            if line.len() > STDERR_MAX_LINE {
-                                let mut cut = STDERR_MAX_LINE;
-                                while !line.is_char_boundary(cut) {
-                                    cut -= 1;
-                                }
-                                line.truncate(cut);
+                            let line = String::from_utf8_lossy(&buf)
+                                .trim_end_matches(['\n', '\r'])
+                                .to_owned();
+                            let mut ring = tail.lock().await;
+                            if ring.len() >= STDERR_TAIL_LINES {
+                                ring.pop_front();
                             }
-                            let mut buf = tail.lock().await;
-                            if buf.len() >= STDERR_TAIL_LINES {
-                                buf.pop_front();
-                            }
-                            buf.push_back(line.trim_end_matches(['\n', '\r']).to_owned());
+                            ring.push_back(line);
                         }
                     }
                 }
@@ -140,7 +136,13 @@ impl ExtensionHost {
                 HANDSHAKE_TIMEOUT,
             )
             .await
-            .map_err(|e| format!("system.handshake failed: {e}"))?;
+            .map_err(|e| {
+                // The session never lands in the registry — nothing would
+                // abort the drain for us (the child's kill_on_drop closes
+                // the pipe, but an inherited fd could keep it parked).
+                drain.abort();
+                format!("system.handshake failed: {e}")
+            })?;
 
         let extension_id = handshake
             .get("extensionId")
