@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { dbApplyStaging } from "../api/staging";
 import { formatConnectionError } from "../api/connection";
-import { rowsToStrings, StagingBuffer } from "../staging/buffer";
+import { StagingBuffer } from "../staging/buffer";
 
 export type StagingTableTarget = {
   connectionId: string;
@@ -16,7 +16,11 @@ export type StagingTableTarget = {
  * Dirty markers (#1890); apply / discard IPC (#1891).
  */
 export const useGridStagingStore = defineStore("gridStaging", () => {
-  const buffer = ref<StagingBuffer | null>(null);
+  // Shallow on purpose (#2045): the buffer's Map/Set internals mutate
+  // without reassigning `buffer`; deep reactivity proxied every mutation
+  // for nothing — the mirrored `revision` is the reactivity signal, and
+  // the computeds below read it explicitly.
+  const buffer = shallowRef<StagingBuffer | null>(null);
   /** Mirrors buffer revision so Vue / Glide can watch cheaply. */
   const revision = ref(0);
   const target = ref<StagingTableTarget | null>(null);
@@ -24,9 +28,18 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
   const applyError = ref<string | null>(null);
   const selectedRowIndex = ref<number | null>(null);
 
-  const isDirty = computed(() => buffer.value?.isDirty() ?? false);
-  const changeCount = computed(() => buffer.value?.changeCount() ?? 0);
-  const rowCount = computed(() => buffer.value?.totalRowCount() ?? 0);
+  const isDirty = computed(() => {
+    void revision.value;
+    return buffer.value?.isDirty() ?? false;
+  });
+  const changeCount = computed(() => {
+    void revision.value;
+    return buffer.value?.changeCount() ?? 0;
+  });
+  const rowCount = computed(() => {
+    void revision.value;
+    return buffer.value?.totalRowCount() ?? 0;
+  });
   const canApply = computed(
     () =>
       isDirty.value &&
@@ -48,13 +61,12 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
   }
 
   function attachFromQuery(columns: string[], rows: unknown[][]) {
-    const stringRows = rowsToStrings(rows);
+    // Lazy baseline (#2045): no String() per cell until the user edits.
     const pks = target.value?.primaryKeys ?? [];
     if (!buffer.value) {
-      buffer.value = new StagingBuffer(columns, stringRows, pks);
-    } else {
-      buffer.value.replaceBaseline(columns, stringRows, pks);
+      buffer.value = new StagingBuffer(columns, [], pks);
     }
+    buffer.value.setLazyBaseline(columns, rows, pks);
     applyError.value = null;
     bump();
   }
