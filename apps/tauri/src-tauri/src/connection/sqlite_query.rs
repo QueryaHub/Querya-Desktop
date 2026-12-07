@@ -112,6 +112,16 @@ fn stream_rows(
     Ok(())
 }
 
+/// #2035: JS doubles lose precision beyond ±2^53 — big integers travel
+/// as strings so grid / staging / WHERE keep the exact id.
+fn json_i64(v: i64) -> serde_json::Value {
+    if v.unsigned_abs() > (1u64 << 53) - 1 {
+        serde_json::Value::String(v.to_string())
+    } else {
+        serde_json::Value::Number(v.into())
+    }
+}
+
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
@@ -119,7 +129,7 @@ fn elapsed_ms(started: Instant) -> u64 {
 fn value_ref_to_json(v: ValueRef<'_>) -> serde_json::Value {
     match v {
         ValueRef::Null => serde_json::Value::Null,
-        ValueRef::Integer(i) => serde_json::json!(i),
+        ValueRef::Integer(i) => json_i64(i),
         ValueRef::Real(f) => {
             if f.is_finite() {
                 serde_json::json!(f)
@@ -259,5 +269,14 @@ mod tests {
         })
         .unwrap_err();
         assert!(matches!(err, ConnectionError::Io { .. }));
+    }
+
+    #[test]
+    fn big_integers_go_as_strings() {
+        assert_eq!(json_i64(42), serde_json::json!(42));
+        assert_eq!(
+            json_i64(9007199254740993),
+            serde_json::Value::String("9007199254740993".into())
+        );
     }
 }
