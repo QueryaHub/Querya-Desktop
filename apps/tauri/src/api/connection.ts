@@ -449,6 +449,38 @@ export function isConnectionError(err: unknown): err is ConnectionError {
   );
 }
 
+/**
+ * Auth-class driver errors, Flutter `AuthFailedException` parity (#2133):
+ * the marker list mirrors `database_error_mapper.dart`. Sqlx surfaces auth
+ * rejections as Driver errors with engine-specific text, so the class is a
+ * substring match on the message — the same trade-off Flutter made.
+ */
+const AUTH_ERROR_MARKERS = [
+  "password authentication failed",
+  "access denied for user",
+  "authentication failed",
+  "authentication rejected",
+  "auth failed",
+  "wrongpass",
+  "noauth",
+  "invalid password",
+  "invalid username-password",
+  "sqlstate 28p01",
+  "sqlstate 28000",
+];
+
+export function isAuthError(err: unknown): boolean {
+  let message = "";
+  if (typeof err === "string") {
+    message = err;
+  } else if (typeof err === "object" && err !== null && "message" in err) {
+    const m = (err as { message: unknown }).message;
+    if (typeof m === "string") message = m;
+  }
+  const lower = message.toLowerCase();
+  return AUTH_ERROR_MARKERS.some((marker) => lower.includes(marker));
+}
+
 export function formatConnectionError(err: unknown): string {
   if (typeof err === "string") return err;
   if (isConnectionError(err)) {
