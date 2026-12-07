@@ -178,3 +178,105 @@ jobs:
             apps/tauri/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 14
+
+  package-windows:
+    name: Windows installers (NSIS + MSI)
+    # Proves `tauri.windows.conf.json` targets for release (#1908). Heavier than
+    # check/test — keep on epic pushes + manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build NSIS + MSI
+        shell: bash
+        run: |
+          # rust-cache may restore stale bundles; drop them so the asserted
+          # artifacts are provably the ones just built (parity: package-linux).
+          rm -rf src-tauri/target/release/bundle/nsis src-tauri/target/release/bundle/msi
+          pnpm tauri:build:windows
+
+      - name: List bundle artifacts
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print
+          test -n "$(find src-tauri/target/release/bundle/nsis -name '*-setup.exe' 2>/dev/null)"
+          test -n "$(find src-tauri/target/release/bundle/msi -name '*.msi' 2>/dev/null)"
+
+      - name: Install smoke test (sidecars beside the main binary)
+        shell: bash
+        run: |
+          mapfile -t SETUPS < <(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | sort)
+          test "${#SETUPS[@]}" -eq 1 || { echo "expected exactly 1 setup.exe, got ${#SETUPS[@]}"; exit 1; }
+          SETUP="${SETUPS[0]}"
+          INSTALL_DIR="$RUNNER_TEMP/querya-install"
+          # MSYS mangles a bare /S into the path S:\ — the installer then opens
+          # its GUI and waits for a phantom user forever (the first dispatch
+          # burned its whole 45-min timeout that way). NO_PATHCONV keeps the
+          # flags literal; cmd start /wait keeps bash attached to the real
+          # process; timeout fails the step loudly instead of eating the job.
+          MSYS_NO_PATHCONV=1 timeout -k 10 300 \
+            cmd /c start /wait "" "$SETUP" /S /D="$INSTALL_DIR" \
+            || { echo "NSIS silent install failed or timed out"; exit 1; }
+          # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
+          # not productName — derive both lists from cargo metadata so a rename
+          # or a new [[bin]] fails this gate instead of rotting here.
+          # The manifest lives in src-tauri/, not in the job working directory.
+          # Fail closed: a metadata/jq/grep failure kills the step instead
+          # of quietly checking a hardcoded list that may have drifted.
+          BINS=$(cargo metadata --no-deps --format-version 1 \
+            --manifest-path src-tauri/Cargo.toml \
+            | jq -r '.packages[0].targets[] | select(.kind[] == "bin") | .name')
+          MAIN_BIN=$(echo "$BINS" | grep -v '^querya-' | head -1)
+          SIDECARS=$(echo "$BINS" | grep '^querya-')
+          test -n "$MAIN_BIN" || { echo "no main bin derived"; exit 1; }
+          # The installer exits 0 even when /D is not honoured — accept
+          # wherever it actually landed instead of assuming INSTALL_DIR.
+          ROOT="$INSTALL_DIR"
+          if [ ! -f "$ROOT/$MAIN_BIN.exe" ]; then
+            # `|| true`: find exits 1 when a search dir is absent, and
+            # pipefail + set -e would kill the step silently before the
+            # diagnostics print.
+            FOUND=$(find "$USERPROFILE" "$PROGRAMFILES" "$PROGRAMFILES(X86)" "$LOCALAPPDATA" "$RUNNER_TEMP" \
+              -maxdepth 5 -name "${MAIN_BIN}.exe" 2>/dev/null | head -1 || true)
+            if [ -n "$FOUND" ]; then
+              ROOT=$(dirname "$FOUND")
+            else
+              echo "install diagnostics — pwd: $(pwd)"
+              echo "USERPROFILE=$USERPROFILE LOCALAPPDATA=$LOCALAPPDATA PROGRAMFILES=$PROGRAMFILES"
+              find "$USERPROFILE" -maxdepth 3 -name "*.exe" 2>/dev/null | head -10 || true
+            fi
+          fi
+          test -x "$ROOT/$MAIN_BIN.exe" || { echo "$MAIN_BIN.exe not installed"; exit 1; }
+          for sidecar in $SIDECARS; do
+            test -x "$ROOT/$sidecar.exe" || { echo "sidecar missing: $sidecar.exe (looked in $ROOT)"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-windows-packages
+          path: |
+            apps/tauri/src-tauri/target/release/bundle/nsis/*.exe
+            apps/tauri/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14

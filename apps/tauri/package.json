@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:build:linux": "tauri build --bundles appimage,deb",
+    "tauri:build:windows": "tauri build --bundles nsis,msi",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
