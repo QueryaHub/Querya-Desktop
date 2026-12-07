@@ -3,16 +3,22 @@
 use super::rpc::{JsonRpcStdioClient, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound of the stderr diagnostic tail (#2023) — diagnostics, not a log sink.
+const STDERR_TAIL_LINES: usize = 200;
+/// A single overlong stderr line is cut here (char-boundary safe) so one
+/// chatty write cannot inflate the ring buffer's memory.
+const STDERR_MAX_LINE: usize = 4096;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +33,8 @@ struct LiveSession {
     info: ExtensionSessionInfo,
     child: Child,
     rpc: Arc<JsonRpcStdioClient>,
+    /// Bounded tail of the child's stderr, fed by the drain task (#2023).
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
 
 /// In-process registry of running extension sessions.
@@ -72,6 +80,44 @@ impl ExtensionHost {
             .stdout
             .take()
             .ok_or_else(|| "extension stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "extension stderr unavailable".to_string())?;
+
+        // Drain the stderr pipe into a bounded ring buffer: an unread pipe
+        // fills (~64K) and a chatty extension then blocks mid-write, stalling
+        // every RPC behind its timeout — the session is alive but dead in
+        // practice (#2023). The task ends on child exit (EOF) or kill.
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        {
+            let tail = Arc::clone(&stderr_tail);
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if line.len() > STDERR_MAX_LINE {
+                                let mut cut = STDERR_MAX_LINE;
+                                while !line.is_char_boundary(cut) {
+                                    cut -= 1;
+                                }
+                                line.truncate(cut);
+                            }
+                            let mut buf = tail.lock().await;
+                            if buf.len() >= STDERR_TAIL_LINES {
+                                buf.pop_front();
+                            }
+                            buf.push_back(line.trim_end_matches(['\n', '\r']).to_owned());
+                        }
+                    }
+                }
+            });
+        }
 
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
@@ -109,9 +155,20 @@ impl ExtensionHost {
                 info: info.clone(),
                 child,
                 rpc,
+                stderr_tail,
             },
         );
         Ok(info)
+    }
+
+    /// Recent stderr lines captured from the extension process, oldest first
+    /// — bounded diagnostics for the UI/dev console (#2023).
+    pub async fn stderr_tail(&self, session_id: &str) -> Vec<String> {
+        let guard = self.sessions.lock().await;
+        match guard.get(session_id) {
+            Some(session) => session.stderr_tail.lock().await.iter().cloned().collect(),
+            None => Vec::new(),
+        }
     }
 
     pub async fn call(
