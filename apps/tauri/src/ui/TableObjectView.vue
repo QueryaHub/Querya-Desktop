@@ -54,6 +54,9 @@ async function loadTableData() {
   if (!obj || !c) return;
 
   query.reset();
+  // This load's run token (#2033): reset() bumped `generation`, so a newer
+  // selection invalidates every await continuation below.
+  const gen = query.generation;
   staging.setTarget(null);
 
   if (c.mock) {
@@ -87,6 +90,7 @@ async function loadTableData() {
   status.setQueryMetrics({ message: `Loading ${obj.name}…`, busy: true });
   try {
     const pks = await resolvePrimaryKeys(c.id, obj.name, obj.objectId);
+    if (query.generation !== gen) return; // a newer table took over (#2033)
     staging.setTarget({
       connectionId: c.id,
       tableName: obj.name,
@@ -98,7 +102,8 @@ async function loadTableData() {
       (c.driver === "postgres" || c.driver === "mysql") && obj.schema
         ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
         : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
-    await dbExecuteQuery(c.id, sql, (ev) => query.feedEvent(ev));
+    await dbExecuteQuery(c.id, sql, query.guardFeed(gen));
+    if (query.generation !== gen) return; // stale stream finished late (#2033)
     status.setQueryMetrics({
       message: `${query.rowCount} rows · ${query.columns.length} cols`,
       busy: false,
@@ -107,12 +112,13 @@ async function loadTableData() {
       durationMs: query.elapsedMs,
     });
   } catch (err) {
+    if (query.generation !== gen) return; // stale failure (#2033)
     status.setQueryMetrics({
       message: formatConnectionError(err),
       busy: false,
     });
   } finally {
-    query.running = false;
+    if (query.generation === gen) query.running = false;
   }
 }
 
