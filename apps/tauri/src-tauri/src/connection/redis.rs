@@ -138,7 +138,7 @@ impl RedisSession {
                 out.push(RedisKeyMeta {
                     key: key.clone(),
                     key_type,
-                    ttl,
+                    ttl: Ttl::from_redis(ttl),
                 });
             }
             Ok(out)
@@ -148,29 +148,18 @@ impl RedisSession {
     /// Load key contents by TYPE (Flutter `RedisKeyEditor._load` parity).
     pub fn read_key(&self, key: &str) -> ConnectionResult<RedisKeyView> {
         let key_type = self.key_type(key)?;
-        let ttl = self.ttl(key)?;
+        let ttl = Ttl::from_redis(self.ttl(key)?);
         match key_type.as_str() {
-            "none" => Ok(RedisKeyView {
+            "none" => Ok(RedisKeyView::None {
                 key: key.to_owned(),
-                key_type,
                 ttl,
-                string_value: None,
-                hash_fields: vec![],
-                list_values: vec![],
-                set_members: vec![],
-                zset_members: vec![],
             }),
             "string" => {
-                let string_value = self.get(key)?;
-                Ok(RedisKeyView {
+                let value = self.get(key)?;
+                Ok(RedisKeyView::String {
                     key: key.to_owned(),
-                    key_type,
                     ttl,
-                    string_value,
-                    hash_fields: vec![],
-                    list_values: vec![],
-                    set_members: vec![],
-                    zset_members: vec![],
+                    value,
                 })
             }
             "hash" => self.with_connection(|c| {
@@ -183,15 +172,10 @@ impl RedisSession {
                     .map(|(field, value)| RedisHashField { field, value })
                     .collect();
                 hash_fields.sort_by(|a, b| a.field.cmp(&b.field));
-                Ok(RedisKeyView {
+                Ok(RedisKeyView::Hash {
                     key: key.to_owned(),
-                    key_type,
                     ttl,
-                    string_value: None,
-                    hash_fields,
-                    list_values: vec![],
-                    set_members: vec![],
-                    zset_members: vec![],
+                    fields: hash_fields,
                 })
             }),
             "list" => self.with_connection(|c| {
@@ -201,15 +185,10 @@ impl RedisSession {
                     .arg(199)
                     .query(c)
                     .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                Ok(RedisKeyView {
+                Ok(RedisKeyView::List {
                     key: key.to_owned(),
-                    key_type,
                     ttl,
-                    string_value: None,
-                    hash_fields: vec![],
-                    list_values,
-                    set_members: vec![],
-                    zset_members: vec![],
+                    values: list_values,
                 })
             }),
             "set" => self.with_connection(|c| {
@@ -218,15 +197,10 @@ impl RedisSession {
                     .query(c)
                     .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
                 set_members.sort();
-                Ok(RedisKeyView {
+                Ok(RedisKeyView::Set {
                     key: key.to_owned(),
-                    key_type,
                     ttl,
-                    string_value: None,
-                    hash_fields: vec![],
-                    list_values: vec![],
-                    set_members,
-                    zset_members: vec![],
+                    members: set_members,
                 })
             }),
             "zset" => self.with_connection(|c| {
@@ -241,26 +215,16 @@ impl RedisSession {
                     .into_iter()
                     .map(|(member, score)| RedisZsetMember { member, score })
                     .collect();
-                Ok(RedisKeyView {
+                Ok(RedisKeyView::ZSet {
                     key: key.to_owned(),
-                    key_type,
                     ttl,
-                    string_value: None,
-                    hash_fields: vec![],
-                    list_values: vec![],
-                    set_members: vec![],
-                    zset_members,
+                    members: zset_members,
                 })
             }),
-            other => Ok(RedisKeyView {
+            other => Ok(RedisKeyView::Unsupported {
                 key: key.to_owned(),
-                key_type: other.to_owned(),
                 ttl,
-                string_value: None,
-                hash_fields: vec![],
-                list_values: vec![],
-                set_members: vec![],
-                zset_members: vec![],
+                raw: other.to_owned(),
             }),
         }
     }
@@ -311,7 +275,27 @@ pub struct RedisScanPage {
 pub struct RedisKeyMeta {
     pub key: String,
     pub key_type: String,
-    pub ttl: i64,
+    pub ttl: Ttl,
+}
+
+/// TTL reply without the magic numbers leaking: Redis answers -1 for
+/// "exists, no expiry" and -2 for "key absent" (#2115).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Ttl {
+    NoExpiry,
+    Absent,
+    Seconds { seconds: i64 },
+}
+
+impl Ttl {
+    pub fn from_redis(raw: i64) -> Self {
+        match raw {
+            -1 => Self::NoExpiry,
+            -2 => Self::Absent,
+            seconds => Self::Seconds { seconds },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,18 +312,45 @@ pub struct RedisZsetMember {
     pub score: f64,
 }
 
-/// Typed key payload for the browser (Flutter `RedisKeyEditor` load).
+/// Typed key payload for the browser (Flutter `RedisKeyEditor` load) —
+/// one variant per Redis type, so a hash view can never carry zset
+/// members (#2115). `Unsupported` keeps future types (stream, …)
+/// renderable with their raw name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RedisKeyView {
-    pub key: String,
-    pub key_type: String,
-    pub ttl: i64,
-    pub string_value: Option<String>,
-    pub hash_fields: Vec<RedisHashField>,
-    pub list_values: Vec<String>,
-    pub set_members: Vec<String>,
-    pub zset_members: Vec<RedisZsetMember>,
+#[serde(tag = "keyType", rename_all = "lowercase")]
+pub enum RedisKeyView {
+    None { key: String, ttl: Ttl },
+    /// `value` stays `None` only if the key expired between TYPE and GET.
+    String {
+        key: String,
+        ttl: Ttl,
+        value: Option<String>,
+    },
+    Hash {
+        key: String,
+        ttl: Ttl,
+        fields: Vec<RedisHashField>,
+    },
+    List {
+        key: String,
+        ttl: Ttl,
+        values: Vec<String>,
+    },
+    Set {
+        key: String,
+        ttl: Ttl,
+        members: Vec<String>,
+    },
+    ZSet {
+        key: String,
+        ttl: Ttl,
+        members: Vec<RedisZsetMember>,
+    },
+    Unsupported {
+        key: String,
+        ttl: Ttl,
+        raw: String,
+    },
 }
 
 /// Open a Redis TCP session and smoke with PING.
@@ -526,8 +537,12 @@ mod tests {
             })
             .unwrap();
         let view = session.read_key(&hash_key).unwrap();
-        assert_eq!(view.key_type, "hash");
-        assert!(view.hash_fields.iter().any(|f| f.field == "name" && f.value == "Ada"));
+        match view {
+            RedisKeyView::Hash { fields, .. } => {
+                assert!(fields.iter().any(|f| f.field == "name" && f.value == "Ada"));
+            }
+            other => panic!("expected hash view, got {other:?}"),
+        }
         let _ = session.with_connection(|c| {
             let _: () = redis::cmd("DEL")
                 .arg(&hash_key)

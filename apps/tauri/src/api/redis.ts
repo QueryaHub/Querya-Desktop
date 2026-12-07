@@ -7,10 +7,16 @@ export type RedisScanPage = {
   keys: string[];
 };
 
+/** TTL without the -1/-2 magic numbers (#2115). */
+export type Ttl =
+  | { kind: "noExpiry" }
+  | { kind: "absent" }
+  | { kind: "seconds"; seconds: number };
+
 export type RedisKeyMeta = {
   key: string;
   keyType: string;
-  ttl: number;
+  ttl: Ttl;
 };
 
 export type RedisHashField = {
@@ -23,16 +29,15 @@ export type RedisZsetMember = {
   score: number;
 };
 
-export type RedisKeyView = {
-  key: string;
-  keyType: string;
-  ttl: number;
-  stringValue: string | null;
-  hashFields: RedisHashField[];
-  listValues: string[];
-  setMembers: string[];
-  zsetMembers: RedisZsetMember[];
-};
+/** One variant per Redis type — a hash view never carries zset members (#2115). */
+export type RedisKeyView =
+  | { keyType: "none"; key: string; ttl: Ttl }
+  | { keyType: "string"; key: string; ttl: Ttl; value: string | null }
+  | { keyType: "hash"; key: string; ttl: Ttl; fields: RedisHashField[] }
+  | { keyType: "list"; key: string; ttl: Ttl; values: string[] }
+  | { keyType: "set"; key: string; ttl: Ttl; members: string[] }
+  | { keyType: "zset"; key: string; ttl: Ttl; members: RedisZsetMember[] }
+  | { keyType: "unsupported"; key: string; ttl: Ttl; raw: string };
 
 export async function dbConnectRedis(opts: {
   host: string;
