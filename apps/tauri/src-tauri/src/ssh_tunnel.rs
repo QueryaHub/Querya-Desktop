@@ -2,7 +2,8 @@
 
 use russh::client::{self, Config};
 use russh::keys::known_hosts::{
-    check_known_hosts, check_known_hosts_path, learn_known_hosts, learn_known_hosts_path,
+    check_known_hosts, check_known_hosts_path, known_host_keys, known_host_keys_path,
+    learn_known_hosts, learn_known_hosts_path,
 };
 use russh::keys::{decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
@@ -96,6 +97,19 @@ impl client::Handler for ClientHandler {
         };
         if known {
             return Ok(true);
+        }
+        // `Ok(false)` also covers «host recorded with a different key
+        // algorithm» — distinguish it from a truly unseen host so the pin
+        // never widens silently (a stale RSA line would keep validating
+        // alongside the new Ed25519 one via any()).
+        let recorded = match &self.known_hosts {
+            Some(path) => known_host_keys_path(&self.host, self.port, path)?,
+            None => known_host_keys(&self.host, self.port)?,
+        };
+        if !recorded.is_empty() {
+            return Err(russh::Error::KeyChanged {
+                line: recorded.first().map(|(line, _)| *line).unwrap_or(1),
+            });
         }
         match &self.known_hosts {
             Some(path) => {
@@ -781,9 +795,63 @@ mod tests {
                 .await
                 .expect_err("changed key must fail");
             assert!(
-                err.message.contains("key changed"),
+                err.message.to_lowercase().contains("key changed"),
                 "expected a key-changed failure, got: {err}"
             );
+
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    #[test]
+    fn tofu_different_algorithm_key_rejects() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("algomix");
+            // The Ed25519 bastion meets a recorded RSA key: check() says
+            // "no match", but the host IS recorded — the pin must fail,
+            // not learn a second entry alongside.
+            let stranger = russh::keys::PrivateKey::random(
+                &mut rand::rng(),
+                russh::keys::Algorithm::Rsa { hash: None },
+            )
+            .unwrap();
+            learn_known_hosts_path(
+                "127.0.0.1",
+                bastion_port,
+                stranger.public_key(),
+                &known_hosts,
+            )
+            .unwrap();
+
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let err = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    private_key_pem: None,
+                    private_key_path: None,
+                    private_key_passphrase: None,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                })
+                .await
+                .expect_err("different-algorithm key must reject");
+            assert!(err.message.to_lowercase().contains("key changed"), "{err}");
+            // The pin must not widen: the RSA line survives, no Ed25519 entry appears.
+            let content = std::fs::read_to_string(&known_hosts).unwrap();
+            assert!(content.contains("ssh-rsa"), "RSA pin lost: {content:?}");
+            assert!(!content.contains("ed25519"), "pin widened: {content:?}");
 
             backend_task.abort();
             bastion_task.abort();
