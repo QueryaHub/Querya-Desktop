@@ -5,7 +5,8 @@
  * `filteredRootsFor`; this box feeds it (debounced) and renders the count.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import { useObjectTreeStore } from "../stores/objectTree";
+import { countAll, countMatches } from "./treeSearch";
 
 const props = defineProps<{ connectionId: string }>();
 const tree = useObjectTreeStore();
@@ -35,23 +36,8 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-function countAll(nodes: TreeUiNode[]): number {
-  let n = nodes.length;
-  for (const node of nodes) {
-    if (node.children.s === "loaded") n += countAll(node.children.items);
-  }
-  return n;
-}
-
-function countMatches(nodes: TreeUiNode[], q: string): number {
-  let n = 0;
-  for (const node of nodes) {
-    if (node.name.toLowerCase().includes(q)) n += 1;
-    if (node.children.s === "loaded") n += countMatches(node.children.items, q);
-  }
-  return n;
-}
-
+// Audit C51: the counter logic lives in treeSearch.ts (unit-tested) —
+// this component only feeds it.
 const roots = computed(() => tree.stateOf(props.connectionId).roots);
 const q = computed(() => draft.value.trim().toLowerCase());
 const matched = computed(() =>
