@@ -87,8 +87,9 @@ pub struct ConnectPostgresRequest {
     /// Bastion form for persistence (#2150); `None` keeps the persisted form.
     #[serde(default)]
     pub ssh_bastion: Option<SshBastionForm>,
-    /// Canonical TLS mode (#2020): `prefer` | `require` | `disable`.
-    /// Tri-state like `ssh_enabled` — `None` keeps the persisted value.
+    /// Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` |
+    /// `verify-full` | `disable`. Tri-state like `ssh_enabled` — `None`
+    /// keeps the persisted value.
     #[serde(default)]
     pub ssl_mode: Option<String>,
 }
@@ -366,6 +367,13 @@ pub fn profiles_upsert(
             ..profile
         };
     }
+    // Every path that lands a mode in the store passes the same validator
+    // the connect commands got (#2020 review).
+    if let Some(raw) = profile.ssl_mode.as_deref() {
+        let canonical = crate::connection::ssl::check_canonical(raw)
+            .map_err(ProfileStoreError::Invalid)?;
+        profile.ssl_mode = Some(canonical);
+    }
     profile.touch();
     store.upsert(&profile)?;
     Ok(profile)
@@ -514,12 +522,15 @@ pub fn profiles_connect_postgres(
     let ssl_mode = ssl_mode
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
-    // Validate BEFORE persisting: the profile lands via upsert below, the
-    // driver mapping only later at connect time (#2020 review).
-    if let Some(raw) = ssl_mode.as_deref() {
-        crate::connection::ssl::check_canonical(raw)
-            .map_err(ConnectionError::invalid_config)?;
-    }
+    // Validate AND normalize BEFORE persisting: the profile lands via upsert
+    // below, the driver mapping only later at connect time (#2020 review).
+    let ssl_mode = match ssl_mode.as_deref() {
+        Some(raw) => Some(
+            crate::connection::ssl::check_canonical(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
 
     let display_name = {
         let t = name.trim();
@@ -654,12 +665,15 @@ pub fn profiles_connect_mysql(
     let ssl_mode = ssl_mode
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
-    // Validate BEFORE persisting: the profile lands via upsert below, the
-    // driver mapping only later at connect time (#2020 review).
-    if let Some(raw) = ssl_mode.as_deref() {
-        crate::connection::ssl::check_canonical(raw)
-            .map_err(ConnectionError::invalid_config)?;
-    }
+    // Validate AND normalize BEFORE persisting: the profile lands via upsert
+    // below, the driver mapping only later at connect time (#2020 review).
+    let ssl_mode = match ssl_mode.as_deref() {
+        Some(raw) => Some(
+            crate::connection::ssl::check_canonical(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
 
     let display_name = {
         let t = name.trim();

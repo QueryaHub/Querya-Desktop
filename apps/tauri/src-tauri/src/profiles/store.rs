@@ -50,7 +50,8 @@ pub struct ConnectionProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bastion_key_path: Option<String>,
     /// Canonical TLS mode persisted per connection (#2020):
-    /// `prefer` | `require` | `disable`; `None` → driver default (prefer).
+    /// `prefer` | `require` | `verify-ca` | `verify-full` | `disable`;
+    /// `None` → driver default (prefer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssl_mode: Option<String>,
     pub sort_order: i64,

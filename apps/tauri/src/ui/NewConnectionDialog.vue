@@ -797,6 +797,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             <option value="disable">Disable — plaintext</option>
           </select>
         </label>
+        <p class="hint-inline">
+          Verify modes trust the platform CA store; a per-connection CA file
+          arrives with the certificate work.
+        </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
@@ -883,6 +887,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             <option value="disable">Disable — plaintext</option>
           </select>
         </label>
+        <p class="hint-inline">
+          Verify modes trust the platform CA store; a per-connection CA file
+          arrives with the certificate work.
+        </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
