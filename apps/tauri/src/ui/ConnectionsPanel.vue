@@ -289,7 +289,7 @@ onUnmounted(() => {
                 type="button"
                 class="chev"
                 :aria-expanded="row.folder.expanded || row.forceOpen"
-                :aria-label="`Expand ${row.folder.name}`"
+                :aria-label="`${row.folder.expanded || row.forceOpen ? 'Collapse' : 'Expand'} ${row.folder.name}`"
                 @click="onFolderExpand(row.folder.id, $event)"
               >
                 <QueryaIcon
@@ -410,7 +410,7 @@ onUnmounted(() => {
                   <p v-else-if="treeState(c.id).error" class="hint err">
                     {{ treeState(c.id).error }}
                   </p>
-                  <ul v-else class="nodes">
+                  <ul v-else class="nodes" role="tree" aria-label="Object tree">
                     <SqlObjectTreeNodes
                       :nodes="tree.filteredRootsFor(c.id)"
                       :connection-id="c.id"
@@ -525,7 +525,7 @@ onUnmounted(() => {
               <p v-else-if="treeState(c.id).error" class="hint err">
                 {{ treeState(c.id).error }}
               </p>
-              <ul v-else class="nodes">
+              <ul v-else class="nodes" role="tree" aria-label="Object tree">
                 <SqlObjectTreeNodes
                   :nodes="tree.filteredRootsFor(c.id)"
                   :connection-id="c.id"
