@@ -1,61 +1,90 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useQueryaMotion } from "../motion";
 
 const workspace = useWorkspaceStore();
 const motion = useQueryaMotion();
 
+const tabsEl = ref<HTMLElement | null>(null);
+
 const stripStyle = computed(() => ({
   transitionDuration: `${motion.duration("fast")}ms`,
   transitionTimingFunction: motion.easing("standard"),
 }));
 
-function onClose(e: MouseEvent, id: string) {
-  e.stopPropagation();
+function onClose(id: string) {
   workspace.requestClose(id); // unsaved-changes guard (#2076)
 }
 
-function onCloseKey(e: KeyboardEvent, id: string) {
+/**
+ * Roving-tabindex keyboard pattern for the tablist (#2146): the strip is
+ * one Tab stop (the active tab), arrows walk it and move the selection
+ * with focus, Home/End jump to the ends.
+ */
+function onTabKey(e: KeyboardEvent, id: string) {
+  const tabs = workspace.tabs;
+  const idx = tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  let next: number | null = null;
+  if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = tabs.length - 1;
+  if (next === null) return;
   e.preventDefault();
-  e.stopPropagation();
-  workspace.requestClose(id);
+  const target = tabs[next]!;
+  workspace.activate(target.id);
+  void nextTick(() => {
+    tabsEl.value
+      ?.querySelector<HTMLElement>(
+        `[data-testid="tab-${CSS.escape(target.id)}"]`,
+      )
+      ?.focus();
+  });
 }
 </script>
 
 <template>
   <div class="tabstrip" data-testid="tab-strip" :style="stripStyle">
-    <div class="tabs" role="tablist" aria-label="Workspace tabs">
-      <button
-        v-for="tab in workspace.tabs"
-        :key="tab.id"
-        type="button"
-        class="tab"
-        role="tab"
-        :aria-selected="tab.id === workspace.activeId"
-        :class="{ active: tab.id === workspace.activeId }"
-        :data-testid="`tab-${tab.id}`"
-        @click="workspace.activate(tab.id)"
-      >
-        <span
-          v-if="workspace.isDirty(tab.id)"
-          class="dirty"
-          aria-label="Unsaved changes"
-          data-testid="tab-dirty"
-          >●</span
+    <div ref="tabsEl" class="tabs" role="tablist" aria-label="Workspace tabs">
+      <div v-for="tab in workspace.tabs" :key="tab.id" class="tab-wrap">
+        <button
+          type="button"
+          class="tab"
+          role="tab"
+          :aria-selected="tab.id === workspace.activeId"
+          :tabindex="tab.id === workspace.activeId ? 0 : -1"
+          :class="{ active: tab.id === workspace.activeId }"
+          :data-testid="`tab-${tab.id}`"
+          @click="workspace.activate(tab.id)"
+          @keydown="onTabKey($event, tab.id)"
         >
-        <span class="title">{{ tab.title }}</span>
-        <span
+          <span
+            v-if="workspace.isDirty(tab.id)"
+            class="dirty"
+            aria-label="Unsaved changes"
+            data-testid="tab-dirty"
+            >●</span
+          >
+          <span class="title">{{ tab.title }}</span>
+        </button>
+        <!-- Sibling of the tab button, not nested inside it (#2146): a
+             real <button> so Enter/Space work natively, the × glyph gets
+             a 24px hit target, and the tab's accessible name stays the
+             tab title. Only the active tab's close is in the Tab order —
+             arrows + Tab cover the strip. -->
+        <button
+          type="button"
           class="close"
-          role="button"
-          tabindex="0"
-          aria-label="Close tab"
-          @click="onClose($event, tab.id)"
-          @keydown.enter="onCloseKey($event, tab.id)"
+          :tabindex="tab.id === workspace.activeId ? 0 : -1"
+          :aria-label="`Close ${tab.title}`"
+          data-testid="tab-close"
+          @click="onClose(tab.id)"
         >
           ×
-        </span>
-      </button>
+        </button>
+      </div>
     </div>
     <button
       type="button"
@@ -88,6 +117,14 @@ function onCloseKey(e: KeyboardEvent, id: string) {
   min-width: 0;
   overflow-x: auto;
   flex: 1;
+}
+
+/* The tab button + its close cross share one wrapper (#2146). */
+.tab-wrap {
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .tab {
@@ -136,19 +173,35 @@ function onCloseKey(e: KeyboardEvent, id: string) {
 }
 
 .close {
+  appearance: none;
   display: grid;
   place-items: center;
-  width: 1.1rem;
-  height: 1.1rem;
+  /* 24px hit-target floor (#2146) — the × glyph keeps its size inside
+     the larger box. */
+  width: 24px;
+  height: 24px;
+  align-self: center;
+  flex: 0 0 auto;
+  border: 0;
   border-radius: var(--q-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
   opacity: 0.55;
   font-size: 0.95rem;
   line-height: 1;
+  cursor: pointer;
 }
 
 .close:hover {
   opacity: 1;
   background: var(--q-accent);
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--q-ring);
+  outline-offset: 1px;
+  opacity: 1;
 }
 
 .add {

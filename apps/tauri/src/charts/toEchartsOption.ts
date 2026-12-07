@@ -6,8 +6,14 @@ export function toEchartsOption(opts: {
   series: ChartSeries;
   title: string;
   dark: boolean;
+  /**
+   * Entry-animation duration in ms; 0 disables it. The caller derives this
+   * from the motion level — echarts otherwise animates ~1000ms no matter
+   * what the user picked (#2146).
+   */
+  animationMs: number;
 }): EChartsOption {
-  const { type, series, title, dark } = opts;
+  const { type, series, title, dark, animationMs } = opts;
   const text = dark ? "#e2e8f0" : "#1e293b";
   const muted = dark ? "#94a3b8" : "#64748b";
   const axis = dark ? "#334155" : "#cbd5e1";
@@ -17,6 +23,8 @@ export function toEchartsOption(opts: {
   const base: EChartsOption = {
     backgroundColor: "transparent",
     textStyle: { color: text },
+    animation: animationMs > 0,
+    animationDuration: animationMs,
     title: {
       text: title,
       left: "center",
