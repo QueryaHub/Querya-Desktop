@@ -29,4 +29,30 @@ export default defineConfig(() => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    // #2048: the heavy editor/chart/flow libraries used to land in the
+    // single initial chunk. Vendor splitting keeps the boot surface small;
+    // the async components (#2048) fetch their chunk only when a tab opens.
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom"],
+          glide: ["@glideapps/glide-data-grid"],
+          echarts: ["echarts"],
+          codemirror: [
+            "@codemirror/commands",
+            "@codemirror/lang-sql",
+            "@codemirror/language",
+            "@codemirror/state",
+            "@codemirror/view",
+          ],
+          "vue-flow": [
+            "@vue-flow/core",
+            "@vue-flow/background",
+            "@vue-flow/controls",
+          ],
+        },
+      },
+    },
+  },
 }));

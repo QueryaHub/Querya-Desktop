@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, defineAsyncComponent, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
@@ -16,7 +16,8 @@ import {
 import ResultViewPane from "./ResultViewPane.vue";
 import { sqlIdent } from "./sqlIdent";
 import { QueryaIcon } from "./icons";
-import ErdView from "./erd/ErdView.vue";
+// vue-flow + dagre load only for the relations view (#2048).
+const ErdView = defineAsyncComponent(() => import("./erd/ErdView.vue"));
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
