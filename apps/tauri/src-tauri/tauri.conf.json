@@ -36,10 +36,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA3MERFRjA2RjkzOTdGODMKUldTRGZ6bjVCdThOQitkSVRXTVZrTis0bHB4L1RuQUhBT25zakdWTFdRbkdnUnE3b3NFNENCeVcK",
-      "endpoints": [
-        "https://github.com/QueryaHub/Querya-Desktop/releases/latest/download/querya-tauri-latest.json"
-      ]
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA3MERFRjA2RjkzOTdGODMKUldTRGZ6bjVCdThOQitkSVRXTVZrTis0bHB4L1RuQUhBT25zakdWTFdRbkdnUnE3b3NFNENCeVcK"
     }
   },
   "bundle": {
