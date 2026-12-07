@@ -23,7 +23,7 @@
   if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
   ```
 
-- Tauri-релизы создаёт отдельный workflow (`tauri-release.yml` — появится вместе с первым релизом). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage и deb.
+- Tauri-релизы создаёт отдельный workflow (`tauri-release.yml` — появится вместе с первым релизом). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
 
 ## Манифест апдейтера
 
@@ -52,6 +52,7 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 | `.rpm` | да (`release.yml`) | план — с tauri-release |
 | AppImage | да (`scripts/linux/build_appimage.sh`) | да — job `package-linux` в `tauri-ci.yml` |
 | macOS `.app` / `.dmg` | signed + notarized (`release.yml`: `MACOS_CERTIFICATE_P12` + notarytool) | app + dmg — job `package-macos`; signing/notarize-секреты в README (#1907) |
+| Windows-инсталляторы | Inno Setup `*-windows-setup.exe` (`packaging/windows/querya.iss`) | NSIS `*-setup.exe` + MSI `*.msi` — `tauri.windows.conf.json`, job `package-windows` (#1908); per-user, upgradeCode закреплён |
 | Flatpak / Flathub | да (`org.gnome.Platform//48`, `packaging/linux/flatpak/`) | позже |
 | AUR | `querya-desktop` | позже |
 | APT + DNF репозиторий | `QueryaHub/repo` | позже |
