@@ -251,7 +251,7 @@ function formatBytes(b: number): string {
   padding: 10px 12px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--q-muted) 35%, transparent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--q-font-mono);
   font-size: 12px;
   line-height: 1.45;
   white-space: pre-wrap;

@@ -28,8 +28,14 @@
   --q-hairline-alpha: 0.22;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   --q-shadow-md: 0 4px 16px rgb(0 0 0 / 0.12);
-  --q-font-sans: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
-  --q-font-mono: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+  /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
+     mono mirrors QueryaTypography.monoFontFamilyFallback (Cascadia Code
+     first, per-OS fallbacks, CJK tail). */
+  --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  --q-font-mono: "Cascadia Code", Consolas, Menlo, "SF Mono", Monaco,
+    "Fira Code", "Ubuntu Mono", "DejaVu Sans Mono", "Courier New",
+    "Noto Sans Mono CJK SC", "Noto Sans CJK SC", "PingFang SC",
+    "Microsoft YaHei", ui-monospace, monospace;
   --q-text-xs: 0.75rem;
   --q-text-sm: 0.875rem;
   --q-text-md: 1rem;
