@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { ConnectionError } from "./connection";
 
 export type QueryEvent =
   | { type: "columns"; names: string[] }
@@ -10,7 +11,7 @@ export type QueryEvent =
       affected_rows?: number | null;
       elapsed_ms: number;
     }
-  | { type: "error"; message: string };
+  | { type: "error"; error: ConnectionError };
 
 export type QueryEventHandler = (event: QueryEvent) => void;
 
