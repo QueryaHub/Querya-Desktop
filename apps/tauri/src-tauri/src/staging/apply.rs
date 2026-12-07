@@ -24,8 +24,9 @@ use std::fmt;
 /// "NULL" from SQL NULL; untyped generation collapses the two.
 type ColumnTypes = BTreeMap<String, String>;
 
-/// Outcome of a successful apply.
+/// Outcome of a successful apply. Over IPC everything is camelCase (#2127).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ApplyResult {
     pub statements_applied: usize,
 }

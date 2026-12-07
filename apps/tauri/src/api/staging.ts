@@ -13,7 +13,7 @@ export type StagingApplyRequest = {
 };
 
 export type ApplyResult = {
-  statements_applied: number;
+  statementsApplied: number;
 };
 
 /** Apply staged grid edits in one DB transaction. */
