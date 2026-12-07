@@ -514,6 +514,12 @@ pub fn profiles_connect_postgres(
     let ssl_mode = ssl_mode
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
+    // Validate BEFORE persisting: the profile lands via upsert below, the
+    // driver mapping only later at connect time (#2020 review).
+    if let Some(raw) = ssl_mode.as_deref() {
+        crate::connection::ssl::check_canonical(raw)
+            .map_err(ConnectionError::invalid_config)?;
+    }
 
     let display_name = {
         let t = name.trim();
@@ -648,6 +654,12 @@ pub fn profiles_connect_mysql(
     let ssl_mode = ssl_mode
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
+    // Validate BEFORE persisting: the profile lands via upsert below, the
+    // driver mapping only later at connect time (#2020 review).
+    if let Some(raw) = ssl_mode.as_deref() {
+        crate::connection::ssl::check_canonical(raw)
+            .map_err(ConnectionError::invalid_config)?;
+    }
 
     let display_name = {
         let t = name.trim();
