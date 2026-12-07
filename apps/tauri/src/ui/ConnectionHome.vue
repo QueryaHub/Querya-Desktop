@@ -30,6 +30,12 @@ const conn = computed(() =>
     : null,
 );
 
+/** Narrowed SQL-server variant for the info chips (#2118 union). */
+const serverConn = computed(() => {
+  const c = conn.value;
+  return c && (c.driver === "postgres" || c.driver === "mysql") ? c : null;
+});
+
 const tables = computed(() =>
   tree.relations.filter((o) => o.kind === "table"),
 );
@@ -107,10 +113,6 @@ const isSqlite = computed(() => conn.value?.driver === "sqlite");
 const isRedis = computed(() => conn.value?.driver === "redis");
 const isMongo = computed(() => conn.value?.driver === "mongo");
 const isNosqlBrowser = computed(() => isRedis.value || isMongo.value);
-const isServerSql = computed(
-  () =>
-    conn.value?.driver === "postgres" || conn.value?.driver === "mysql",
-);
 const driverLabel = computed(() => {
   const d = conn.value?.driver;
   if (d === "sqlite") return "SQLite";
@@ -288,31 +290,27 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
         </QueryaButton>
       </header>
 
-      <template v-if="isServerSql">
+      <template v-if="serverConn">
         <section class="chips" aria-label="Database info">
           <div class="chip">
             <QueryaIcon class="chip-ico" name="server" :size="16" />
             <div class="chip-body">
               <span class="chip-l">Host</span>
-              <span class="chip-v"
-                >{{ conn.host }}:{{
-                  conn.port ?? (conn.driver === "mysql" ? 3306 : 5432)
-                }}</span
-              >
+              <span class="chip-v">{{ serverConn.host }}:{{ serverConn.port }}</span>
             </div>
           </div>
           <div class="chip">
             <QueryaIcon class="chip-ico" name="database" :size="16" />
             <div class="chip-body">
               <span class="chip-l">Database</span>
-              <span class="chip-v">{{ conn.database || "—" }}</span>
+              <span class="chip-v">{{ serverConn.database || "—" }}</span>
             </div>
           </div>
           <div class="chip">
             <QueryaIcon class="chip-ico" name="user" :size="16" />
             <div class="chip-body">
               <span class="chip-l">User</span>
-              <span class="chip-v">{{ conn.user || "—" }}</span>
+              <span class="chip-v">{{ serverConn.user || "—" }}</span>
             </div>
           </div>
           <div class="chip">
