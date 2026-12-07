@@ -38,7 +38,7 @@ function onKeydown(e: KeyboardEvent) {
 function countAll(nodes: TreeUiNode[]): number {
   let n = nodes.length;
   for (const node of nodes) {
-    if (node.children) n += countAll(node.children);
+    if (node.children.s === "loaded") n += countAll(node.children.items);
   }
   return n;
 }
@@ -47,7 +47,7 @@ function countMatches(nodes: TreeUiNode[], q: string): number {
   let n = 0;
   for (const node of nodes) {
     if (node.name.toLowerCase().includes(q)) n += 1;
-    if (node.children) n += countMatches(node.children, q);
+    if (node.children.s === "loaded") n += countMatches(node.children.items, q);
   }
   return n;
 }

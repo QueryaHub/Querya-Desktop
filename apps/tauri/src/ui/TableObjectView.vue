@@ -63,10 +63,7 @@ async function loadTableData() {
     const demo = findDemoObject(obj.name);
     if (!demo) {
       query.setSnapshot({ columns: [], rows: [] });
-      status.setQueryMetrics({
-        message: `No mock data for ${obj.name}`,
-        busy: false,
-      });
+      status.setDone(`No mock data for ${obj.name}`);
       return;
     }
     const pks = demo.columns
@@ -87,7 +84,7 @@ async function loadTableData() {
   }
 
   query.running = true;
-  status.setQueryMetrics({ message: `Loading ${obj.name}…`, busy: true });
+  status.setBusy(`Loading ${obj.name}…`);
   try {
     const pks = await resolvePrimaryKeys(c.id, obj.name, obj.objectId);
     if (query.generation !== gen) return; // a newer table took over (#2033)
@@ -104,19 +101,13 @@ async function loadTableData() {
         : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
     await dbExecuteQuery(c.id, sql, query.guardFeed(gen));
     if (query.generation !== gen) return; // stale stream finished late (#2033)
-    status.setQueryMetrics({
-      message: `${query.rowCount} rows · ${query.columns.length} cols`,
-      busy: false,
-      rows: query.rowCount,
-      cols: query.columns.length,
-      durationMs: query.elapsedMs,
-    });
+    status.setDone(
+      `${query.rowCount} rows · ${query.columns.length} cols`,
+      { rows: query.rowCount, cols: query.columns.length, durationMs: query.elapsedMs },
+    );
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
-    status.setQueryMetrics({
-      message: formatConnectionError(err),
-      busy: false,
-    });
+    status.setError(formatConnectionError(err));
   } finally {
     if (query.generation === gen) query.running = false;
   }
