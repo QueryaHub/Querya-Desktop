@@ -281,7 +281,7 @@ mod tests {
             user,
             password: Some(password),
             id: None,
-                    ssl_mode: None,
+            ssl_mode: None,
         })
     }
 
@@ -377,6 +377,7 @@ mod timeout_tests {
             user,
             password: Some(password),
             id: None,
+            ssl_mode: None,
         })
     }
 

@@ -35,7 +35,7 @@ export type PostgresConnectPayload = {
   user: string;
   password: string;
   ssh?: SshTunnelForm;
-  /** Canonical TLS mode (#2020): prefer | require | disable. */
+  /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
   sslMode?: string;
 };
 
@@ -48,7 +48,7 @@ export type MysqlConnectPayload = {
   user: string;
   password: string;
   ssh?: SshTunnelForm;
-  /** Canonical TLS mode (#2020): prefer | require | disable. */
+  /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
   sslMode?: string;
 };
 
