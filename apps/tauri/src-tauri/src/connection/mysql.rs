@@ -113,7 +113,7 @@ pub struct MysqlConnectParams {
     pub user: String,
     pub password: Option<String>,
     pub id: Option<ConnectionId>,
-    /// Canonical ssl mode (`prefer`/`require`/`disable`, #2020); `None` →
+    /// Canonical ssl mode (the `ssl` vocabulary, #2020); `None` →
     /// `Preferred`, and on the URL path whatever the URI carried.
     pub ssl_mode: Option<String>,
 }
@@ -233,7 +233,7 @@ mod tests {
             user: "u".into(),
             password: None,
             id: None,
-                    ssl_mode: None,
+            ssl_mode: None,
         });
         assert!(matches!(err, Err(ConnectionError::InvalidConfig { .. })));
     }
@@ -247,7 +247,7 @@ mod tests {
             user: "u".into(),
             password: None,
             id: None,
-                    ssl_mode: None,
+            ssl_mode: None,
         });
         assert!(matches!(err, Err(ConnectionError::InvalidConfig { .. })));
     }

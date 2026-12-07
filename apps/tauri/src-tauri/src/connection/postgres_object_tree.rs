@@ -452,7 +452,7 @@ mod tests {
             user: "querya".into(),
             password: Some("querya".into()),
             id: None,
-                    ssl_mode: None,
+            ssl_mode: None,
         })
         .ok()
     }
