@@ -14,6 +14,7 @@ import {
   formatConnectionError,
 } from "../api/connection";
 import ResultViewPane from "./ResultViewPane.vue";
+import { sqlIdent } from "./sqlIdent";
 import { QueryaIcon } from "./icons";
 import ErdView from "./erd/ErdView.vue";
 
@@ -92,7 +93,7 @@ async function loadTableData() {
       schema: obj.schema ?? null,
       primaryKeys: pks,
     });
-    const ident = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const ident = (s: string) => sqlIdent(c.driver, s);
     const sql =
       (c.driver === "postgres" || c.driver === "mysql") && obj.schema
         ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
