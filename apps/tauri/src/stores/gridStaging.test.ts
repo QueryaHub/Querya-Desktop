@@ -38,6 +38,26 @@ describe("useGridStagingStore", () => {
     expect(store.getCellValue(0, 0)).toBe("2");
   });
 
+  /// #2045: unedited rows are shared with the baseline (copy-on-write),
+  /// the edited row is cloned; the lazy baseline materializes on first edit.
+  it("effectiveRows copies only edited rows (COW)", () => {
+    const store = useGridStagingStore();
+    store.attachFromQuery(
+      ["id", "name"],
+      [
+        ["1", "Alice"],
+        ["2", "Bob"],
+      ],
+    );
+    const before = store.effectiveRows();
+    store.setCell(0, 1, "Alice Cooper");
+    const after = store.effectiveRows();
+    expect(after[0]).not.toBe(before[0]); // edited row is cloned
+    expect(after[1]).toBe(before[1]); // unedited row is shared
+    expect(after[0]?.[1]).toBe("Alice Cooper");
+    expect(after[1]?.[1]).toBe("Bob");
+  });
+
   it("revertAll discards dirty markers", () => {
     const store = useGridStagingStore();
     store.setTarget({
