@@ -92,6 +92,11 @@ impl McpEndpoint {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
+            // Windows has no mode bits: tighten the inherited ACL instead
+            // (#2027). Files created below inherit it (OI flag) — the
+            // unix 0600 equivalent.
+            #[cfg(windows)]
+            tighten_dir_acl(parent);
         }
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, "")?;
@@ -120,6 +125,24 @@ impl McpEndpoint {
             Err(e) => Err(e),
         }
     }
+}
+
+/// Tighten the endpoint directory ACL to the current user, SYSTEM and
+/// Administrators (#2027): `%LOCALAPPDATA%\Querya` would otherwise inherit
+/// the parent's broader ACLs. icacls ships with Windows; the call is
+/// best-effort — a failure degrades to the inherited ACL rather than
+/// breaking startup. Well-known SIDs keep the grants locale-independent.
+#[cfg(windows)]
+fn tighten_dir_acl(dir: &Path) {
+    let mut cmd = std::process::Command::new("icacls");
+    cmd.arg(dir).arg("/inheritance:r").arg("/grant:r");
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    if !user.is_empty() {
+        cmd.arg(format!("{user}:(OI)(CI)F"));
+    }
+    cmd.arg("*S-1-5-18:(OI)(CI)F") // SYSTEM
+        .arg("*S-1-5-32-544:(OI)(CI)F"); // Administrators
+    let _ = cmd.status();
 }
 
 #[cfg(test)]
