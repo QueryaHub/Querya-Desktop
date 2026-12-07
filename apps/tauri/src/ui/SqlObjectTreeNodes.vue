@@ -1,17 +1,37 @@
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
 import {
   isPgSchemaToolFolder,
   type SelectedObject,
 } from "../stores/shellNav";
 import type { TreeUiNode } from "../stores/objectTree";
 import { QueryaIcon, iconForObjectNode } from "./icons";
+import { capNodes, TREE_ROW_CAP } from "./treeSlice";
 
-defineProps<{
+const props = defineProps<{
   nodes: TreeUiNode[];
   connectionId: string;
   selectedObject: SelectedObject | null;
   depth: number;
 }>();
+
+/**
+ * Mount cap per tree level (#2046): a 1000-table schema expands to a
+ * bounded slice until the user asks for the rest. A replaced node list
+ * (filter / refresh) resets the state — "show all" must not leak into a
+ * different result set.
+ */
+const showAll = ref(false);
+watch(
+  () => props.nodes,
+  () => {
+    showAll.value = false;
+  },
+);
+const capped = computed(() => capNodes(props.nodes, showAll.value));
+const hiddenCount = computed(() =>
+  capped.value.hidden > 0 ? capped.value.hidden : 0,
+);
 
 const emit = defineEmits<{
   toggle: [node: TreeUiNode, e: MouseEvent];
@@ -111,7 +131,7 @@ function isSelected(
 
 <template>
   <li
-    v-for="node in nodes"
+    v-for="node in capped.visible"
     :key="node.id"
     class="node"
     role="treeitem"
@@ -175,6 +195,11 @@ function isSelected(
         Empty
       </li>
     </ul>
+  </li>
+  <li v-if="hiddenCount > 0" class="col muted" data-testid="tree-show-more">
+    <button type="button" class="more" @click="showAll = true">
+      Show {{ hiddenCount }} more… ({{ TREE_ROW_CAP }}+{{ hiddenCount }})
+    </button>
   </li>
 </template>
 
@@ -278,6 +303,22 @@ function isSelected(
 
 .muted {
   color: var(--q-muted-foreground);
+}
+
+.more {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.more:hover {
+  background: var(--q-accent);
 }
 
 .err {
