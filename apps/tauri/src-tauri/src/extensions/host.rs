@@ -41,6 +41,53 @@ pub enum ExtensionStopOutcome {
     Killed,
 }
 
+/// Typed extension-host boundary failures — the UI can branch on `kind`
+/// (#2126; ConnectionError pattern). `Handshake` carries the timeout the
+/// echo extension simulates (`--ignore-shutdown`-style probes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+// camelCase: the enum-level rename_all covers struct-variant FIELDS too,
+// and `sessionId` must stay camelCase for the UI (McpStatus precedent).
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExtHostError {
+    /// A session with this id is already registered.
+    AlreadyRunning { session_id: String },
+    /// No session with this id exists (call / ping / stop).
+    UnknownSession { session_id: String },
+    /// The executable is outside the catalog (#2024 policy).
+    NotInCatalog { executable: String },
+    /// The child process could not be spawned.
+    Spawn { message: String },
+    /// `system.handshake` failed, timed out, or answered without an id.
+    Handshake { message: String },
+    /// A stdio pipe was unavailable at spawn time.
+    Protocol { message: String },
+    /// A JSON-RPC call round-tripped an error.
+    Rpc { message: String },
+    /// Waiting for the child's exit status failed.
+    Exit { message: String },
+}
+
+impl std::fmt::Display for ExtHostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyRunning { session_id } => {
+                write!(f, "extension session already running: {session_id}")
+            }
+            Self::UnknownSession { session_id } => {
+                write!(f, "unknown extension session: {session_id}")
+            }
+            Self::NotInCatalog { executable } => {
+                write!(f, "extension executable is not in the catalog: {executable}")
+            }
+            Self::Spawn { message } | Self::Handshake { message } | Self::Protocol { message } | Self::Rpc { message } | Self::Exit { message } => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExtHostError {}
+
 struct LiveSession {
     info: ExtensionSessionInfo,
     child: Child,
@@ -71,11 +118,13 @@ impl ExtensionHost {
         executable: PathBuf,
         args: Vec<String>,
         handshake_params: Value,
-    ) -> Result<ExtensionSessionInfo, String> {
+    ) -> Result<ExtensionSessionInfo, ExtHostError> {
         {
             let guard = self.sessions.lock().await;
             if guard.contains_key(&session_id) {
-                return Err(format!("extension session already running: {session_id}"));
+                return Err(ExtHostError::AlreadyRunning {
+                    session_id: session_id.clone(),
+                });
             }
         }
 
@@ -86,20 +135,36 @@ impl ExtensionHost {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| format!("spawn extension process: {e}"))?;
+            .map_err(|e| {
+                ExtHostError::Spawn {
+                    message: format!("spawn extension process: {e}"),
+                }
+            })?;
 
         let stdin = child
             .stdin
             .take()
-            .ok_or_else(|| "extension stdin unavailable".to_string())?;
+            .ok_or_else(|| {
+            ExtHostError::Protocol {
+                message: "extension stdin unavailable".into(),
+            }
+        })?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "extension stdout unavailable".to_string())?;
+            .ok_or_else(|| {
+            ExtHostError::Protocol {
+                message: "extension stdout unavailable".into(),
+            }
+        })?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| "extension stderr unavailable".to_string())?;
+            .ok_or_else(|| {
+            ExtHostError::Protocol {
+                message: "extension stderr unavailable".into(),
+            }
+        })?;
 
         // Drain the stderr pipe into a bounded ring buffer: an unread pipe
         // fills (~64K) and a chatty extension then blocks mid-write, stalling
@@ -153,7 +218,9 @@ impl ExtensionHost {
                 // abort the drain for us (the child's kill_on_drop closes
                 // the pipe, but an inherited fd could keep it parked).
                 drain.abort();
-                format!("system.handshake failed: {e}")
+                ExtHostError::Handshake {
+                    message: format!("system.handshake failed: {e}"),
+                }
             })?;
 
         let extension_id = handshake
@@ -167,7 +234,9 @@ impl ExtensionHost {
                 // a missing id is now indistinguishable from nothing at all
                 // only in the error (#2134).
                 drain.abort();
-                "system.handshake response without extensionId".to_string()
+                ExtHostError::Handshake {
+                    message: "system.handshake response without extensionId".into(),
+                }
             })?
             .to_owned();
         let protocol_version = handshake
@@ -211,29 +280,35 @@ impl ExtensionHost {
         session_id: &str,
         method: &str,
         params: Option<Value>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, ExtHostError> {
         let rpc = {
             let guard = self.sessions.lock().await;
             let session = guard
                 .get(session_id)
-                .ok_or_else(|| format!("unknown extension session: {session_id}"))?;
+                .ok_or_else(|| ExtHostError::UnknownSession {
+                session_id: session_id.to_owned(),
+            })?;
             Arc::clone(&session.rpc)
         };
         rpc.send_request(method, params)
             .await
-            .map_err(|e: RpcError| e.message)
+            .map_err(|e: RpcError| ExtHostError::Rpc {
+                message: e.message,
+            })
     }
 
-    pub async fn ping(&self, session_id: &str) -> Result<Value, String> {
+    pub async fn ping(&self, session_id: &str) -> Result<Value, ExtHostError> {
         self.call(session_id, "system.ping", None).await
     }
 
-    pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, String> {
+    pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
         let mut session = {
             let mut guard = self.sessions.lock().await;
-            guard
-                .remove(session_id)
-                .ok_or_else(|| format!("unknown extension session: {session_id}"))?
+            guard.remove(session_id).ok_or_else(|| {
+                ExtHostError::UnknownSession {
+                    session_id: session_id.to_owned(),
+                }
+            })?
         };
 
         let _ = session
@@ -246,7 +321,9 @@ impl ExtensionHost {
         // a clean exit — the UI can tell the user what happened (#2134).
         let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
             Ok(Ok(_)) => Ok(ExtensionStopOutcome::Exited),
-            Ok(Err(e)) => Err(format!("wait for extension exit: {e}")),
+            Ok(Err(e)) => Err(ExtHostError::Exit {
+                message: format!("wait for extension exit: {e}"),
+            }),
             Err(_) => {
                 let _ = session.child.kill().await;
                 Ok(ExtensionStopOutcome::Killed)

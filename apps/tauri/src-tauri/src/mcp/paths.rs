@@ -10,19 +10,20 @@ const NAME: &str = if cfg!(windows) {
 };
 
 /// Absolute path when the shim sits beside the running executable.
-pub fn mcp_shim_executable() -> Result<PathBuf, String> {
+pub fn mcp_shim_executable() -> Result<PathBuf, super::host::McpError> {
     if let Ok(raw) = env::var("QUERYA_MCP_SHIM") {
         let path = PathBuf::from(raw.trim());
         if path.is_file() {
             return Ok(path);
         }
-        return Err(format!(
-            "QUERYA_MCP_SHIM is set but not a file: {}",
-            path.display()
-        ));
+        return Err(super::host::McpError::ShimMissing {
+            message: format!("QUERYA_MCP_SHIM is set but not a file: {}", path.display()),
+        });
     }
 
-    let mut exe = env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let mut exe = env::current_exe().map_err(|e| {
+        super::host::McpError::Io { message: format!("current_exe: {e}") }
+    })?;
     exe.pop();
     let sibling = exe.join(NAME);
     if sibling.is_file() {
@@ -35,9 +36,9 @@ pub fn mcp_shim_executable() -> Result<PathBuf, String> {
             return Ok(candidate);
         }
     }
-    Err(format!(
-        "{NAME} not found next to the app (build --bin querya-mcp or set QUERYA_MCP_SHIM)"
-    ))
+    Err(super::host::McpError::ShimMissing {
+        message: format!("querya-mcp shim: {NAME} not found next to the app — build --bin querya-mcp or set QUERYA_MCP_SHIM"),
+    })
 }
 
 #[cfg(test)]
