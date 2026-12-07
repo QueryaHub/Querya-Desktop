@@ -123,25 +123,31 @@ impl RedisSession {
     }
 
     /// Flutter `typesAndTtls` subset — TYPE (+ TTL) for a key page.
+    /// One pipeline for the whole page: TYPE+TTL were separate round-trips
+    /// per key — an 80-key page cost 160 RTTs (#2049). The pipeline is a
+    /// single write + single read regardless of key count.
     pub fn types_and_ttls(&self, keys: &[String]) -> ConnectionResult<Vec<RedisKeyMeta>> {
+        if keys.is_empty() {
+            return Ok(vec![]);
+        }
         self.with_connection(|c| {
-            let mut out = Vec::with_capacity(keys.len());
+            let mut pipe = redis::pipe();
             for key in keys {
-                let key_type: String = redis::cmd("TYPE")
-                    .arg(key)
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                let ttl: i64 = redis::cmd("TTL")
-                    .arg(key)
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                out.push(RedisKeyMeta {
+                pipe.cmd("TYPE").arg(key);
+                pipe.cmd("TTL").arg(key);
+            }
+            let raw: Vec<(String, i64)> = pipe
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(keys
+                .iter()
+                .zip(raw)
+                .map(|(key, (key_type, ttl))| RedisKeyMeta {
                     key: key.clone(),
                     key_type,
                     ttl: Ttl::from_redis(ttl),
-                });
-            }
-            Ok(out)
+                })
+                .collect())
         })
     }
 
@@ -551,6 +557,73 @@ mod tests {
             Ok(())
         });
 
+        session.disconnect().unwrap();
+    }
+
+    /// #2049: the whole TYPE+TTL page goes through one pipeline — results
+    /// must still line up with the requested key order.
+    #[test]
+    fn live_types_and_ttls_pipeline() {
+        if skip_live() {
+            return;
+        }
+        let session = match open_redis(live_params()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip redis live test (connect failed: {e})");
+                return;
+            }
+        };
+        let str_key = format!("querya:pt:{}", uuid::Uuid::new_v4());
+        session.set(&str_key, "v").unwrap();
+        session
+            .with_connection(|c| {
+                let _: () = redis::cmd("EXPIRE")
+                    .arg(&str_key)
+                    .arg(120)
+                    .query(c)
+                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
+        let hash_key = format!("querya:pt:h:{}", uuid::Uuid::new_v4());
+        session
+            .with_connection(|c| {
+                let _: () = redis::cmd("HSET")
+                    .arg(&hash_key)
+                    .arg("f")
+                    .arg("v")
+                    .query(c)
+                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
+
+        let metas = session.types_and_ttls(&[str_key.clone(), hash_key.clone()]).unwrap();
+        assert_eq!(metas.len(), 2, "one meta per requested key");
+        assert_eq!(metas[0].key, str_key, "results keep request order");
+        assert_eq!(metas[0].key_type, "string");
+        assert!(
+            matches!(metas[0].ttl, Ttl::Seconds { seconds } if (1..=120).contains(&seconds)),
+            "expected a bounded TTL, got {:?}",
+            metas[0].ttl
+        );
+        assert_eq!(metas[1].key, hash_key);
+        assert_eq!(metas[1].key_type, "hash");
+        assert!(matches!(metas[1].ttl, Ttl::NoExpiry));
+
+        // An empty page short-circuits without touching the connection.
+        assert!(session.types_and_ttls(&[]).unwrap().is_empty());
+
+        for k in [&str_key, &hash_key] {
+            let _ = session.with_connection(|c| {
+                let _: () = redis::cmd("DEL")
+                    .arg(k)
+                    .query(c)
+                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+                Ok(())
+            });
+        }
         session.disconnect().unwrap();
     }
 }
