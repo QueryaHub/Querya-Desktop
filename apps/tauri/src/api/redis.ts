@@ -60,6 +60,9 @@ export async function profilesConnectRedis(opts: {
   password?: string | null;
   folderId?: string | null;
   id?: string | null;
+  tunnelHost?: string | null;
+  tunnelPort?: number | null;
+  sshEnabled?: boolean;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_redis", {
     request: {
@@ -70,6 +73,9 @@ export async function profilesConnectRedis(opts: {
       username: opts.username ?? null,
       password: opts.password ?? null,
       folderId: opts.folderId ?? null,
+      tunnelHost: opts.tunnelHost ?? null,
+      tunnelPort: opts.tunnelPort ?? null,
+      sshEnabled: opts.sshEnabled ?? null,
       id: opts.id ?? null,
     },
   });
