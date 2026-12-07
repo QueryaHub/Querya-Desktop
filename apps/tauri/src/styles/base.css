@@ -38,3 +38,18 @@ body {
 
 /* UI scale lives on `.app-frame` (see App.vue) — not body/#app — so modal
  * scrims outside that subtree keep working backdrop-filter (bokeh). */
+
+/* Visually-hidden utility — screen-reader-only content inside live regions
+ * or icon-only controls (#2145; StatusBar carried a scoped copy of this). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
