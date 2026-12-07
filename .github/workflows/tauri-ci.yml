@@ -230,6 +230,11 @@ jobs:
           test "${#SETUPS[@]}" -eq 1 || { echo "expected exactly 1 setup.exe, got ${#SETUPS[@]}"; exit 1; }
           SETUP="${SETUPS[0]}"
           INSTALL_DIR="$RUNNER_TEMP/querya-install"
+          # NSIS dropped the forward slash from a mixed-separator /D value —
+          # both invocation rounds landed in `…\_tempquerya-install` with no
+          # separator. Feed /D a uniform backslash path; the probes keep the
+          # mixed form (MSYS tools accept both).
+          INSTALL_DIR_NSIS=$(printf '%s' "$INSTALL_DIR" | tr '/' '\\')
           # MSYS mangles a bare /S into the path S:\ — the installer then opens
           # its GUI and waits for a phantom user forever (the first dispatch
           # burned its whole 45-min timeout that way). NO_PATHCONV keeps the
@@ -246,7 +251,7 @@ jobs:
           # separator between RUNNER_TEMP and the target dir). timeout still
           # fails the step loudly; NO_PATHCONV keeps /S and /D= literal.
           MSYS_NO_PATHCONV=1 timeout -k 10 300 \
-            "$SETUP" /S /LOG /D=$INSTALL_DIR \
+            "$SETUP" /S /LOG /D=$INSTALL_DIR_NSIS \
             || { echo "NSIS silent install failed or timed out"; exit 1; }
           echo "install end: $(date -u +%FT%TZ)"
           # The installed main exe keeps the cargo bin name (querya_desktop_tauri),
@@ -280,7 +285,9 @@ jobs:
               # The NSIS transcript is the eye-witness: it names $INSTDIR and
               # every file it wrote.
               echo "--- NSIS log tail:"
-              NSIS_LOG=$(find "$RUNNER_TEMP" -maxdepth 2 -iname "*log*.txt" 2>/dev/null | head -1 || true)
+              # /LOG writes "Install Log.txt" to the installer's %TEMP%
+              # (LOCALAPPDATA\Temp), which is not RUNNER_TEMP on this runner.
+              NSIS_LOG=$(find "$LOCALAPPDATA/Temp" "$RUNNER_TEMP" -maxdepth 2 -iname "*log*.txt" 2>/dev/null | head -1 || true)
               if [ -n "$NSIS_LOG" ]; then
                 echo "== $NSIS_LOG"
                 tail -30 "$NSIS_LOG" || true
