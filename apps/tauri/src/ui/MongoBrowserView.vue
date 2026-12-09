@@ -38,6 +38,8 @@ async function loadDatabases() {
   const conn = connections.byId.get(id);
   if (!conn || conn.driver !== "mongo") return;
 
+  /* The db switch supersedes any find in flight (#2249 review). */
+  findGen++;
   loadingDbs.value = true;
   error.value = null;
   try {
@@ -64,6 +66,9 @@ async function loadCollections() {
     collections.value = [];
     return;
   }
+  /* Same for the collection reset — a stale find must not paint the
+     new collection's header (#2249 review). */
+  findGen++;
   loadingCols.value = true;
   error.value = null;
   selectedColl.value = null;
