@@ -1,12 +1,55 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useQueryaMotion } from "../motion";
+import { useSlidingPill } from "./slidingPill";
 
 const workspace = useWorkspaceStore();
 const motion = useQueryaMotion();
 
 const tabsEl = ref<HTMLElement | null>(null);
+const pillEl = ref<HTMLElement | null>(null);
+
+/* Sliding pill indicator (#2072): spring when Full, duration cubic under
+   Reduced, snap when Off — the Flutter indicator's motion culture
+   (querya_tab_strip.dart). */
+const { glide } = useSlidingPill(
+  pillEl,
+  () => motion.level.value,
+  () => motion.duration("fast"),
+);
+
+function measurePill() {
+  const active = tabsEl.value?.querySelector<HTMLElement>(
+    '[role="tab"][aria-selected="true"]',
+  );
+  if (!active) return null;
+  return { left: active.offsetLeft, width: active.offsetWidth };
+}
+function syncPill() {
+  glide(measurePill());
+}
+
+let pillRo: ResizeObserver | null = null;
+onMounted(() => {
+  syncPill();
+  pillRo = new ResizeObserver(syncPill);
+  if (tabsEl.value) pillRo.observe(tabsEl.value);
+});
+onBeforeUnmount(() => pillRo?.disconnect());
+watch(
+  () => [workspace.activeId, workspace.tabs.length],
+  () => {
+    void nextTick(syncPill);
+  },
+);
 
 const stripStyle = computed(() => ({
   transitionDuration: `${motion.duration("fast")}ms`,
@@ -48,6 +91,7 @@ function onTabKey(e: KeyboardEvent, id: string) {
 <template>
   <div class="tabstrip" data-testid="tab-strip" :style="stripStyle">
     <div ref="tabsEl" class="tabs" role="tablist" aria-label="Workspace tabs">
+      <span ref="pillEl" class="q-tab-pill" aria-hidden="true" />
       <div v-for="tab in workspace.tabs" :key="tab.id" class="tab-wrap">
         <button
           type="button"
@@ -111,6 +155,7 @@ function onTabKey(e: KeyboardEvent, id: string) {
 }
 
 .tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 2px;
@@ -152,11 +197,11 @@ function onTabKey(e: KeyboardEvent, id: string) {
   color: var(--q-foreground);
 }
 
+/* The sliding pill paints the selected background; the label only
+   changes weight and tone (querya_tab_strip.dart:373-382). */
 .tab.active {
-  background: var(--q-background);
+  font-weight: 600;
   color: var(--q-foreground);
-  border-color: var(--q-border);
-  box-shadow: inset 0 -1px 0 var(--q-background);
 }
 
 .title {

@@ -1,0 +1,46 @@
+/**
+ * Tab-strip chrome (#2072) — the sliding pill indicator behind the selected
+ * tab (querya_tab_strip.dart:467-471: r6 pill in the background colour) and
+ * the sm row it rides in (28px; 14px labels, selected w600 foreground,
+ * unselected w400 muted). The pill is positioned by useSlidingPill; the
+ * strip only declares its row.
+ */
+
+.q-tab-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 0;
+  border-radius: var(--q-radius-control);
+  background: var(--q-background);
+  pointer-events: none;
+}
+
+.q-tab-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+}
+
+.q-tab-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+  padding: 0 10px;
+  position: relative;
+  z-index: 1;
+}
+
+.q-tab-row [aria-selected="true"] .q-tab-btn,
+.q-tab-row .q-tab-btn[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--q-foreground);
+}
