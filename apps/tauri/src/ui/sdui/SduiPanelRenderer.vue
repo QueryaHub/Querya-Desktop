@@ -38,7 +38,7 @@ const emit = defineEmits<{
   border: 1px solid var(--q-border);
   border-radius: 10px;
   background: var(--q-surface);
-  color: var(--q-fg);
+  color: var(--q-foreground);
   max-width: 480px;
   width: 100%;
 }
