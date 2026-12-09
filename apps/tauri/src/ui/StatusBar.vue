@@ -34,28 +34,16 @@ const durationLabel = computed(() => {
   return `${(lastQueryMs.value / 1000).toFixed(2)} s`;
 });
 
+/** Worded, like Flutter's `'$rowCount rows, $columnCount cols'` — the
+ * visible text carries the verbal context the bare «R × C» lacked
+ * (#2143), so no sr-only duplicate is needed. */
 const countsLabel = computed(() => {
-  if (rowCount.value == null && columnCount.value == null) return null;
-  const r = rowCount.value ?? "—";
-  const c = columnCount.value ?? "—";
-  return `${r} × ${c}`;
-});
-
-/** Spoken form of the visible counts — «12 × 3» carries no verbal context
- * for a screen reader (#2143). Mirrors countsLabel's null/one-side rules. */
-const countsSpeech = computed(() => {
-  const parts: string[] = [];
-  if (rowCount.value != null) parts.push(`${rowCount.value} rows`);
-  if (columnCount.value != null) parts.push(`${columnCount.value} columns`);
-  return parts.length ? parts.join(" × ") : null;
-});
-
-/** Spoken form of the duration label — «45 ms» reads as two loose letters. */
-const durationSpeech = computed(() => {
-  const ms = lastQueryMs.value;
-  if (ms == null) return null;
-  if (ms < 1000) return `${ms} milliseconds`;
-  return `${(ms / 1000).toFixed(2)} seconds`;
+  const r = rowCount.value;
+  const c = columnCount.value;
+  if (r == null && c == null) return null;
+  const cols = c == null ? "" : `, ${c} col${c === 1 ? "" : "s"}`;
+  if (r == null) return `${c} col${c === 1 ? "" : "s"}`;
+  return `${r} row${r === 1 ? "" : "s"}${cols}`;
 });
 
 const updateChip = computed(() => {
@@ -87,14 +75,26 @@ const updateChip = computed(() => {
       <template v-if="connected">
         <span class="name">{{ connectionName }}</span>
         <span v-if="connectionHost" class="host">{{ connectionHost }}</span>
-        <span v-if="isReadOnly" class="badge">RO</span>
+        <span
+          v-if="isReadOnly"
+          class="ro-badge"
+          title="Read-only connection mode active"
+        >
+          <QueryaIcon name="lock" :size="12" />
+          <span>Read-only</span>
+        </span>
       </template>
       <span v-else class="muted">No connection</span>
       <!-- Persistent live region: the Working…/message swap replaces the
            node instead of mounting a new live region, so screen readers
            hear the transition (#2143). -->
       <span class="status-live" role="status" aria-live="polite">
-        <span v-if="isBusy" class="busy">Working…</span>
+        <!-- Flutter shows a 10px accent spinner while busy, not text; the
+             sr-only copy keeps the #2143 live-region announcement. -->
+        <template v-if="isBusy">
+          <span class="spinner" aria-hidden="true" />
+          <span class="sr-only">Working…</span>
+        </template>
         <span v-else-if="statusMessage" class="msg">{{ statusMessage }}</span>
       </span>
     </div>
@@ -104,14 +104,14 @@ const updateChip = computed(() => {
         class="metrics"
         aria-live="polite"
       >
-        <span v-if="durationLabel" class="mono" aria-hidden="true">{{
-          durationLabel
-        }}</span>
-        <span v-if="durationLabel" class="sr-only">{{ durationSpeech }}</span>
-        <span v-if="countsLabel" class="mono" aria-hidden="true">{{
-          countsLabel
-        }}</span>
-        <span v-if="countsLabel" class="sr-only">{{ countsSpeech }}</span>
+        <span v-if="durationLabel" class="metric">
+          <QueryaIcon name="timer" :size="12" />
+          <span class="mono">{{ durationLabel }}</span>
+        </span>
+        <span v-if="countsLabel" class="metric">
+          <QueryaIcon name="rows" :size="12" />
+          <span class="mono">{{ countsLabel }}</span>
+        </span>
       </span>
       <button
         v-if="updateChip"
@@ -243,27 +243,53 @@ const updateChip = computed(() => {
 
 .host,
 .muted,
-.msg,
-.busy {
+.msg {
   color: var(--q-muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.badge {
+/* Read-only badge — Flutter `lock_outline` 12px + «Read-only» 10px w600
+   in the warning colour, no chip (querya_status_bar.dart). */
+.ro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--q-warning);
   font-size: 10px;
   font-weight: 600;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--q-accent);
-  /* muted-foreground on accent measured ≈3.8:1 — the accent-foreground
-     token clears 4.5:1 in both themes (#2143). */
-  color: var(--q-accent-foreground);
+  white-space: nowrap;
+}
+
+/* QueryaSpinner parity — querya_spinner.dart:57-66: accent arc on a faint
+   track, stroke 1.5; the status bar draws it at 10px while busy. */
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-top-color: var(--q-primary);
+  border-radius: 999px;
+  animation: q-status-spin 0.7s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes q-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--q-muted-foreground);
 }
 
 .mono {
   font-family: var(--q-font-mono);
+  font-size: 10px;
   color: var(--q-muted-foreground);
   font-variant-numeric: tabular-nums;
 }

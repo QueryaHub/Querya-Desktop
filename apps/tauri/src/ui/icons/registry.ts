@@ -12,6 +12,12 @@ export const QUERYA_ICONS = {
   keyboard: "keyboard",
   puzzle: "extension",
   refresh: "refresh",
+  /** Flutter `Icons.timer_outlined` (status-bar duration metric). */
+  timer: "timer",
+  /** Flutter `Icons.lock_outline_rounded` (read-only badge). */
+  lock: "lock_outline",
+  /** Flutter `Icons.table_rows_rounded` (rows/cols metric). */
+  rows: "table_rows",
   chevronRight: "chevron_right",
   chevronDown: "expand_more",
   arrowLeft: "arrow_back",
