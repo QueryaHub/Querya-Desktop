@@ -20,6 +20,9 @@ pub struct SqliteSession {
     id: ConnectionId,
     /// On-disk path used to open this session (for diagnostics / UI).
     path: String,
+    /// Audit C1: the primary handle opened read-only; stream handles OR
+    /// this in so every handle rejects writes (#2236 review).
+    read_only: bool,
     /// Shared so query streaming can hold the session Arc without the registry lock.
     conn: Arc<Mutex<Option<Connection>>>,
     /// Interrupt handles of the in-flight streams — one entry PER stream, so
@@ -41,6 +44,7 @@ impl SqliteSession {
         Self {
             id: self.id.clone(),
             path: self.path.clone(),
+            read_only: self.read_only,
             conn: Arc::clone(&self.conn),
             stream_ctl: Arc::clone(&self.stream_ctl),
             disconnecting: Arc::clone(&self.disconnecting),
@@ -145,7 +149,7 @@ impl SqliteSession {
         // access — the SQL guard stays the first gate, this is the second.
         let stream_conn = Connection::open_with_flags(
             &self.path,
-            if read_only {
+            if read_only || self.read_only {
                 OpenFlags::SQLITE_OPEN_READ_ONLY
             } else {
                 OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -211,11 +215,6 @@ impl ConnectionSession for SqliteSession {
     }
 }
 
-/// Open a SQLite database file and return a live session.
-pub fn open_sqlite(path: impl AsRef<str>) -> ConnectionResult<SqliteSession> {
-    open_sqlite_with_id(path, ConnectionId::new(), false)
-}
-
 /// Open SQLite with a stable session id (saved profile id); `read_only`
 /// opens the primary handle without write access (audit C1) — the SQL
 /// guard stays the first gate for writes.
@@ -264,6 +263,7 @@ pub fn open_sqlite_with_id(
     Ok(SqliteSession {
         id,
         path: path.to_owned(),
+        read_only,
         conn: Arc::new(Mutex::new(Some(conn))),
         stream_ctl: Arc::new(Mutex::new(Vec::new())),
         disconnecting: Arc::new(AtomicBool::new(false)),
@@ -390,7 +390,9 @@ mod tests {
     fn open_and_disconnect_temp_db() {
         let path = temp_db();
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session =
+            open_sqlite_with_id(&path_str, ConnectionId::new(), false)
+                .expect("open");
         assert_eq!(session.driver(), DriverKind::Sqlite);
         assert_eq!(session.path(), path_str);
         session.disconnect().expect("disconnect");
@@ -399,7 +401,7 @@ mod tests {
 
     #[test]
     fn empty_path_is_invalid_config() {
-        match open_sqlite("  ") {
+        match open_sqlite_with_id("  ", ConnectionId::new(), false) {
             Err(ConnectionError::InvalidConfig { .. }) => {}
             Err(e) => panic!("expected InvalidConfig, got {e}"),
             Ok(_) => panic!("expected error for empty path"),
@@ -472,7 +474,7 @@ mod tests {
     fn streaming_timeout_interrupts_slow_query() {
         let path = temp_db();
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         // The env knob is read per query — a 1s budget against a multi-second
         // CTE must interrupt through the handle, not hang. The guard keeps
         // the knob from racing the parallel pg/mysql timeout tests.
@@ -497,7 +499,7 @@ mod tests {
     fn grid_access_during_stream_is_not_blocked_by_the_mutex() {
         let path = temp_db();
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         let (tx, rx) = mpsc::channel();
         let heavy = session.clone_handle();
@@ -534,7 +536,7 @@ mod tests {
                 .unwrap();
         }
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         // An external writer opens the same file and holds RESERVED for a
         // while (BEGIN IMMEDIATE takes the write lock up front). The channel
@@ -582,7 +584,7 @@ mod tests {
                 .unwrap();
         }
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         let mode: String = session
             .with_connection(|c| {
                 c.query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -615,7 +617,7 @@ mod tests {
             .unwrap();
         }
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         // External writer: BEGIN IMMEDIATE + INSERT, left uncommitted.
         let writer_path = path.clone();
@@ -657,7 +659,7 @@ mod tests {
                 .unwrap();
         }
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite(&path_str).expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         let err = session
             .execute_streaming(
