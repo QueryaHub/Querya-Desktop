@@ -27,6 +27,7 @@ import {
 } from "../preferences/shortcutsCatalog";
 import InterfaceScaleSlider from "./InterfaceScaleSlider.vue";
 import QueryaButton from "./QueryaButton.vue";
+import QueryaSwitch from "./QueryaSwitch.vue";
 import { QueryaIcon, type QueryaIconName } from "./icons";
 
 const props = defineProps<{ open: boolean }>();
@@ -207,8 +208,7 @@ async function applyMcpEnabled(want: boolean) {
   }
 }
 
-async function onMcpToggle(ev: Event) {
-  const checked = (ev.target as HTMLInputElement).checked;
+async function onMcpToggle(checked: boolean) {
   await applyMcpEnabled(checked);
 }
 
@@ -451,11 +451,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                   you of new features.</span
                 >
               </div>
-              <input
-                v-model="prefs.state.checkUpdatesOnStartup"
-                type="checkbox"
-                class="switch"
-              />
+              <QueryaSwitch v-model="prefs.state.checkUpdatesOnStartup" />
             </label>
             <div class="field-row">
               <label class="field-label" for="pref-update-channel">Release channel</label>
@@ -499,11 +495,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                   Full or Reduced.</span
                 >
               </div>
-              <input
-                v-model="prefs.state.animateThemeChanges"
-                type="checkbox"
-                class="switch"
-              />
+              <QueryaSwitch v-model="prefs.state.animateThemeChanges" />
             </label>
             <div class="field-row">
               <label class="field-label" for="pref-motion">Motion</label>
@@ -647,11 +639,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                   unconditional DELETE queries.</span
                 >
               </div>
-              <input
-                v-model="prefs.state.confirmDestructive"
-                type="checkbox"
-                class="switch"
-              />
+              <QueryaSwitch v-model="prefs.state.confirmDestructive" />
             </label>
           </div>
 
@@ -701,12 +689,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 <span class="t">Enable MCP server</span>
                 <span class="s">{{ mcpLiveLabel }}</span>
               </div>
-              <input
-                type="checkbox"
-                class="switch"
-                :checked="prefs.state.mcpEnabled"
+              <QueryaSwitch
+                :model-value="prefs.state.mcpEnabled"
                 :disabled="mcpBusy"
-                @change="onMcpToggle"
+                @update:model-value="onMcpToggle"
               />
             </label>
             <p v-if="mcpLive?.endpointPath" class="hint mono">
@@ -721,15 +707,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               <ul v-else class="share-list">
                 <li v-for="c in mcpShareable" :key="c.id">
                   <label class="share-row">
-                    <input
-                      type="checkbox"
-                      :checked="mcpShared(c.id)"
-                      @change="
-                        setMcpShared(
-                          c.id,
-                          ($event.target as HTMLInputElement).checked,
-                        )
-                      "
+                    <QueryaSwitch
+                      :model-value="mcpShared(c.id)"
+                      @update:model-value="setMcpShared(c.id, $event)"
                     />
                     <span class="share-name">{{ c.name }}</span>
                     <span class="share-meta">{{ c.driver }}</span>
@@ -1108,12 +1088,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   line-height: 1.35;
 }
 
-.switch {
-  width: 36px;
-  height: 20px;
-  flex: 0 0 auto;
-  accent-color: var(--q-primary);
-}
 
 .field-row {
   display: flex;
