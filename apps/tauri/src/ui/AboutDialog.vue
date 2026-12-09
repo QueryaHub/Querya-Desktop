@@ -62,7 +62,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     data-testid="about-dialog"
     @click.self="emit('close')"
   >
-    <div class="card q-glass" role="dialog" aria-modal="true" aria-label="About Querya">
+    <div class="card q-glass q-dialog-card" role="dialog" aria-modal="true" aria-label="About Querya">
       <span class="mark" aria-hidden="true" />
       <h2>Querya</h2>
       <p class="ver">Version {{ version }}</p>
@@ -105,9 +105,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 .card {
   width: min(380px, 100%);
-  border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
   padding: 28px 24px 20px;
   text-align: center;
   display: flex;
@@ -127,8 +124,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .ver,

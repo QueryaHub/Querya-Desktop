@@ -13,6 +13,9 @@
   --q-radius-sm: 4px;
   --q-radius-md: 8px;
   --q-radius-lg: 12px;
+  /* QueryaControlMetrics.surfaceRadius (querya_control_tokens.dart:25) —
+     dialog cards (#2071). */
+  --q-radius-surface: 14px;
   --q-control-h-sm: 28px;
   --q-control-h-md: 32px;
   --q-control-h-lg: 36px;

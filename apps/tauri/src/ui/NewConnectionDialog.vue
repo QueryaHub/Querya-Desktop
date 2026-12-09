@@ -557,7 +557,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 1: Select your database (Flutter parity) -->
     <div
       v-if="step === 'pick'"
-      class="dialog pick"
+      class="dialog pick q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-title"
@@ -676,7 +676,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2a: SQLite form -->
     <div
       v-else-if="step === 'sqlite'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-sqlite-title"
@@ -739,7 +739,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2b: PostgreSQL form -->
     <div
       v-else-if="step === 'postgres'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-pg-title"
@@ -828,7 +828,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2c: MySQL form -->
     <div
       v-else-if="step === 'mysql'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-mysql-title"
@@ -918,7 +918,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2d: Redis -->
     <div
       v-else-if="step === 'redis'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-redis-title"
@@ -986,7 +986,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2e: MongoDB -->
     <div
       v-else-if="step === 'mongo'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ncd-mongo-title"
@@ -1058,7 +1058,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     <!-- Step 2f: stub for drivers without Tauri adapter yet -->
     <div
       v-else-if="step === 'stub'"
-      class="dialog form"
+      class="dialog form q-dialog-card"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="'ncd-stub-title'"
@@ -1111,11 +1111,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 .dialog {
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  box-shadow: 0 16px 48px color-mix(in srgb, #000 35%, transparent);
   overflow: hidden;
 }
 
@@ -1144,9 +1139,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 h2 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .sub {
@@ -1432,7 +1426,7 @@ footer {
   flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
   padding: 14px 24px;
   border-top: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
 }
