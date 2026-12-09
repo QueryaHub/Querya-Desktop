@@ -165,6 +165,7 @@ async function onConnectMongoFromDialog(payload: MongoConnectPayload) {
       password: payload.password || null,
       authSource: payload.authSource || "admin",
       ssh: payload.ssh,
+      folderId: newConnectionFolderId.value,
     });
   } catch {
     // status already set in store
@@ -282,6 +283,9 @@ function onKeydown(e: KeyboardEvent) {
     onOpenPreferences();
   } else if (key === "n") {
     e.preventDefault();
+    // A dialog already open owns its scope — re-entering would clobber
+    // the folder id it captured at open time (#2253 review).
+    if (newConnectionOpen.value) return;
     onNewConnection();
   } else if (key === "p") {
     e.preventDefault();
