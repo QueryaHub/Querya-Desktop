@@ -65,7 +65,9 @@ a.q-btn {
   /* Flutter: Opacity(0.5) on the outlined / ghost variants only. */
   opacity: 0.5;
   cursor: default;
-  pointer-events: none;
+  /* C100: pointer-events:none swallowed the native title tooltip — the
+     one explanation a dead button has. The disabled attribute still
+     blocks clicks and every hover rule is :not(:disabled). */
 }
 
 /* A disabled filled button is a quiet grey chip, not a faded accent —
