@@ -62,10 +62,19 @@ async function boot() {
 watch(
   () => props.open,
   async (open) => {
-    if (open) await boot();
-    else await teardown();
+    if (open) {
+      await boot();
+      // C125: closed mid-boot — the session mounted after teardown ran.
+      if (!props.open) await teardown();
+    } else {
+      await teardown();
+    }
   },
 );
+
+onUnmounted(() => {
+  void teardown();
+});
 
 async function onAction(e: SduiActionEvent) {
   lastAction.value = `${e.nodeId}:${e.action}`;
@@ -151,7 +160,7 @@ onUnmounted(() => {
   padding: 20px;
   border-radius: 14px;
   border: 1px solid var(--q-border);
-  background: var(--q-bg, var(--q-surface));
+  background: var(--q-surface);
   width: min(520px, 100%);
 }
 
