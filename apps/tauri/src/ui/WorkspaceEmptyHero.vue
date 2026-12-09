@@ -13,7 +13,18 @@ const emit = defineEmits<{
 
 const connections = useConnectionsStore();
 
-const recents = computed(() => connections.items.slice(0, 5));
+/* C81: "Recent" meant recency — order by the store's last-used map
+   (name order only as the tie-break), not by the saved list order. */
+const recents = computed(() =>
+  [...connections.items]
+    .sort((a, b) => {
+      const da = connections.lastUsedAt.get(a.id) ?? 0;
+      const db = connections.lastUsedAt.get(b.id) ?? 0;
+      if (db !== da) return db - da;
+      return a.name.localeCompare(b.name);
+    })
+    .slice(0, 5),
+);
 </script>
 
 <template>

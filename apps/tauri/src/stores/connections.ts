@@ -306,12 +306,22 @@ export const useConnectionsStore = defineStore("connections", () => {
     credential: "db" | "ssh";
   } | null>(null);
 
+  /* C81: recency for the hero's Recent section — bumped whenever a
+     connection is registered or selected; untouched rows keep name
+     order as the tie-break. */
+  const lastUsedAt = reactive(new Map<string, number>());
+
+  function touchRecency(id: string) {
+    lastUsedAt.set(id, Date.now());
+  }
+
   function upsert(conn: LiveConnection) {
     const list = items.value;
     const i = list.findIndex((c) => c.id === conn.id);
     if (i >= 0) list[i] = conn;
     else list.push(conn);
     byId.set(conn.id, conn);
+    touchRecency(conn.id);
   }
 
   function remove(id: string) {
@@ -836,6 +846,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     const status = useShellStatusStore();
     let conn = byId.get(id);
     if (!conn) return;
+    touchRecency(id);
     if (!conn.mock && !conn.connected) {
       try {
         conn = (await ensureConnected(id)) ?? conn;
@@ -995,6 +1006,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     byId,
     hydrated,
     hydrate,
+    lastUsedAt,
     launchDemo,
     connectSqlite,
     connectPostgres,
