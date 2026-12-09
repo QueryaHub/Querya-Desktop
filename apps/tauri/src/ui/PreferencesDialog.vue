@@ -1142,16 +1142,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   min-width: 0;
 }
 
+/* Dropdown trigger = Flutter QueryaDropdownTokens: lg height, fontLg,
+   h-pad 12, control radius. */
 .field-control select {
   width: 100%;
-  height: 32px;
+  height: var(--q-control-h-lg);
   border: 1px solid var(--q-border);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
-  padding: 0 10px;
+  padding: 0 12px;
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .field-hint {
