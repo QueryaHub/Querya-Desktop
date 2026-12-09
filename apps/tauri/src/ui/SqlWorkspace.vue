@@ -52,6 +52,16 @@ async function onRun() {
 }
 
 const hasGrid = computed(() => columns.value.length > 0);
+
+// Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
+// announces itself as "Showing first N row(s) (result capped)." — the bar
+// renders it at 14px w600 (`.small().semiBold()`), not as an 11px "truncated"
+// chip (#2064).
+const resultSummary = computed(() =>
+  truncated.value
+    ? `Showing first ${rowCount.value} row(s) (result capped).`
+    : `${rowCount.value} rows`,
+);
 </script>
 
 <template>
@@ -83,9 +93,8 @@ const hasGrid = computed(() => columns.value.length > 0);
       <div class="meta" v-if="hasGrid || affectedRows != null || error">
         <template v-if="error">{{ error }}</template>
         <template v-else-if="hasGrid">
-          {{ rowCount }} rows
+          <span class="summary">{{ resultSummary }}</span>
           <template v-if="elapsedMs != null"> · {{ elapsedMs }} ms</template>
-          <template v-if="truncated"> · truncated</template>
         </template>
         <template v-else-if="affectedRows != null">
           {{ affectedRows }} rows affected
@@ -179,6 +188,14 @@ const hasGrid = computed(() => columns.value.length > 0);
   color: var(--q-muted-foreground);
   margin-bottom: 6px;
   font-family: var(--q-font-mono);
+}
+
+/* Flutter results-bar summary: `.small().semiBold()` — 14px w600, with the
+ * elapsed readout staying the small mono chip (#2064). */
+.meta .summary {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--q-foreground);
 }
 
 .grid-host {
