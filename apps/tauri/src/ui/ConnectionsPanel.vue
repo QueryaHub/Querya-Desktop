@@ -25,7 +25,7 @@ import {
 } from "./treeTokens";
 
 const emit = defineEmits<{
-  newConnection: [];
+  newConnection: [folderId?: string];
   newFolder: [];
 }>();
 
@@ -236,18 +236,26 @@ function onResizeStart(e: PointerEvent) {
   const startX = e.clientX;
   const startW = liveWidth.value ?? shell.sidebarWidth;
   liveWidth.value = startW;
+  /* C16: the clamp hides how far left the pointer actually went — the
+     raw overshoot past the floor is the honest collapse signal. */
+  let pastMin = 0;
   const onMove = (ev: PointerEvent) => {
-    liveWidth.value = clampWidth(startW + (ev.clientX - startX));
+    const rawW = startW + (ev.clientX - startX);
+    liveWidth.value = clampWidth(rawW);
+    pastMin = Math.max(0, SIDEBAR_MIN - rawW);
   };
   const onUp = () => {
     dragging.value = false;
     const w = liveWidth.value;
     liveWidth.value = null;
-    // Flutter's collapse-flick quirk kept verbatim: width<100 &&
-    // velocity<-50 (main_content_split.dart:360-366) — unreachable under
-    // the 180 clamp, same as the Tauri pre-#2063 behavior (#2063).
-    if (w !== null && w < 100) shell.setSidebarOpen(false);
-    if (w !== null) shell.setSidebarWidth(w);
+    // Flutter's collapse-flick quirk (main_content_split.dart:360-366)
+    // measured a raw width under 100; under the 180 clamp the raw
+    // overshoot replaces it (#2253).
+    if (pastMin >= 40) {
+      shell.setSidebarOpen(false);
+    } else if (w !== null) {
+      shell.setSidebarWidth(w);
+    }
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
   };
@@ -334,7 +342,9 @@ function onPanelContext(e: MouseEvent) {
 
 function onCtxSelect(id: string) {
   const t = ctx.value.target;
-  if (id === "new-connection") emit("newConnection");
+  // C18: the folder menu's new-connection keeps its folder scope.
+  if (id === "new-connection")
+    emit("newConnection", t.type === "folder" ? t.folderId : undefined);
   else if (id === "new-folder") emit("newFolder");
   else if (id === "remove-folder" && t.type === "folder") {
     connections.detachFolder(t.folderId);
