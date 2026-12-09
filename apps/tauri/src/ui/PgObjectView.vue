@@ -54,7 +54,13 @@ async function load() {
   const c = conn.value;
   const gen = ++loadGen;
   if (!obj?.objectId || !c || c.mock || c.driver !== "postgres") {
-    if (gen === loadGen) detail.value = null;
+    if (gen === loadGen) {
+      detail.value = null;
+      // A superseded run's finally was skipped by its own token — clear
+      // the busy state it left behind (#2249 review).
+      loading.value = false;
+      status.setDone(title.value);
+    }
     return;
   }
   loading.value = true;
