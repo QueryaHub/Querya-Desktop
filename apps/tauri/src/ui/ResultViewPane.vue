@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from "vue";
+import {
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { storeToRefs } from "pinia";
 import { useQueryResultStore } from "../stores/queryResult";
+import { useQueryaMotion } from "../motion";
+import { useSlidingPill } from "./slidingPill";
 import ResultGrid from "./ResultGrid.vue";
 // echarts loads only when the Charts tab opens (#2048).
 const QuickChartView = defineAsyncComponent(
@@ -17,17 +26,50 @@ type ResultViewMode = "grid" | "charts";
 const query = useQueryResultStore();
 const { columns, rows, revision } = storeToRefs(query);
 const mode = ref<ResultViewMode>("grid");
+
+const stripEl = ref<HTMLElement | null>(null);
+const pillEl = ref<HTMLElement | null>(null);
+const motion = useQueryaMotion();
+
+/* Sliding pill on the mode strip (#2072) — sm row, 14px labels. */
+const { glide } = useSlidingPill(
+  pillEl,
+  () => motion.level.value,
+  () => motion.duration("fast"),
+);
+
+function syncPill() {
+  const active = stripEl.value?.querySelector<HTMLElement>(
+    '[role="tab"][aria-selected="true"]',
+  );
+  glide(active ? { left: active.offsetLeft, width: active.offsetWidth } : null);
+}
+let pillRo: ResizeObserver | null = null;
+onMounted(() => {
+  syncPill();
+  pillRo = new ResizeObserver(syncPill);
+  if (stripEl.value) pillRo.observe(stripEl.value);
+});
+onBeforeUnmount(() => pillRo?.disconnect());
+watch(mode, () => {
+  void nextTick(syncPill);
+});
 </script>
 
 <template>
   <div class="result-view" data-testid="result-view-pane">
-    <div class="strip" role="tablist" aria-label="Result view mode">
+    <div
+      ref="stripEl"
+      class="strip q-tab-row"
+      role="tablist"
+      aria-label="Result view mode"
+    >
+      <span ref="pillEl" class="q-tab-pill" aria-hidden="true" />
       <button
         type="button"
-        class="tab"
+        class="q-tab-btn"
         role="tab"
         :aria-selected="mode === 'grid'"
-        :class="{ active: mode === 'grid' }"
         data-testid="result-mode-grid"
         @click="mode = 'grid'"
       >
@@ -35,10 +77,9 @@ const mode = ref<ResultViewMode>("grid");
       </button>
       <button
         type="button"
-        class="tab"
+        class="q-tab-btn"
         role="tab"
         :aria-selected="mode === 'charts'"
-        :class="{ active: mode === 'charts' }"
         data-testid="result-mode-charts"
         @click="mode = 'charts'"
       >
@@ -65,28 +106,11 @@ const mode = ref<ResultViewMode>("grid");
   flex-direction: column;
 }
 
+/* The row chrome (relative row, 28px, pill-ready) and the label tones
+   live in styles/tabs.css; the strip only adds its bottom padding. */
 .strip {
-  display: flex;
-  gap: 2px;
   flex-shrink: 0;
   padding: 0 0 6px;
-}
-
-.tab {
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  border: none;
-  border-radius: 4px;
-  padding: 3px 10px;
-  cursor: pointer;
-  background: transparent;
-  color: var(--q-muted-foreground);
-}
-
-.tab.active {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-  color: var(--q-foreground);
 }
 
 .body {

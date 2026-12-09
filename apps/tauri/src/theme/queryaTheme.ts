@@ -19,6 +19,40 @@ export function applyTheme(mode: QueryaThemeMode): void {
   localStorage.setItem(STORAGE_KEY, mode);
 }
 
+/**
+ * Theme cross-fade gate — QueryaThemeMotion.duration (querya_theme_motion.dart:13-30):
+ * instant unless the preference is on and the motion level isn't off;
+ * Reduced halves the 320ms slow token. The visual half of the pair is the
+ * `.q-theme-anim` rule in base.css (#2072).
+ */
+export function themeFadeDuration(
+  level: "off" | "reduced" | "full",
+  preferenceEnabled: boolean,
+): number {
+  if (!preferenceEnabled || level === "off") return 0;
+  return level === "reduced" ? 160 : 320;
+}
+
+/** Run `mutate` inside the cross-fade window (a no-op class swap when the
+ * fade is disabled). */
+export function withThemeFade(
+  durMs: number,
+  mutate: () => void,
+): void {
+  const root = document.documentElement;
+  if (durMs <= 0) {
+    mutate();
+    return;
+  }
+  root.classList.add("q-theme-anim");
+  root.style.setProperty("--q-theme-dur", `${durMs}ms`);
+  mutate();
+  window.setTimeout(() => {
+    root.classList.remove("q-theme-anim");
+    root.style.removeProperty("--q-theme-dur");
+  }, durMs + 60);
+}
+
 export function initTheme(): QueryaThemeMode {
   const mode = readStoredTheme();
   applyTheme(mode);
