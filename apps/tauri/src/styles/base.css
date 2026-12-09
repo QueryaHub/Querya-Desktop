@@ -5,6 +5,7 @@
 @import "./button.css";
 @import "./menu.css";
 @import "./tabs.css";
+@import "./dialog.css";
 
 /* Theme cross-fade (#2072) — the 320ms emphasized window while
    `queryaTheme.withThemeFade` holds the class; the duration and the

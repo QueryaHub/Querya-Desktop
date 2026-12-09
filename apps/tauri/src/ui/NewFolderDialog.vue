@@ -57,7 +57,7 @@ function onKey(e: KeyboardEvent) {
     @click.self="emit('close')"
     @keydown="onKey"
   >
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="New folder">
+    <div class="dialog q-dialog-card" role="dialog" aria-modal="true" aria-label="New folder">
       <form @submit.prevent="submit">
         <h2>New folder</h2>
         <p class="hint">Group connections in the SERVERS tree.</p>
@@ -102,17 +102,12 @@ function onKey(e: KeyboardEvent) {
 .dialog {
   width: min(360px, 92vw);
   padding: 18px 18px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  box-shadow: 0 12px 40px color-mix(in srgb, #000 30%, transparent);
 }
 
 h2 {
   margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .hint {
