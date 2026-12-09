@@ -375,7 +375,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     data-testid="preferences-dialog"
     @click.self="emit('close')"
   >
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Preferences">
+    <div class="dialog q-dialog-card" role="dialog" aria-modal="true" aria-label="Preferences">
       <!-- Header: title + search + close (Flutter) -->
       <header class="header">
         <QueryaIcon class="hdr-icon" name="settings" :size="18" />
@@ -875,12 +875,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   max-height: min(760px, 92vh);
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  box-shadow: 0 16px 48px color-mix(in srgb, #000 35%, transparent);
 }
 
 .header {
@@ -902,7 +897,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 .hdr-title {
   margin: 0;
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
   flex: 0 0 auto;
 }
 
