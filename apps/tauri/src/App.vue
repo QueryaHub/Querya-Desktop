@@ -375,6 +375,7 @@ onUnmounted(() => {
     <ReauthPasswordDialog
       :open="connections.reauthTarget != null"
       :connection-name="connections.reauthTarget?.conn.name ?? ''"
+      :credential="connections.reauthTarget?.credential"
       @close="connections.dismissReauth()"
       @submit="onReauthSubmit"
     />
