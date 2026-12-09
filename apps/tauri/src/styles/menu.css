@@ -78,3 +78,8 @@
   margin: 4px 0;
   background: var(--q-border);
 }
+/* Roving focus inside an open menu (C120). */
+.q-menu-item:focus-visible {
+  outline: 2px solid var(--q-ring);
+  outline-offset: -2px;
+}
