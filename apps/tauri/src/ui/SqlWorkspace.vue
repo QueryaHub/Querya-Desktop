@@ -56,10 +56,18 @@ const hasGrid = computed(() => columns.value.length > 0);
 /* C63: the result pane unmounted on every re-run (columns clear while the
    query runs), resetting the Grid/Charts choice and flashing the empty
    placeholder. Once a query has produced a grid, the pane stays mounted. */
-const everHadGrid = ref(false);
+const everHadGrid = ref(hasGrid.value);
 watch(hasGrid, (v) => {
   if (v) everHadGrid.value = true;
 });
+/* A different connection is a different source: the preservation latch
+   belongs to the old one (#2247 review). */
+watch(
+  () => nav.selectedConnectionId,
+  () => {
+    everHadGrid.value = hasGrid.value;
+  },
+);
 
 // Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
 // announces itself as "Showing first N row(s) (result capped)." — the bar
@@ -110,10 +118,15 @@ const resultSummary = computed(() =>
         </template>
       </div>
       <p v-if="error" class="error">{{ error }}</p>
-      <div v-else-if="hasGrid || everHadGrid" class="grid-host">
+      <!-- The gate preserves the pane across re-runs AND across errors:
+           only a workspace that never produced a grid shows the
+           placeholder (#2247 review). -->
+      <div v-if="hasGrid || everHadGrid" class="grid-host">
         <ResultViewPane />
       </div>
-      <p v-else class="empty">Results appear here after Run.</p>
+      <p v-if="!hasGrid && !everHadGrid" class="empty">
+        Results appear here after Run.
+      </p>
     </div>
   </div>
 </template>
