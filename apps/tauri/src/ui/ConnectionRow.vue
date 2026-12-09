@@ -1,0 +1,359 @@
+<script setup lang="ts">
+/**
+ * One saved/live connection row in the sidebar (audit C19): the chevron +
+ * connection tile and the three expanded trees used to exist twice — once
+ * under a folder, once at SERVERS root — and every parity change landed in
+ * both copies. This component is the single copy; the panel renders it
+ * inside each list.
+ */
+import { computed } from "vue";
+import {
+  connTargetText,
+  useConnectionsStore,
+  type LiveConnection,
+} from "../stores/connections";
+import {
+  isSelectableTreeNode,
+  useShellNavStore,
+} from "../stores/shellNav";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
+import TreeSearchInput from "./TreeSearchInput.vue";
+import { QueryaIcon, QueryaDriverIcon } from "./icons";
+import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
+
+const props = defineProps<{ conn: LiveConnection }>();
+
+const emit = defineEmits<{
+  /** The panel owns the context menu; it supplies the target itself. */
+  contextmenu: [e: MouseEvent];
+}>();
+
+const connections = useConnectionsStore();
+const nav = useShellNavStore();
+const tree = useObjectTreeStore();
+
+const active = computed(() => props.conn.id === nav.selectedConnectionId);
+const expanded = computed(() => nav.isExpanded(props.conn.id));
+
+/* Flutter connection-tile meta (connections_panel_sidebar.dart:223-232).
+ * Hostless rows render nothing, so the Tauri-only "demo" marker for mock
+ * connections survives there instead (#2063). */
+function connMetaText(c: LiveConnection): string | null {
+  if (c.driver === "sqlite") return c.mock ? "demo" : null;
+  const target = connTargetText(c);
+  return c.mock ? `${target} · demo` : target;
+}
+
+function onConnClick() {
+  connections.select(props.conn.id);
+}
+
+function onConnExpand(e: MouseEvent) {
+  e.stopPropagation();
+  const willExpand = !expanded.value;
+  nav.toggleExpanded(props.conn.id);
+  if (willExpand) void tree.ensureLoaded(props.conn.id);
+}
+
+function onNodeChevron(node: TreeUiNode, e: MouseEvent) {
+  e.stopPropagation();
+  void tree.toggleExpand(props.conn.id, node.id);
+}
+
+function onRelationClick(node: TreeUiNode) {
+  // C50: the shared predicate — no private copy of the kind set.
+  if (!isSelectableTreeNode(node)) return;
+  connections.select(props.conn.id);
+  nav.selectObject({
+    connectionId: props.conn.id,
+    name: node.name,
+    kind: node.kind as
+      | "table"
+      | "view"
+      | "materialized_view"
+      | "function"
+      | "sequence"
+      | "index"
+      | "trigger"
+      | "type"
+      | "folder",
+    objectId: node.id,
+    schema: node.schema,
+  });
+}
+
+function treeState(connId: string) {
+  return tree.stateOf(connId);
+}
+</script>
+
+<template>
+  <li
+    class="conn"
+    :class="{ active, expanded: expanded }"
+    data-testid="connection-row"
+  >
+    <div class="conn-row" @contextmenu="emit('contextmenu', $event)">
+      <button
+        type="button"
+        class="chev"
+        :aria-expanded="expanded"
+        :aria-label="`${expanded ? 'Collapse' : 'Expand'} ${conn.name}`"
+        @click="onConnExpand($event)"
+      >
+        <QueryaIcon
+          class="chev-glyph"
+          name="chevronRight"
+          :size="SIDEBAR_ICON_EXPAND"
+        />
+      </button>
+      <button type="button" class="conn-main" @click="onConnClick" @dblclick="onConnExpand($event)">
+        <QueryaDriverIcon
+          class="glyph"
+          :driver="conn.driver"
+          :mock="!!conn.mock"
+          :size="SIDEBAR_ICON_CONNECTION"
+        />
+        <span class="conn-name">{{ conn.name }}</span>
+        <span v-if="connMetaText(conn)" class="conn-meta">{{
+          connMetaText(conn)
+        }}</span>
+      </button>
+    </div>
+
+    <div
+      v-if="expanded && conn.driver === 'redis'"
+      class="tree"
+      data-testid="redis-db-tree"
+    >
+      <div class="tree-header">
+        <span class="tree-label">DATABASE</span>
+      </div>
+      <ul class="nodes">
+        <li class="redis-db">db{{ conn.database ?? "0" }}</li>
+      </ul>
+    </div>
+    <div
+      v-else-if="expanded && conn.driver === 'mongo'"
+      class="tree"
+      data-testid="mongo-db-tree"
+    >
+      <div class="tree-header">
+        <span class="tree-label">DATABASE</span>
+      </div>
+      <ul class="nodes">
+        <li class="redis-db">{{ conn.database ?? "querya" }}</li>
+      </ul>
+    </div>
+    <div v-else-if="expanded" class="tree" data-testid="sqlite-object-tree">
+      <div class="tree-header">
+        <span class="tree-label">OBJECTS</span>
+        <TreeSearchInput :connection-id="conn.id" />
+        <button
+          type="button"
+          class="refresh"
+          aria-label="Refresh"
+          @click="tree.refresh(conn.id)"
+        >
+          <QueryaIcon name="refresh" :size="12" />
+        </button>
+      </div>
+      <p v-if="treeState(conn.id).loading" class="hint">Loading…</p>
+      <p v-else-if="treeState(conn.id).error" class="hint err">
+        {{ treeState(conn.id).error }}
+      </p>
+      <ul
+        v-else
+        class="nodes"
+        role="tree"
+        :aria-label="`Object tree for ${conn.name}`"
+      >
+        <SqlObjectTreeNodes
+          :nodes="tree.filteredRootsFor(conn.id)"
+          :connection-id="conn.id"
+          :selected-object="nav.selectedObject"
+          :depth="0"
+          @toggle="(n, e) => onNodeChevron(n, e)"
+          @select-relation="(n) => onRelationClick(n)"
+        />
+      </ul>
+    </div>
+  </li>
+</template>
+
+<style scoped>
+.conn {
+  margin-bottom: 2px;
+}
+
+.conn-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chev {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+  padding: 0;
+}
+
+.chev-glyph {
+  transition: transform var(--q-motion-standard) var(--q-motion-ease-enter);
+}
+
+.chev[aria-expanded="true"] .chev-glyph {
+  transform: rotate(90deg);
+}
+
+.conn-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px; /* Flutter Gap(8) glyph → text column (:157). */
+  row-gap: 1px;
+  align-items: center;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-foreground);
+  font: inherit;
+  text-align: left;
+  /* Flutter shell content Padding(h8, v6) — root tile
+   * (connections_panel_sidebar.dart:153-155). */
+  padding: 6px 8px;
+  /* Flutter _sidebarConnectionShell — InkWell ink AND container share
+   * borderRadius 20 (connections_panel_sidebar.dart:9-30) (#2063). */
+  border-radius: var(--q-tree-pill-radius);
+  cursor: pointer;
+}
+
+.conn-main .glyph {
+  grid-row: 1 / span 2;
+}
+
+.conn-main .conn-name {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.conn-main .conn-meta {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+/* Unselected hover — Flutter's theme-default NEUTRAL 4% ink (#2063). */
+.conn-main:hover {
+  background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
+}
+
+.conn-main:focus-visible {
+  background: var(--q-tree-row-focus);
+}
+
+/* Selected-connection pill — Flutter _sidebarConnectionShell (#2063). */
+.conn.active > .conn-row .conn-main {
+  background: var(--q-tree-pill-fill);
+  box-shadow: inset 0 0 0 1px var(--q-tree-pill-border);
+  border-radius: var(--q-tree-pill-radius);
+}
+
+/* Selected-row hover — neutral 4% ink UNDER the pill fill (#2063). */
+.conn.active > .conn-row .conn-main:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--q-foreground) 4%, transparent),
+    color-mix(in srgb, var(--q-foreground) 4%, transparent)
+  );
+}
+
+.conn-name {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.conn-meta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.refresh {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--q-radius-sm);
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+}
+
+.refresh:hover {
+  background: var(--q-accent);
+  color: var(--q-foreground);
+}
+
+/* Expanded connection: one under-connection band with the guide line
+ * (QueryaTreeIndentGuide parity, #2063). */
+.tree {
+  margin: 2px 0 8px;
+  padding: 6px 0 4px var(--q-tree-under-connection);
+  background-image: linear-gradient(
+    to right,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: var(--q-tree-guide-inset) 0;
+  background-size: 1px 100%;
+  background-repeat: no-repeat;
+}
+
+.tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.tree-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--q-muted-foreground);
+}
+
+.hint {
+  margin: 6px 4px;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.hint.err {
+  color: var(--q-destructive);
+}
+
+.nodes {
+  margin: 4px 0 0;
+}
+</style>
