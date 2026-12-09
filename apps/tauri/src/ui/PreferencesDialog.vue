@@ -145,7 +145,6 @@ const mcpLive = ref<McpStatus | null>(null);
 const mcpBusy = ref(false);
 const mcpMsg = ref<string | null>(null);
 const mcpShimPath = ref("querya-mcp");
-const syncingMcpToggle = ref(false);
 
 const mcpShareable = computed(() =>
   connections.items.filter((c) => !c.mock),
@@ -192,20 +191,19 @@ async function refreshMcp() {
 }
 
 async function applyMcpEnabled(want: boolean) {
-  if (syncingMcpToggle.value || mcpBusy.value) return;
+  // C7: syncingMcpToggle guarded nothing — the checkbox is :checked (no
+  // v-model feedback) and mcpBusy already covers the whole call.
+  if (mcpBusy.value) return;
   mcpBusy.value = true;
   mcpMsg.value = null;
   try {
     mcpLive.value = want ? await mcpStart() : await mcpStop();
-    syncingMcpToggle.value = true;
     prefs.state.mcpEnabled = mcpLive.value.kind === "running";
   } catch (err) {
     mcpMsg.value = formatConnectionError(err);
-    syncingMcpToggle.value = true;
     prefs.state.mcpEnabled = false;
     await refreshMcp();
   } finally {
-    syncingMcpToggle.value = false;
     mcpBusy.value = false;
   }
 }
@@ -364,6 +362,10 @@ watch(
     search.value = "";
     shortcutChip.value = "All";
     themeMode.value = readStoredTheme();
+    // C3: stale MCP copy / live label must not survive a close-reopen.
+    mcpMsg.value = null;
+    mcpLive.value = null;
+    mcpBusy.value = false;
     extMsg.value = null;
   },
 );
