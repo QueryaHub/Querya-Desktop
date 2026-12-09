@@ -1,20 +1,31 @@
 import {
   createElement,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
 } from "react";
 import {
   DataEditor,
   GridCellKind,
+  getMiddleCenterBias,
+  type DataEditorRef,
   type EditableGridCell,
   type GridCell,
+  type GridSelection,
   type Item,
   type Theme,
 } from "@glideapps/glide-data-grid";
 import type { StagedCellStatus, StagedRowStatus } from "../../staging/buffer";
 import { sizeGlideColumns } from "./columnWidths";
+import type { GridSortOrder } from "./gridSorting";
+import {
+  buildQueryaGridPalette,
+  type GridPalette,
+  withAlpha,
+} from "./queryaGlideTheme";
 
 export type ResultDataEditorProps = {
   columns: string[];
@@ -24,6 +35,8 @@ export type ResultDataEditorProps = {
   height: number;
   /** Querya workbench → Glide theme (dark/light). */
   theme: Partial<Theme>;
+  /** Resolved canvas colours for the staging/selection paint channels. */
+  palette?: GridPalette;
   /** When true, cells are editable and dirty markers apply. */
   editable?: boolean;
   cellStatus?: (row: number, col: number) => StagedCellStatus;
@@ -31,16 +44,73 @@ export type ResultDataEditorProps = {
   onCellEdited?: (row: number, col: number, value: string) => void;
   /** Fired when the user activates a row (click). */
   onRowActivated?: (row: number) => void;
+  /** Flutter parity (#2064): the sorted column draws its title + arrow. */
+  sortColumn?: number | null;
+  sortOrder?: GridSortOrder | null;
+  onSortHeaderClicked?: (col: number) => void;
 };
 
 function cellText(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
   return JSON.stringify(value);
 }
 
 const KEYBINDINGS = { search: true } as const;
+
+/** Flutter `ResultGridMetrics` (grid_column_sizer.dart). */
+const ROW_HEIGHT = 36;
+const HEADER_HEIGHT = 36;
+const MIN_COLUMN_WIDTH = 56;
+/** Flutter clamps manual resize / auto-fit at `maxColumnWidth * 3`. */
+const MAX_COLUMN_WIDTH = 840;
+/** `_TriangleCornerPainter` — the staged-cell corner marker. */
+const TRIANGLE = 6;
+/** Flutter `selectionEdge` — the selection frame width. */
+const FRAME_WIDTH = 1.5;
+/** Flutter `Icons.arrow_upward_rounded, size: 14`. */
+const SORT_ARROW_SIZE = 14;
+/** Gap between the sorted title and its arrow (Flutter `Gap(4)`). */
+const SORT_ARROW_GAP = 4;
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The draw callbacks type `theme` as `Theme`, but Glide passes the realized
+ * `FullTheme` (font shorthands resolved). `getMiddleCenterBias` needs the
+ * realized form.
+ */
+type RealizedTheme = Parameters<typeof getMiddleCenterBias>[1];
+
+/** Flutter `Icons.arrow_upward_rounded` as a canvas path, flipped for desc. */
+function drawSortArrow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  pointingDown: boolean,
+): void {
+  const s = size / 2;
+  const headH = size * 0.45;
+  const shaftW = size * 0.18;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (pointingDown) ctx.scale(1, -1);
+  ctx.beginPath();
+  ctx.moveTo(0, -s);
+  ctx.lineTo(s, -s + headH);
+  ctx.lineTo(shaftW, -s + headH);
+  ctx.lineTo(shaftW, s);
+  ctx.lineTo(-shaftW, s);
+  ctx.lineTo(-shaftW, -s + headH);
+  ctx.lineTo(-s, -s + headH);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
 
 export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   const {
@@ -49,12 +119,43 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     width,
     height,
     theme,
+    palette: paletteProp,
     editable = false,
     cellStatus,
     rowStatus,
     onCellEdited,
     onRowActivated,
+    sortColumn = null,
+    sortOrder = null,
+    onSortHeaderClicked,
   } = props;
+
+  const palette = paletteProp ?? buildQueryaGridPalette();
+
+  // Glide blits the previous frame unless cells are explicitly damaged: a
+  // content-only change (staging edit, sort reorder, revert) produces no
+  // damage of its own, so the canvas keeps painting the old buffer. The
+  // imperative `updateCells` is Glide's invalidation hook — fire it for the
+  // whole grid whenever the row buffer is swapped (#2064). In-place streaming
+  // keeps the array identity and grows `rows.length`, which Glide repaints
+  // itself, so this effect stays idle for streamed batches.
+  const editorRef = useRef<DataEditorRef | null>(null);
+  const skipFirstRepaint = useRef(true);
+  useEffect(() => {
+    if (skipFirstRepaint.current) {
+      skipFirstRepaint.current = false;
+      return;
+    }
+    const editor = editorRef.current;
+    if (!editor || rows.length === 0 || columns.length === 0) return;
+    const cells: { cell: Item }[] = [];
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < columns.length; c++) {
+        cells.push({ cell: [c, r] });
+      }
+    }
+    editor.updateCells(cells);
+  }, [rows, columns.length]);
 
   // ResultGrid re-creates these closures every render (per streamed chunk);
   // refs keep the paint callbacks stable across renders without going stale
@@ -64,20 +165,60 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   const rowStatusRef = useRef(rowStatus);
   rowStatusRef.current = rowStatus;
 
+  // Selection is tracked so `drawCell` can paint the Flutter-style 1.5px
+  // frame around the selected range (Glide itself paints the fill only).
+  const [gridSelection, setGridSelection] = useState<GridSelection | undefined>(
+    undefined,
+  );
+  const selectionRef = useRef(gridSelection);
+  selectionRef.current = gridSelection;
+
+  // Manual resize / auto-fit widths, keyed by column index and invalidated
+  // when the column set changes (a new query resets user sizes, mirroring
+  // Flutter's `_userHasResized = false` on columns change).
+  const colSig = columns.join("\u001f");
+  const [resizedCols, setResizedCols] = useState<{
+    sig: string;
+    widths: Map<number, number>;
+  }>({ sig: "", widths: new Map() });
+  const widthOverrides =
+    resizedCols.sig === colSig ? resizedCols.widths : EMPTY_WIDTHS;
+  const anyResized = widthOverrides.size > 0;
+
   // `rows` is the durable in-place buffer — identity is stable while
   // streaming fills it, so a `[columns, rows, width]` memo would size the
   // grid from headers alone and never invalidate (#2044). The length dep
   // is the streaming signal: batches grow the buffer; resets replace it
   // (identity change); staging paths hand a fresh array every time.
-  const gridColumns = useMemo(
-    () => sizeGlideColumns({ columns, rows, viewportWidth: width }),
-    [columns, rows, rows.length, width],
+  const gridColumns = useMemo(() => {
+    const sized = sizeGlideColumns({ columns, rows, viewportWidth: width });
+    return sized.map((c, i) => {
+      const w = widthOverrides.get(i);
+      // A user resize stops the spare-width distribution entirely
+      // (Flutter `_userHasResized`).
+      if (w !== undefined) return { ...c, width: w, grow: 0 };
+      return anyResized ? { ...c, grow: 0 } : c;
+    });
+  }, [columns, rows, rows.length, width, widthOverrides, anyResized]);
+
+  const handleColumnResize = useCallback(
+    (_col: unknown, newSize: number, colIndex: number) => {
+      const clamped = Math.min(
+        MAX_COLUMN_WIDTH,
+        Math.max(MIN_COLUMN_WIDTH, Math.round(newSize)),
+      );
+      setResizedCols((prev) => {
+        const base =
+          prev.sig === colSig ? prev.widths : new Map<number, number>();
+        const next = new Map(base);
+        next.set(colIndex, clamped);
+        return { sig: colSig, widths: next };
+      });
+    },
+    [colSig],
   );
 
-  const muted = theme.textMedium ?? theme.textLight ?? "#94a3b8";
   const stripeBg = theme.bgCellMedium;
-  const accent = theme.accentColor ?? "#22d3ee";
-  const surface = theme.bgCell ?? "#0c0c0c";
   // Glide merges a per-cell themeOverride and re-derives baseFontFull from
   // baseFontStyle, so a weight/style prefix here changes the drawn font.
   const baseFont = theme.baseFontStyle ?? "13px";
@@ -96,28 +237,29 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
 
       const staged = cellStatusRef.current?.(row, col) === "modified";
       const rowSt = rowStatusRef.current?.(row) ?? "unchanged";
+      // Flutter `_CellLook.style` colour: deleted > NULL > foreground.
       const themeOverride: Partial<Theme> = {};
-      if (isNull) themeOverride.textDark = muted;
-      if (staged) {
-        themeOverride.bgCell = mixHex(surface, accent, 0.22);
-      }
-      // Second channel beyond the background tint (#2146): the staging
-      // states were colour-only. Bold marks live (new/edited) content,
-      // italic marks voided (deleted) rows — both survive greyscale. The
-      // row state wins over the cell-level signal.
       if (rowSt === "deleted") {
-        themeOverride.textDark = muted;
-        themeOverride.bgCell = mixHex(surface, "#ef4444", 0.14);
-        themeOverride.baseFontStyle = `italic ${baseFont}`;
-      } else if (rowSt === "inserted") {
-        themeOverride.bgCell = mixHex(
-          staged ? (themeOverride.bgCell as string) || surface : surface,
-          "#22c55e",
-          0.14,
-        );
-        themeOverride.baseFontStyle = `bold ${baseFont}`;
+        themeOverride.textDark = withAlpha(palette.destructive, 0.7);
+      } else if (isNull) {
+        themeOverride.textDark = withAlpha(palette.mutedFg, 0.5);
+      }
+      // Flutter `_CellLook.decoration` priority: selected (painted by Glide
+      // from accentLight) > deleted row > modified cell > inserted row >
+      // zebra. The alpha tints blend over the row/canvas base in Glide's
+      // theme merge — same layers Flutter composites.
+      if (rowSt === "deleted") {
+        themeOverride.bgCell = withAlpha(palette.destructive, 0.08);
       } else if (staged) {
-        themeOverride.baseFontStyle = `bold ${baseFont}`;
+        themeOverride.bgCell = withAlpha(palette.primary, 0.14);
+      } else if (rowSt === "inserted") {
+        themeOverride.bgCell = withAlpha(palette.primary, 0.08);
+      }
+      // Italic marks NULL (Flutter FontStyle.italic); the deleted-row
+      // line-through is painted in `drawCellDeco` — the canvas font
+      // shorthand has no decoration.
+      if (isNull) {
+        themeOverride.baseFontStyle = `italic ${baseFont}`;
       }
 
       return {
@@ -133,25 +275,170 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     // cellStatus/rowStatus arrive through refs — ResultGrid re-creates them
     // every render, and a dep on them rebuilt this callback per chunk
     // (#2050).
-    [rows, muted, accent, surface, baseFont, editable],
+    [rows, palette, baseFont, editable],
   );
 
   const getRowThemeOverride = useCallback(
     (row: number): Partial<Theme> | undefined => {
-      const rowSt = rowStatusRef.current?.(row) ?? "unchanged";
-      if (rowSt === "deleted") {
-        return { bgCell: mixHex(surface, "#ef4444", 0.1) };
-      }
-      if (rowSt === "inserted") {
-        return { bgCell: mixHex(surface, "#22c55e", 0.1) };
-      }
-      if (rowSt === "modified") {
-        return { bgCell: mixHex(surface, accent, 0.08) };
-      }
+      // Odd-row zebra only (Flutter `striped: !isEven`); the staging and
+      // selection channels are cell-level themeOverrides above.
       if (row % 2 === 0 || !stripeBg) return undefined;
       return { bgCell: stripeBg };
     },
-    [stripeBg, surface, accent],
+    [stripeBg],
+  );
+
+  /**
+   * Paint channels Glide's theme cannot express: the deleted-row
+   * line-through (canvas fonts have no decoration), the 6×6 staged-cell
+   * corner triangle and the 1.5px selection frame — Flutter
+   * `_GridCell.build` / `selectionEdge` parity (#2064).
+   */
+  const drawCellDeco = useCallback(
+    (
+      args: {
+        ctx: CanvasRenderingContext2D;
+        cell: GridCell;
+        theme: Theme;
+        rect: Rect;
+        col: number;
+        row: number;
+      },
+      drawContent: () => void,
+    ) => {
+      drawContent();
+      const { ctx, rect, theme: cellTheme } = args;
+      const { row, col } = args;
+
+      if (rowStatusRef.current?.(row) === "deleted") {
+        const displayData = (args.cell as { displayData?: unknown })
+          .displayData;
+        if (typeof displayData === "string" && displayData.length > 0) {
+          const padX = cellTheme.cellHorizontalPadding;
+          const textW = Math.min(
+            ctx.measureText(displayData).width,
+            rect.width - padX * 2,
+          );
+          if (textW > 0) {
+            const bias = getMiddleCenterBias(
+              ctx,
+              cellTheme as RealizedTheme,
+            );
+            const y = rect.y + rect.height / 2 + bias;
+            ctx.save();
+            // The merged cell theme already carries destructive@0.7.
+            ctx.strokeStyle = cellTheme.textDark;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(rect.x + padX + 0.5, y);
+            ctx.lineTo(rect.x + padX + 0.5 + textW, y);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      if (cellStatusRef.current?.(row, col) === "modified") {
+        ctx.save();
+        ctx.fillStyle = palette.primary;
+        ctx.beginPath();
+        ctx.moveTo(rect.x + rect.width - TRIANGLE, rect.y);
+        ctx.lineTo(rect.x + rect.width, rect.y);
+        ctx.lineTo(rect.x + rect.width, rect.y + TRIANGLE);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const sel = selectionRef.current?.current;
+      if (sel !== undefined) {
+        const rects: readonly Rect[] = [sel.range, ...sel.rangeStack];
+        ctx.save();
+        ctx.strokeStyle = cellTheme.accentColor;
+        ctx.lineWidth = FRAME_WIDTH;
+        ctx.beginPath();
+        for (const r of rects) {
+          if (
+            col < r.x ||
+            col >= r.x + r.width ||
+            row < r.y ||
+            row >= r.y + r.height
+          ) {
+            continue;
+          }
+          const x0 = rect.x;
+          const x1 = rect.x + rect.width;
+          const y0 = rect.y;
+          const y1 = rect.y + rect.height;
+          if (row === r.y) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y0);
+          }
+          if (row === r.y + r.height - 1) {
+            ctx.moveTo(x0, y1);
+            ctx.lineTo(x1, y1);
+          }
+          if (col === r.x) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x0, y1);
+          }
+          if (col === r.x + r.width - 1) {
+            ctx.moveTo(x1, y0);
+            ctx.lineTo(x1, y1);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    },
+    [palette],
+  );
+
+  /**
+   * The sorted column paints its title in primary with the sort arrow
+   * (Flutter `_HeaderCell`: `isSorted ? colors.primary : colors.foreground`
+   * + `arrow_upward_rounded`, rotated for descending). Every other header
+   * keeps Glide's default drawing.
+   */
+  const drawHeaderDeco = useCallback(
+    (
+      args: {
+        ctx: CanvasRenderingContext2D;
+        column: { title?: string };
+        columnIndex: number;
+        theme: Theme;
+        rect: Rect;
+      },
+      drawContent: () => void,
+    ) => {
+      const isSorted =
+        sortColumn != null &&
+        sortColumn === args.columnIndex &&
+        sortOrder != null &&
+        typeof args.column.title === "string";
+      if (!isSorted) {
+        drawContent();
+        return;
+      }
+      const { ctx, theme: headerTheme, rect } = args;
+      const xPad = headerTheme.cellHorizontalPadding;
+      const bias = getMiddleCenterBias(ctx, headerTheme as RealizedTheme);
+      const baselineY = rect.y + rect.height / 2 + bias;
+      ctx.save();
+      ctx.fillStyle = headerTheme.accentColor;
+      const title = args.column.title as string;
+      ctx.fillText(title, rect.x + xPad, baselineY);
+      const titleW = ctx.measureText(title).width;
+      drawSortArrow(
+        ctx,
+        rect.x + xPad + titleW + SORT_ARROW_GAP + SORT_ARROW_SIZE / 2,
+        rect.y + rect.height / 2,
+        SORT_ARROW_SIZE,
+        sortOrder === "descending",
+      );
+      ctx.restore();
+    },
+    [sortColumn, sortOrder],
   );
 
   const handleCellEdited = useCallback(
@@ -171,58 +458,47 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     [onRowActivated],
   );
 
+  const handleGridSelectionChange = useCallback((next: GridSelection) => {
+    setGridSelection(next);
+  }, []);
+
+  const handleHeaderClicked = useCallback(
+    (colIndex: number) => {
+      onSortHeaderClicked?.(colIndex);
+    },
+    [onSortHeaderClicked],
+  );
+
   return createElement(DataEditor, {
+    ref: editorRef,
     columns: gridColumns,
     rows: rows.length,
     getCellContent,
     getRowThemeOverride,
+    drawCell: drawCellDeco,
+    drawHeader: drawHeaderDeco,
     onCellEdited: editable ? handleCellEdited : undefined,
     onCellClicked: handleCellClicked,
+    onGridSelectionChange: handleGridSelectionChange,
+    gridSelection,
+    onColumnResize: handleColumnResize,
+    onHeaderClicked: handleHeaderClicked,
     width,
     height,
     theme,
+    rowHeight: ROW_HEIGHT,
+    headerHeight: HEADER_HEIGHT,
+    // Flutter headers carry no selection chrome — the click sorts only.
+    columnSelect: "none",
     rowMarkers: "number",
     smoothScrollX: true,
     smoothScrollY: true,
     getCellsForSelection: true,
     keybindings: KEYBINDINGS,
-    maxColumnWidth: 600,
-    minColumnWidth: 56,
+    // Flutter clamps manual resize and auto-fit at `maxColumnWidth * 3`.
+    maxColumnWidth: MAX_COLUMN_WIDTH,
+    minColumnWidth: MIN_COLUMN_WIDTH,
   });
 }
 
-const parseRgbCache = new Map<string, [number, number, number] | null>();
-
-function parseRgb(hex: string): [number, number, number] | null {
-  const cached = parseRgbCache.get(hex);
-  if (cached !== undefined) return cached;
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  const parsed: [number, number, number] | null = m
-    ? (() => {
-        const n = parseInt(m[1]!, 16);
-        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-      })()
-    : null;
-  parseRgbCache.set(hex, parsed);
-  return parsed;
-}
-
-// Theme colours change rarely but rows paint constantly — the per-cell
-// regex parse ran on every repaint for the same handful of pairs (#2050).
-const mixHexCache = new Map<string, string>();
-
-function mixHex(base: string, overlay: string, alpha: number): string {
-  const key = `${base}|${overlay}|${alpha}`;
-  const hit = mixHexCache.get(key);
-  if (hit !== undefined) return hit;
-  const b = parseRgb(base);
-  const o = parseRgb(overlay.startsWith("#") ? overlay : `#${overlay}`);
-  if (!b || !o) return base;
-  const mix = (x: number, y: number) => Math.round(x * (1 - alpha) + y * alpha);
-  const r = mix(b[0], o[0]);
-  const g = mix(b[1], o[1]);
-  const bl = mix(b[2], o[2]);
-  const out = `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
-  mixHexCache.set(key, out);
-  return out;
-}
+const EMPTY_WIDTHS: ReadonlyMap<number, number> = new Map();
