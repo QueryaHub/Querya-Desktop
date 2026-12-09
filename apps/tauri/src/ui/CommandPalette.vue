@@ -88,7 +88,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     data-testid="command-palette"
     @click.self="emit('close')"
   >
-    <div class="palette q-glass q-dialog-card" role="dialog" aria-label="Command palette">
+    <div class="palette q-dialog-card" role="dialog" aria-modal="true" aria-label="Command palette">
       <input
         ref="input"
         v-model="query"

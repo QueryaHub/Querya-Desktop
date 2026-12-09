@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
@@ -38,6 +38,9 @@ function submit() {
 }
 
 function onKey(e: KeyboardEvent) {
+  // C127: window-level Escape with an open guard — an overlay @keydown
+  // misses clicks that land on non-focusable copy (the hint text).
+  if (!props.open) return;
   // Escape only — Enter belongs to the form: input Enter submits it, a
   // focused Create button clicks it, and the overlay keydown no longer
   // fires a second submit on top (#2140).
@@ -46,6 +49,8 @@ function onKey(e: KeyboardEvent) {
     emit("close");
   }
 }
+onMounted(() => window.addEventListener("keydown", onKey, true));
+onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
@@ -55,7 +60,6 @@ function onKey(e: KeyboardEvent) {
     class="overlay q-modal-scrim"
     data-testid="new-folder-dialog"
     @click.self="emit('close')"
-    @keydown="onKey"
   >
     <div class="dialog q-dialog-card" role="dialog" aria-modal="true" aria-label="New folder">
       <form @submit.prevent="submit">

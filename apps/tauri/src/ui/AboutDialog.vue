@@ -62,7 +62,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     data-testid="about-dialog"
     @click.self="emit('close')"
   >
-    <div class="card q-glass q-dialog-card" role="dialog" aria-modal="true" aria-label="About Querya">
+    <div class="card q-dialog-card" role="dialog" aria-modal="true" aria-label="About Querya">
       <span class="mark" aria-hidden="true" />
       <h2>Querya</h2>
       <p class="ver">Version {{ version }}</p>
