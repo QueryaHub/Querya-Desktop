@@ -2,23 +2,17 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useShellStore } from "../stores/shell";
-import {
-  connTargetText,
-  useConnectionsStore,
-  type LiveConnection,
-} from "../stores/connections";
+import { connTargetText, useConnectionsStore } from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
 import {
-  isSelectableTreeNode,
   useShellNavStore,
 } from "../stores/shellNav";
-import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import { useObjectTreeStore } from "../stores/objectTree";
 import { useQueryaMotion } from "../motion";
 import SplitHandle from "./SplitHandle.vue";
 import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
-import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
-import TreeSearchInput from "./TreeSearchInput.vue";
-import { QueryaIcon, QueryaDriverIcon } from "./icons";
+import { QueryaIcon } from "./icons";
+import ConnectionRow from "./ConnectionRow.vue";
 import {
   SIDEBAR_ICON_CONNECTION,
   SIDEBAR_ICON_EXPAND,
@@ -36,7 +30,6 @@ const nav = useShellNavStore();
 const tree = useObjectTreeStore();
 const { items } = storeToRefs(connections);
 const { folders } = storeToRefs(foldersStore);
-const { selectedConnectionId, selectedObject } = storeToRefs(nav);
 const motion = useQueryaMotion();
 /** Raw filter input — Flutter's `_searchController`: the search-icon tint
  * and the clear button react to it per keystroke (ValueListenableBuilder,
@@ -84,12 +77,6 @@ watch(filter, (value) => {
  * (connections_panel_sidebar.dart:162-171; connections_panel_postgres_
  * connection.dart:223-232). Hostless rows render nothing, so the Tauri-only
  * "demo" marker for mock connections survives there instead (#2063). */
-function connMetaText(c: LiveConnection): string | null {
-  if (c.driver === "sqlite") return c.mock ? "demo" : null;
-  const target = `${c.host}:${c.port ?? ""}`;
-  return c.mock ? `${target} · demo` : target;
-}
-
 type CtxTarget =
   | { type: "panel" }
   | { type: "folder"; folderId: string }
@@ -275,48 +262,9 @@ function onHandleKeydown(e: KeyboardEvent) {
   schedulePersist();
 }
 
-function onConnClick(id: string) {
-  connections.select(id);
-}
-
-function onConnExpand(id: string, e: MouseEvent) {
-  e.stopPropagation();
-  const willExpand = !nav.isExpanded(id);
-  nav.toggleExpanded(id);
-  if (willExpand) void tree.ensureLoaded(id);
-}
-
 function onFolderExpand(id: string, e: MouseEvent) {
   e.stopPropagation();
   foldersStore.toggleExpanded(id);
-}
-
-function onRelationClick(connectionId: string, node: TreeUiNode) {
-  // C50: the shared predicate — no private copy of the kind set.
-  const selectable = isSelectableTreeNode(node);
-  if (!selectable) return;
-  connections.select(connectionId);
-  nav.selectObject({
-    connectionId,
-    name: node.name,
-    kind: node.kind as
-      | "table"
-      | "view"
-      | "materialized_view"
-      | "function"
-      | "sequence"
-      | "index"
-      | "trigger"
-      | "type"
-      | "folder",
-    objectId: node.id,
-    schema: node.schema,
-  });
-}
-
-function onNodeChevron(connectionId: string, node: TreeUiNode, e: MouseEvent) {
-  e.stopPropagation();
-  void tree.toggleExpand(connectionId, node.id);
 }
 
 function openCtx(e: MouseEvent, target: CtxTarget) {
@@ -358,10 +306,6 @@ function onCtxSelect(id: string) {
   } else if (id.startsWith("move:") && t.type === "connection") {
     connections.moveToFolder(t.connectionId, id.slice(5));
   }
-}
-
-function treeState(connId: string) {
-  return tree.stateOf(connId);
 }
 
 /** Ctrl/Cmd+F — Flutter binds it to the connection filter via CallbackShortcuts
@@ -541,236 +485,22 @@ onUnmounted(() => {
               v-if="row.folder.expanded || row.forceOpen"
               class="folder-kids"
             >
-              <li
-                v-for="c in row.children"
-                :key="c.id"
-                class="conn"
-                :class="{
-                  active: c.id === selectedConnectionId,
-                  expanded: nav.isExpanded(c.id),
-                }"
-              >
-                <div
-                  class="conn-row"
-                  @contextmenu="
-                    openCtx($event, { type: 'connection', connectionId: c.id })
-                  "
-                >
-                  <button
-                    type="button"
-                    class="chev"
-                    :aria-expanded="nav.isExpanded(c.id)"
-                    :aria-label="
-                      nav.isExpanded(c.id)
-                        ? `Collapse ${c.name}`
-                        : `Expand ${c.name}`
-                    "
-                    @click="onConnExpand(c.id, $event)"
-                  >
-                    <QueryaIcon
-                      class="chev-glyph"
-                      name="chevronRight"
-                      :size="SIDEBAR_ICON_EXPAND"
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    class="conn-main"
-                    @click="onConnClick(c.id)"
-                    @dblclick="onConnExpand(c.id, $event)"
-                  >
-                    <QueryaDriverIcon
-                      class="glyph"
-                      :driver="c.driver"
-                      :mock="!!c.mock"
-                      :size="SIDEBAR_ICON_CONNECTION"
-                    />
-                    <span class="conn-name">{{ c.name }}</span>
-                    <span
-                      v-if="connMetaText(c)"
-                      class="conn-meta"
-                      >{{ connMetaText(c) }}</span
-                    >
-                  </button>
-                </div>
-
-                <div
-                  v-if="nav.isExpanded(c.id) && c.driver === 'redis'"
-                  class="tree"
-                  data-testid="redis-db-tree"
-                >
-                  <div class="tree-header">
-                    <span class="tree-label">DATABASE</span>
-                  </div>
-                  <ul class="nodes">
-                    <li class="redis-db">
-                      db{{ c.database ?? "0" }}
-                    </li>
-                  </ul>
-                </div>
-                <div
-                  v-else-if="nav.isExpanded(c.id) && c.driver === 'mongo'"
-                  class="tree"
-                  data-testid="mongo-db-tree"
-                >
-                  <div class="tree-header">
-                    <span class="tree-label">DATABASE</span>
-                  </div>
-                  <ul class="nodes">
-                    <li class="redis-db">
-                      {{ c.database ?? "querya" }}
-                    </li>
-                  </ul>
-                </div>
-                <div
-                  v-else-if="nav.isExpanded(c.id)"
-                  class="tree"
-                  data-testid="sqlite-object-tree"
-                >
-                  <div class="tree-header">
-                    <span class="tree-label">OBJECTS</span>
-                    <TreeSearchInput :connection-id="c.id" />
-                    <button
-                      type="button"
-                      class="refresh"
-                      aria-label="Refresh"
-                      @click="tree.refresh(c.id)"
-                    >
-                      <QueryaIcon name="refresh" :size="12" />
-                    </button>
-                  </div>
-                  <p v-if="treeState(c.id).loading" class="hint">Loading…</p>
-                  <p v-else-if="treeState(c.id).error" class="hint err">
-                    {{ treeState(c.id).error }}
-                  </p>
-                  <ul v-else class="nodes" role="tree" :aria-label="`Object tree for ${c.name}`">
-                    <SqlObjectTreeNodes
-                      :nodes="tree.filteredRootsFor(c.id)"
-                      :connection-id="c.id"
-                      :selected-object="selectedObject"
-                      :depth="0"
-                      @toggle="(n, e) => onNodeChevron(c.id, n, e)"
-                      @select-relation="(n) => onRelationClick(c.id, n)"
-                    />
-                  </ul>
-                </div>
-              </li>
+                <ConnectionRow
+                  v-for="c in row.children"
+                  :key="c.id"
+                  :conn="c"
+                  @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
+                />
             </ul>
           </li>
 
           <!-- Root connections (no folder) -->
-          <li
-            v-for="c in rootConnections"
-            :key="c.id"
-            class="conn"
-            :class="{
-              active: c.id === selectedConnectionId,
-              expanded: nav.isExpanded(c.id),
-            }"
-          >
-            <div
-              class="conn-row"
-              @contextmenu="
-                openCtx($event, { type: 'connection', connectionId: c.id })
-              "
-            >
-              <button
-                type="button"
-                class="chev"
-                :aria-expanded="nav.isExpanded(c.id)"
-                :aria-label="
-                  nav.isExpanded(c.id)
-                    ? `Collapse ${c.name}`
-                    : `Expand ${c.name}`
-                "
-                @click="onConnExpand(c.id, $event)"
-              >
-                <QueryaIcon
-                  class="chev-glyph"
-                  name="chevronRight"
-                  :size="SIDEBAR_ICON_EXPAND"
-                />
-              </button>
-              <button
-                type="button"
-                class="conn-main"
-                @click="onConnClick(c.id)"
-                @dblclick="onConnExpand(c.id, $event)"
-              >
-                <QueryaDriverIcon
-                  class="glyph"
-                  :driver="c.driver"
-                  :mock="!!c.mock"
-                  :size="SIDEBAR_ICON_CONNECTION"
-                />
-                <span class="conn-name">{{ c.name }}</span>
-                <span v-if="connMetaText(c)" class="conn-meta">{{
-                  connMetaText(c)
-                }}</span>
-              </button>
-            </div>
-
-            <div
-              v-if="nav.isExpanded(c.id) && c.driver === 'redis'"
-              class="tree"
-              data-testid="redis-db-tree"
-            >
-              <div class="tree-header">
-                <span class="tree-label">DATABASE</span>
-              </div>
-              <ul class="nodes">
-                <li class="redis-db">
-                  db{{ c.database ?? "0" }}
-                </li>
-              </ul>
-            </div>
-            <div
-              v-else-if="nav.isExpanded(c.id) && c.driver === 'mongo'"
-              class="tree"
-              data-testid="mongo-db-tree"
-            >
-              <div class="tree-header">
-                <span class="tree-label">DATABASE</span>
-              </div>
-              <ul class="nodes">
-                <li class="redis-db">
-                  {{ c.database ?? "querya" }}
-                </li>
-              </ul>
-            </div>
-            <div
-              v-else-if="nav.isExpanded(c.id)"
-              class="tree"
-              data-testid="sqlite-object-tree"
-            >
-              <div class="tree-header">
-                <span class="tree-label">OBJECTS</span>
-                <TreeSearchInput :connection-id="c.id" />
-                <button
-                  type="button"
-                  class="refresh"
-                  aria-label="Refresh"
-                  @click="tree.refresh(c.id)"
-                >
-                  <QueryaIcon name="refresh" :size="12" />
-                </button>
-              </div>
-              <p v-if="treeState(c.id).loading" class="hint">Loading…</p>
-              <p v-else-if="treeState(c.id).error" class="hint err">
-                {{ treeState(c.id).error }}
-              </p>
-              <ul v-else class="nodes" role="tree" :aria-label="`Object tree for ${c.name}`">
-                <SqlObjectTreeNodes
-                  :nodes="tree.filteredRootsFor(c.id)"
-                  :connection-id="c.id"
-                  :selected-object="selectedObject"
-                  :depth="0"
-                  @toggle="(n, e) => onNodeChevron(c.id, n, e)"
-                  @select-relation="(n) => onRelationClick(c.id, n)"
-                />
-              </ul>
-            </div>
-          </li>
+            <ConnectionRow
+              v-for="c in rootConnections"
+              :key="c.id"
+              :conn="c"
+              @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
+            />
         </ul>
       </div>
     </div>
@@ -840,12 +570,6 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
 }
 
-.tree-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--q-muted-foreground);
-}
 
 /* Count pill — muted@0.28 fill on radius 8, 10px w600 (Flutter header
  * Container). `filtered/total` while a filter is active. */
@@ -987,20 +711,12 @@ onUnmounted(() => {
 
 .list,
 .folder-kids,
-.nodes {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
 
 /* Flutter tile spacers — every connection tile carries Padding(bottom: 2)
  * (connections_panel_sidebar.dart:135-137;
  * connections_panel_postgres_connection.dart:162-163) and _FolderTile wraps
  * its row + expanded kids in Padding(bottom: 4)
  * (connections_panel_sidebar.dart:299-302) (#2063). */
-.conn {
-  margin-bottom: 2px;
-}
 
 .folder {
   margin-bottom: 4px;
@@ -1026,11 +742,6 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
 
-.conn-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
 
 /* Flutter folder glyph: sidebarConnectionIcon in primary, then Gap(8) before
  * the name (connections_panel_sidebar.dart:325-329) — the shared 2px flex
@@ -1082,124 +793,32 @@ onUnmounted(() => {
   transform: rotate(90deg);
 }
 
-.conn-main {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 8px; /* Flutter Gap(8) glyph → text column (:157). */
-  row-gap: 1px;
-  align-items: center;
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--q-foreground);
-  font: inherit;
-  text-align: left;
-  /* Flutter shell content Padding(h8, v6) — root tile
-   * (connections_panel_sidebar.dart:153-155); the pg tile's h4 is a Flutter
-   * tile-internal distinction with no Tauri counterpart (#2063). */
-  padding: 6px 8px;
-  /* Flutter _sidebarConnectionShell — InkWell ink AND container share
-   * borderRadius 20; the unselected hover tint takes this shape too
-   * (connections_panel_sidebar.dart:9-30) (#2063). */
-  border-radius: var(--q-tree-pill-radius);
-  cursor: pointer;
-}
 
-.conn-main .glyph {
-  grid-row: 1 / span 2;
-}
 
-.conn-main .conn-name {
-  grid-column: 2;
-  grid-row: 1;
-}
 
-.conn-main .conn-meta {
-  grid-column: 2;
-  grid-row: 2;
-}
 
 /* Unselected hover — Flutter's theme-default NEUTRAL 4% ink (black/white
  * @0.04) on the radius-20 InkWell, not the object tree's primary@7%
  * (connections_panel_sidebar.dart:10-17; primary@0.07 belongs to
  * querya_connection_tree_row.dart:129 only) (#2063). */
-.conn-main:hover {
-  background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
-}
 
 /* Keyboard-focus ink — Flutter focusColor primary@0.14
  * (querya_connection_tree_row.dart:130); --q-tree-row-focus is owned by the
  * sql-tree cluster in tokens.css (#2063). */
-.conn-main:focus-visible {
-  background: var(--q-tree-row-focus);
-}
 
 /* Selected-connection pill — Flutter _sidebarConnectionShell: the tile
  * (driver glyph + name + meta) wears fill primary@0.16 + 1px border
  * primary@0.26 on radius 20; the chevron stays outside it. Inset shadow
  * so the border never shifts the row. */
-.conn.active > .conn-row .conn-main {
-  background: var(--q-tree-pill-fill);
-  box-shadow: inset 0 0 0 1px var(--q-tree-pill-border);
-  border-radius: var(--q-tree-pill-radius);
-}
 
 /* Selected-row hover — Flutter paints the neutral 4% InkWell ink UNDER the
  * pill fill (InkWell wraps the Container, connections_panel_sidebar.dart:
  * 10-30); a gradient tint layered over the fill reproduces the composite
  * (#2063). */
-.conn.active > .conn-row .conn-main:hover {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--q-foreground) 4%, transparent),
-    color-mix(in srgb, var(--q-foreground) 4%, transparent)
-  );
-}
 
-.conn-name {
-  display: block;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Flutter connection-tile name: 13px, foreground, DEFAULT weight
-   * (connections_panel_sidebar.dart:153-161) — the 500 was port drift
-   * (#2063). */
-  font-weight: 400;
-  font-size: 13px;
-}
 
-.conn-meta {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Flutter connection-tile meta: 11px mutedForeground in the DEFAULT sans
-   * family — the TextStyle carries NO fontFamily
-   * (connections_panel_sidebar.dart:162-171; sweep-colors #2063 — the mono
-   * face was port drift). Hidden when host is null (connMetaText). */
-  font-size: 11px;
-  color: var(--q-muted-foreground);
-}
 
-.refresh {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--q-radius-sm);
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-}
 
-.refresh:hover {
-  background: var(--q-accent);
-  color: var(--q-foreground);
-}
 
 /* Indent guides — Flutter QueryaTreeIndentGuide: 1px lines on
  * borderSubtle @ guideAlpha (0.15), guideInset inside the band. The old
@@ -1223,47 +842,14 @@ onUnmounted(() => {
 
 /* Expanded connection: the object tree sits one under-connection band
  * (20px) in, with the same 0.15 guide line at the band inset. */
-.tree {
-  margin: 2px 0 8px;
-  padding: 6px 0 4px var(--q-tree-under-connection);
-  background-image: linear-gradient(
-    to right,
-    var(--q-tree-guide) 0 1px,
-    transparent 1px
-  );
-  background-position: var(--q-tree-guide-inset) 0;
-  background-size: 1px 100%;
-  background-repeat: no-repeat;
-}
 
-.tree-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
 
-.hint {
-  margin: 6px 4px;
-  font-size: 11px;
-  color: var(--q-muted-foreground);
-}
 
-.hint.err {
-  color: var(--q-destructive);
-}
 
 .nodes {
   margin: 4px 0 0;
 }
 
-.redis-db {
-  list-style: none;
-  padding: 4px 8px;
-  font-size: 12px;
-  font-family: var(--q-font-mono);
-  color: var(--q-muted-foreground);
-}
 
 /* Resize handle — Flutter QueryaSplitHandle fills the whole 6px bar with
  * colors.border@0.15 and paints a 2px colors.ring border while focused
