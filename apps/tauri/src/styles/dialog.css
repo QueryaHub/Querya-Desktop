@@ -1,0 +1,20 @@
+/**
+ * Shared dialog chrome (#2071) — querya_dialog_card.dart: radius
+ * surfaceRadius (14), 1px border, popover fill and elevation 0 (the Flutter
+ * card carries no drop shadow); querya_modal_dialog.dart:106-107: the title
+ * is 16px w600 in foreground. One rule for every overlay card.
+ */
+
+.q-dialog-card {
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-surface);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  box-shadow: none;
+}
+
+.q-dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
