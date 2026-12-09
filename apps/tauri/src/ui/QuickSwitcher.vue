@@ -121,7 +121,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     data-testid="quick-switcher"
     @click.self="emit('close')"
   >
-    <div class="panel q-glass q-dialog-card" role="dialog" aria-label="Go to object">
+    <div class="panel q-dialog-card" role="dialog" aria-modal="true" aria-label="Go to object">
       <input
         ref="input"
         v-model="query"

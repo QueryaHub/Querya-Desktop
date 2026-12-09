@@ -93,7 +93,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     data-testid="welcome-tour"
     @click.self="emit('close')"
   >
-    <div class="card q-glass" role="dialog" aria-modal="true" :aria-label="slide.title">
+    <div class="card" role="dialog" aria-modal="true" :aria-label="slide.title">
       <header class="head">
         <p class="step">{{ index + 1 }} / {{ slides.length }}</p>
         <button type="button" class="x" aria-label="Close" @click="emit('close')">
