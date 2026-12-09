@@ -25,6 +25,8 @@ export type SqliteConnectPayload = {
   driver: "sqlite";
   name: string;
   path: string;
+  /** Read-only mode checkbox — persisted on the profile (audit C1). */
+  readOnly?: boolean;
 };
 
 export type PostgresConnectPayload = {
@@ -416,7 +418,12 @@ function submitSqlite() {
   }
   // Flutter sqlite form: Navigator.pop after accept — dismiss first, then save.
   dismiss();
-  emit("connectSqlite", { driver: "sqlite", name: n, path: p });
+  emit("connectSqlite", {
+    driver: "sqlite",
+    name: n,
+    path: p,
+    readOnly: readOnly.value,
+  });
 }
 
 function submitPostgres() {

@@ -24,6 +24,7 @@ fn connect_introspect_query_fixture() {
         .connect(ConnectionConfig::Sqlite {
             path: path.to_string_lossy().into_owned(),
             id: None,
+            read_only: false,
         })
         .expect("connect fixture");
 

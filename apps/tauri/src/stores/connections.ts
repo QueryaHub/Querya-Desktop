@@ -58,6 +58,8 @@ export type LiveConnection =
       driver: "sqlite";
       /** SQLite file path. */
       path: string;
+      /** Read-only session (audit C1) — persisted on the profile. */
+      readOnly?: boolean;
     })
   | (LiveConnectionBase & {
       driver: "postgres" | "mysql";
@@ -157,7 +159,7 @@ async function openSshIfNeeded(
   }
 }
 
-function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
+export function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
   if (p.driver === "sqlite") {
     const path = p.path?.trim();
     if (!path) return null;
@@ -166,6 +168,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       driver: "sqlite",
       name: p.name,
       path,
+      readOnly: p.read_only === true,
       folderId: p.folder_id ?? null,
       sshEnabled: false,
       connected,
@@ -236,7 +239,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
 
 /** Exhaustive per-variant mapping (#2118) — port defaults live in the
  * union's required `port`, so the round-trip cannot silently re-default. */
-function toProfile(conn: LiveConnection): ConnectionProfile {
+export function toProfile(conn: LiveConnection): ConnectionProfile {
   const now = String(Math.floor(Date.now() / 1000));
   const base = {
     id: conn.id,
@@ -245,6 +248,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
     sort_order: 0,
     created_at: now,
     updated_at: now,
+    // The sqlite branch below restores the persisted flag; other drivers
+    // never open read-only (#2236).
+    read_only: false,
   };
   switch (conn.driver) {
     case "sqlite":
@@ -253,6 +259,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
         driver: "sqlite",
         path: conn.path,
         ssh_enabled: conn.sshEnabled === true,
+        read_only: conn.readOnly === true,
       };
     case "postgres":
     case "mysql":
@@ -362,7 +369,12 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   async function connectSqlite(
     path: string,
-    opts?: { folderId?: string | null; name?: string; id?: string | null },
+    opts?: {
+      folderId?: string | null;
+      name?: string;
+      id?: string | null;
+      readOnly?: boolean;
+    },
   ) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
@@ -374,6 +386,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         path,
         folderId: opts?.folderId ?? null,
         id: opts?.id ?? null,
+        readOnly: opts?.readOnly ?? false,
       });
       const conn: LiveConnection = {
         id: profile.id,
@@ -387,6 +400,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, conn.path ?? path);
+      // C1: the read-only toggle finally lands — the status bar badge
+      // follows the persisted flag.
+      status.setReadOnly(profile.read_only);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
@@ -680,6 +696,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         name: conn.name,
         folderId: conn.folderId,
         id: conn.id,
+        readOnly: conn.readOnly,
       });
     }
     // Prefer in-memory cache; otherwise Rust loads from OS keyring (#1878).
