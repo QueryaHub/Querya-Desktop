@@ -11,13 +11,19 @@ withDefaults(
     /** Inline positioning (left/top/z-index/…) — chrome comes from the class. */
     style?: Record<string, string>;
     ariaLabel?: string;
+    /**
+     * ARIA role — a popup surface is a menu by default; a consumer whose
+     * wrapper already carries `role="menu"` passes `group` so the popup
+     * nests exactly one menu container.
+     */
+    role?: string;
   }>(),
-  { style: undefined, ariaLabel: undefined },
+  { style: undefined, ariaLabel: undefined, role: "menu" },
 );
 </script>
 
 <template>
-  <div class="q-menu-surface" role="menu" :aria-label="ariaLabel" :style="style">
+  <div class="q-menu-surface" :role="role" :aria-label="ariaLabel" :style="style">
     <slot />
   </div>
 </template>
