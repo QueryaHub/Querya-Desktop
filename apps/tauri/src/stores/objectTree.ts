@@ -7,7 +7,7 @@ import {
 } from "../api/connection";
 import { demoListChildren } from "../mock/demoCatalog";
 import { useConnectionsStore } from "./connections";
-import { useShellNavStore } from "./shellNav";
+import { isRelationObjectKind, useShellNavStore } from "./shellNav";
 
 export type TreeUiNode = SqlObjectNode & {
   expanded: boolean;
@@ -80,11 +80,8 @@ export function filterTree(nodes: TreeUiNode[], q: string): TreeUiNode[] {
   return out;
 }
 
-function isRelationKind(
-  kind: TreeUiNode["kind"],
-): kind is "table" | "view" | "materialized_view" {
-  return kind === "table" || kind === "view" || kind === "materialized_view";
-}
+/* C50: the relation-kind set lives in shellNav — one spelling. */
+const isRelationKind = isRelationObjectKind;
 
 /** Collect tables/views under schemas (and Postgres folder groups). */
 function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
