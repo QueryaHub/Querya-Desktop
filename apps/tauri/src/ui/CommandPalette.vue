@@ -88,7 +88,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
     data-testid="command-palette"
     @click.self="emit('close')"
   >
-    <div class="palette q-glass" role="dialog" aria-label="Command palette">
+    <div class="palette q-glass q-dialog-card" role="dialog" aria-label="Command palette">
       <input
         ref="input"
         v-model="query"
@@ -133,11 +133,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 .palette {
   width: min(560px, 92vw);
-  border-radius: 12px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
   overflow: hidden;
-  box-shadow: 0 18px 48px color-mix(in srgb, #000 45%, transparent);
 }
 
 .query {
