@@ -22,6 +22,7 @@ import {
   rowsToChartStrings,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
+import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 import { useQueryaMotion } from "../motion";
 
 echarts.use([
@@ -63,11 +64,24 @@ const numeric = computed(() =>
   numericColumns(props.columns, stringRows.value),
 );
 
-const dark = computed(() =>
-  document.documentElement.dataset.theme === "dark" ||
-  document.documentElement.classList.contains("dark") ||
-  window.matchMedia("(prefers-color-scheme: dark)").matches,
-);
+/* C65/C102: the theme read needs a reactive dependency — the glide grid
+   already watches data-theme; the chart borrows the same subscription so
+   a theme switch repaints instead of leaving stale colors. */
+const themeTick = ref(0);
+let unsubTheme: (() => void) | null = null;
+onMounted(() => {
+  unsubTheme = subscribeThemeChanges(() => themeTick.value++);
+});
+onBeforeUnmount(() => unsubTheme?.());
+
+const dark = computed(() => {
+  void themeTick.value;
+  return (
+    document.documentElement.dataset.theme === "dark" ||
+    document.documentElement.classList.contains("dark") ||
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+});
 
 const motion = useQueryaMotion();
 
@@ -205,14 +219,26 @@ watch([chartType, labelCol, valueCol, aggregation, topN, series], () =>
 // A motion-level change re-renders so the new animation duration applies.
 watch(() => motion.level.value, () => renderChart());
 
-onMounted(() => {
-  recomputeDefaults();
-  if (host.value) {
-    chart = echarts.init(host.value);
+/* C64: the host div can unmount (empty state) and remount — rebind the
+   instance and the observer to whatever host exists now. */
+function bindHost(el: HTMLElement | null) {
+  ro?.disconnect();
+  ro = null;
+  chart?.dispose();
+  chart = null;
+  if (el) {
+    chart = echarts.init(el);
     ro = new ResizeObserver(() => chart?.resize());
-    ro.observe(host.value);
+    ro.observe(el);
   }
   renderChart();
+}
+watch(host, (el) => bindHost(el));
+watch(themeTick, () => renderChart());
+
+onMounted(() => {
+  recomputeDefaults();
+  bindHost(host.value);
 });
 
 onBeforeUnmount(() => {
