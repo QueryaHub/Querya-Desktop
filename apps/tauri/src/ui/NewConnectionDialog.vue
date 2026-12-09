@@ -1163,7 +1163,7 @@ h2 {
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-control);
   border: 1px solid color-mix(in srgb, var(--q-border) 55%, transparent);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
 }
@@ -1211,14 +1211,14 @@ h2 {
 }
 
 .filter select {
-  height: 36px;
-  border-radius: 8px;
+  height: var(--q-control-h-lg);
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
-  padding: 0 10px;
+  padding: 0 12px;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .grid-wrap {
@@ -1377,14 +1377,22 @@ h2 {
 .field input,
 .field select {
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;
   font: inherit;
-  font-size: 13px;
   font-weight: 400;
+}
+
+.field input {
+  font-size: 13px;
+}
+
+/* Dropdown trigger = Flutter QueryaDropdownTokens (fontLg). */
+.field select {
+  font-size: 14px;
 }
 
 .path-row {
