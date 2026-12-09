@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
@@ -148,8 +148,7 @@ type Step =
   | "postgres"
   | "mysql"
   | "redis"
-  | "mongo"
-  | "stub";
+  | "mongo";
 
 const step = ref<Step>("pick");
 const category = ref<Category>("all");
@@ -171,7 +170,6 @@ const sslMode = ref("prefer");
 const authSource = ref("admin");
 const ssh = ref<SshTunnelForm>(emptySshTunnelForm());
 const error = ref<string | null>(null);
-const stubDriver = ref<DriverChoice | null>(null);
 
 const categoryDrivers = computed(() => {
   if (category.value === "all") return DRIVERS;
@@ -251,7 +249,6 @@ function reset() {
   authSource.value = "admin";
   ssh.value = emptySshTunnelForm();
   error.value = null;
-  stubDriver.value = null;
 }
 
 function sshPayload(): SshTunnelForm | undefined {
@@ -361,14 +358,20 @@ function goNext() {
     void nextTick(() => nameEl.value?.focus());
     return;
   }
-  stubDriver.value = choice;
-  step.value = "stub";
+  // C5: Back returns focus to the driver card the user picked.
+  void nextTick(() => {
+    const id = selectedId.value ?? filteredDrivers.value[0]?.id;
+    gridEl.value
+      ?.querySelector<HTMLElement>(
+        `[data-driver-id="${CSS.escape(id ?? "")}"]`,
+      )
+      ?.focus();
+  });
 }
 
 function goBack() {
   error.value = null;
   step.value = "pick";
-  stubDriver.value = null;
 }
 
 async function browseSqlite() {
@@ -423,7 +426,7 @@ function submitPostgres() {
     error.value = "Connection name is required.";
     return;
   }
-  if (!h || !db || !u || !Number.isFinite(p) || p <= 0) {
+  if (!h || !db || !u || !Number.isFinite(p) || p <= 0 || p > 65535) {
     error.value = "Host, port, database, and user are required.";
     return;
   }
@@ -448,6 +451,12 @@ function submitRedis() {
   const h = host.value.trim();
   const p = Number(port.value);
   const db = database.value.trim() || "0";
+  // C10: the field advertises 0–255; enforce it before the invoke.
+  const dbN = Number(db);
+  if (!Number.isInteger(dbN) || dbN < 0 || dbN > 255) {
+    error.value = "Redis database must be an integer between 0 and 255.";
+    return;
+  }
   if (!n) {
     error.value = "Connection name is required.";
     return;
@@ -530,6 +539,37 @@ function submitMysql() {
 }
 
 
+const gridEl = ref<HTMLElement | null>(null);
+
+/** C11: roving tabindex — the listbox is one Tab stop on the selected
+ * (or first) card; arrows walk the rest. */
+function cardTabIndex(id: string): number {
+  const focusable = selectedId.value ?? filteredDrivers.value[0]?.id;
+  return id === focusable ? 0 : -1;
+}
+
+function onGridKey(e: KeyboardEvent) {
+  const cards = Array.from(
+    gridEl.value?.querySelectorAll<HTMLElement>("[data-driver-id]") ?? [],
+  );
+  if (!cards.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  const idx = active ? cards.indexOf(active) : -1;
+  let next: number | null = null;
+  if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+    next = (idx + 1) % cards.length;
+  } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+    next = (idx - 1 + cards.length) % cards.length;
+  } else if (e.key === "Home") {
+    next = 0;
+  } else if (e.key === "End") {
+    next = cards.length - 1;
+  }
+  if (next === null) return;
+  e.preventDefault();
+  cards[next]!.focus();
+}
+
 function onKey(e: KeyboardEvent) {
   if (!open.value) return;
   if (e.key === "Escape") {
@@ -553,11 +593,9 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-watch(open, (v) => {
-  if (v) window.addEventListener("keydown", onKey, true);
-  else window.removeEventListener("keydown", onKey, true);
-});
-
+/* C12: attach on mount — the watcher form missed a dialog that was
+   already open when it ran; onKey guards on `open` itself. */
+onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
@@ -639,7 +677,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="filteredDrivers.length === 0" class="empty">
           No databases match your search.
         </p>
-        <div v-else class="grid" role="listbox" aria-label="Database types">
+        <div
+          v-else
+          ref="gridEl"
+          class="grid"
+          role="listbox"
+          aria-label="Database types"
+          @keydown="onGridKey"
+        >
           <button
             v-for="d in filteredDrivers"
             :key="d.id"
@@ -648,6 +693,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             class="card"
             :class="{ on: selectedId === d.id }"
             :aria-selected="selectedId === d.id"
+            :data-driver-id="d.id"
+            :tabindex="cardTabIndex(d.id)"
             @click="selectDriver(d.id)"
             @dblclick="selectDriver(d.id); goNext()"
           >
@@ -1072,45 +1119,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </footer>
     </div>
 
-    <!-- Step 2f: stub for drivers without Tauri adapter yet -->
-    <div
-      v-else-if="step === 'stub'"
-      class="dialog form q-dialog-card"
-      role="dialog"
-      aria-modal="true"
-      :aria-labelledby="'ncd-stub-title'"
-    >
-      <header class="hdr form-hdr">
-        <h2 id="ncd-stub-title">New {{ stubDriver?.label }} Connection</h2>
-        <p class="sub">
-          {{ stubDriver?.label }} connects when the Tauri driver lands. The
-          Flutter form fields will move here next.
-        </p>
-      </header>
-      <div class="body stub-body">
-        <div class="stub-icon">
-          <img
-            v-if="stubDriver?.icon"
-            :src="stubDriver.icon"
-            :alt="stubDriver.label"
-            width="64"
-            height="64"
-          />
-        </div>
-        <p class="hint">
-          Pick SQLite for a working local connection today, or Cancel and wait
-          for the driver epic.
-        </p>
-      </div>
-      <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
-          Back
-        </QueryaButton>
-        <QueryaButton variant="primary" size="lg" @click="dismiss">
-          Close
-        </QueryaButton>
-      </footer>
-    </div>
   </div>
   </Teleport>
 </template>
@@ -1278,9 +1286,11 @@ h2 {
   color: var(--q-foreground);
   cursor: pointer;
   font: inherit;
+  /* C4: the hover state rides the motion tokens, not a hardcoded
+     0.12s (Motion=Off must kill it like every other transition). */
   transition:
-    background 0.12s ease,
-    border-color 0.12s ease;
+    background var(--q-motion-fast) var(--q-motion-ease-enter),
+    border-color var(--q-motion-fast) var(--q-motion-ease-enter);
 }
 
 .card:hover {
@@ -1340,17 +1350,6 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-.stub-body {
-  align-items: center;
-  text-align: center;
-  padding-top: 24px;
-  padding-bottom: 24px;
-}
-
-.stub-icon img {
-  object-fit: contain;
 }
 
 .field,
