@@ -8,7 +8,13 @@ import QueryaButton from "./QueryaButton.vue";
  * (#2133, Flutter parity): the password goes into the session cache and
  * the connect retries. Modelled on NewFolderDialog.
  */
-const props = defineProps<{ open: boolean; connectionName: string }>();
+/* C150: the store routes the retry by credential, but the hint used to
+   claim a rejected DB password even when the bastion secret failed. */
+const props = defineProps<{
+  open: boolean;
+  connectionName: string;
+  credential?: "db" | "ssh";
+}>();
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
@@ -72,11 +78,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       <form @submit.prevent="onSubmit">
         <h2>Re-authenticate</h2>
         <p class="hint">
-          {{ connectionName }} rejected the saved password. Enter it again to
-          reconnect.
+          <template v-if="credential === 'ssh'">
+            {{ connectionName }}'s bastion rejected the saved SSH secret.
+            Enter it to reconnect.
+          </template>
+          <template v-else>
+            {{ connectionName }} rejected the saved password. Enter it again
+            to reconnect.
+          </template>
         </p>
         <label class="field">
-          <span>Password</span>
+          <span>{{ credential === "ssh" ? "SSH secret" : "Password" }}</span>
           <input
             ref="input"
             v-model="password"
