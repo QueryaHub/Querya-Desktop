@@ -211,12 +211,16 @@ const canSaveMysql = canSavePostgres;
 
 const canSaveRedis = computed(() => {
   const p = Number(port.value);
+  const dbN = Number(database.value.trim() || "0");
   return (
     name.value.trim().length > 0 &&
     host.value.trim().length > 0 &&
     Number.isFinite(p) &&
     p > 0 &&
-    p <= 65535
+    p <= 65535 &&
+    Number.isInteger(dbN) &&
+    dbN >= 0 &&
+    dbN <= 255
   );
 });
 
@@ -358,6 +362,11 @@ function goNext() {
     void nextTick(() => nameEl.value?.focus());
     return;
   }
+}
+
+function goBack() {
+  error.value = null;
+  step.value = "pick";
   // C5: Back returns focus to the driver card the user picked.
   void nextTick(() => {
     const id = selectedId.value ?? filteredDrivers.value[0]?.id;
@@ -367,11 +376,6 @@ function goNext() {
       )
       ?.focus();
   });
-}
-
-function goBack() {
-  error.value = null;
-  step.value = "pick";
 }
 
 async function browseSqlite() {
@@ -451,12 +455,14 @@ function submitRedis() {
   const h = host.value.trim();
   const p = Number(port.value);
   const db = database.value.trim() || "0";
-  // C10: the field advertises 0–255; enforce it before the invoke.
+  // C10: the field advertises 0–255; enforce it before the invoke and
+  // emit the canonical integer, not the raw string (#2238 review).
   const dbN = Number(db);
   if (!Number.isInteger(dbN) || dbN < 0 || dbN > 255) {
     error.value = "Redis database must be an integer between 0 and 255.";
     return;
   }
+  const dbOut = String(dbN);
   if (!n) {
     error.value = "Connection name is required.";
     return;
@@ -472,7 +478,7 @@ function submitRedis() {
     name: n,
     host: h,
     port: p,
-    database: db,
+    database: dbOut,
     username: user.value.trim(),
     password: password.value,
     ssh: sshPayload(),
