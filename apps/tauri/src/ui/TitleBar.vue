@@ -136,7 +136,9 @@ onUnmounted(() => {
         <QueryaIcon name="sidebar" :size="16" />
       </button>
       <div class="brand" data-tauri-drag-region>
-        <span class="mark" aria-hidden="true" />
+        <!-- Flutter brand: Icons.storage_rounded 18px accent + semibold
+             «Querya» (querya_window_title_bar.dart:132-138). -->
+        <QueryaIcon name="database" :size="18" class="brand-ico" aria-hidden="true" />
         <span class="title">{{ props.title }}</span>
       </div>
       <TitleBarMenus
@@ -285,12 +287,8 @@ onUnmounted(() => {
   flex: 0 0 auto;
 }
 
-.mark {
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 999px;
-  background: var(--q-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--q-primary) 25%, transparent);
+.brand-ico {
+  color: var(--q-primary);
 }
 
 .title {
@@ -336,14 +334,25 @@ onUnmounted(() => {
   place-items: center;
 }
 
+/* WindowButtonColors in querya_window_title_bar.dart:68-79 — hover is
+   surface@0.85, press borderSubtle@0.55, never a solid accent fill. */
 .caption:hover {
-  background: var(--q-accent);
+  background: color-mix(in srgb, var(--q-surface) 85%, transparent);
   color: var(--q-foreground);
 }
 
+.caption:active {
+  background: color-mix(in srgb, var(--q-border) 55%, transparent);
+}
+
+/* closeButtonColors — close hover floods with destructive, glyph onAccent. */
 .caption.close:hover {
-  background: #e81123;
-  color: #ffffff;
+  background: var(--q-destructive);
+  color: var(--q-primary-foreground);
+}
+
+.caption.close:active {
+  background: color-mix(in srgb, var(--q-destructive) 85%, transparent);
 }
 
 .glyph {
