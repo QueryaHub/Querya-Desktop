@@ -109,9 +109,10 @@ const resultSummary = computed(() =>
       />
     </div>
     <div class="result-pane" data-testid="sql-result-preview">
-      <div class="meta" v-if="showPane || affectedRows != null || error">
-        <template v-if="error">{{ error }}</template>
-        <template v-else-if="hasGrid">
+      <!-- C80: the error paragraph below owns the message; the meta bar
+           no longer repeats it in 11px mono. -->
+      <div class="meta" v-if="showPane || affectedRows != null">
+        <template v-if="hasGrid">
           <span class="summary">{{ resultSummary }}</span>
           <template v-if="elapsedMs != null"> · {{ elapsedMs }} ms</template>
         </template>
