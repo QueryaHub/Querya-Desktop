@@ -216,6 +216,10 @@ function schedulePersist() {
   }, 300);
 }
 
+/* C98 companion: an unmount mid-drag used to leave the window listeners
+   behind — the handler ref lets onUnmounted tear them down. */
+let dragTeardown: (() => void) | null = null;
+
 function onResizeStart(e: PointerEvent) {
   if (!shell.sidebarOpen) return;
   e.preventDefault();
@@ -248,6 +252,10 @@ function onResizeStart(e: PointerEvent) {
   };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
+  dragTeardown = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+  };
 }
 
 /** ArrowLeft/ArrowRight ±10px — Flutter QueryaSplitHandle keyboardStep=10
@@ -349,6 +357,8 @@ onMounted(() => window.addEventListener("keydown", onFindHotkey, true));
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onFindHotkey, true);
+  dragTeardown?.();
+  dragTeardown = null;
   if (filterDebounce !== null) clearTimeout(filterDebounce);
   // Flutter ConnectionsPanelWidthPersist.disposeFlush — write a pending
   // resize instead of dropping it (connections_panel_width_persist.dart:45-52).
