@@ -164,7 +164,7 @@ const ctxItems = computed<CtxItem[]>(() => {
         ? { id: "collapse", label: "Collapse" }
         : { id: "expand", label: "Expand" },
       { id: "disconnect", label: "Disconnect" },
-      { id: "remove", label: "Remove connection" },
+      { id: "remove", label: "Remove connection", divider: true },
       {
         id: "move",
         label: "Move to folder",
