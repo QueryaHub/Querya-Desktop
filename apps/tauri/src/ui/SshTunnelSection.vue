@@ -8,8 +8,16 @@ import {
 } from "../api/sshTunnel";
 import { formatConnectionError } from "../api/connection";
 import QueryaButton from "./QueryaButton.vue";
+import QueryaButtonGroup from "./QueryaButtonGroup.vue";
 
 const form = defineModel<SshTunnelForm>({ required: true });
+
+/** Segment order of the auth-method control; index → `SshAuthType`. */
+const AUTH_TABS = ["password", "privateKey"] as const;
+
+function onAuthTabClick(index: number) {
+  form.value.authType = AUTH_TABS[index] ?? form.value.authType;
+}
 
 const props = defineProps<{
   /** Target DB host as typed in the connection form. */
@@ -106,26 +114,21 @@ async function onTest() {
         />
       </label>
 
-      <div class="auth-tabs" role="group" aria-label="SSH auth method">
-        <button
-          type="button"
-          class="tab"
-          :class="{ active: form.authType === 'password' }"
-          :aria-pressed="form.authType === 'password'"
-          @click="form.authType = 'password'"
-        >
-          Password
-        </button>
-        <button
-          type="button"
-          class="tab"
-          :class="{ active: form.authType === 'privateKey' }"
-          :aria-pressed="form.authType === 'privateKey'"
-          @click="form.authType = 'privateKey'"
-        >
-          Private key
-        </button>
-      </div>
+      <QueryaButtonGroup
+        aria-label="SSH auth method"
+        size="sm"
+        :items="[
+          {
+            label: 'Password',
+            active: form.authType === 'password',
+          },
+          {
+            label: 'Private key',
+            active: form.authType === 'privateKey',
+          },
+        ]"
+        @click="onAuthTabClick"
+      />
 
       <label v-if="form.authType === 'password'" class="field">
         <span>SSH password</span>
@@ -241,28 +244,6 @@ async function onTest() {
   flex: none;
 }
 
-.auth-tabs {
-  display: flex;
-  gap: 4px;
-}
-
-.tab {
-  flex: 1;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
-  background: transparent;
-  color: var(--q-muted-foreground);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.tab.active {
-  background: color-mix(in srgb, var(--q-accent, #2bbbad) 18%, transparent);
-  color: var(--q-foreground);
-  border-color: color-mix(in srgb, var(--q-accent, #2bbbad) 45%, transparent);
-}
 
 .key-row {
   display: flex;
