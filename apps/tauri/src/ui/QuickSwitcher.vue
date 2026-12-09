@@ -25,6 +25,9 @@ type Hit = {
   name: string;
   kind: "table" | "view" | "materialized_view";
   connectionName: string;
+  /** Stable ids the tree's select path carries (#2229 / C116). */
+  schema: string | null;
+  objectId: string;
 };
 
 const hits = computed(() => {
@@ -44,6 +47,8 @@ const hits = computed(() => {
         name: o.name,
         kind: o.kind as "table" | "view" | "materialized_view",
         connectionName: c.name,
+        schema: o.schema ?? null,
+        objectId: o.id,
       });
     }
   }
@@ -68,7 +73,7 @@ watch(hits, () => {
 /** id of the highlighted option — the input's aria-activedescendant (#2141). */
 const activeDescendant = computed(() => {
   const hit = hits.value[selected.value];
-  return hit ? `switcher-opt-${hit.connectionId}:${hit.name}` : undefined;
+  return hit ? `switcher-opt-${selected.value}` : undefined;
 });
 
 // Keep the highlighted row visible inside the 320px list (#2141).
@@ -89,6 +94,8 @@ function openHit() {
     connectionId: hit.connectionId,
     name: hit.name,
     kind: hit.kind,
+    schema: hit.schema,
+    objectId: hit.objectId,
   });
 }
 
@@ -142,8 +149,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </li>
         <li
           v-for="(hit, i) in hits"
-          :key="`${hit.connectionId}:${hit.name}`"
-          :id="`switcher-opt-${hit.connectionId}:${hit.name}`"
+          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.kind}:${hit.name}:${i}`"
+          :id="`switcher-opt-${i}`"
           :data-idx="i"
           role="option"
           class="item"
