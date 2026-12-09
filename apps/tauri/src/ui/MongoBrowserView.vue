@@ -83,25 +83,42 @@ async function selectCollection(name: string) {
   await runFind();
 }
 
+/* C45: a find in flight when the collection changes must not paint the
+   new collection's name with the old collection's documents. */
+let findGen = 0;
+
 async function runFind() {
   const id = selectedConnectionId.value;
   if (!id || !selectedDb.value || !selectedColl.value) return;
 
+  // C46: an emptied Limit box used to reach serde as "" — bound it here
+  // so the error reads like the form, not like the wire.
+  const limitN = Number(limit.value);
+  if (!Number.isInteger(limitN) || limitN < 1 || limitN > 1000) {
+    error.value = "Limit must be a whole number between 1 and 1000.";
+    result.value = null;
+    return;
+  }
+
+  const gen = ++findGen;
   loadingDocs.value = true;
   error.value = null;
   try {
     const raw = filterJson.value.trim();
-    result.value = await mongoFind(id, {
+    const res = await mongoFind(id, {
       database: selectedDb.value,
       collection: selectedColl.value,
       filterJson: raw && raw !== "{}" ? raw : null,
-      limit: limit.value,
+      limit: limitN,
     });
+    if (gen !== findGen) return;
+    result.value = res;
   } catch (err) {
+    if (gen !== findGen) return;
     result.value = null;
     error.value = formatConnectionError(err);
   } finally {
-    loadingDocs.value = false;
+    if (gen === findGen) loadingDocs.value = false;
   }
 }
 

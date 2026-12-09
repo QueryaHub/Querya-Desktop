@@ -82,6 +82,10 @@ async function loadKeys(reset: boolean) {
   }
 }
 
+/* C45: key reads race when the selection moves — a run token keeps the
+   newest response for the newest key. */
+let keyGen = 0;
+
 async function selectKey(key: string) {
   const id = selectedConnectionId.value;
   if (!id) return;
@@ -90,16 +94,19 @@ async function selectKey(key: string) {
   keyError.value = null;
   loadingKey.value = true;
   view.value = null;
+  const gen = ++keyGen;
   try {
     const payload = await redisReadKey(id, key);
+    if (gen !== keyGen) return;
     view.value = payload;
     stringEdit.value = payload.keyType === "string" ? (payload.value ?? "") : "";
   } catch (err) {
+    if (gen !== keyGen) return;
     view.value = null;
     stringEdit.value = "";
     keyError.value = formatConnectionError(err);
   } finally {
-    loadingKey.value = false;
+    if (gen === keyGen) loadingKey.value = false;
   }
 }
 
