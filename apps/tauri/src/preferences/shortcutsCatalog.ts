@@ -1,3 +1,4 @@
+import { detectPlatformFromUa } from "../ui/platform";
 export type ShortcutCategory = "SQL Editor" | "Data Grid" | "Navigation & App";
 
 export type ShortcutItem = {
@@ -8,9 +9,9 @@ export type ShortcutItem = {
   description?: string;
 };
 
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform);
+/* C82: navigator.platform is deprecated and a third detection mechanism
+   beside ui/platform.ts — the ⌘/Ctrl glyph now agrees with the rest. */
+const isMac = detectPlatformFromUa() === "macos";
 
 export const modKey = isMac ? "⌘" : "Ctrl";
 
