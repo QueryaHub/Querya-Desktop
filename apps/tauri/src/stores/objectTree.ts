@@ -169,6 +169,15 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       const [only] = st.roots;
       if (st.roots.length === 1 && only?.expandable) {
         await expandNode(connId, only);
+      } else {
+        // C14 / C118: relations and the switcher read *loaded* tree nodes,
+        // so a multi-schema connection loads every schema's children here
+        // instead of waiting for manual expansion.
+        await Promise.all(
+          st.roots
+            .filter((n) => n.expandable)
+            .map((n) => expandNode(connId, n)),
+        );
       }
       st.loaded = true;
     } catch (err) {
