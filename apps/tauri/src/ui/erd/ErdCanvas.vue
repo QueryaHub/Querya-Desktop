@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, markRaw, nextTick, ref, watch } from "vue";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
-import { Background } from "@vue-flow/background";
 import { Controls } from "@vue-flow/controls";
-import type { Edge, Node } from "@vue-flow/core";
+import type { Edge, EdgeTypesObject, Node } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/controls/dist/style.css";
 import type { ErdSchema } from "../../api/connection";
 import { useQueryaMotion } from "../../motion";
+import ErdEdge from "./ErdEdge.vue";
 import ErdTableNode from "./ErdTableNode.vue";
 import { schemaToFlow, type ErdTableNodeData } from "./layout";
 
@@ -22,6 +22,9 @@ const FLOW_ID = "erd-canvas";
 const nodes = ref<Node<ErdTableNodeData>[]>([]);
 const edges = ref<Edge[]>([]);
 const nodeTypes = { erdTable: markRaw(ErdTableNode) };
+/* The relation edge is a custom component: the Flutter relation painter's
+   route, crow's feet and cardinality labels (#2070). */
+const edgeTypes: EdgeTypesObject = { erdEdge: markRaw(ErdEdge) };
 
 const { fitView, onNodesInitialized } = useVueFlow({ id: FLOW_ID });
 // The fitView pan duration follows the motion level: 200 full / 100
@@ -64,6 +67,7 @@ watch(
       v-model:nodes="nodes"
       v-model:edges="edges"
       :node-types="nodeTypes"
+      :edge-types="edgeTypes"
       :nodes-draggable="true"
       :nodes-connectable="false"
       :elements-selectable="true"
@@ -73,7 +77,8 @@ watch(
       fit-view-on-init
       class="flow"
     >
-      <Background pattern-color="var(--q-border)" :gap="18" />
+      <!-- No dot grid: the Flutter canvas is a plain surface (#2070 — the
+           Tauri-only Background pattern had no counterpart). -->
       <Controls position="bottom-left" />
     </VueFlow>
   </div>

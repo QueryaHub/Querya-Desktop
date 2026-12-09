@@ -1,32 +1,59 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { Handle, Position, type NodeProps } from "@vue-flow/core";
-import type { ErdTableNodeData } from "./layout";
+import { QueryaIcon } from "../icons";
+import { chartPalette } from "../../charts/toEchartsOption";
+import { columnBadges, type ErdTableNodeData } from "./layout";
 
 const props = defineProps<NodeProps<ErdTableNodeData>>();
 
 const table = props.data.table;
+const palette = chartPalette();
+
+/** Header tint and icon colour: the picked palette slot, or the accent for
+ * a table of the current schema (erd_view.dart:876-882). */
+const headerColor = computed(() => {
+  const slot = props.data.headerSlot;
+  return slot == null
+    ? "var(--q-primary)"
+    : ((palette[slot] ?? "var(--q-primary)") as string);
+});
+
+/** Header tint: palette slot @ 0.10 over the card (erd_table_card.dart:142). */
+const headStyle = computed(() => ({
+  background: `color-mix(in srgb, ${headerColor.value} 10%, var(--q-card))`,
+}));
+
+/** Badge tones — the painter's switch (erd_table_card.dart:274-279). */
+function badgeColor(b: string): string {
+  if (b === "EN") return palette[4] ?? "var(--q-muted-foreground)";
+  if (b === "UQ") return palette[2] ?? "var(--q-muted-foreground)";
+  if (b === "AI") return palette[3] ?? "var(--q-muted-foreground)";
+  return "var(--q-muted-foreground)";
+}
 </script>
 
 <template>
   <div
     class="erd-table"
-    :class="{ view: table.isView, selected }"
+    :class="{ selected }"
     data-testid="erd-table-node"
   >
-    <header class="head">
-      <span class="ico" aria-hidden="true">{{ table.isView ? "◇" : "▥" }}</span>
+    <!-- 34px header: palette icon, 13px w600 name, column count (#2070 —
+         erd_table_card.dart:140-188). -->
+    <header class="head" :style="headStyle">
+      <QueryaIcon
+        class="head-ico"
+        name="tableChartOutlined"
+        :size="14"
+        aria-hidden="true"
+        :style="{ color: headerColor }"
+      />
       <span class="name">{{ table.name }}</span>
+      <span class="count">{{ table.columns.length }}</span>
     </header>
     <ul class="cols">
-      <li
-        v-for="col in table.columns"
-        :key="col.name"
-        class="col"
-        :class="{
-          pk: col.isPrimaryKey,
-          fk: col.isForeignKey,
-        }"
-      >
+      <li v-for="col in table.columns" :key="col.name" class="col">
         <Handle
           :id="`in-${col.name}`"
           type="target"
@@ -34,11 +61,34 @@ const table = props.data.table;
           class="handle"
         />
         <span class="markers">
-          <span v-if="col.isPrimaryKey" class="mk pk" title="Primary key">PK</span>
-          <span v-if="col.isForeignKey" class="mk fk" title="Foreign key">FK</span>
+          <QueryaIcon
+            v-if="col.isPrimaryKey"
+            :size="11"
+            name="erdKey"
+            title="Primary key"
+            :style="{ color: palette[0] }"
+          />
+          <QueryaIcon
+            v-if="col.isForeignKey"
+            :size="11"
+            name="erdLink"
+            title="Foreign key"
+            :style="{ color: palette[1] }"
+          />
         </span>
-        <span class="cname">{{ col.name }}</span>
-        <span class="ctype">{{ col.dataType }}</span>
+        <span class="cname" :class="{ pk: col.isPrimaryKey }">
+          {{ col.name }}
+        </span>
+        <span class="ctype">
+          {{ col.dataType }}{{ col.isNullable ? "?" : "" }}
+          <span
+            v-for="b in columnBadges(col)"
+            :key="b"
+            class="badge"
+            :style="{ color: badgeColor(b) }"
+            >{{ b }}</span
+          >
+        </span>
         <Handle
           :id="`out-${col.name}`"
           type="source"
@@ -52,7 +102,7 @@ const table = props.data.table;
 
 <style scoped>
 .erd-table {
-  width: 260px;
+  width: 100%;
   background: var(--q-card);
   border: 1px solid
     color-mix(
@@ -62,7 +112,6 @@ const table = props.data.table;
     );
   border-radius: var(--q-radius-md);
   box-shadow: var(--q-shadow-sm);
-  font-size: var(--q-text-xs);
   color: var(--q-card-foreground);
   overflow: hidden;
 }
@@ -72,16 +121,13 @@ const table = props.data.table;
   box-shadow: 0 0 0 1px var(--q-primary);
 }
 
-.erd-table.view .head {
-  background: color-mix(in srgb, var(--q-accent) 70%, var(--q-card));
-}
-
 .head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  background: color-mix(in srgb, var(--q-primary) 12%, var(--q-card));
+  height: 34px;
+  padding: 0 10px;
+  /* background comes from headStyle — the palette slot @ 0.10. */
   border-bottom: 1px solid
     color-mix(
       in srgb,
@@ -89,63 +135,49 @@ const table = props.data.table;
       transparent
     );
   font-weight: 600;
-  font-size: var(--q-text-sm);
+  font-size: 13px;
 }
 
-.ico {
-  opacity: 0.7;
+.head-ico {
+  /* colour comes from the headerColor binding. */
+  flex: 0 0 auto;
 }
 
 .name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.count {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--q-muted-foreground);
+}
+
+/* 22px rows; the 6px slack ErdLayout.cardHeight leaves goes to padding. */
 .cols {
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 3px 0;
 }
 
 .col {
   position: relative;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: 26px 1fr auto;
   align-items: center;
-  gap: 4px;
-  padding: 3px 12px;
+  gap: 8px;
+  padding: 0 10px;
   min-height: 22px;
-  font-family: var(--q-font-mono);
-}
-
-.col.pk {
-  background: color-mix(in srgb, var(--q-warning) 8%, transparent);
+  font-size: 12px;
 }
 
 .markers {
   display: flex;
-  gap: 2px;
-  min-width: 28px;
-}
-
-.mk {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 0 3px;
-  border-radius: 2px;
-  line-height: 1.4;
-}
-
-.mk.pk {
-  color: var(--q-warning);
-  background: color-mix(in srgb, var(--q-warning) 18%, transparent);
-}
-
-.mk.fk {
-  color: var(--q-primary);
-  background: color-mix(in srgb, var(--q-primary) 16%, transparent);
+  gap: 4px;
+  width: 26px;
 }
 
 .cname {
@@ -154,13 +186,26 @@ const table = props.data.table;
   white-space: nowrap;
 }
 
+.cname.pk {
+  font-weight: 600;
+}
+
 .ctype {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--q-font-mono);
+  font-size: 10px;
   color: var(--q-muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 90px;
   text-align: right;
+}
+
+.badge {
+  font-size: 9px;
+  font-weight: 700;
 }
 
 .handle {
