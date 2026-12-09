@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
-  isPgSchemaToolFolder,
   type SelectedObject,
+  isRelationObjectKind,
+  isSelectableTreeNode,
 } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useConnectionsStore } from "../stores/connections";
@@ -31,8 +32,11 @@ const props = defineProps<{
  * different result set.
  */
 const showAll = ref(false);
+/* C43: filterTree hands every tree a fresh array on any deep mutation, so
+   the cap used to collapse on unrelated loads. Reset it when the search
+   term changes instead — the moment the result set truly differs. */
 watch(
-  () => props.nodes,
+  () => tree.stateOf(props.connectionId).filter,
   () => {
     showAll.value = false;
   },
@@ -60,24 +64,11 @@ const q = computed(() =>
   tree.stateOf(props.connectionId).filter.trim().toLowerCase(),
 );
 
-function isRelation(
-  kind: TreeUiNode["kind"],
-): kind is "table" | "view" | "materialized_view" {
-  return kind === "table" || kind === "view" || kind === "materialized_view";
-}
 
 function isSelectable(node: TreeUiNode): boolean {
-  if (isRelation(node.kind)) return true;
-  if (
-    node.kind === "function" ||
-    node.kind === "sequence" ||
-    node.kind === "index" ||
-    node.kind === "trigger" ||
-    node.kind === "type"
-  ) {
-    return true;
-  }
-  return isPgSchemaToolFolder(node);
+  // C50: one predicate, owned by shellNav — the panel and this tree no
+  // longer carry private copies of the kind set.
+  return isSelectableTreeNode(node);
 }
 
 /**
@@ -202,7 +193,7 @@ function isSelected(
   if (!selected || selected.connectionId !== connectionId) return false;
   if (selected.objectId) return selected.objectId === node.id;
   return (
-    isRelation(node.kind) &&
+    isRelationObjectKind(node.kind) &&
     selected.name === node.name &&
     selected.kind === node.kind
   );
@@ -436,6 +427,12 @@ function settleKids(html: HTMLElement, done: () => void) {
   box-shadow: inset 0 0 0 1px var(--q-tree-row-selected-border);
 }
 
+/* C49: .selected outlives .hover at equal specificity — mirror the
+   sidebar and give the selected row its own hover step. */
+.node-row.selected:hover {
+  background: color-mix(in srgb, var(--q-primary) 16%, transparent);
+}
+
 /* Keyboard-focus tint — InkWell focusColor primary@0.14
  * (querya_connection_tree_row.dart:130). Deliberately AFTER .selected in
  * source order: the Material ink draws over the selection decoration. */
@@ -553,6 +550,7 @@ function settleKids(html: HTMLElement, done: () => void) {
 
 .node-row.selected .name {
   font-weight: 600;
+  color: var(--q-foreground);
 }
 
 /* Unselected labels keep the caller's weight — 400
