@@ -11,9 +11,6 @@ export type DemoColumn = {
 
 export type DemoObject = {
   name: string;
-  /** Stable id + schema for the tree's select path (#2229 / C116). */
-  id: string;
-  schema: string | null;
   kind: "table" | "view";
   columns: DemoColumn[];
   rows: unknown[][];
@@ -29,8 +26,6 @@ export type DemoConnection = {
 
 const users: DemoObject = {
   name: "users",
-  id: "demo:users",
-  schema: null,
   kind: "table",
   columns: [
     { name: "id", data_type: "INTEGER", is_primary_key: true, is_nullable: false },
@@ -52,8 +47,6 @@ const users: DemoObject = {
 
 const products: DemoObject = {
   name: "products",
-  id: "demo:products",
-  schema: null,
   kind: "table",
   columns: [
     { name: "id", data_type: "INTEGER", is_primary_key: true, is_nullable: false },
@@ -70,8 +63,6 @@ const products: DemoObject = {
 
 const orders: DemoObject = {
   name: "orders",
-  id: "demo:orders",
-  schema: null,
   kind: "table",
   columns: [
     { name: "id", data_type: "INTEGER", is_primary_key: true, is_nullable: false },
@@ -88,8 +79,6 @@ const orders: DemoObject = {
 
 const customerSpending: DemoObject = {
   name: "customer_spending",
-  id: "demo:customer_spending",
-  schema: null,
   kind: "view",
   columns: [
     { name: "username", data_type: "TEXT", is_primary_key: false, is_nullable: false },
