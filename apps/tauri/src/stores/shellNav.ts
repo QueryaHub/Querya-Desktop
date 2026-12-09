@@ -50,6 +50,26 @@ export function isPgDetailObjectKind(kind: string): kind is PgDetailKind {
   return PG_DETAIL_KINDS.has(kind);
 }
 
+/** Detail kinds a tree row can select (audit C50: one set, four callers). */
+const SELECTABLE_DETAIL_KINDS = new Set<string>([
+  "function",
+  "sequence",
+  "index",
+  "trigger",
+  "type",
+]);
+
+/** The single selectable predicate: relations, the detail kinds above and
+ * the schema tool folders. */
+export function isSelectableTreeNode(node: {
+  kind: SqlObjectKind;
+  name: string;
+}): boolean {
+  if (RELATION_KINDS.has(node.kind)) return true;
+  if (SELECTABLE_DETAIL_KINDS.has(node.kind)) return true;
+  return isPgSchemaToolFolder(node);
+}
+
 /** Folders that open a schema listing pane (Flutter schema tool rows). */
 export function isPgSchemaToolFolder(node: {
   kind: SqlObjectKind;
