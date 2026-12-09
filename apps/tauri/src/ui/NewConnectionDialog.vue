@@ -295,10 +295,41 @@ function onTypeChange(v: string) {
   selectedId.value = (v as BuiltInDriverId) || null;
 }
 
+/* C0: every field the driver cares about resets to its canonical value on
+   driver selection — visiting MySQL then PostgreSQL no longer leaves
+   root / mysql / empty password behind. */
+function applyDriverDefaults(id: string) {
+  if (id === "postgresql") {
+    port.value = "5432";
+    database.value = "querya";
+    user.value = "querya";
+    password.value = "querya";
+    sslMode.value = "prefer";
+  } else if (id === "mysql") {
+    port.value = "3306";
+    database.value = "mysql";
+    user.value = "root";
+    password.value = "";
+    sslMode.value = "prefer";
+  } else if (id === "redis") {
+    port.value = "6379";
+    database.value = "0";
+    user.value = "";
+    password.value = "";
+  } else if (id === "mongodb") {
+    port.value = "27017";
+    database.value = "querya";
+    user.value = "querya";
+    password.value = "querya";
+    authSource.value = "admin";
+  }
+}
+
 function goNext() {
   const choice = selected.value;
   if (!choice) return;
   error.value = null;
+  applyDriverDefaults(choice.id);
   if (choice.id === "sqlite") {
     step.value = "sqlite";
     void nextTick(() => nameEl.value?.focus());
@@ -307,17 +338,12 @@ function goNext() {
   if (choice.id === "postgresql") {
     step.value = "postgres";
     if (!name.value.trim()) name.value = "querya";
-    port.value = "5432";
     void nextTick(() => nameEl.value?.focus());
     return;
   }
   if (choice.id === "mysql") {
     step.value = "mysql";
     if (!name.value.trim()) name.value = "mysql";
-    port.value = "3306";
-    database.value = "mysql";
-    user.value = "root";
-    password.value = "";
     void nextTick(() => nameEl.value?.focus());
     return;
   }
@@ -325,10 +351,6 @@ function goNext() {
     step.value = "redis";
     if (!name.value.trim()) name.value = "redis";
     host.value = host.value.trim() || "127.0.0.1";
-    port.value = "6379";
-    database.value = "0";
-    user.value = "";
-    password.value = "";
     void nextTick(() => nameEl.value?.focus());
     return;
   }
@@ -336,11 +358,6 @@ function goNext() {
     step.value = "mongo";
     if (!name.value.trim()) name.value = "mongo";
     host.value = host.value.trim() || "127.0.0.1";
-    port.value = "27017";
-    database.value = "querya";
-    user.value = "querya";
-    password.value = "querya";
-    authSource.value = "admin";
     void nextTick(() => nameEl.value?.focus());
     return;
   }
@@ -1336,7 +1353,10 @@ h2 {
   object-fit: contain;
 }
 
-.field {
+.field,
+/* C147: the redis/mongo form bodies wrap bare labels — give them the
+   same chrome as the .field columns. */
+.form-body label {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1369,7 +1389,9 @@ h2 {
 }
 
 .field input,
-.field select {
+.field select,
+.form-body label input,
+.form-body label select {
   height: 36px;
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
