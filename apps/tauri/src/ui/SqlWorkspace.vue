@@ -57,6 +57,9 @@ const hasGrid = computed(() => columns.value.length > 0);
    query runs), resetting the Grid/Charts choice and flashing the empty
    placeholder. Once a query has produced a grid, the pane stays mounted. */
 const everHadGrid = ref(hasGrid.value);
+/* One predicate for the pane, its meta bar and the placeholder — they
+   must never disagree about whether a result surface exists (#2251 review). */
+const showPane = computed(() => hasGrid.value || everHadGrid.value);
 watch(hasGrid, (v) => {
   if (v) everHadGrid.value = true;
 });
@@ -106,7 +109,7 @@ const resultSummary = computed(() =>
       />
     </div>
     <div class="result-pane" data-testid="sql-result-preview">
-      <div class="meta" v-if="hasGrid || affectedRows != null || error">
+      <div class="meta" v-if="showPane || affectedRows != null || error">
         <template v-if="error">{{ error }}</template>
         <template v-else-if="hasGrid">
           <span class="summary">{{ resultSummary }}</span>
@@ -121,10 +124,10 @@ const resultSummary = computed(() =>
       <!-- The gate preserves the pane across re-runs AND across errors:
            only a workspace that never produced a grid shows the
            placeholder (#2247 review). -->
-      <div v-if="hasGrid || everHadGrid" class="grid-host">
+      <div v-if="showPane" class="grid-host">
         <ResultViewPane />
       </div>
-      <p v-if="!hasGrid && !everHadGrid" class="empty">
+      <p v-if="!showPane" class="empty">
         Results appear here after Run.
       </p>
     </div>
