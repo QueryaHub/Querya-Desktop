@@ -49,3 +49,9 @@ Querya-Desktop-*.rpm
 Querya-Desktop-*.flatpak
 Querya-Desktop-*.AppImage
 Querya-Desktop-*.zip
+
+# Session artifacts (UI-audit / parity screenshots, MCP scratch)
+.mcp.json
+.playwright-mcp/
+/audit-*.png
+/parity-*.png
