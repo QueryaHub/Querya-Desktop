@@ -30,11 +30,62 @@ const emit = defineEmits<{
 
 const root = ref<HTMLDivElement | null>(null);
 const submenu = ref<string | null>(null);
+const subLeft = ref(false);
+const pos = ref({ x: 0, y: 0 });
+let restoreFocus: HTMLElement | null = null;
 
 const style = computed(() => ({
-  left: `${props.x}px`,
-  top: `${props.y}px`,
+  left: `${pos.value.x}px`,
+  top: `${pos.value.y}px`,
 }));
+
+/** The two row lists keyboard navigation walks (C120): the top-level
+ * buttons and, when a submenu is open, its children. */
+function topLevelButtons(): HTMLElement[] {
+  return Array.from(
+    root.value?.querySelectorAll<HTMLButtonElement>(
+      ".row > button.q-menu-item:not(:disabled)",
+    ) ?? [],
+  );
+}
+function subButtons(): HTMLElement[] {
+  return Array.from(
+    root.value?.querySelectorAll<HTMLButtonElement>(
+      ".sub > button.q-menu-item:not(:disabled)",
+    ) ?? [],
+  );
+}
+function activeList(): HTMLElement[] {
+  const active = document.activeElement as HTMLElement | null;
+  const inSub =
+    active != null &&
+    root.value?.querySelector(".sub")?.contains(active) === true;
+  return inSub ? subButtons() : topLevelButtons();
+}
+
+/** C121: raw pointer coords can sit against an edge with nothing
+ * measuring the result — clamp the popup into the viewport. */
+function clampToViewport() {
+  const el = root.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  pos.value = {
+    x: Math.min(Math.max(props.x, 8), window.innerWidth - r.width - 8),
+    y: Math.min(Math.max(props.y, 8), window.innerHeight - r.height - 8),
+  };
+}
+
+/** C121: a submenu whose right edge leaves the window opens leftward. */
+watch(submenu, async (id) => {
+  subLeft.value = false;
+  if (!id) return;
+  await nextTick();
+  const sub = root.value?.querySelector<HTMLElement>(".sub");
+  if (!sub) return;
+  if (sub.getBoundingClientRect().right > window.innerWidth - 8) {
+    subLeft.value = true;
+  }
+});
 
 function onSelect(item: CtxItem) {
   if (item.disabled) return;
@@ -58,6 +109,49 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
+    return;
+  }
+  // C120: roving focus inside the open menu — arrows walk it, Home/End
+  // jump, ArrowRight opens a submenu, ArrowLeft backs out of one.
+  const btns = activeList();
+  if (!btns.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  const idx = active ? btns.indexOf(active) : -1;
+  switch (e.key) {
+    case "ArrowDown":
+      e.preventDefault();
+      btns[(idx + 1) % btns.length]?.focus();
+      break;
+    case "ArrowUp":
+      e.preventDefault();
+      btns[(idx - 1 + btns.length) % btns.length]?.focus();
+      break;
+    case "Home":
+      e.preventDefault();
+      btns[0]?.focus();
+      break;
+    case "End":
+      e.preventDefault();
+      btns[btns.length - 1]?.focus();
+      break;
+    case "ArrowRight": {
+      const item = btns[idx];
+      const id = item?.dataset.ctxId;
+      if (id && !submenu.value) {
+        submenu.value = id;
+        item?.focus();
+      }
+      break;
+    }
+    case "ArrowLeft": {
+      if (!submenu.value) return;
+      const parent = root.value?.querySelector<HTMLElement>(
+        `[data-ctx-id="${submenu.value}"]`,
+      );
+      submenu.value = null;
+      parent?.focus();
+      break;
+    }
   }
 }
 
@@ -65,7 +159,20 @@ watch(
   () => props.open,
   async (v) => {
     submenu.value = null;
-    if (v) await nextTick();
+    if (v) {
+      pos.value = { x: props.x, y: props.y };
+      restoreFocus =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      await nextTick();
+      clampToViewport();
+      // C120: the menu is keyboard-operable from the moment it opens.
+      topLevelButtons()[0]?.focus();
+    } else {
+      restoreFocus?.focus();
+      restoreFocus = null;
+    }
   },
 );
 
@@ -80,6 +187,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <Teleport to="body">
   <div
     v-if="open"
     ref="root"
@@ -97,6 +205,7 @@ onUnmounted(() => {
           type="button"
           class="q-menu-item"
           role="menuitem"
+          :data-ctx-id="item.id"
           :disabled="item.disabled"
           :aria-haspopup="item.children ? 'menu' : undefined"
           :aria-expanded="item.children ? submenu === item.id : undefined"
@@ -121,6 +230,7 @@ onUnmounted(() => {
         <QueryaMenuSurface
           v-if="item.children && submenu === item.id"
           class="sub"
+          :class="{ 'sub--left': subLeft }"
         >
           <button
             v-for="child in item.children"
@@ -145,6 +255,7 @@ onUnmounted(() => {
     </template>
     </QueryaMenuSurface>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -171,5 +282,11 @@ onUnmounted(() => {
   left: calc(100% - 4px);
   top: -4px;
   min-width: 160px;
+}
+
+/* C121: near the right edge the submenu opens leftward instead. */
+.sub--left {
+  left: auto;
+  right: calc(100% - 4px);
 }
 </style>
