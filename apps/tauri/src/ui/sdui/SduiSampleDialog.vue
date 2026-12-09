@@ -22,6 +22,8 @@ function onAction(e: SduiActionEvent) {
 }
 
 function onKey(e: KeyboardEvent) {
+  // C124: the parent keeps the dialog mounted — guard on open.
+  if (!props.open) return;
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
@@ -75,7 +77,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   padding: 20px;
   border-radius: 14px;
   border: 1px solid var(--q-border);
-  background: var(--q-bg, var(--q-surface));
+  background: var(--q-surface);
   width: min(520px, 100%);
 }
 
@@ -84,14 +86,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--q-fg-muted, var(--q-muted, #8b909a));
+  color: var(--q-muted-foreground);
 }
 
 .trace {
   margin: 0;
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--q-fg-muted, var(--q-muted, #8b909a));
+  color: var(--q-muted-foreground);
 }
 
 .footer {

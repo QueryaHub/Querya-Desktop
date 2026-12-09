@@ -72,7 +72,7 @@ function onButton(nodeId: string, action: string | undefined) {
 
 .sdui-text--body {
   font-size: 13px;
-  color: var(--q-fg);
+  color: var(--q-foreground);
 }
 
 /* C115: the fallback used to resolve to --q-muted, a fill token — the

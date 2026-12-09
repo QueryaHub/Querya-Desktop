@@ -1,4 +1,4 @@
-import { nextTick, watch, type Ref } from "vue";
+import { nextTick, onUnmounted, watch, type Ref } from "vue";
 
 const FOCUSABLE = [
   "a[href]",
@@ -79,4 +79,8 @@ export function useFocusTrap(
     },
     { immediate: true },
   );
+
+  // C126: a trap whose host dialog unmounts must not keep its Tab
+  // handler alive on the window.
+  onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 }
