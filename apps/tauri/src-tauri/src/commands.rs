@@ -482,7 +482,9 @@ pub fn profiles_connect_sqlite(
             p
         }
     };
-    profile.read_only = read_only.unwrap_or(false);
+    // Review: an absent flag keeps the persisted value; only an explicit
+    // Some(false) downgrades a read-only profile.
+    profile.read_only = read_only.unwrap_or(profile.read_only);
     profile.touch();
     store
         .upsert(&profile)
