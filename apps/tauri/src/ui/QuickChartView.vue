@@ -76,11 +76,10 @@ onBeforeUnmount(() => unsubTheme?.());
 
 const dark = computed(() => {
   void themeTick.value;
-  return (
-    document.documentElement.dataset.theme === "dark" ||
-    document.documentElement.classList.contains("dark") ||
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
+  /* The applied theme wins; matchMedia only fills the unset case (the
+     classList arm was dead — nothing writes a .dark class) (#2247 review). */
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
 });
 
 const motion = useQueryaMotion();
