@@ -86,7 +86,10 @@ function onNewConnection() {
 
 async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
   try {
-    await connections.connectSqlite(payload.path, { name: payload.name });
+    await connections.connectSqlite(payload.path, {
+      name: payload.name,
+      readOnly: payload.readOnly,
+    });
   } catch {
     // status already set in store
   }

@@ -69,6 +69,7 @@ const pgProfile = {
   created_at: "0",
   updated_at: "0",
   ssh_enabled: true,
+        read_only: false,
 };
 
 const sshForm = {
@@ -233,6 +234,7 @@ describe("connections store — SSH reconnect (#2029)", () => {
         // cached a form under "pg1" — the restart must be a cache MISS.
         id: "pg9",
         ssh_enabled: true,
+        read_only: false,
         bastion_host: "bastion",
         bastion_port: 22,
         bastion_username: "su",

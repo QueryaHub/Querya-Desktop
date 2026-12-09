@@ -58,6 +58,8 @@ export type LiveConnection =
       driver: "sqlite";
       /** SQLite file path. */
       path: string;
+      /** Read-only session (audit C1) — persisted on the profile. */
+      readOnly?: boolean;
     })
   | (LiveConnectionBase & {
       driver: "postgres" | "mysql";
@@ -245,6 +247,9 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
     sort_order: 0,
     created_at: now,
     updated_at: now,
+    // The sqlite branch below restores the persisted flag; other drivers
+    // never open read-only (#2236).
+    read_only: false,
   };
   switch (conn.driver) {
     case "sqlite":
@@ -253,6 +258,7 @@ function toProfile(conn: LiveConnection): ConnectionProfile {
         driver: "sqlite",
         path: conn.path,
         ssh_enabled: conn.sshEnabled === true,
+        read_only: conn.readOnly === true,
       };
     case "postgres":
     case "mysql":
@@ -362,7 +368,12 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   async function connectSqlite(
     path: string,
-    opts?: { folderId?: string | null; name?: string; id?: string | null },
+    opts?: {
+      folderId?: string | null;
+      name?: string;
+      id?: string | null;
+      readOnly?: boolean;
+    },
   ) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
@@ -374,6 +385,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         path,
         folderId: opts?.folderId ?? null,
         id: opts?.id ?? null,
+        readOnly: opts?.readOnly ?? false,
       });
       const conn: LiveConnection = {
         id: profile.id,
@@ -387,6 +399,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, conn.path ?? path);
+      // C1: the read-only toggle finally lands — the status bar badge
+      // follows the persisted flag.
+      status.setReadOnly(profile.read_only);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {

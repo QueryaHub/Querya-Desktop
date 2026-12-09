@@ -64,7 +64,14 @@ export const useShellStatusStore = defineStore("shellStatus", () => {
   function setConnection(name: string | null, host: string | null = null) {
     connectionName.value = name;
     connectionHost.value = host;
+    // A new connection owns the badge; connectSqlite re-arms it from the
+    // persisted read-only flag right after (#2236).
+    isReadOnly.value = false;
     if (!name) clear();
+  }
+
+  function setReadOnly(value: boolean) {
+    isReadOnly.value = value;
   }
 
   return {
@@ -77,6 +84,7 @@ export const useShellStatusStore = defineStore("shellStatus", () => {
     connectionName,
     connectionHost,
     isReadOnly,
+    setReadOnly,
     clear,
     setBusy,
     setDone,

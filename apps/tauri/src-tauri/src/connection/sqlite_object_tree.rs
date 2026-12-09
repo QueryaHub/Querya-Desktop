@@ -152,6 +152,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: path.to_string_lossy().into(),
                 id: None,
+                read_only: false,
             })
             .unwrap();
 

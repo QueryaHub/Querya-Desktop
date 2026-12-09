@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,6 +56,9 @@ pub struct ConnectionProfile {
     pub ssl_mode: Option<String>,
     pub sort_order: i64,
     pub created_at: String,
+    /// SQLite opened read-only (audit C1): persisted per profile.
+    #[serde(default)]
+    pub read_only: bool,
     pub updated_at: String,
 }
 
@@ -73,6 +76,7 @@ impl ConnectionProfile {
             database_name: None,
             folder_id: None,
             ssh_enabled: false,
+            read_only: false,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -104,6 +108,7 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            read_only: false,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -135,6 +140,7 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            read_only: false,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -167,6 +173,7 @@ impl ConnectionProfile {
             database_name: Some(db.to_string()),
             folder_id: None,
             ssh_enabled: false,
+            read_only: false,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -199,6 +206,7 @@ impl ConnectionProfile {
             database_name: Some(database.into()),
             folder_id: None,
             ssh_enabled: false,
+            read_only: false,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -301,7 +309,7 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode
+                    ssl_mode, read_only
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -319,7 +327,7 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode
+                    ssl_mode, read_only
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -346,12 +354,13 @@ impl ProfileStore {
                 id, driver, name, path, host, port, username, database_name,
                 folder_id, sort_order, created_at, updated_at, ssh_enabled,
                 bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                ssl_mode,
+                ssl_mode, read_only,
                 password, connection_string
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18, ?19,
+                ?20,
                 NULL, NULL
              )
              ON CONFLICT(id) DO UPDATE SET
@@ -375,6 +384,7 @@ impl ProfileStore {
                 bastion_auth = COALESCE(excluded.bastion_auth, connections.bastion_auth),
                 bastion_key_path = COALESCE(excluded.bastion_key_path, connections.bastion_key_path),
                 ssl_mode = excluded.ssl_mode,
+                read_only = excluded.read_only,
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -397,6 +407,7 @@ impl ProfileStore {
                 profile.bastion_auth,
                 profile.bastion_key_path,
                 profile.ssl_mode,
+                profile.read_only,
             ],
         )?;
         Ok(())
@@ -456,6 +467,8 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 bastion_username TEXT,
                 bastion_auth TEXT,
                 bastion_key_path TEXT,
+                -- Read-only SQLite sessions (audit C1); 0 = writable.
+                read_only INTEGER NOT NULL DEFAULT 0,
                 -- Canonical TLS mode (#2020): the connection::ssl vocabulary.
                 ssl_mode TEXT
              );
@@ -543,6 +556,26 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             params![4],
         )?;
     }
+
+    if current < 5 {
+        // Idempotent, same self-heal as the v2 ssh_enabled ALTER (#2020).
+        let has_ro_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'read_only'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_ro_col {
+            conn.execute_batch(
+                "ALTER TABLE connections
+                 ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![5],
+        )?;
+    }
     Ok(())
 }
 
@@ -567,6 +600,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         bastion_auth: row.get(16)?,
         bastion_key_path: row.get(17)?,
         ssl_mode: row.get(18)?,
+        read_only: row.get(19)?,
     })
 }
 
