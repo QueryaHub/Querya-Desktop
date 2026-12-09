@@ -45,25 +45,33 @@ const title = computed(() => {
   return `${d.schema} · ${schemaFolderLabel[d.kind]}`;
 });
 
+/* C44: detail loads race when the selection moves fast — a run token
+   keeps the newest response and drops the stragglers. */
+let loadGen = 0;
+
 async function load() {
   const obj = selectedObject.value;
   const c = conn.value;
+  const gen = ++loadGen;
   if (!obj?.objectId || !c || c.mock || c.driver !== "postgres") {
-    detail.value = null;
+    if (gen === loadGen) detail.value = null;
     return;
   }
   loading.value = true;
   error.value = null;
   status.setBusy(`Loading ${obj.name}…`);
   try {
-    detail.value = await dbPostgresObjectDetail(c.id, obj.objectId);
+    const detailRes = await dbPostgresObjectDetail(c.id, obj.objectId);
+    if (gen !== loadGen) return;
+    detail.value = detailRes;
     status.setDone(title.value);
   } catch (err) {
+    if (gen !== loadGen) return;
     detail.value = null;
     error.value = formatConnectionError(err);
     status.setError(error.value);
   } finally {
-    loading.value = false;
+    if (gen === loadGen) loading.value = false;
   }
 }
 
