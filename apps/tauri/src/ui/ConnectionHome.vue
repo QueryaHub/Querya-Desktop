@@ -90,8 +90,13 @@ const pagesLabel = computed(() => {
   return `${info.page_count} / ${info.page_size} B`;
 });
 
+/* C15: a slow overview from the old connection used to land after the
+   new one's and render under the wrong header — one token, one writer. */
+let overviewGen = 0;
+
 async function loadOverview() {
   const c = conn.value;
+  const gen = ++overviewGen;
   if (!c) return;
   if (c.driver !== "sqlite") {
     overview.value = null;
@@ -114,13 +119,19 @@ async function loadOverview() {
   }
   loading.value = true;
   error.value = null;
+  /* Clear the stale chips up front — the template's loading branch
+     keys off `loading && !overview` (#2253). */
+  overview.value = null;
   try {
-    overview.value = await dbSqliteOverview(c.id);
+    const res = await dbSqliteOverview(c.id);
+    if (gen !== overviewGen) return;
+    overview.value = res;
   } catch (err) {
+    if (gen !== overviewGen) return;
     overview.value = null;
     error.value = formatConnectionError(err);
   } finally {
-    loading.value = false;
+    if (gen === overviewGen) loading.value = false;
   }
 }
 

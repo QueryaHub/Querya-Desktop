@@ -80,7 +80,12 @@ async function onOpenSqlite() {
   }
 }
 
-function onNewConnection() {
+/* C18: a folder menu's new-connection opens the dialog scoped to that
+   folder; root menus open it unscoped. */
+const newConnectionFolderId = ref<string | null>(null);
+
+function onNewConnection(folderId?: string) {
+  newConnectionFolderId.value = folderId ?? null;
   newConnectionOpen.value = true;
 }
 
@@ -89,6 +94,7 @@ async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
     await connections.connectSqlite(payload.path, {
       name: payload.name,
       readOnly: payload.readOnly,
+      folderId: newConnectionFolderId.value,
     });
   } catch {
     // status already set in store
@@ -106,6 +112,7 @@ async function onConnectPostgresFromDialog(payload: PostgresConnectPayload) {
       password: payload.password,
       ssh: payload.ssh,
       sslMode: payload.sslMode ?? null,
+      folderId: newConnectionFolderId.value,
     });
   } catch {
     // status already set in store
@@ -123,6 +130,7 @@ async function onConnectMysqlFromDialog(payload: MysqlConnectPayload) {
       password: payload.password,
       ssh: payload.ssh,
       sslMode: payload.sslMode ?? null,
+      folderId: newConnectionFolderId.value,
     });
   } catch {
     // status already set in store
@@ -139,6 +147,7 @@ async function onConnectRedisFromDialog(payload: RedisConnectPayload) {
       username: payload.username || null,
       password: payload.password || null,
       ssh: payload.ssh,
+      folderId: newConnectionFolderId.value,
     });
   } catch {
     // status already set in store
