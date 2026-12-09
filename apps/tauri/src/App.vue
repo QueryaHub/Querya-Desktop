@@ -221,8 +221,24 @@ function onOpenHelloPanel() {
   helloPanelOpen.value = true;
 }
 
-function onCheckUpdates() {
-  status.setDone("Updater stub — check for updates lands with packaging epic");
+/* C79: the menu/palette entry used to print a stub line while the
+   updater already worked from the About dialog — same store, same result. */
+async function onCheckUpdates() {
+  const updates = useUpdatesStore();
+  status.setBusy("Checking for updates…");
+  let version = "";
+  try {
+    const info = await invoke<{ version: string }>("app_info");
+    version = info.version;
+  } catch {
+    // A failed app_info must not fabricate a version (#2136).
+  }
+  await updates.runCheck(version);
+  const r = updates.lastCheck;
+  if (r?.kind === "up-to-date") status.setDone(`Querya ${r.currentVersion} is up to date`);
+  else if (r?.kind === "available")
+    status.setDone(`Update available: Querya ${r.version}`);
+  else status.setError(r?.kind === "unavailable" ? r.detail : "Update check failed");
 }
 
 function onGoHome() {
