@@ -8,7 +8,7 @@ import {
   TitleComponent,
   TooltipComponent,
 } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
+import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import {
   buildChartSeries,
   DEFAULT_TOP_N,
@@ -33,6 +33,8 @@ echarts.use([
   TitleComponent,
   TooltipComponent,
   CanvasRenderer,
+  // getDataURL({ type: "svg" }) re-renders through this renderer (#2069).
+  SVGRenderer,
 ]);
 
 const props = defineProps<{
@@ -148,6 +150,25 @@ const title = computed(() => {
     chartType.value === "line" ? "none" : aggregation.value;
   return agg === "none" ? base : `${base} (${agg})`;
 });
+
+/**
+ * PNG / SVG export via echarts `getDataURL` (#2069) — the Flutter client
+ * exports through ChartSvg + svgToPng (quick_chart_view.dart:202-258); the
+ * data URL makes the same pair cheap here. The PNG carries the editor
+ * background so the saved file matches the panel it came from.
+ */
+function exportChart(kind: "png" | "svg") {
+  if (!chart) return;
+  const background =
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--q-editor-bg")
+      .trim() || "#ffffff";
+  const url = chart.getDataURL({ type: kind, pixelRatio: 2, backgroundColor: background });
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `querya-chart.${kind}`;
+  a.click();
+}
 
 function renderChart() {
   if (!host.value || valueCol.value == null) {
@@ -302,6 +323,26 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
+
+      <!-- PNG / SVG export (#2069) — the Flutter client's export pair. -->
+      <div class="exports">
+        <button
+          type="button"
+          class="export"
+          data-testid="chart-export-png"
+          @click="exportChart('png')"
+        >
+          PNG
+        </button>
+        <button
+          type="button"
+          class="export"
+          data-testid="chart-export-svg"
+          @click="exportChart('svg')"
+        >
+          SVG
+        </button>
+      </div>
     </div>
 
     <p v-if="!numeric.length" class="empty" data-testid="chart-empty">
@@ -366,6 +407,28 @@ onBeforeUnmount(() => {
 .tab.active {
   background: color-mix(in srgb, var(--q-accent, #22d3ee) 28%, transparent);
   font-weight: 600;
+}
+
+.exports {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.export {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-sm);
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--q-foreground);
+  cursor: pointer;
+}
+
+.export:hover {
+  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
 }
 
 label {

@@ -1,6 +1,20 @@
 import type { EChartsOption } from "echarts";
 import type { ChartSeries, QuickChartType } from "./chartData";
 
+/** Fallbacks mirroring --q-chart-1..5 (tokens.css / querya_theme.dart) for
+ * environments without the stylesheet (tests, SSR). */
+const CHART_FALLBACK = ["#2662d9", "#2eb88a", "#e88c30", "#af57db", "#e23670"];
+
+/** The semantic chart palette, read from the live CSS tokens so a theme
+ * override wins; the hexes are identical in both themes (#2069). */
+export function chartPalette(): string[] {
+  if (typeof getComputedStyle === "undefined") return CHART_FALLBACK;
+  const styles = getComputedStyle(document.documentElement);
+  const read = (name: string, i: number) =>
+    styles.getPropertyValue(name).trim() || CHART_FALLBACK[i]!;
+  return [1, 2, 3, 4, 5].map((n) => read(`--q-chart-${n}`, n - 1));
+}
+
 export function toEchartsOption(opts: {
   type: QuickChartType;
   series: ChartSeries;
@@ -16,7 +30,10 @@ export function toEchartsOption(opts: {
   const { type, series, title, dark, animationMs } = opts;
   const text = dark ? "#e2e8f0" : "#1e293b";
   const muted = dark ? "#94a3b8" : "#64748b";
-  const axis = dark ? "#334155" : "#cbd5e1";
+  /* Split lines paint borderSubtle at full opacity (ChartSvg grid lines:
+     stroke = wb.borderSubtle, width 1 — chart_svg.dart:127-129). */
+  const grid = dark ? "#27272a" : "#e4e4e7";
+  const palette = chartPalette();
   const labels = series.points.map((p) => p.label);
   const values = series.points.map((p) => p.value);
 
@@ -29,7 +46,8 @@ export function toEchartsOption(opts: {
       text: title,
       left: "center",
       top: 8,
-      textStyle: { color: text, fontSize: 13, fontWeight: 600 },
+      /* quick_chart_view.dart:438-441 — 13px w600 in mutedForeground. */
+      textStyle: { color: muted, fontSize: 13, fontWeight: 600 },
     },
     tooltip: { trigger: type === "pie" ? "item" : "axis" },
     grid: {
@@ -55,7 +73,12 @@ export function toEchartsOption(opts: {
           type: "pie",
           radius: ["35%", "65%"],
           center: ["40%", "55%"],
-          data: series.points.map((p) => ({ name: p.label, value: p.value })),
+          /* Slices cycle the palette (chart_svg.dart:281). */
+          data: series.points.map((p, i) => ({
+            name: p.label,
+            value: p.value,
+            itemStyle: { color: palette[i % palette.length] },
+          })),
           label: { color: muted },
         },
       ],
@@ -67,21 +90,30 @@ export function toEchartsOption(opts: {
     xAxis: {
       type: "category",
       data: labels,
-      axisLabel: { color: muted, hideOverlap: true },
-      axisLine: { lineStyle: { color: axis } },
+      /* Axis labels are 10px muted in Flutter (quick_chart_view.dart:609). */
+      axisLabel: { color: muted, fontSize: 10, hideOverlap: true },
+      axisLine: { lineStyle: { color: grid } },
     },
     yAxis: {
       type: "value",
-      axisLabel: { color: muted },
-      splitLine: { lineStyle: { color: axis, opacity: 0.45 } },
+      axisLabel: { color: muted, fontSize: 10 },
+      splitLine: { lineStyle: { color: grid, opacity: 1 } },
     },
     series: [
       {
         type,
-        data: values,
-        smooth: type === "line",
-        itemStyle: { color: "#22d3ee" },
-        areaStyle: type === "line" ? { opacity: 0.08 } : undefined,
+        data:
+          type === "bar"
+            ? /* Bars cycle the palette per point (chart_svg.dart:259). */
+              values.map((v, i) => ({
+                value: v,
+                itemStyle: { color: palette[i % palette.length] },
+              }))
+            : values,
+        /* Flutter's chart_svg draws straight polylines with no area fill —
+           the Tauri-only smooth/area tint is dropped for parity (#2069);
+           a line keeps the first palette colour. */
+        itemStyle: { color: palette[0] },
       },
     ],
   };

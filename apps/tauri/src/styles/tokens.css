@@ -48,6 +48,14 @@
   --q-space-3: 0.75rem;
   --q-space-4: 1rem;
   --q-space-8: 2rem;
+  /* Chart palette — QueryaColors.chart1..5 (querya_theme.dart:75-79); the
+     same five hexes in both themes, so one definition covers light + dark
+     (#2069). Consumed by toEchartsOption via getComputedStyle. */
+  --q-chart-1: #2662d9;
+  --q-chart-2: #2eb88a;
+  --q-chart-3: #e88c30;
+  --q-chart-4: #af57db;
+  --q-chart-5: #e23670;
   /* Danger text/border accent for error + destructive copy (#2145): the
      six local --q-danger consumers previously ran on their hex fallbacks.
      Aliases the per-theme destructive token so text and kit buttons never
