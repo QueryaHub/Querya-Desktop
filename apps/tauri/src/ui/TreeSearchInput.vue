@@ -81,7 +81,8 @@ onBeforeUnmount(() => {
       v-if="q"
       class="count"
       data-testid="tree-search-count"
-      :aria-label="`${matched} of ${total} objects match`"
+      :aria-label="`${matched} of ${total} loaded nodes match`"
+      :title="`Matches among loaded nodes — expand a schema or re-run the query to widen the search`"
       >{{ matched }} / {{ total }}</span
     >
     <input

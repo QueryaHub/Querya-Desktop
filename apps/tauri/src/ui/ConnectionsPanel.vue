@@ -9,7 +9,7 @@ import {
 } from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
 import {
-  isPgSchemaToolFolder,
+  isSelectableTreeNode,
   useShellNavStore,
 } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
@@ -284,16 +284,8 @@ function onFolderExpand(id: string, e: MouseEvent) {
 }
 
 function onRelationClick(connectionId: string, node: TreeUiNode) {
-  const selectable =
-    node.kind === "table" ||
-    node.kind === "view" ||
-    node.kind === "materialized_view" ||
-    node.kind === "function" ||
-    node.kind === "sequence" ||
-    node.kind === "index" ||
-    node.kind === "trigger" ||
-    node.kind === "type" ||
-    isPgSchemaToolFolder(node);
+  // C50: the shared predicate — no private copy of the kind set.
+  const selectable = isSelectableTreeNode(node);
   if (!selectable) return;
   connections.select(connectionId);
   nav.selectObject({
