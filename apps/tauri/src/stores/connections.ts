@@ -159,7 +159,7 @@ async function openSshIfNeeded(
   }
 }
 
-function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
+export function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
   if (p.driver === "sqlite") {
     const path = p.path?.trim();
     if (!path) return null;
@@ -168,6 +168,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
       driver: "sqlite",
       name: p.name,
       path,
+      readOnly: p.read_only === true,
       folderId: p.folder_id ?? null,
       sshEnabled: false,
       connected,
@@ -238,7 +239,7 @@ function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | 
 
 /** Exhaustive per-variant mapping (#2118) — port defaults live in the
  * union's required `port`, so the round-trip cannot silently re-default. */
-function toProfile(conn: LiveConnection): ConnectionProfile {
+export function toProfile(conn: LiveConnection): ConnectionProfile {
   const now = String(Math.floor(Date.now() / 1000));
   const base = {
     id: conn.id,
@@ -695,6 +696,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         name: conn.name,
         folderId: conn.folderId,
         id: conn.id,
+        readOnly: conn.readOnly,
       });
     }
     // Prefer in-memory cache; otherwise Rust loads from OS keyring (#1878).
