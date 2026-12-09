@@ -86,8 +86,9 @@ onUnmounted(() => {
     class="ctx"
     data-testid="querya-context-menu"
     :style="style"
-    role="menu"
   >
+    <!-- The surface carries the single role="menu"; this wrapper only
+         positions (nested menu containers confuse AT — #2068 review). -->
     <QueryaMenuSurface>
     <template v-for="item in items" :key="item.id">
       <div v-if="item.divider" class="q-menu-divider" role="separator" />
