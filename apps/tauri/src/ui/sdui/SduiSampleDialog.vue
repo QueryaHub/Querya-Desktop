@@ -40,7 +40,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     data-testid="sdui-sample-dialog"
     @click.self="emit('close')"
   >
-    <div class="shell q-glass" role="dialog" aria-modal="true" aria-label="SDUI sample panel">
+    <div class="shell" role="dialog" aria-modal="true" aria-label="SDUI sample panel">
       <p class="eyebrow">SDUI preview</p>
       <SduiPanelRenderer
         :descriptor="SAMPLE_HELLO_PANEL_DESCRIPTOR"
