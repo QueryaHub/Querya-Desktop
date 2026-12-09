@@ -152,9 +152,43 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     }
   }
 
+  /** In-flight runs per connection — the selection and expansion watchers
+   * can race the same load; they share one run instead of doubling the
+   * fetches (#2234 review). */
+  const inflight = new Map<string, Promise<void>>();
+
   async function ensureLoaded(connId: string, force = false) {
     const st = stateOf(connId);
     if (st.loaded && !force) return;
+    const running = inflight.get(connId);
+    if (running && !force) return running;
+    const job = loadRoots(connId);
+    inflight.set(connId, job);
+    try {
+      await job;
+    } finally {
+      inflight.delete(connId);
+    }
+  }
+
+  /** Expand a loaded subtree depth-first so relations of every schema —
+   * and of folder groups — are reachable without manual expansion
+   * (C14 / C118). Leaves are not expandable, so recursion terminates. */
+  async function loadSubtree(connId: string, nodes: TreeUiNode[]) {
+    await Promise.all(
+      nodes
+        .filter((n) => n.expandable)
+        .map(async (n) => {
+          await expandNode(connId, n);
+          if (n.children.s === "loaded") {
+            await loadSubtree(connId, n.children.items);
+          }
+        }),
+    );
+  }
+
+  async function loadRoots(connId: string) {
+    const st = stateOf(connId);
     st.loading = true;
     st.error = null;
     try {
@@ -166,19 +200,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
         return;
       }
       st.roots = toUi(await fetchChildren(connId, null));
-      const [only] = st.roots;
-      if (st.roots.length === 1 && only?.expandable) {
-        await expandNode(connId, only);
-      } else {
-        // C14 / C118: relations and the switcher read *loaded* tree nodes,
-        // so a multi-schema connection loads every schema's children here
-        // instead of waiting for manual expansion.
-        await Promise.all(
-          st.roots
-            .filter((n) => n.expandable)
-            .map((n) => expandNode(connId, n)),
-        );
-      }
+      // C14 / C118: relations and the switcher read *loaded* tree nodes, so
+      // the whole subtree loads here instead of waiting for manual
+      // expansion — single-schema and multi-schema alike.
+      await loadSubtree(connId, st.roots);
       st.loaded = true;
     } catch (err) {
       st.error = formatConnectionError(err);

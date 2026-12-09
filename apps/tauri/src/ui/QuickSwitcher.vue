@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import { useConnectionsStore } from "../stores/connections";
 import { useObjectTreeStore } from "../stores/objectTree";
+import type { TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = defineProps<{ open: boolean }>();
@@ -42,13 +43,19 @@ const hits = computed(() => {
           : [];
     for (const o of objs) {
       if (q && !o.name.toLowerCase().includes(q)) continue;
+      const mock = c.mock;
+      const node = o as TreeUiNode;
       out.push({
         connectionId: c.id,
         name: o.name,
         kind: o.kind as "table" | "view" | "materialized_view",
         connectionName: c.name,
-        schema: o.schema ?? null,
-        objectId: o.id,
+        /* demoListChildren owns the demo ids — the switcher mirrors its
+           format instead of inventing a second namespace (#2234 review). */
+        schema: mock ? "main" : (node.schema ?? null),
+        objectId: mock
+          ? `sqlite:${o.kind}:main:${o.name}`
+          : node.id,
       });
     }
   }
