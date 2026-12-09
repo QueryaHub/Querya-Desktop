@@ -1,5 +1,16 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import QueryaMenuSurface from "./QueryaMenuSurface.vue";
+import { modKey } from "../preferences/shortcutsCatalog";
+
+/** Shortcut hints, mirroring the Flutter menus' trailing
+ * `Text(…).xSmall().muted()` hints (querya_window_title_bar.dart:159-189). */
+const KBD = {
+  palette: `${modKey}+P`,
+  goto: `${modKey}+K`,
+  preferences: `${modKey}+,`,
+  sidebar: `${modKey}+B`,
+} as const;
 
 const emit = defineEmits<{
   openSqlite: [];
@@ -133,16 +144,19 @@ onUnmounted(() => {
       >
         File
       </button>
-      <div v-if="openMenu === 'file'" class="drop" role="menu">
+      <QueryaMenuSurface v-if="openMenu === 'file'" class="drop">
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('openSqlite'))"
         >
-          Open SQLite File…
+          <span class="q-menu-item__label">Open SQLite File…</span>
         </button>
-        <button type="button" role="menuitem" disabled>Open Recent</button>
-      </div>
+        <button type="button" class="q-menu-item" role="menuitem" disabled>
+          <span class="q-menu-item__label">Open Recent</span>
+        </button>
+      </QueryaMenuSurface>
     </div>
 
     <div class="slot">
@@ -155,30 +169,36 @@ onUnmounted(() => {
       >
         Edit
       </button>
-      <div v-if="openMenu === 'edit'" class="drop" role="menu">
+      <QueryaMenuSurface v-if="openMenu === 'edit'" class="drop">
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('openPalette'))"
         >
-          Command Palette…
+          <span class="q-menu-item__label">Command Palette…</span>
+          <span class="q-menu-kbd">{{ KBD.palette }}</span>
         </button>
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('openQuickSwitcher'))"
         >
-          Go to Object…
+          <span class="q-menu-item__label">Go to Object…</span>
+          <span class="q-menu-kbd">{{ KBD.goto }}</span>
         </button>
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           data-testid="menu-preferences"
           @click="act(() => emit('openPreferences'))"
         >
-          Preferences…
+          <span class="q-menu-item__label">Preferences…</span>
+          <span class="q-menu-kbd">{{ KBD.preferences }}</span>
         </button>
-      </div>
+      </QueryaMenuSurface>
     </div>
 
     <div class="slot">
@@ -191,15 +211,17 @@ onUnmounted(() => {
       >
         View
       </button>
-      <div v-if="openMenu === 'view'" class="drop" role="menu">
+      <QueryaMenuSurface v-if="openMenu === 'view'" class="drop">
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('toggleSidebar'))"
         >
-          Toggle Sidebar
+          <span class="q-menu-item__label">Toggle Sidebar</span>
+          <span class="q-menu-kbd">{{ KBD.sidebar }}</span>
         </button>
-      </div>
+      </QueryaMenuSurface>
     </div>
 
     <div class="slot">
@@ -212,29 +234,32 @@ onUnmounted(() => {
       >
         Help
       </button>
-      <div v-if="openMenu === 'help'" class="drop" role="menu">
+      <QueryaMenuSurface v-if="openMenu === 'help'" class="drop">
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('openTour'))"
         >
-          Welcome Tour
+          <span class="q-menu-item__label">Welcome Tour</span>
         </button>
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('checkUpdates'))"
         >
-          Check for Updates…
+          <span class="q-menu-item__label">Check for Updates…</span>
         </button>
         <button
           type="button"
+          class="q-menu-item"
           role="menuitem"
           @click="act(() => emit('openAbout'))"
         >
-          About Querya
+          <span class="q-menu-item__label">About Querya</span>
         </button>
-      </div>
+      </QueryaMenuSurface>
     </div>
   </nav>
 </template>
@@ -254,57 +279,34 @@ onUnmounted(() => {
   align-items: center;
 }
 
+/* SubmenuButton.styleFrom in querya_menu_bar.dart: h26 rows, 12px w500,
+   accent@0.14 hover on radius 4 — not a solid accent fill. */
 .top {
   appearance: none;
   border: 0;
   background: transparent;
-  height: 22px;
+  height: 26px;
   padding: 0 8px;
   border-radius: 4px;
   font: inherit;
   font-size: 12px;
+  font-weight: 500;
   color: var(--q-foreground);
   cursor: default;
 }
 
 .top:hover,
 .top[aria-expanded="true"] {
-  background: var(--q-accent);
+  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
 }
 
+/* Positioning only — the chrome (surface fill, border, radius, e2@12%
+   shadow) comes from QueryaMenuSurface / styles/menu.css (#2068). */
 .drop {
   position: absolute;
   top: calc(100% - 2px);
   left: 0;
   z-index: 50;
   min-width: 220px;
-  padding: 4px;
-  border-radius: var(--q-radius-control);
-  background: var(--q-surface);
-  border: 1px solid var(--q-border);
-  box-shadow: 0 10px 28px color-mix(in srgb, #000 40%, transparent);
-}
-
-.drop button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 100%;
-  text-align: left;
-  padding: 6px 10px;
-  border-radius: var(--q-radius-sm);
-  font: inherit;
-  font-size: 12px;
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.drop button:hover:not(:disabled) {
-  background: var(--q-accent);
-}
-
-.drop button:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 </style>

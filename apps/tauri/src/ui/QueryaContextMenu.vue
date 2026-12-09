@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { QueryaIcon } from "./icons";
+import { QueryaIcon, type QueryaIconName } from "./icons";
+import QueryaMenuSurface from "./QueryaMenuSurface.vue";
 
 export type CtxItem = {
   id: string;
   label: string;
   disabled?: boolean;
+  /** Leading 16px icon — QueryaMenuItem.leading (querya_menu_surface.dart). */
+  icon?: QueryaIconName;
+  /** Separator drawn before this item — QueryaMenuDivider. */
+  divider?: boolean;
+  /** Trailing shortcut hint — the Flutter menus' `.xSmall().muted()`. */
+  kbd?: string;
   children?: CtxItem[];
 };
 
@@ -81,87 +88,76 @@ onUnmounted(() => {
     :style="style"
     role="menu"
   >
-    <div v-for="item in items" :key="item.id" class="row">
-      <button
-        type="button"
-        class="item"
-        role="menuitem"
-        :disabled="item.disabled"
-        :aria-haspopup="item.children ? 'menu' : undefined"
-        :aria-expanded="item.children ? submenu === item.id : undefined"
-        @click="onSelect(item)"
-        @mouseenter="item.children ? (submenu = item.id) : (submenu = null)"
-      >
-        <span>{{ item.label }}</span>
-        <QueryaIcon
-          v-if="item.children"
-          class="caret"
-          name="chevronRight"
-          :size="12"
-        />
-      </button>
-      <div
-        v-if="item.children && submenu === item.id"
-        class="sub"
-        role="menu"
-      >
+    <QueryaMenuSurface>
+    <template v-for="item in items" :key="item.id">
+      <div v-if="item.divider" class="q-menu-divider" role="separator" />
+      <div class="row">
         <button
-          v-for="child in item.children"
-          :key="child.id"
           type="button"
-          class="item"
+          class="q-menu-item"
           role="menuitem"
-          :disabled="child.disabled"
-          @click="onSelect(child)"
+          :disabled="item.disabled"
+          :aria-haspopup="item.children ? 'menu' : undefined"
+          :aria-expanded="item.children ? submenu === item.id : undefined"
+          @click="onSelect(item)"
+          @mouseenter="item.children ? (submenu = item.id) : (submenu = null)"
         >
-          {{ child.label }}
+          <QueryaIcon
+            v-if="item.icon"
+            class="q-menu-item__icon"
+            :name="item.icon"
+            :size="16"
+          />
+          <span class="q-menu-item__label">{{ item.label }}</span>
+          <span v-if="item.kbd" class="q-menu-kbd">{{ item.kbd }}</span>
+          <QueryaIcon
+            v-if="item.children"
+            class="caret"
+            name="chevronRight"
+            :size="12"
+          />
         </button>
+        <QueryaMenuSurface
+          v-if="item.children && submenu === item.id"
+          class="sub"
+        >
+          <button
+            v-for="child in item.children"
+            :key="child.id"
+            type="button"
+            class="q-menu-item"
+            role="menuitem"
+            :disabled="child.disabled"
+            @click="onSelect(child)"
+          >
+            <QueryaIcon
+              v-if="child.icon"
+              class="q-menu-item__icon"
+              :name="child.icon"
+              :size="16"
+            />
+            <span class="q-menu-item__label">{{ child.label }}</span>
+            <span v-if="child.kbd" class="q-menu-kbd">{{ child.kbd }}</span>
+          </button>
+        </QueryaMenuSurface>
       </div>
-    </div>
+    </template>
+    </QueryaMenuSurface>
   </div>
 </template>
 
 <style scoped>
+/* Positioning only — the chrome (popover fill, border, radius, e2@12%
+   shadow) and the rows come from QueryaMenuSurface / styles/menu.css
+   (#2068). */
 .ctx {
   position: fixed;
   z-index: 1000;
   min-width: 168px;
-  padding: 4px;
-  border-radius: var(--q-radius-control);
-  background: var(--q-surface);
-  border: 1px solid var(--q-border);
-  box-shadow: 0 10px 28px color-mix(in srgb, #000 40%, transparent);
 }
 
 .row {
   position: relative;
-}
-
-.item {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  padding: 6px 10px;
-  border-radius: var(--q-radius-sm);
-  font: inherit;
-  font-size: 12px;
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.item:hover:not(:disabled) {
-  background: var(--q-accent);
-}
-
-.item:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .caret {
@@ -174,10 +170,5 @@ onUnmounted(() => {
   left: calc(100% - 4px);
   top: -4px;
   min-width: 160px;
-  padding: 4px;
-  border-radius: var(--q-radius-control);
-  background: var(--q-surface);
-  border: 1px solid var(--q-border);
-  box-shadow: 0 10px 28px color-mix(in srgb, #000 40%, transparent);
 }
 </style>

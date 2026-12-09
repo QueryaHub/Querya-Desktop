@@ -1,0 +1,80 @@
+/**
+ * Shared menu surface + rows (#2068) — the popup chrome of
+ * querya_menu_surface.dart (popover fill, 1px border, control radius,
+ * elevation-2 shadow at 12% black) and the item rows of
+ * querya_menu_bar.dart / querya_menu_surface.dart (32px rows, 14px labels,
+ * accent@0.14 hover overlay, radius 6). One surface serves the titlebar
+ * menus and the context menus.
+ */
+
+.q-menu-surface {
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-control);
+  background: var(--q-surface);
+  /* QueryaDropdownTokens.menuElevation = 2, menuShadowColor = 0x1F000000. */
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 12%, transparent);
+}
+
+.q-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* QueryaDropdownTokens.menuItemHeight (heightMd). */
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--q-radius-control);
+  font: inherit;
+  font-size: 14px;
+  color: var(--q-foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* MenuItemButton overlayColor: accent @ 0.14, never a solid fill. */
+.q-menu-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
+}
+
+.q-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.q-menu-item__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--q-muted-foreground);
+}
+
+.q-menu-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* QueryaMenuItem trailing hint: `.xSmall().muted()`. */
+.q-menu-kbd {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 10px;
+  color: var(--q-muted-foreground);
+  white-space: nowrap;
+}
+
+.q-menu-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--q-border);
+}
