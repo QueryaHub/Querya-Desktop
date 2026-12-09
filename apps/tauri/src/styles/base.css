@@ -4,7 +4,21 @@
 @import "./glass.css";
 @import "./button.css";
 @import "./menu.css";
+@import "./tabs.css";
 @import "./dialog.css";
+
+/* Theme cross-fade (#2072) — the 320ms emphasized window while
+   `queryaTheme.withThemeFade` holds the class; the duration and the
+   emphasized curve come from QueryaMotion.slow / emphasized. */
+html.q-theme-anim,
+html.q-theme-anim *,
+html.q-theme-anim *::before,
+html.q-theme-anim *::after {
+  transition-property:
+    background-color, color, border-color, fill, stroke, box-shadow;
+  transition-duration: var(--q-theme-dur, 320ms);
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
 
 *,
 *::before,
