@@ -4,6 +4,7 @@
 @import "./glass.css";
 @import "./button.css";
 @import "./menu.css";
+@import "./dialog.css";
 
 *,
 *::before,
