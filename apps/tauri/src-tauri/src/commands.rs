@@ -152,9 +152,14 @@ pub struct ConnectMongoRequest {
 pub fn db_connect_sqlite(
     path: String,
     id: Option<String>,
+    read_only: Option<bool>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Sqlite { path, id })
+    registry.connect(ConnectionConfig::Sqlite {
+        path,
+        id,
+        read_only: read_only.unwrap_or(false),
+    })
 }
 
 #[tauri::command]
@@ -441,6 +446,7 @@ pub fn profiles_connect_sqlite(
     path: String,
     folder_id: Option<String>,
     id: Option<String>,
+    read_only: Option<bool>,
     store: State<'_, ProfileStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
@@ -476,6 +482,7 @@ pub fn profiles_connect_sqlite(
             p
         }
     };
+    profile.read_only = read_only.unwrap_or(false);
     profile.touch();
     store
         .upsert(&profile)
@@ -485,6 +492,7 @@ pub fn profiles_connect_sqlite(
         registry.connect(ConnectionConfig::Sqlite {
             path,
             id: Some(profile.id.clone()),
+            read_only: profile.read_only,
         })?;
     }
     Ok(profile)

@@ -213,13 +213,16 @@ impl ConnectionSession for SqliteSession {
 
 /// Open a SQLite database file and return a live session.
 pub fn open_sqlite(path: impl AsRef<str>) -> ConnectionResult<SqliteSession> {
-    open_sqlite_with_id(path, ConnectionId::new())
+    open_sqlite_with_id(path, ConnectionId::new(), false)
 }
 
-/// Open SQLite with a stable session id (saved profile id).
+/// Open SQLite with a stable session id (saved profile id); `read_only`
+/// opens the primary handle without write access (audit C1) — the SQL
+/// guard stays the first gate for writes.
 pub fn open_sqlite_with_id(
     path: impl AsRef<str>,
     id: ConnectionId,
+    read_only: bool,
 ) -> ConnectionResult<SqliteSession> {
     let path = path.as_ref().trim();
     if path.is_empty() {
@@ -239,7 +242,11 @@ pub fn open_sqlite_with_id(
         }
     }
 
-    let conn = Connection::open(path)?;
+    let conn = if read_only {
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?
+    } else {
+        Connection::open(path)?
+    };
     // Both handles enforce the same lock-wait budget (#2022 review).
     conn.busy_timeout(STREAM_BUSY_TIMEOUT)
         .map_err(ConnectionError::from)?;
@@ -408,6 +415,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: path_str.clone(),
                 id: None,
+                read_only: false,
             })
             .expect("connect");
         assert!(reg.is_connected(&id));
@@ -433,6 +441,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: path_str,
                 id: None,
+                read_only: false,
             })
             .expect("connect");
         let schemas = reg
