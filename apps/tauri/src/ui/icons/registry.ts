@@ -49,6 +49,12 @@ export const QUERYA_ICONS = {
   table: "grid_on",
   /** Flutter `tableGroup` */
   tableGroup: "table_chart",
+  /** ERD card header icon — `table_chart_outlined` (erd_table_card.dart:147). */
+  tableChartOutlined: "table_chart_outlined",
+  /** ERD primary-key marker — `key_rounded` (erd_table_card.dart:216). */
+  erdKey: "key",
+  /** ERD foreign-key marker — `link_rounded` (erd_table_card.dart:221). */
+  erdLink: "link",
   /** Flutter `viewLeaf` */
   view: "view_week",
   /** Flutter `viewGroup` */

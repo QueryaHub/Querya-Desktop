@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ErdSchema } from "../../api/connection";
-import { schemaToFlow } from "./layout";
+import { headerSlotFor, schemaToFlow, widthOf } from "./layout";
 
 const fixture: ErdSchema = {
   tables: [
@@ -57,5 +57,33 @@ describe("schemaToFlow", () => {
     expect(edges[0].target).toBe("orders");
     expect(Number.isFinite(nodes[0].position.x)).toBe(true);
     expect(Number.isFinite(nodes[0].position.y)).toBe(true);
+  });
+
+  it("sizes cards to content between 160 and 360 (ErdLayout.widthOf)", () => {
+    const wide = {
+      name: "order_items_archive",
+      columns: [
+        {
+          name: "order_item_reference_identifier",
+          dataType: "VARCHAR",
+          isPrimaryKey: false,
+          isForeignKey: false,
+          isNullable: true,
+          defaultValue: "x",
+        },
+      ],
+    };
+    const w = widthOf(wide);
+    expect(w).toBeGreaterThanOrEqual(160);
+    expect(w).toBeLessThanOrEqual(360);
+    expect(widthOf(fixture.tables[0]!)).toBe(160);
+  });
+
+  it("assigns one palette slot per schema (erdSchemaSlot)", () => {
+    expect(headerSlotFor("users")).toBeNull();
+    const a = headerSlotFor("sales.orders");
+    expect(a).not.toBeNull();
+    expect(a).toBeLessThan(5);
+    expect(headerSlotFor("sales.items")).toBe(a);
   });
 });
