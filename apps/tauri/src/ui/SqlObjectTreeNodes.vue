@@ -31,6 +31,9 @@ const props = defineProps<{
  * (filter / refresh) resets the state — "show all" must not leak into a
  * different result set.
  */
+const tree = useObjectTreeStore();
+const conns = useConnectionsStore();
+
 const showAll = ref(false);
 /* C43: filterTree hands every tree a fresh array on any deep mutation, so
    the cap used to collapse on unrelated loads. Reset it when the search
@@ -50,9 +53,6 @@ const emit = defineEmits<{
   toggle: [node: TreeUiNode, e: MouseEvent];
   selectRelation: [node: TreeUiNode];
 }>();
-
-const tree = useObjectTreeStore();
-const conns = useConnectionsStore();
 
 /**
  * Active search term. filterTree prunes non-matching branches, so an
