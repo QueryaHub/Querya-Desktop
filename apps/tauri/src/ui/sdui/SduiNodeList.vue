@@ -75,9 +75,11 @@ function onButton(nodeId: string, action: string | undefined) {
   color: var(--q-fg);
 }
 
+/* C115: the fallback used to resolve to --q-muted, a fill token — the
+ * label tone is --q-muted-foreground in both themes. */
 .sdui-text--muted {
   font-size: 12px;
-  color: var(--q-fg-muted, var(--q-muted, #8b909a));
+  color: var(--q-muted-foreground);
 }
 
 .sdui-divider {

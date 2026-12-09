@@ -46,8 +46,10 @@ const displayRows = computed(() => {
   return rows.value;
 });
 
+/* C61: the display rows (staging included) gate editing — an empty
+ * table with one staged Add Row opens its cell editor. */
 const editable = computed(
-  () => !running.value && columns.value.length > 0 && rows.value.length > 0,
+  () => !running.value && columns.value.length > 0 && displayRows.value.length > 0,
 );
 
 // Header-click sort (Flutter `_toggleSort`): a new column sorts ascending,

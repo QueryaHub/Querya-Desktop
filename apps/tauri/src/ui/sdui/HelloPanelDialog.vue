@@ -160,7 +160,7 @@ onUnmounted(() => {
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--q-fg-muted, var(--q-muted, #8b909a));
+  color: var(--q-muted-foreground);
 }
 
 .status {
@@ -176,7 +176,7 @@ onUnmounted(() => {
   margin: 0;
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--q-fg-muted, var(--q-muted, #8b909a));
+  color: var(--q-muted-foreground);
 }
 
 .footer {
