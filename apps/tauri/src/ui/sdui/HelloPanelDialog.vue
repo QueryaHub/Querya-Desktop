@@ -107,7 +107,7 @@ onUnmounted(() => {
     @click.self="emit('close')"
   >
     <div
-      class="shell q-glass"
+      class="shell"
       role="dialog"
       aria-modal="true"
       aria-label="Hello panel extension"

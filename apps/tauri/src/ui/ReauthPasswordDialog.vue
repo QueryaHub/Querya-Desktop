@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
@@ -42,12 +42,17 @@ function onSubmit() {
 }
 
 function onKey(e: KeyboardEvent) {
+  // C127: window-level Escape with an open guard — an overlay @keydown
+  // misses clicks that land on non-focusable copy (the hint text).
+  if (!props.open) return;
   // Escape only — Enter belongs to the form (#2140 pattern).
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
   }
 }
+onMounted(() => window.addEventListener("keydown", onKey, true));
+onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
@@ -57,7 +62,6 @@ function onKey(e: KeyboardEvent) {
     class="overlay q-modal-scrim"
     data-testid="reauth-dialog"
     @click.self="emit('close')"
-    @keydown="onKey"
   >
     <div
       class="dialog q-dialog-card"
