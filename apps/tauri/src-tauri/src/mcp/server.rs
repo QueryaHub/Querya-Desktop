@@ -284,6 +284,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: db_path.to_string_lossy().into_owned(),
                 id: Some("fixture-sqlite".into()),
+                read_only: false,
             })
             .unwrap();
         assert_eq!(conn_id.as_str(), "fixture-sqlite");

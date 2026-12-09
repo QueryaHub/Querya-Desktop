@@ -45,7 +45,13 @@ import {
 } from "../api/connection";
 import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
-import { useConnectionsStore } from "./connections";
+import type { ConnectionProfile } from "../api/connection";
+import {
+  fromProfile,
+  toProfile,
+  useConnectionsStore,
+  type LiveConnection,
+} from "./connections";
 
 // The folders store reads localStorage at setup; the node test env has none.
 const mem = new Map<string, string>();
@@ -69,6 +75,7 @@ const pgProfile = {
   created_at: "0",
   updated_at: "0",
   ssh_enabled: true,
+        read_only: false,
 };
 
 const sshForm = {
@@ -205,6 +212,31 @@ describe("connections store — SSH reconnect (#2029)", () => {
     expect(useShellStatusStore().statusMessage).toContain("lock busy");
   });
 
+  it("round-trips the read-only flag through fromProfile/toProfile", () => {
+    const p = {
+      id: "ro1",
+      driver: "sqlite",
+      name: "ro",
+      path: "/tmp/ro.db",
+      host: null,
+      port: null,
+      username: null,
+      database_name: null,
+      folder_id: null,
+      sort_order: 0,
+      created_at: "n",
+      updated_at: "n",
+      ssh_enabled: false,
+      read_only: true,
+    } as ConnectionProfile;
+    const conn = fromProfile(p) as Extract<
+      LiveConnection,
+      { driver: "sqlite" }
+    > | null;
+    expect(conn?.readOnly).toBe(true);
+    expect(toProfile(conn!).read_only).toBe(true);
+  });
+
   it("keeps ssh_enabled across folder-style upserts", async () => {
     const store = useConnectionsStore();
     await store.connectPostgres({
@@ -233,6 +265,7 @@ describe("connections store — SSH reconnect (#2029)", () => {
         // cached a form under "pg1" — the restart must be a cache MISS.
         id: "pg9",
         ssh_enabled: true,
+        read_only: false,
         bastion_host: "bastion",
         bastion_port: 22,
         bastion_username: "su",

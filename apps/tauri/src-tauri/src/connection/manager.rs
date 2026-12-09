@@ -22,6 +22,9 @@ pub enum ConnectionConfig {
         /// Stable profile id — when set, the live session reuses this id.
         #[serde(default)]
         id: Option<String>,
+        /// Open the file read-only (audit C1).
+        #[serde(default)]
+        read_only: bool,
     },
     Postgres {
         host: String,
@@ -129,12 +132,24 @@ impl ConnectionRegistry {
     /// Registry with SQLite + Postgres + MySQL + Redis + Mongo openers.
     pub fn with_builtin_drivers() -> Self {
         Self::with_opener(|config| match config {
-            ConnectionConfig::Sqlite { path, id } => {
+            ConnectionConfig::Sqlite {
+                path,
+                id,
+                read_only,
+            } => {
                 let session = match id {
                     Some(id) if !id.trim().is_empty() => {
-                        super::sqlite::open_sqlite_with_id(path, ConnectionId::from(id))
+                        super::sqlite::open_sqlite_with_id(
+                            path,
+                            ConnectionId::from(id),
+                            read_only,
+                        )
                     }
-                    _ => super::sqlite::open_sqlite(path),
+                    _ => super::sqlite::open_sqlite_with_id(
+                        path,
+                        ConnectionId::new(),
+                        read_only,
+                    ),
                 }?;
                 Ok(Arc::new(session) as SessionArc)
             }
@@ -571,6 +586,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: "/tmp/x.db".into(),
                 id: None,
+                read_only: false,
             })
             .unwrap();
         assert_eq!(id.as_str(), "s1");
@@ -597,6 +613,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: "/tmp/x.db".into(),
                 id: Some("profile-stable".into()),
+                read_only: false,
             })
             .unwrap();
         assert_eq!(id.as_str(), "profile-stable");
@@ -652,6 +669,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: path.to_string_lossy().into(),
                 id: None,
+                read_only: false,
             })
             .unwrap();
         let err = reg
@@ -685,6 +703,7 @@ mod tests {
             .connect(ConnectionConfig::Sqlite {
                 path: path.to_string_lossy().into(),
                 id: None,
+                read_only: false,
             })
             .unwrap();
         let mut events = Vec::new();

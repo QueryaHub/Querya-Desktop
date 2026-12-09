@@ -108,6 +108,8 @@ export type ConnectionProfile = {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  /** SQLite opened read-only (audit C1). */
+  read_only: boolean;
 };
 
 export async function profilesList(): Promise<ConnectionProfile[]> {
@@ -130,12 +132,15 @@ export async function profilesConnectSqlite(opts: {
   path: string;
   folderId?: string | null;
   id?: string | null;
+  /** Open the file read-only (audit C1). */
+  readOnly?: boolean;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_sqlite", {
     name: opts.name,
     path: opts.path,
     folderId: opts.folderId ?? null,
     id: opts.id ?? null,
+    readOnly: opts.readOnly ?? false,
   });
 }
 

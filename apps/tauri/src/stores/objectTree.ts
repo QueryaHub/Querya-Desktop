@@ -167,7 +167,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     try {
       await job;
     } finally {
-      inflight.delete(connId);
+      // Compare-and-delete: a force load started mid-flight owns the entry
+      // now, and the settled job must not drop it (#2234 review).
+      if (inflight.get(connId) === job) inflight.delete(connId);
     }
   }
 
@@ -177,7 +179,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   async function loadSubtree(connId: string, nodes: TreeUiNode[]) {
     await Promise.all(
       nodes
-        .filter((n) => n.expandable)
+        // Relation nodes stop the recursion: consumers need the table
+        // list, not its column list — clicking a row expands columns
+        // on demand (#2234 review).
+        .filter((n) => n.expandable && !isRelationKind(n.kind))
         .map(async (n) => {
           await expandNode(connId, n);
           if (n.children.s === "loaded") {
