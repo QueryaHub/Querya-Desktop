@@ -9,8 +9,11 @@ import { useGridStagingStore } from "../stores/gridStaging";
 import { ResultDataEditor } from "./glide/ResultDataEditor";
 import {
   buildQueryaGlideTheme,
+  buildQueryaGridPalette,
   subscribeThemeChanges,
+  type GridPalette,
 } from "./glide/queryaGlideTheme";
+import { sortRowsWithIndices, type GridSortOrder } from "./glide/gridSorting";
 import GridStagingToolbar from "./GridStagingToolbar.vue";
 import "@glideapps/glide-data-grid/dist/index.css";
 
@@ -30,6 +33,7 @@ let root: Root | null = null;
 let ro: ResizeObserver | null = null;
 let unsubTheme: (() => void) | null = null;
 let glideTheme: Partial<Theme> = buildQueryaGlideTheme();
+let glidePalette: GridPalette = buildQueryaGridPalette();
 
 const showToolbar = computed(
   () => columns.value.length > 0 && !running.value,
@@ -46,12 +50,48 @@ const editable = computed(
   () => !running.value && columns.value.length > 0 && rows.value.length > 0,
 );
 
+// Header-click sort (Flutter `_toggleSort`): a new column sorts ascending,
+// the same column flips to descending, a third click clears the sort.
+const sortColumn = ref<number | null>(null);
+const sortOrder = ref<GridSortOrder>("ascending");
+
+function onSortHeaderClicked(col: number) {
+  if (sortColumn.value === null || sortColumn.value !== col) {
+    sortColumn.value = col;
+    sortOrder.value = "ascending";
+  } else if (sortOrder.value === "ascending") {
+    sortOrder.value = "descending";
+  } else {
+    sortColumn.value = null;
+  }
+}
+
+// A new result set resets the sort (Flutter didUpdateWidget on columns).
+watch(columns, () => {
+  sortColumn.value = null;
+  sortOrder.value = "ascending";
+});
+
+const sortedView = computed(() => {
+  const base = displayRows.value;
+  const col = sortColumn.value;
+  if (col === null || base.length === 0) {
+    return { rows: base, indices: base.map((_, i) => i) };
+  }
+  return sortRowsWithIndices(base, col, sortOrder.value);
+});
+
+/** Grid row → model (staging) row under the active sort. */
+function modelRow(gridRow: number): number {
+  return sortedView.value.indices[gridRow] ?? gridRow;
+}
+
 function onCellEdited(row: number, col: number, value: string) {
-  staging.setCell(row, col, value);
+  staging.setCell(modelRow(row), col, value);
 }
 
 function onCellClicked(row: number) {
-  staging.selectedRowIndex = row;
+  staging.selectedRowIndex = modelRow(row);
 }
 
 function render() {
@@ -59,13 +99,17 @@ function render() {
   root.render(
     createElement(ResultDataEditor, {
       columns: columns.value,
-      rows: displayRows.value,
+      rows: sortedView.value.rows,
       width: Math.max(100, size.value.width),
       height: Math.max(100, size.value.height),
       theme: glideTheme,
+      palette: glidePalette,
       editable: editable.value,
-      cellStatus: (r, c) => staging.cellStatus(r, c),
-      rowStatus: (r) => staging.rowStatus(r),
+      sortColumn: sortColumn.value,
+      sortOrder: sortColumn.value === null ? null : sortOrder.value,
+      onSortHeaderClicked,
+      cellStatus: (r, c) => staging.cellStatus(modelRow(r), c),
+      rowStatus: (r) => staging.rowStatus(modelRow(r)),
       onCellEdited,
       onRowActivated: onCellClicked,
     }),
@@ -74,6 +118,7 @@ function render() {
 
 function refreshTheme() {
   glideTheme = buildQueryaGlideTheme();
+  glidePalette = buildQueryaGridPalette();
   render();
 }
 
@@ -95,7 +140,17 @@ onMounted(() => {
 });
 
 watch(
-  [columns, revision, rowCount, stagingRevision, isDirty, changeCount, running],
+  [
+    columns,
+    revision,
+    rowCount,
+    stagingRevision,
+    isDirty,
+    changeCount,
+    running,
+    sortColumn,
+    sortOrder,
+  ],
   () => render(),
 );
 
@@ -140,7 +195,8 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: var(--q-editor-bg);
+  /* The grid canvas is --q-canvas, not the editor surface (#2064). */
+  background: var(--q-canvas);
   color: var(--q-foreground);
 }
 </style>
