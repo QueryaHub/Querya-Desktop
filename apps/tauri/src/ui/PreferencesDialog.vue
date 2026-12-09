@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import {
   applyTheme,
+  themeFadeDuration,
+  withThemeFade,
   readStoredTheme,
   type QueryaThemeMode,
 } from "../theme/queryaTheme";
@@ -311,7 +313,10 @@ const sqliteTimeout = timeoutModel("sqliteTimeoutSec");
 function onThemeChange(e: Event) {
   const mode = (e.target as HTMLSelectElement).value as QueryaThemeMode;
   themeMode.value = mode;
-  applyTheme(mode);
+  withThemeFade(
+    themeFadeDuration(motion.level.value, prefs.state.animateThemeChanges),
+    () => applyTheme(mode),
+  );
 }
 
 function onMotionChange(e: Event) {
