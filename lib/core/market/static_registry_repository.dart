@@ -102,8 +102,10 @@ class StaticRegistryRepository extends HttpMarketplaceRepository {
       }
       final body = response.body;
       final decoded = await Isolate.run(() => jsonDecode(body));
-      _cache = parseIndex(decoded,
+      final parsed = parseIndexDetailed(decoded,
           hostVersion: hostVersion, platform: platform);
+      _cache = parsed.$1;
+      _lastStats = parsed.$2;
       _cachedAt = _now();
       return _cache!;
     } catch (e) {
@@ -126,6 +128,20 @@ class StaticRegistryRepository extends HttpMarketplaceRepository {
     Object? decoded, {
     required String hostVersion,
     required String platform,
+  }) =>
+      parseIndexDetailed(decoded,
+          hostVersion: hostVersion, platform: platform)
+          .$1;
+
+  /// [parseIndex] plus the fan-out counts (#2305): `total` entries the
+  /// index listed, `kept` that survived the filters. The empty-catalog
+  /// state needs both — a fully-incompatible registry and an empty one
+  /// used to look identical.
+  @visibleForTesting
+  static (List<ExtensionManifest>, IndexParseStats) parseIndexDetailed(
+    Object? decoded, {
+    required String hostVersion,
+    required String platform,
   }) {
     if (decoded is! Map) {
       throw MarketplaceException('The registry index is not a JSON object');
@@ -138,7 +154,8 @@ class StaticRegistryRepository extends HttpMarketplaceRepository {
     }
     final host = HostVersion.parse(hostVersion);
     final out = <ExtensionManifest>[];
-    for (final raw in (decoded['extensions'] as List? ?? const [])) {
+    final entries = decoded['extensions'] as List? ?? const [];
+    for (final raw in entries) {
       if (raw is! Map) continue;
       final json = Map<String, dynamic>.from(raw);
       if (json['yanked'] == true) continue;
@@ -165,8 +182,16 @@ class StaticRegistryRepository extends HttpMarketplaceRepository {
         // One malformed entry must not hide the rest of the registry.
       }
     }
-    return out;
+    return (
+      out,
+      IndexParseStats(total: entries.length, kept: out.length),
+    );
   }
+
+  IndexParseStats? _lastStats;
+
+  @override
+  IndexParseStats? get lastParseStats => _lastStats;
 
   @override
   Future<List<ExtensionManifest>> getTrending({ExtensionType? type}) async {
