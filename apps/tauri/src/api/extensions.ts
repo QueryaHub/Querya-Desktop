@@ -49,6 +49,13 @@ export type ExtHostError =
   | { kind: "rpc"; message: string }
   | { kind: "exit"; message: string };
 
+/// Recent stderr lines from the extension child (#2301; #2023's ring
+/// buffer) — bounded diagnostics, oldest first. Empty when the session
+/// is gone (the buffer belongs to the session).
+export async function extHostStderrTail(sessionId: string): Promise<string[]> {
+  return invoke<string[]>("ext_host_stderr_tail", { sessionId });
+}
+
 export async function extHostStop(
   sessionId: string,
 ): Promise<ExtensionStopOutcome> {
@@ -77,7 +84,15 @@ export async function mountHelloPanel(): Promise<{
     const descriptor = parseSduiPanel(raw);
     return { sessionId: HELLO_SESSION, descriptor };
   } catch (err) {
+    // #2301: capture the child's stderr WHILE the session is still alive —
+    // after stop() the diagnostics go with it. (When START itself failed
+    // the session never registered, and the tail is simply empty.)
+    const tail = await extHostStderrTail(HELLO_SESSION).catch(
+      () => [] as string[],
+    );
     await extHostStop(HELLO_SESSION).catch(() => undefined);
-    throw err;
+    const wrapped = err instanceof Error ? err : new Error(String(err));
+    (wrapped as Error & { stderrTail?: string[] }).stderrTail = tail;
+    throw wrapped;
   }
 }
