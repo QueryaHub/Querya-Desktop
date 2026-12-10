@@ -57,9 +57,11 @@ pub struct ManifestCapabilities {
     /// sample's contract).
     #[serde(default)]
     pub sdui_panels: bool,
-    /// Unknown boolean flags, preserved for round-trip (Flutter parity).
+    /// Unknown flags, preserved for round-trip (Flutter parity: only
+    /// booleans ride along; a non-boolean value fails the parse — the
+    /// Rust side is the stricter host, deliberately).
     #[serde(default, flatten)]
-    pub extra: HashMap<String, serde_json::Value>,
+    pub extra: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -77,6 +79,10 @@ pub struct ManifestCommand {
     pub title: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
+    /// Palette aliases — the Flutter `CommandContribution.aliases`
+    /// fan-out parity (#2304 review).
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 /// Whether an extension may publish a command id into the palette —
@@ -90,7 +96,7 @@ fn allowed_extension_command_id(id: &str) -> bool {
 impl ExtensionManifest {
     /// Parse + validate a manifest document.
     pub fn parse(json: &str) -> Result<Self, String> {
-        let manifest: Self =
+        let mut manifest: Self =
             serde_json::from_str(json).map_err(|e| format!("manifest.json: {e}"))?;
         if manifest.manifest_version > CURRENT_MANIFEST_VERSION {
             return Err(format!(
@@ -103,7 +109,21 @@ impl ExtensionManifest {
         }
         // #2304: a contribution command that would be FILTERED at palette
         // sync (no `ext.` prefix) is a manifest defect — fail closed.
-        if let Some(contributions) = &manifest.contributions {
+        if let Some(contributions) = &mut manifest.contributions {
+            // Normalize first (Flutter's fromJson trims): the validated
+            // form and the STORED form are identical.
+            for command in &mut contributions.commands {
+                command.id = command.id.trim().to_owned();
+                if let Some(title) = &mut command.title {
+                    *title = title.trim().to_owned();
+                }
+                command.aliases = command
+                    .aliases
+                    .iter()
+                    .map(|alias| alias.trim().to_owned())
+                    .filter(|alias| !alias.is_empty())
+                    .collect();
+            }
             for command in &contributions.commands {
                 if !allowed_extension_command_id(&command.id) {
                     return Err(format!(
@@ -273,7 +293,24 @@ mod tests {
         assert!(caps.sdui_panels, "sduiPanels is a KNOWN flag (#2304)");
         assert!(!caps.sdui_forms && !caps.database_driver);
         // Unknown flags ride along untouched (Flutter parity).
-        assert!(caps.extra.contains_key("futureFlag"));
+        assert_eq!(caps.extra.get("futureFlag"), Some(&true));
+    }
+
+    #[test]
+    fn command_ids_are_trimmed_before_validation() {
+        // A padded id must not slip the ext.-prefix rule by whitespace.
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"  ext.padded  ","title":" T "}]}}"#,
+        )
+        .expect("padded id normalizes");
+        let command = &m.contributions.as_ref().unwrap().commands[0];
+        assert_eq!(command.id, "ext.padded");
+        assert_eq!(command.title.as_deref(), Some("T"));
+        // An empty-after-trim id fails closed.
+        assert!(ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"   "}]}}"#,
+        )
+        .is_err());
     }
 
     #[test]
@@ -312,6 +349,19 @@ mod tests {
         let commands = &m.contributions.as_ref().expect("commands").commands;
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].id, "ext.helloPanel.open");
+        // The aliases fan-out survives the gate (#2304 review).
+        assert_eq!(commands[0].aliases, ["sdui", "hello"]);
+    }
+
+    /// The Rust known-set mirrors the Flutter `ExtensionCapabilities`
+    /// known set exactly (#2304 parity — a flag the other host does not
+    /// know would silently land in ITS `extra`).
+    #[test]
+    fn the_known_capability_set_matches_flutter() {
+        assert_eq!(
+            KNOWN_CAPABILITIES,
+            ["databaseDriver", "sduiForms", "sduiPanels"]
+        );
     }
 
     #[test]
