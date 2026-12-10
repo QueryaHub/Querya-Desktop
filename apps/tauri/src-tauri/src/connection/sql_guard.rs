@@ -12,6 +12,8 @@ use sqlparser::ast::{
     Expr, ObjectName, ObjectType, Query, Select, SetExpr, Statement, TableFactor, Visit, Visitor,
 };
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+use std::collections::HashMap;
+use std::sync::Arc;
 use sqlparser::parser::Parser;
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
@@ -85,12 +87,46 @@ fn parse_err(e: impl std::fmt::Display) -> ConnectionError {
 }
 
 /// Full gate for `db_execute_query`: single-statement + destructive confirm.
+/// #2292 R13: the guard parsed the full AST on EVERY execute, and a
+/// foreign-dialect statement paid a second parse through the GenericDialect
+/// fallback. The AST is immutable and the verdicts only VISIT it, so the
+/// parsed statement is cached per (sql, driver); the cap keeps a long
+/// session from growing the map (clear-on-overflow, like the sort-key
+/// cache — a pathological session re-parses once per 256 statements).
+const PARSE_CACHE_MAX: usize = 256;
+
+type ParseCache = std::sync::Mutex<HashMap<(String, &'static str), Arc<Statement>>>;
+
+static PARSE_CACHE: std::sync::LazyLock<ParseCache> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn parse_single_statement_cached(
+    sql: &str,
+    driver: DriverKind,
+) -> ConnectionResult<Arc<Statement>> {
+    let key = (sql.trim().to_owned(), driver.as_str());
+    {
+        let cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stmt) = cache.get(&key) {
+            return Ok(Arc::clone(stmt));
+        }
+    }
+    let stmt = parse_single_statement(sql, driver)?;
+    let stmt = Arc::new(stmt);
+    let mut cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= PARSE_CACHE_MAX {
+        cache.clear();
+    }
+    cache.insert(key, Arc::clone(&stmt));
+    Ok(stmt)
+}
+
 pub fn assert_query_allowed(
     sql: &str,
     driver: DriverKind,
     confirmed: bool,
 ) -> ConnectionResult<()> {
-    let stmt = parse_single_statement(sql, driver)?;
+    let stmt = parse_single_statement_cached(sql, driver)?;
     if confirmed {
         return Ok(());
     }
@@ -112,8 +148,8 @@ pub fn assert_query_allowed(
 /// server-side calls (`nextval`, `pg_sleep`, advisory locks, …) are
 /// rejected like any other write.
 pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
-    let stmt = parse_single_statement(sql, driver)?;
-    let allowed = match &stmt {
+    let stmt = parse_single_statement_cached(sql, driver)?;
+    let allowed = match &*stmt {
         Statement::Query(q) => query_is_read_only(q),
         Statement::Explain { analyze, .. } => !*analyze,
         Statement::ShowFunctions { .. }

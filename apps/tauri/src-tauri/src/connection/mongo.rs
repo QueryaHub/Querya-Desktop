@@ -159,7 +159,7 @@ impl MongoSession {
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?
                 {
-                    let json = bson_document_to_json(doc)?;
+                    let json = bson_document_to_json(&doc)?;
                     documents.push(json);
                 }
                 let truncated = documents.len() as i64 >= limit;
@@ -206,11 +206,28 @@ pub struct MongoConnectParams {
     pub id: Option<ConnectionId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MongoFindResult {
-    pub documents: Vec<JsonValue>,
+    /// #2292 R10: each document as pre-serialized JSON — the Value tree
+    /// the old path built per document (and re-serialized over the wire)
+    /// is gone (#2043 pattern).
+    pub documents: Vec<Box<serde_json::value::RawValue>>,
     pub truncated: bool,
+}
+
+/// #2292 R10: Box<RawValue> has no derived equality — compare the raw
+/// JSON text instead.
+impl PartialEq for MongoFindResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.truncated == other.truncated
+            && self.documents.len() == other.documents.len()
+            && self
+                .documents
+                .iter()
+                .zip(&other.documents)
+                .all(|(a, b)| a.get() == b.get())
+    }
 }
 
 /// Open a Mongo client and smoke with ping.
@@ -330,8 +347,14 @@ fn urlencoding_user(s: &str) -> String {
     out
 }
 
-fn bson_document_to_json(doc: Document) -> ConnectionResult<JsonValue> {
-    serde_json::to_value(doc)
+/// #2292 R10: bson straight into the JSON string — no per-document Value
+/// tree between the driver and the wire.
+fn bson_document_to_json(
+    doc: &Document,
+) -> ConnectionResult<Box<serde_json::value::RawValue>> {
+    let s = serde_json::to_string(doc)
+        .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
+    serde_json::value::RawValue::from_string(s)
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
 }
 

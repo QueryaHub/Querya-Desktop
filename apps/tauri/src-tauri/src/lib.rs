@@ -102,13 +102,19 @@ pub fn run() {
         .manage(std::sync::Arc::new(ExtensionHost::new()))
         .setup(|app| {
             use tauri::Manager;
-            let store = ProfileStore::open_default().map_err(|e| {
-                std::io::Error::other(format!("open profile store: {e}"))
-            })?;
-            app.manage(store);
+            // #2292 R15: the store open (sqlite + schema migrations) is
+            // blocking I/O — run it in parallel with the window build
+            // instead of serially in front of it. The join lands before
+            // setup returns, so every command sees the managed store.
+            let store_task = std::thread::spawn(ProfileStore::open_default);
             open_main_window(app).map_err(|e| {
                 std::io::Error::other(format!("open main window: {e}"))
             })?;
+            let store = store_task
+                .join()
+                .map_err(|_| std::io::Error::other("profile store thread panicked"))?
+                .map_err(|e| std::io::Error::other(format!("open profile store: {e}")))?;
+            app.manage(store);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -145,7 +145,9 @@ fn write_value_ref(out: &mut String, v: ValueRef<'_>) {
                 query::write_f64_json(out, f);
             } else {
                 // sqlite keeps non-finite reals as strings (#2035 parity).
-                query::write_json_str(out, &f.to_string());
+                // #2292 R12: Display straight into the string slot — the
+                // float's words (NaN/inf/-inf) need no escaping.
+                query::write_display_json(out, &f);
             }
         }
         ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
