@@ -31,6 +31,11 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 /// reader task — the Rust counterpart of Flutter's
 /// `kJsonRpcOffIsolateDecodeThresholdBytes` (Block C §5).
 const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
+/// Write/flush budget — parity with Flutter's 3 s stdin-flush timeout
+/// (`json_rpc_stdio_client.dart`). Independent of the per-request timeout so
+/// a child parked on a full stdout pipe cannot eat the caller's whole
+/// response budget.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct RpcError {
@@ -128,12 +133,19 @@ impl JsonRpcStdioClient {
         // stdout pipe never reads stdin, and an ungated write_all would
         // park the caller forever. Every exit below drops the pending
         // entry — a failed write must not leak it.
+        // The lock acquisition lives inside the deadline: a caller that
+        // loses the race for stdin fails fast instead of queueing past its
+        // budget. The bound is WRITE_TIMEOUT (Flutter's flush parity), not
+        // the request timeout. A timed-out write leaves a partial line in
+        // the pipe — the newline sentinel terminates it so the next
+        // request's line parses cleanly (children skip unparseable lines).
         let write = {
-            let mut stdin = self.stdin.lock().await;
+            let stdin = Arc::clone(&self.stdin);
             let line = format!("{payload}\n");
             tokio::time::timeout(
-                timeout,
-                async {
+                WRITE_TIMEOUT,
+                async move {
+                    let mut stdin = stdin.lock().await;
                     stdin.write_all(line.as_bytes()).await?;
                     stdin.flush().await
                 },
@@ -143,7 +155,17 @@ impl JsonRpcStdioClient {
         let write_failure = match write {
             Ok(Ok(())) => None,
             Ok(Err(io_err)) => Some(format!("write RPC request: {io_err}")),
-            Err(_) => Some(format!("write RPC request: timed out after {timeout:?}")),
+            Err(_) => {
+                let mut stdin = self.stdin.lock().await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    stdin.write_all(b"\n"),
+                )
+                .await;
+                Some(format!(
+                    "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
+                ))
+            }
         };
         if let Some(message) = write_failure {
             let mut guard = self.pending.lock().await;
