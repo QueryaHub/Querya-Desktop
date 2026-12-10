@@ -81,7 +81,8 @@ export const useFoldersStore = defineStore("folders", () => {
   }
 
   function rename(id: string, name: string) {
-    const f = folders.find((x) => x.id === id);
+    // #2293 S13: the byId map exists — O(1) lookup instead of a scan.
+    const f = byId.value.get(id);
     if (!f) return;
     const trimmed = name.trim();
     if (!trimmed) return;
@@ -89,12 +90,12 @@ export const useFoldersStore = defineStore("folders", () => {
   }
 
   function toggleExpanded(id: string) {
-    const f = folders.find((x) => x.id === id);
+    const f = byId.value.get(id);
     if (f) f.expanded = !f.expanded;
   }
 
   function setExpanded(id: string, expanded: boolean) {
-    const f = folders.find((x) => x.id === id);
+    const f = byId.value.get(id);
     if (f) f.expanded = expanded;
   }
 

@@ -87,14 +87,32 @@ function applyUiScale(percent: number) {
 export const usePreferencesStore = defineStore("preferences", () => {
   const state = reactive<PrefsState>(load());
 
+  // #2293 S12: collapse write bursts — several preference flips in one
+  // tick used to stringify the whole state each time. The CSS var applies
+  // immediately; the storage write waits for the pause.
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
   watch(
     state,
     () => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       applyUiScale(state.uiScale);
+      if (persistTimer !== null) clearTimeout(persistTimer);
+      persistTimer = setTimeout(() => {
+        persistTimer = null;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }, 150);
     },
     { deep: true, immediate: true },
   );
+
+  /* #2293 review: the debounced write dies with the tab — flush on
+     pagehide so a flip inside the 150 ms window is not lost. */
+  window.addEventListener("pagehide", () => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+  });
 
   function resetAppearance() {
     state.uiScale = defaults.uiScale;
