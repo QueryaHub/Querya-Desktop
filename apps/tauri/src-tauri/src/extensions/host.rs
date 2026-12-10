@@ -231,6 +231,30 @@ fn kill_group(pid: u32) {
     }
 }
 
+/// Take the three stdio pipes — a missing pipe is a protocol failure, and
+/// the caller cleans the scratch (the child is dropped: kill_on_drop).
+fn take_stdio(
+    child: &mut Child,
+) -> Result<
+    (
+        tokio::process::ChildStderr,
+        tokio::process::ChildStdin,
+        tokio::process::ChildStdout,
+    ),
+    ExtHostError,
+> {
+    let stderr = child.stderr.take().ok_or(ExtHostError::Protocol {
+        message: "extension stderr unavailable".into(),
+    })?;
+    let stdin = child.stdin.take().ok_or(ExtHostError::Protocol {
+        message: "extension stdin unavailable".into(),
+    })?;
+    let stdout = child.stdout.take().ok_or(ExtHostError::Protocol {
+        message: "extension stdout unavailable".into(),
+    })?;
+    Ok((stderr, stdin, stdout))
+}
+
 /// Drain the stderr pipe into the bounded ring buffer (#2023): an unread
 /// pipe fills (~64K) and a chatty extension blocks mid-write, stalling
 /// every RPC behind its timeout. The task ends on child exit (EOF) or
@@ -412,6 +436,9 @@ fn spawn_watchdog(
 /// swaps on success (#2299 auto-restart). Returns the new child, or None
 /// when the respawn or the handshake failed — the caller keeps the dead
 /// session (the watcher then reports the original status).
+// The argument count mirrors spawn_watchdog — the respawn needs the full
+// session recipe (exe, args, params, tail, registry, id, generation, spec).
+#[allow(clippy::too_many_arguments)]
 async fn respawn_extension(
     executable: &Path,
     args: &[String],
@@ -489,7 +516,10 @@ impl ExtensionHost {
         // The manifest beside the executable (#2300): parsed, format- and
         // engine-validated; its id seeds the sandbox env and the handshake
         // pluginId fallback.
-        let manifest = ExtensionManifest::find_near(&executable);
+        let manifest = match ExtensionManifest::find_near(&executable) {
+            Ok(found) => found,
+            Err(message) => return Err(ExtHostError::Manifest { message }),
+        };
         if let Some((m, _)) = &manifest {
             m.validate_engines(env!("CARGO_PKG_VERSION")).map_err(|message| {
                 ExtHostError::Manifest { message }
@@ -524,22 +554,15 @@ impl ExtensionHost {
         // The handshake failure paths below abort the drain: the session
         // never lands in the registry, nothing would abort it for us (the
         // child's kill_on_drop closes the pipe, but an inherited fd could
-        // keep it parked — #2023).
-        let stderr = child.stderr.take().ok_or(ExtHostError::Protocol {
-            message: "extension stderr unavailable".into(),
-        })?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or(ExtHostError::Protocol {
-                message: "extension stdin unavailable".into(),
-            })?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or(ExtHostError::Protocol {
-                message: "extension stdout unavailable".into(),
-            })?;
+        // keep it parked — #2023). Every error between scratch creation
+        // and registry insert cleans the scratch up (review round).
+        let (stderr, stdin, stdout) = match take_stdio(&mut child) {
+            Ok(pipes) => pipes,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&spec.scratch);
+                return Err(e);
+            }
+        };
 
         let stderr_tail: Arc<Mutex<VecDeque<String>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
@@ -719,11 +742,15 @@ impl ExtensionHost {
             }
             // The status is UNKNOWN (wedged waitpid): report a crash —
             // fabricating Exited(0) would let a killed-by-signal corpse
-            // read as a clean goodbye (review round).
-            Ok(Some(None)) => ExtensionStopOutcome::Crashed {
-                code: None,
-                signal: None,
-            },
+            // read as a clean goodbye (review round). The group sweep
+            // still runs: the grandchildren may be holding the pipes.
+            Ok(Some(None)) => {
+                kill_group(pid.load(Ordering::SeqCst) as u32);
+                ExtensionStopOutcome::Crashed {
+                    code: None,
+                    signal: None,
+                }
+            }
             // No report coming (the watcher died or never reaped): kill
             // the group and report what stop() knows.
             Ok(None) | Err(_) => {

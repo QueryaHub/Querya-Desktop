@@ -80,6 +80,21 @@ pub fn seatbelt_profile(scratch: &str, extension_root: Option<&Path>) -> String 
     buf.trim_end().to_string()
 }
 
+/// The exfiltration mask root (#2300 review): Flutter hard-codes `/home`,
+/// but this host may keep user state elsewhere (/Users, /root, XDG dirs) —
+/// mask the PARENT of `$HOME` instead, falling back to `/home`. The rest
+/// of the tree stays read-only; the plugin's own directory is ro-bound
+/// separately so a dev-build exe survives the mask.
+pub fn exfiltration_mask() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .as_deref()
+        .and_then(|home| home.parent())
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("/home"))
+        .to_path_buf()
+}
+
 /// Resolve the launch argv: `(outer executable, full args)`.
 ///
 /// - **linux:** `bwrap --unshare-all --share-net --die-with-parent
@@ -93,6 +108,7 @@ pub fn build_launch(
     spec: &SandboxSpec,
 ) -> (PathBuf, Vec<String>) {
     let scratch = spec.scratch.display().to_string();
+    let mask = exfiltration_mask();
     // The sandbox chdirs into the scratch — a RELATIVE exe path would
     // resolve against it and vanish. Absolute (or canonicalized through a
     // symlink) or nothing.
@@ -107,13 +123,14 @@ pub fn build_launch(
             "--share-net".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
-            // Root fs read-only; a fresh empty tmpfs over /home blocks
+            // Root fs read-only; a fresh empty tmpfs over the user-state
+            // root (HOME's parent — /home on this host) blocks
             // exfiltration of SSH keys, cloud credentials, shell histories.
             "--ro-bind".into(),
             "/".into(),
             "/".into(),
             "--tmpfs".into(),
-            "/home".into(),
+            mask.display().to_string(),
             "--bind".into(),
             scratch.clone(),
             scratch.clone(),
@@ -238,7 +255,10 @@ mod tests {
             ] {
                 assert!(joined.contains(flag), "missing {flag}: {joined}");
             }
-            assert!(joined.contains("--tmpfs /home"), "{joined}");
+            assert!(
+                joined.contains(&format!("--tmpfs {}", exfiltration_mask().display())),
+                "{joined}"
+            );
             // The extension root is ro-bound, the scratch is bind-mounted.
             assert!(joined.contains("--ro-bind /opt/ext-root /opt/ext-root"));
             // The plugin argv comes after the `--` separator, verbatim.
