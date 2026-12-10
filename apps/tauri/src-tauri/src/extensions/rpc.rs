@@ -153,9 +153,22 @@ impl JsonRpcStdioClient {
         let write_failure = match write {
             Ok(Ok(())) => None,
             Ok(Err(err)) => Some(err.message),
-            Err(_) => Some(format!(
-                "write RPC request \"{method}\" exceeded the {timeout:?} request budget"
-            )),
+            Err(_) => {
+                // The outer deadline cancelled the phase mid-write: close
+                // the partial line so the next writer's line parses
+                // cleanly, bounded by the same 1 s as the inner sentinels.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    async {
+                        let mut stdin = self.stdin.lock().await;
+                        stdin.write_all(b"\n").await
+                    },
+                )
+                .await;
+                Some(format!(
+                    "write RPC request \"{method}\" exceeded the {timeout:?} request budget"
+                ))
+            }
         };
         if let Some(message) = write_failure {
             let mut guard = self.pending.lock().await;
