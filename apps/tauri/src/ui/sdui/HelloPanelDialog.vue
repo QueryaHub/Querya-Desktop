@@ -31,30 +31,39 @@ const descriptor = ref<SduiPanelNode | null>(null);
 const sessionId = ref<string | null>(null);
 const lastAction = ref<string | null>(null);
 
+/// Stop one session and report its outcome — the SINGLE path for both
+/// teardown and the replaced-boot collection (#2302 review): a zombie
+/// boot's outcome gets the same treatment as the live session's.
+async function stopSession(id: string) {
+  const outcome = await extHostStop(id).catch(() => undefined);
+  if (outcome?.kind === "killed") {
+    // A kill-on-timeout is a distinguishable state (#2134) — say so on
+    // the status bar instead of swallowing it.
+    useShellStatusStore().setError(
+      "Extension did not answer in 5 s — killed",
+    );
+  } else if (outcome?.kind === "crashed") {
+    // #2299: the child died on its own terms — report the exit status.
+    const how =
+      outcome.signal != null
+        ? `signal ${outcome.signal}`
+        : `code ${outcome.code ?? "?"}`;
+    useShellStatusStore().setError(`Extension crashed (${how})`);
+  }
+}
+
 async function teardown() {
   const id = sessionId.value;
   sessionId.value = null;
   descriptor.value = null;
-  if (id) {
-    // A kill-on-timeout is a distinguishable state (#2134) — say so on
-    // the status bar instead of swallowing it.
-    const outcome = await extHostStop(id).catch(() => undefined);
-    if (outcome?.kind === "killed") {
-      useShellStatusStore().setError(
-        "Extension did not answer in 5 s — killed",
-      );
-    } else if (outcome?.kind === "crashed") {
-      // #2299: the child died on its own terms — report the exit status.
-      const how =
-        outcome.signal != null
-          ? `signal ${outcome.signal}`
-          : `code ${outcome.code ?? "?"}`;
-      useShellStatusStore().setError(`Extension crashed (${how})`);
-    }
-  }
+  if (id) await stopSession(id);
 }
 
 let bootGeneration = 0;
+/** Component lifetime — a boot resolving AFTER unmount must not write
+ * state into a dead component nor leave its session running (#2302
+ * review). */
+let unmounted = false;
 
 async function boot() {
   // #2302: every boot is a generation. A replaced boot (open→close→open
@@ -68,16 +77,17 @@ async function boot() {
   lastAction.value = null;
   try {
     const mounted = await mountHelloPanel(`hello-panel-g${generation}`);
-    if (generation !== bootGeneration) {
-      // Replaced mid-mount: the new boot owns the dialog. Take this
-      // session down so it does not linger.
-      await extHostStop(mounted.sessionId).catch(() => undefined);
+    if (unmounted || generation !== bootGeneration) {
+      // Replaced mid-mount or the component unmounted: the new boot (or
+      // nobody) owns the dialog. Take this session down through the SAME
+      // outcome path as teardown so nothing lingers, silently or not.
+      await stopSession(mounted.sessionId);
       return;
     }
     sessionId.value = mounted.sessionId;
     descriptor.value = mounted.descriptor;
   } catch (err) {
-    if (generation !== bootGeneration) return;
+    if (unmounted || generation !== bootGeneration) return;
     error.value = formatConnectionError(err);
     // #2301: the diagnostics the mount captured — render them with the
     // error, not after teardown swallowed the session.
@@ -102,6 +112,7 @@ watch(
 );
 
 onUnmounted(() => {
+  unmounted = true;
   void teardown();
 });
 
