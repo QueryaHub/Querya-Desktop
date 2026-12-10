@@ -14,9 +14,13 @@
 
 Связь между Querya Desktop (Flutter) и Плагином происходит локально через стандартные потоки ввода-вывода (Standard I/O). Это безопасно, так как не требует открытия сетевых портов на машине пользователя.
 
-**Технический стек в Dart:**
-- Пакет `stream_channel` для склеивания `process.stdin` и `process.stdout`.
-- Пакет `json_rpc_2` для реализации самого протокола.
+**Технический стек (канон зафиксирован, review D6):** `stream_channel`
+для склеивания `process.stdin`/`process.stdout` — и РУКОПИСНЫЙ NDJSON-клиент
+(`lib/core/extensions/rpc/json_rpc_stdio_client.dart`), а не `json_rpc_2`.
+Tauri-хост (`apps/tauri/src-tauri/src/extensions/rpc.rs`) повторяет тот же
+рукописный NDJSON-контракт. `json_rpc_2` — исходный план ТЗ; оба хоста пошли
+своим кодом, чтобы держать потоковые лимиты (строка каппается в байтах до
+декода) и pending-карту с дедлайнами.
 
 **Пример инициализации:**
 ```dart
@@ -33,6 +37,37 @@ rpcClient.listen();
 // Вызов метода на стороне плагина
 final result = await rpcClient.sendRequest('db.connect', credentialsMap);
 ```
+
+### 2.1. Канон wire-методов (16 sendRequest + панель)
+
+Источник истины — `ExtensionProtocolProfile` (уровни и минимальные версии
+хоста) и `ExtensionDriverSession` (вызовы). Хост вызывает плагин; плагин
+хост не дёргает (нотификации без `id` — единственное исключение — мёртвы,
+см. Блок D §2).
+
+| Метод | Уровень | Назначение |
+|-------|---------|------------|
+| `system.handshake` | required | рукопожатие: extensionId + protocolVersion |
+| `system.shutdown` | required | graceful-остановка |
+| `system.ping` | recommended | liveness |
+| `system.injectCredentials` | recommended | секреты через stdio (никогда argv/env) |
+| `db.connect` | required | открыть соединение |
+| `db.disconnect` | required | закрыть соединение |
+| `db.query` | required | читающий запрос |
+| `db.getSchemaTree` | required | дерево для ленивого раскрытия |
+| `db.getCapabilities` | recommended | возможности драйвера |
+| `db.getServerStats` | recommended | статистика сервера |
+| `db.getTableSchema` | recommended (хост ≥ 0.4.14) | схема колонок таблицы |
+| `commands.execute` | recommended (хост ≥ 0.4.16) | палитра-команды вкладки Extensions |
+| `db.mutate` | — (driver session) | мутация |
+| `db.cancelQuery` | — (driver session) | отмена долгого запроса |
+| `db.expandTreeNode` | — (driver session) | ленивое раскрытие узла (историч. `fetchTreeChildren`) |
+| `db.getObjectMetadata` | — (driver session) | метаданные объекта |
+| `panel.get` | — (SDUI) | SDUI-дескриптор панели (hello-panel) |
+
+Имена из ТЗ (`fetchTreeChildren`, `executeSql`, `getConnectionSchema`,
+`extension.getConnectionForm`, `extension.getTreeSchema`) — исторические;
+сопоставление — в extension-system-tz.md §4.
 
 ---
 
