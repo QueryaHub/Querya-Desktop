@@ -1,16 +1,26 @@
 //! Extension process host: spawn + handshake/ping/shutdown over NDJSON JSON-RPC.
+//!
+//! #2299 lifecycle: a per-session WATCHDOG task is the only reaper — it
+//! polls `try_wait`, auto-restarts a crashed child (bounded), and reports
+//! the ExitStatus to `stop()` through a buffered channel, so a crash that
+//! preceded stop() still reports Exited/Crashed instead of a fabricated
+//! Killed. Children spawn in their own process group (setsid + PDEATHSIG on
+//! unix) so stop() kills the grandchildren through the group.
 
 use super::rpc::{JsonRpcStdioClient, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -19,6 +29,14 @@ const STDERR_TAIL_LINES: usize = 200;
 /// A single overlong stderr line is cut here (char-boundary safe) so one
 /// chatty write cannot inflate the ring buffer's memory.
 const STDERR_MAX_LINE: usize = 4096;
+/// #2299: the watchdog's poll interval — cheap (try_wait is a waitpid poll)
+/// and quick enough that a crash is noticed between user interactions.
+const WATCHDOG_TICK: Duration = Duration::from_millis(250);
+/// #2299: consecutive crash-restarts a session gets before it stays dead
+/// (a crash-looping extension must not hot-loop the registry forever).
+const MAX_RESTARTS: usize = 3;
+/// #2299: after the group kill, the watchdog's status report is this close.
+const KILL_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,13 +49,23 @@ pub struct ExtensionSessionInfo {
 
 /// How an extension session's child process ended during `stop` (#2134):
 /// a distinguishable state — «did not answer in time and was killed» must
-/// not read the same as «exited by itself».
+/// not read the same as «exited by itself». #2299: the ExitStatus is READ
+/// — a crash (non-zero exit or signal) reports `Crashed`, a clean exit
+/// reports `Exited`, and stop()'s own kill (a group kill, so the
+/// grandchildren die too) reports `Killed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum ExtensionStopOutcome {
     /// The child exited by itself within the shutdown budget.
-    Exited,
-    /// The child did not exit in time and was killed.
+    Exited { code: Option<i32> },
+    /// The child died on its own terms — a crash, not a clean exit
+    /// (#2299): non-zero exit code or a signal.
+    Crashed {
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    /// The child did not exit in time and was killed (as a GROUP —
+    /// #2299: the grandchildren die with it).
     Killed,
 }
 
@@ -63,6 +91,9 @@ pub enum ExtHostError {
     Protocol { message: String },
     /// A JSON-RPC call round-tripped an error.
     Rpc { message: String },
+    /// The child is gone — a crash, not a "method not found" (#2299): the
+    /// question could never be answered by this process.
+    Crashed { message: String },
     /// Waiting for the child's exit status failed.
     Exit { message: String },
 }
@@ -79,7 +110,12 @@ impl std::fmt::Display for ExtHostError {
             Self::NotInCatalog { executable } => {
                 write!(f, "extension executable is not in the catalog: {executable}")
             }
-            Self::Spawn { message } | Self::Handshake { message } | Self::Protocol { message } | Self::Rpc { message } | Self::Exit { message } => {
+            Self::Spawn { message }
+            | Self::Handshake { message }
+            | Self::Protocol { message }
+            | Self::Rpc { message }
+            | Self::Crashed { message }
+            | Self::Exit { message } => {
                 f.write_str(message)
             }
         }
@@ -90,20 +126,298 @@ impl std::error::Error for ExtHostError {}
 
 struct LiveSession {
     info: ExtensionSessionInfo,
-    child: Child,
+    /// #2299: the watchdog SWAPS this on auto-restart — call()/ping()
+    /// clone it under the registry lock, so every call rides the live
+    /// child's client.
     rpc: Arc<JsonRpcStdioClient>,
     /// Bounded tail of the child's stderr, fed by the drain task (#2023).
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     /// The drain task's handle: a grandchild process can inherit the stderr
-    /// fd and keep the read alive after the child exits, so `stop` aborts it
-    /// instead of waiting for EOF that may never come (#2023 review).
+    /// fd and keep the read alive after the child exits, so `stop` aborts
+    /// it instead of waiting for EOF that may never come (#2023 review).
     drain: tokio::task::JoinHandle<()>,
+    /// #2299: the child died — calls fail as `Crashed`, list() hides the
+    /// session until stop() collects its outcome.
+    dead: Arc<AtomicBool>,
+    /// #2299: stop() owns the outcome now — the watchdog stops restarting.
+    stopping: Arc<AtomicBool>,
+    /// Current child pid (updated on every auto-restart) — the group kill
+    /// targets it.
+    pid: Arc<AtomicUsize>,
+    /// #2299: the watchdog is the ONLY reaper — it reports the ExitStatus
+    /// here (buffered: a crash that preceded stop() still reports
+    /// Exited/Crashed, never a fabricated Killed). `None` = the status is
+    /// UNKNOWN (a wedged waitpid) — reported as a crash, not a clean exit.
+    status_rx: mpsc::Receiver<Option<ExitStatus>>,
+    /// #2299 review: this session's start generation (see ExtensionHost).
+    generation: u64,
 }
 
-/// In-process registry of running extension sessions.
+/// In-process registry of running extension sessions. The Arc is shared
+/// with the watchdog (#2299): auto-restart swaps the registry entry's rpc
+/// in place.
 #[derive(Default)]
 pub struct ExtensionHost {
-    sessions: Mutex<HashMap<String, LiveSession>>,
+    sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
+    /// #2299 review (TOCTOU): one generation per `start` — the watchdog
+    /// swaps a respawn into the registry ONLY while the entry is still
+    /// its own generation, so a stale watchdog from a replaced session
+    /// cannot bleed its rpc/drain into the new one.
+    generation: AtomicU64,
+}
+
+/// Spawn an extension child: its own process group (setsid — stop() kills
+/// the GROUP so grandchildren die too, #2299) and PDEATHSIG so a dead
+/// parent never orphans it (unix; Windows keeps single-pid kill — the Job
+/// Object deferral is noted in #2299).
+fn spawn_extension(executable: &Path, args: &[String]) -> std::io::Result<Child> {
+    let mut cmd = Command::new(executable);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    unsafe {
+        cmd.pre_exec(|| {
+            // Own group: kill(-pgid) reaches the grandchildren.
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Parent death signal — a BACKSTOP, not a guarantee: PDEATHSIG
+            // fires on the death of the CREATING THREAD (tokio workers
+            // live as long as the runtime, so in practice "until the host
+            // dies"), and the fork→prctl window is inherent to pre_exec.
+            // Under bwrap, --die-with-parent is the real mechanism.
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd.spawn()
+}
+
+/// Group kill: the negative pid addresses the child's process group, so a
+/// grandchild that inherited the pipes dies with it (#2299). Windows has no
+/// group primitive here — single-pid kill_on_drop stays the fallback.
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    unsafe {
+        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+    }
+}
+
+/// Drain the stderr pipe into the bounded ring buffer (#2023): an unread
+/// pipe fills (~64K) and a chatty extension blocks mid-write, stalling
+/// every RPC behind its timeout. The task ends on child exit (EOF) or
+/// kill — the `take` cap keeps one gigantic line from inflating memory.
+fn spawn_stderr_drain(
+    stderr: impl AsyncRead + Unpin + Send + 'static,
+    tail: Arc<Mutex<VecDeque<String>>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr);
+        let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
+        loop {
+            buf.clear();
+            match (&mut reader)
+                .take(STDERR_MAX_LINE as u64)
+                .read_until(b'\n', &mut buf)
+                .await
+            {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&buf)
+                        .trim_end_matches(['\n', '\r'])
+                        .to_owned();
+                    let mut ring = tail.lock().await;
+                    if ring.len() >= STDERR_TAIL_LINES {
+                        ring.pop_front();
+                    }
+                    ring.push_back(line);
+                }
+            }
+        }
+    })
+}
+
+/// Run `system.handshake` against a fresh client and parse its answer —
+/// shared by `start` and the #2299 auto-restart path.
+async fn handshake_extension(
+    rpc: &JsonRpcStdioClient,
+    params: &Value,
+) -> Result<(String, Value), ExtHostError> {
+    let handshake = rpc
+        .send_request_timeout("system.handshake", Some(params.clone()), HANDSHAKE_TIMEOUT)
+        .await
+        .map_err(|e| ExtHostError::Handshake {
+            message: format!("system.handshake failed: {e}"),
+        })?;
+    let extension_id = handshake
+        .get("extensionId")
+        .or_else(|| handshake.get("pluginId"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExtHostError::Handshake {
+                message: "system.handshake response without extensionId".into(),
+            }
+        })?
+        .to_owned();
+    let protocol_version = handshake.get("protocolVersion").cloned().unwrap_or(json!(1));
+    Ok((extension_id, protocol_version))
+}
+
+/// #2299: read the ExitStatus — a clean exit, a crash (non-zero code or a
+/// signal), and stop()'s group kill are three different stories, and
+/// `Exited`/`Killed` must not lie about which one happened.
+fn outcome_from_status(status: ExitStatus) -> ExtensionStopOutcome {
+    #[cfg(unix)]
+    let signal = status.signal();
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    if status.success() {
+        ExtensionStopOutcome::Exited {
+            code: status.code(),
+        }
+    } else {
+        ExtensionStopOutcome::Crashed {
+            code: status.code(),
+            signal,
+        }
+    }
+}
+
+/// The session watchdog (#2299): the ONLY reaper of the child process. It
+/// polls `try_wait`, auto-restarts a crashed child (bounded by
+/// MAX_RESTARTS), and reports the ExitStatus to `stop()` through a
+/// buffered channel — a crash that preceded stop() still reports its true
+/// outcome instead of a fabricated Killed.
+#[allow(clippy::too_many_arguments)]
+fn spawn_watchdog(
+    session_id: String,
+    executable: PathBuf,
+    args: Vec<String>,
+    handshake_params: Value,
+    child: Child,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    dead: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
+    pid: Arc<AtomicUsize>,
+    sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
+    status_tx: mpsc::Sender<Option<ExitStatus>>,
+    generation: u64,
+) {
+    tokio::spawn(async move {
+        let mut child = child;
+        pid.store(
+            child.id().map_or(0, |id| id as usize),
+            Ordering::SeqCst,
+        );
+        let mut restarts = 0usize;
+        loop {
+            tokio::time::sleep(WATCHDOG_TICK).await;
+            let status = match child.try_wait() {
+                Ok(Some(st)) => Some(st),
+                Ok(None) => None,
+                // A wedged waitpid: report the death with an UNKNOWN
+                // status rather than poll forever — and rather than
+                // fabricate a clean exit (review round: fail-closed).
+                Err(_) => {
+                    let _ = status_tx.send(None).await;
+                    return;
+                }
+            };
+            let Some(status) = status else { continue };
+            if stopping.load(Ordering::SeqCst) {
+                // stop() owns the outcome — report, exit.
+                let _ = status_tx.send(Some(status)).await;
+                return;
+            }
+            // A crash the host did not ask for: bounded auto-restart, then
+            // the session stays dead (list() hides it; stop() still gets
+            // its outcome through the buffered status).
+            dead.store(true, Ordering::SeqCst);
+            if restarts >= MAX_RESTARTS {
+                let _ = status_tx.send(Some(status)).await;
+                return;
+            }
+            restarts += 1;
+            match respawn_extension(
+                &executable,
+                &args,
+                &handshake_params,
+                &stderr_tail,
+                &sessions,
+                &session_id,
+                generation,
+            )
+            .await
+            {
+                Some(new_child) => {
+                    child = new_child;
+                    pid.store(
+                        child.id().map_or(0, |id| id as usize),
+                        Ordering::SeqCst,
+                    );
+                    dead.store(false, Ordering::SeqCst);
+                }
+                None => {
+                    // Respawn failed (or stop() claimed the session
+                    // mid-restart) — the report still goes out.
+                    let _ = status_tx.send(Some(status)).await;
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// Respawn a crashed child and re-handshake it; the registry entry's rpc
+/// swaps on success (#2299 auto-restart). Returns the new child, or None
+/// when the respawn or the handshake failed — the caller keeps the dead
+/// session (the watcher then reports the original status).
+async fn respawn_extension(
+    executable: &Path,
+    args: &[String],
+    handshake_params: &Value,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+    sessions: &Arc<Mutex<HashMap<String, LiveSession>>>,
+    session_id: &str,
+    generation: u64,
+) -> Option<Child> {
+    let mut child = spawn_extension(executable, args)
+        .map_err(|e| ExtHostError::Spawn {
+            message: format!("respawn extension process: {e}"),
+        })
+        .ok()?;
+    let stderr = child.stderr.take()?;
+    let stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let drain = spawn_stderr_drain(stderr, Arc::clone(stderr_tail));
+    let new_rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
+    if handshake_extension(&new_rpc, handshake_params).await.is_err() {
+        drain.abort();
+        return None;
+    }
+    // Swap the registry entry — unless stop() took it mid-restart, or a
+    // NEW start() replaced the dead entry (generation mismatch): the new
+    // child has no owner then; kill_on_drop takes it down. The previous
+    // drain is aborted, not detached — a parked fd must not leak the task
+    // (review round).
+    let mut guard = sessions.lock().await;
+    match guard.get_mut(session_id) {
+        Some(sess) if sess.generation == generation => {
+            let old_drain = std::mem::replace(&mut sess.drain, drain);
+            old_drain.abort();
+            sess.rpc = new_rpc;
+        }
+        _ => {
+            drain.abort();
+            return None;
+        }
+    }
+    Some(child)
 }
 
 impl ExtensionHost {
@@ -111,7 +425,9 @@ impl ExtensionHost {
         Self::default()
     }
 
-    /// Spawn `executable` with `args`, run `system.handshake`, return session info.
+    /// Spawn `executable` with `args`, run `system.handshake`, return session
+    /// info. The session gains a watchdog (#2299): a crash is detected,
+    /// auto-restarted (bounded), and reported through stop()/list()/call().
     pub async fn start(
         &self,
         session_id: String,
@@ -121,128 +437,56 @@ impl ExtensionHost {
     ) -> Result<ExtensionSessionInfo, ExtHostError> {
         {
             let guard = self.sessions.lock().await;
-            if guard.contains_key(&session_id) {
-                return Err(ExtHostError::AlreadyRunning {
-                    session_id: session_id.clone(),
-                });
+            // A DEAD entry (crashed session awaiting stop()/restart) may be
+            // replaced — only a live session collides (#2299).
+            if let Some(existing) = guard.get(&session_id) {
+                if !existing.dead.load(Ordering::SeqCst) {
+                    return Err(ExtHostError::AlreadyRunning {
+                        session_id: session_id.clone(),
+                    });
+                }
             }
         }
 
-        let mut child = Command::new(&executable)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| {
-                ExtHostError::Spawn {
-                    message: format!("spawn extension process: {e}"),
-                }
-            })?;
+        let mut child = spawn_extension(&executable, &args).map_err(|e| {
+            ExtHostError::Spawn {
+                message: format!("spawn extension process: {e}"),
+            }
+        })?;
 
+        // The handshake failure paths below abort the drain: the session
+        // never lands in the registry, nothing would abort it for us (the
+        // child's kill_on_drop closes the pipe, but an inherited fd could
+        // keep it parked — #2023).
+        let stderr = child.stderr.take().ok_or(ExtHostError::Protocol {
+            message: "extension stderr unavailable".into(),
+        })?;
         let stdin = child
             .stdin
             .take()
-            .ok_or_else(|| {
-            ExtHostError::Protocol {
+            .ok_or(ExtHostError::Protocol {
                 message: "extension stdin unavailable".into(),
-            }
-        })?;
+            })?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| {
-            ExtHostError::Protocol {
+            .ok_or(ExtHostError::Protocol {
                 message: "extension stdout unavailable".into(),
-            }
-        })?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| {
-            ExtHostError::Protocol {
-                message: "extension stderr unavailable".into(),
-            }
-        })?;
-
-        // Drain the stderr pipe into a bounded ring buffer: an unread pipe
-        // fills (~64K) and a chatty extension then blocks mid-write, stalling
-        // every RPC behind its timeout — the session is alive but dead in
-        // practice (#2023). The task ends on child exit (EOF) or kill.
-        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
-            Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
-        let drain = {
-            let tail = Arc::clone(&stderr_tail);
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(stderr);
-                let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
-                loop {
-                    buf.clear();
-                    // `take` caps the READ in bytes: one gigantic line cannot
-                    // inflate the allocation (security review on #2023). A cut
-                    // mid-character decodes lossily; the remainder continues
-                    // as the next entry.
-                    match (&mut reader)
-                        .take(STDERR_MAX_LINE as u64)
-                        .read_until(b'\n', &mut buf)
-                        .await
-                    {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            let line = String::from_utf8_lossy(&buf)
-                                .trim_end_matches(['\n', '\r'])
-                                .to_owned();
-                            let mut ring = tail.lock().await;
-                            if ring.len() >= STDERR_TAIL_LINES {
-                                ring.pop_front();
-                            }
-                            ring.push_back(line);
-                        }
-                    }
-                }
-            })
-        };
-
-        let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
-
-        let handshake = rpc
-            .send_request_timeout(
-                "system.handshake",
-                Some(handshake_params),
-                HANDSHAKE_TIMEOUT,
-            )
-            .await
-            .map_err(|e| {
-                // The session never lands in the registry — nothing would
-                // abort the drain for us (the child's kill_on_drop closes
-                // the pipe, but an inherited fd could keep it parked).
-                drain.abort();
-                ExtHostError::Handshake {
-                    message: format!("system.handshake failed: {e}"),
-                }
             })?;
 
-        let extension_id = handshake
-            .get("extensionId")
-            .or_else(|| handshake.get("pluginId"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                // Same leak concern as the handshake-failure path above: the
-                // session never lands in the registry, nothing aborts the
-                // drain for us. An id-less answer used to become "unknown" —
-                // a missing id is now indistinguishable from nothing at all
-                // only in the error (#2134).
-                drain.abort();
-                ExtHostError::Handshake {
-                    message: "system.handshake response without extensionId".into(),
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
+        let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
+
+        let (extension_id, protocol_version) =
+            match handshake_extension(&rpc, &handshake_params).await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    drain.abort();
+                    return Err(e);
                 }
-            })?
-            .to_owned();
-        let protocol_version = handshake
-            .get("protocolVersion")
-            .cloned()
-            .unwrap_or(json!(1));
+            };
 
         let info = ExtensionSessionInfo {
             session_id: session_id.clone(),
@@ -251,16 +495,48 @@ impl ExtensionHost {
             executable: executable.display().to_string(),
         };
 
+        let dead = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let pid = Arc::new(AtomicUsize::new(0));
+        let (status_tx, status_rx) = mpsc::channel::<Option<ExitStatus>>(1);
+
+        // The watchdog needs its own Arc (the session's copy moves into
+        // the registry below) — respawn writes its drain into the SAME tail.
+        let stderr_tail_wd = Arc::clone(&stderr_tail);
+        let session_id_wd = session_id.clone();
+        // One generation per start — the watchdog's swap key (#2299 review).
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let mut guard = self.sessions.lock().await;
+        // insert() overwrites a dead entry from a previous crash cycle.
         guard.insert(
             session_id,
             LiveSession {
                 info: info.clone(),
-                child,
-                rpc,
+                rpc: Arc::clone(&rpc),
                 stderr_tail,
                 drain,
+                dead: Arc::clone(&dead),
+                stopping: Arc::clone(&stopping),
+                pid: Arc::clone(&pid),
+                status_rx,
+                generation,
             },
+        );
+        drop(guard);
+
+        spawn_watchdog(
+            session_id_wd,
+            executable,
+            args,
+            handshake_params,
+            child,
+            stderr_tail_wd,
+            dead,
+            stopping,
+            pid,
+            Arc::clone(&self.sessions),
+            status_tx,
+            generation,
         );
         Ok(info)
     }
@@ -281,19 +557,32 @@ impl ExtensionHost {
         method: &str,
         params: Option<Value>,
     ) -> Result<Value, ExtHostError> {
-        let rpc = {
+        let (rpc, dead) = {
             let guard = self.sessions.lock().await;
             let session = guard
                 .get(session_id)
                 .ok_or_else(|| ExtHostError::UnknownSession {
-                session_id: session_id.to_owned(),
-            })?;
-            Arc::clone(&session.rpc)
+                    session_id: session_id.to_owned(),
+                })?;
+            (Arc::clone(&session.rpc), Arc::clone(&session.dead))
         };
+        if dead.load(Ordering::SeqCst) {
+            // #2299: a fallen child is distinguishable from "method not
+            // found" — the latter came back alive; this one never will.
+            return Err(ExtHostError::Crashed {
+                message: format!("extension process exited before {method}"),
+            });
+        }
         rpc.send_request(method, params)
             .await
-            .map_err(|e: RpcError| ExtHostError::Rpc {
-                message: e.message,
+            .map_err(|e: RpcError| {
+                if rpc.reader_done() {
+                    // The stream is terminal (EOF / oversize / read error):
+                    // the failure is the process, not the method (#2299).
+                    ExtHostError::Crashed { message: e.message }
+                } else {
+                    ExtHostError::Rpc { message: e.message }
+                }
             })
     }
 
@@ -302,41 +591,76 @@ impl ExtensionHost {
     }
 
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
-        let mut session = {
+        let (rpc, stopping, pid, mut status_rx, drain) = {
             let mut guard = self.sessions.lock().await;
-            guard.remove(session_id).ok_or_else(|| {
+            let session = guard.remove(session_id).ok_or_else(|| {
                 ExtHostError::UnknownSession {
                     session_id: session_id.to_owned(),
                 }
-            })?
+            })?;
+            (
+                session.rpc,
+                session.stopping,
+                session.pid,
+                session.status_rx,
+                session.drain,
+            )
         };
 
-        let _ = session
-            .rpc
+        let _ = rpc
             .send_request_timeout("system.shutdown", None, SHUTDOWN_TIMEOUT)
             .await;
-        session.rpc.close().await;
+        rpc.close().await;
+        // The watchdog stops restarting and reports the status (#2299).
+        stopping.store(true, Ordering::SeqCst);
 
-        // The kill-on-timeout path reports `Killed` instead of passing for
-        // a clean exit — the UI can tell the user what happened (#2134).
-        let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, session.child.wait()).await {
-            Ok(Ok(_)) => Ok(ExtensionStopOutcome::Exited),
-            Ok(Err(e)) => Err(ExtHostError::Exit {
-                message: format!("wait for extension exit: {e}"),
-            }),
-            Err(_) => {
-                let _ = session.child.kill().await;
-                Ok(ExtensionStopOutcome::Killed)
+        // The watchdog is the only reaper: it reports the ExitStatus. A
+        // crash that preceded stop() already left the status BUFFERED in
+        // the channel — the outcome reports Exited/Crashed, never a
+        // fabricated Killed (#2299 done-when).
+        let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, status_rx.recv()).await {
+            Ok(Some(Some(status))) => {
+                // Even a clean exit sweeps the group: a grandchild that
+                // inherited the pipes would otherwise outlive the session.
+                kill_group(pid.load(Ordering::SeqCst) as u32);
+                outcome_from_status(status)
+            }
+            // The status is UNKNOWN (wedged waitpid): report a crash —
+            // fabricating Exited(0) would let a killed-by-signal corpse
+            // read as a clean goodbye (review round). The group sweep
+            // still runs: the grandchildren may be holding the pipes.
+            Ok(Some(None)) => {
+                kill_group(pid.load(Ordering::SeqCst) as u32);
+                ExtensionStopOutcome::Crashed {
+                    code: None,
+                    signal: None,
+                }
+            }
+            // No report coming (the watcher died or never reaped): kill
+            // the group and report what stop() knows.
+            Ok(None) | Err(_) => {
+                kill_group(pid.load(Ordering::SeqCst) as u32);
+                // Best effort: wait the short window for the post-kill
+                // report, then report the kill either way.
+                let _ = tokio::time::timeout(KILL_REPORT_TIMEOUT, status_rx.recv()).await;
+                ExtensionStopOutcome::Killed
             }
         };
         // The child is gone; abort the drain even if an inherited stderr fd
         // (grandchild process) would keep it parked on read (#2023 review).
-        session.drain.abort();
-        outcome
+        drain.abort();
+        Ok(outcome)
     }
 
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
         let guard = self.sessions.lock().await;
-        guard.values().map(|s| s.info.clone()).collect()
+        // #2299: a dead session is evicted from the list — it lingers in
+        // the map only so stop() can still collect its outcome (and so a
+        // restart under the same id replaces it).
+        guard
+            .values()
+            .filter(|s| !s.dead.load(Ordering::SeqCst))
+            .map(|s| s.info.clone())
+            .collect()
     }
 }

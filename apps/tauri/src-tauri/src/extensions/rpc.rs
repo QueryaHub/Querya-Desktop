@@ -108,6 +108,13 @@ impl JsonRpcStdioClient {
         }
     }
 
+    /// #2299: the reader task reached a terminal state (EOF, oversize
+    /// line, read error) — responses can never arrive again. A call that
+    /// fails AFTER this is a process failure (Crashed), not an RPC error.
+    pub fn reader_done(&self) -> bool {
+        self.reader_done.load(Ordering::SeqCst)
+    }
+
     pub async fn send_request(
         &self,
         method: &str,
