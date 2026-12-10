@@ -42,6 +42,7 @@ use commands::{
     ssh_tunnel_list,
     ssh_tunnel_open, ext_host_start, ext_host_call, ext_host_stop,
     ext_host_stderr_tail,
+    ext_registry_scan,
     ext_hello_panel_executable,
 };
 use updates::update_check;
@@ -171,6 +172,7 @@ pub fn run() {
             ext_host_call,
             ext_host_stop,
             ext_host_stderr_tail,
+    ext_registry_scan,
             ext_hello_panel_executable,
         ])
         .run(tauri::generate_context!())

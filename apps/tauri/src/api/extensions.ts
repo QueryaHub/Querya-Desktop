@@ -70,6 +70,40 @@ export async function extHostStop(
   return invoke("ext_host_stop", { sessionId });
 }
 
+/// One installed extension — the manifest IS the identity (#2317, M1).
+export interface InstalledExtension {
+  id: string;
+  name?: string;
+  version?: string;
+  publisher?: string;
+  /** The extension root — contains manifest.json and main. */
+  path: string;
+  /** The resolved executable (path + manifest main), verified a file. */
+  executable: string;
+  sduiPanels: boolean;
+  commands: { id: string; title?: string; category?: string; aliases?: string[] }[];
+  /** "install" = ~/.querya/extensions; "catalog" = the dev sample tree. */
+  source: "install" | "catalog";
+}
+
+/// One silent drop WITH its reason (M5) — the UI lists these instead of
+/// extensions mysteriously not being there.
+export interface RegistrySkip {
+  dir: string;
+  reason: string;
+  source: "install" | "catalog";
+}
+
+/// The whole discovery scan (#2317).
+export interface RegistryScan {
+  installed: InstalledExtension[];
+  skipped: RegistrySkip[];
+}
+
+export async function extRegistryScan(): Promise<RegistryScan> {
+  return invoke("ext_registry_scan");
+}
+
 const HELLO_SESSION = "hello-panel";
 
 /** Start hello-panel, fetch SDUI descriptor, leave session running for the caller. */
