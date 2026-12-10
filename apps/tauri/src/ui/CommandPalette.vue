@@ -55,6 +55,9 @@ watch(
 
 watch(hits, () => {
   selected.value = 0;
+  // #2293 review: the reset lands on the top row — consume any stale
+  // armed flag so the next HOVER does not scroll.
+  scrollActive = false;
 });
 
 function runSelected() {
@@ -71,12 +74,20 @@ function onKey(e: KeyboardEvent) {
     emit("close");
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
-    scrollActive = true;
-    selected.value = Math.min(selected.value + 1, hits.value.length - 1);
+    // #2293 review: arm the scroll only when the clamp actually moves —
+    // a flag armed at the list edge would fire on the next HOVER.
+    const next = Math.min(selected.value + 1, hits.value.length - 1);
+    if (next !== selected.value) {
+      scrollActive = true;
+      selected.value = next;
+    }
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
-    scrollActive = true;
-    selected.value = Math.max(selected.value - 1, 0);
+    const next = Math.max(selected.value - 1, 0);
+    if (next !== selected.value) {
+      scrollActive = true;
+      selected.value = next;
+    }
   } else if (e.key === "Enter") {
     e.preventDefault();
     runSelected();
