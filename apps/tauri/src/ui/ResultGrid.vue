@@ -121,10 +121,26 @@ function render() {
   );
 }
 
+// #2284 S7+G9: one render per frame. A 5k stream bumps the row store per
+// batch (256 rows → ~20 bumps → ~20 synchronous React renders per query),
+// and the ResizeObserver ticks per resize frame. Every trigger coalesces
+// into a single rAF — the render reads the refs at frame time, so the
+// queued render always paints the latest state (same pattern as
+// slidingPill, minus the cancel: first-in-frame wins, later triggers
+// piggyback).
+let renderRaf = 0;
+function scheduleRender() {
+  if (renderRaf !== 0) return;
+  renderRaf = requestAnimationFrame(() => {
+    renderRaf = 0;
+    render();
+  });
+}
+
 function refreshTheme() {
   glideTheme = buildQueryaGlideTheme();
   glidePalette = buildQueryaGridPalette();
-  render();
+  scheduleRender();
 }
 
 onMounted(() => {
@@ -137,7 +153,7 @@ onMounted(() => {
       width: Math.floor(cr.width),
       height: Math.floor(cr.height),
     };
-    render();
+    scheduleRender();
   });
   ro.observe(host.value);
   unsubTheme = subscribeThemeChanges(refreshTheme);
@@ -156,10 +172,14 @@ watch(
     sortColumn,
     sortOrder,
   ],
-  () => render(),
+  () => scheduleRender(),
 );
 
 onBeforeUnmount(() => {
+  if (renderRaf !== 0) {
+    cancelAnimationFrame(renderRaf);
+    renderRaf = 0;
+  }
   unsubTheme?.();
   unsubTheme = null;
   ro?.disconnect();
