@@ -6,15 +6,16 @@ use super::manager::ConnectionSession;
 use super::query::QueryEvent;
 use rusqlite::{Connection, InterruptHandle, OpenFlags};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A streaming connection waits this long for the primary handle's writes to
 /// finish (and vice versa) before surfacing "database is locked" (#2022).
 const STREAM_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Poll granularity of the timeout watcher (#2022 review).
-const WATCHER_TICK: Duration = Duration::from_millis(25);
+/// VM instructions between progress-handler deadline checks (#2279) —
+/// the handler replaces the per-query polling watcher thread.
+const PROGRESS_OPS: i32 = 1000;
 
 pub struct SqliteSession {
     id: ConnectionId,
@@ -32,6 +33,11 @@ pub struct SqliteSession {
     /// Set by `disconnect` before it interrupts: a stream published after
     /// the drain sees this and stops itself (#2022 review TOCTOU).
     disconnecting: Arc<AtomicBool>,
+    /// Cached streaming handle (#2279): open + busy_timeout + pragma were
+    /// per query; a re-run paid them again. Keyed by the read-only flag.
+    stream_cache: Arc<Mutex<Option<(bool, Connection)>>>,
+    /// Opens performed into [stream_cache] — test-visible reuse counter.
+    stream_opens: Arc<AtomicUsize>,
 }
 
 impl SqliteSession {
@@ -48,7 +54,14 @@ impl SqliteSession {
             conn: Arc::clone(&self.conn),
             stream_ctl: Arc::clone(&self.stream_ctl),
             disconnecting: Arc::clone(&self.disconnecting),
+            stream_cache: Arc::clone(&self.stream_cache),
+            stream_opens: Arc::clone(&self.stream_opens),
         }
+    }
+
+    /// Opens performed into the streaming-handle cache (#2279).
+    pub fn stream_opens(&self) -> usize {
+        self.stream_opens.load(Ordering::SeqCst)
     }
 
     pub fn with_connection<T>(
@@ -106,7 +119,7 @@ impl SqliteSession {
     ) -> ConnectionResult<()> {
         // An in-memory database cannot be reopened — stream on the primary
         // handle and keep the mutex for the run. The stray-interrupt probe
-        // below absorbs the one edge the polling watcher cannot: the stream
+        // below absorbs the one edge the deadline check cannot: the stream
         // finished within a tick of the deadline, the interrupt landed on an
         // idle connection, and the NEXT statement would eat it (#2022 review).
         if self.path == ":memory:" {
@@ -142,30 +155,51 @@ impl SqliteSession {
         }
         // A dedicated streaming handle keeps the primary connection — and
         // with it the UI grid on the same database — responsive while a long
-        // stream runs (#2022). Readers do not block readers. No CREATE flag:
-        // a vanished file errors instead of being silently recreated, and
-        // the check is atomic with the open (#2022 review TOCTOU). A
-        // read-only caller (MCP, #2026) opens the handle without write
-        // access — the SQL guard stays the first gate, this is the second.
-        let stream_conn = Connection::open_with_flags(
-            &self.path,
-            if read_only || self.read_only {
-                OpenFlags::SQLITE_OPEN_READ_ONLY
-            } else {
-                OpenFlags::SQLITE_OPEN_READ_WRITE
-            },
-        )
-        .map_err(ConnectionError::from)?;
-        stream_conn
-            .busy_timeout(STREAM_BUSY_TIMEOUT)
+        // stream runs (#2022). No CREATE flag: a vanished file errors
+        // instead of being silently recreated, and the check is atomic with
+        // the open (#2022 review TOCTOU). A read-only caller (MCP, #2026)
+        // opens the handle without write access — the SQL guard stays the
+        // first gate, this is the second.
+        //
+        // #2279: the handle is cached and reused — open + busy_timeout +
+        // pragma used to be per query, and a re-run (sort/filter/refresh
+        // after apply, several tabs) paid them again. The cache mutex is
+        // held for the stream: concurrent streams serialize here, while the
+        // primary handle — and with it the UI grid — stays free (#2022).
+        let ro = read_only || self.read_only;
+        let mut cached = self
+            .stream_cache
+            .lock()
+            .map_err(|_| ConnectionError::io("sqlite stream cache lock poisoned"))?;
+        let needs_open = match cached.as_ref() {
+            Some((flags, _)) => *flags != ro,
+            None => true,
+        };
+        if needs_open {
+            let conn = Connection::open_with_flags(
+                &self.path,
+                if ro {
+                    OpenFlags::SQLITE_OPEN_READ_ONLY
+                } else {
+                    OpenFlags::SQLITE_OPEN_READ_WRITE
+                },
+            )
             .map_err(ConnectionError::from)?;
-        // Page cache is per-connection; WAL itself is file-level and
-        // already set by the primary handle (#2052).
-        stream_conn
-            .execute_batch("PRAGMA cache_size = -16384")
-            .map_err(ConnectionError::from)?;
+            conn.busy_timeout(STREAM_BUSY_TIMEOUT)
+                .map_err(ConnectionError::from)?;
+            // Page cache is per-connection; WAL itself is file-level and
+            // already set by the primary handle (#2052).
+            conn.execute_batch("PRAGMA cache_size = -16384")
+                .map_err(ConnectionError::from)?;
+            self.stream_opens.fetch_add(1, Ordering::SeqCst);
+            *cached = Some((ro, conn));
+        }
+        let stream_conn: &Connection = match cached.as_ref() {
+            Some((_, conn)) => conn,
+            None => unreachable!("cache filled above"),
+        };
         let (result, _fired) = stream_with_deadline(
-            &stream_conn,
+            stream_conn,
             sql,
             limit,
             emit,
@@ -267,7 +301,33 @@ pub fn open_sqlite_with_id(
         conn: Arc::new(Mutex::new(Some(conn))),
         stream_ctl: Arc::new(Mutex::new(Vec::new())),
         disconnecting: Arc::new(AtomicBool::new(false)),
+        stream_cache: Arc::new(Mutex::new(None)),
+        stream_opens: Arc::new(AtomicUsize::new(0)),
     })
+}
+
+/// Clears the connection's progress handler on drop — panic-safe: a stale
+/// deadline closure would interrupt the next statement on a cached stream
+/// connection (#2279).
+struct ProgressHandlerGuard<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> ProgressHandlerGuard<'a> {
+    fn new<F>(conn: &'a Connection, handler: F) -> Self
+    where
+        F: FnMut() -> bool + Send + 'static,
+    {
+        conn.progress_handler(PROGRESS_OPS, Some(handler));
+        Self { conn }
+    }
+}
+
+impl Drop for ProgressHandlerGuard<'_> {
+    fn drop(&mut self) {
+        self.conn
+            .progress_handler(PROGRESS_OPS, None::<fn() -> bool>);
+    }
 }
 
 /// Run a stream, cancelling it through SQLite's interrupt handle when
@@ -278,9 +338,11 @@ pub fn open_sqlite_with_id(
 /// The handle publishes into `ctl` for the duration of the run: concurrent
 /// streams each own one entry, `disconnect` interrupts all of them, and a
 /// stream published after the drain sees `gone` and stops itself (#2022
-/// review). The polling watcher fires at the deadline only while the stream
-/// is still running — a latched interrupt would otherwise poison the next
-/// statement on this connection.
+/// review). Since #2279 the deadline check lives in SQLite's progress
+/// handler — it runs between VM instructions while the statement is live,
+/// so there is no per-query watcher thread, and a latched interrupt cannot
+/// poison the next statement on a cached connection: the handler only
+/// fires while a statement is running and is cleared on scope exit.
 fn stream_with_deadline(
     c: &Connection,
     sql: &str,
@@ -308,30 +370,19 @@ fn stream_with_deadline(
         published.interrupt();
     }
 
-    let running = Arc::new(AtomicBool::new(true));
-    let running_watcher = Arc::clone(&running);
-    let gone_watcher = Arc::clone(gone);
+    let deadline = Instant::now() + timeout;
     let fired = Arc::new(AtomicBool::new(false));
     let fired_watcher = Arc::clone(&fired);
-    let interrupt = Arc::clone(&published);
-    let watcher = std::thread::spawn(move || {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            std::thread::sleep(WATCHER_TICK);
-            if !running_watcher.load(Ordering::SeqCst)
-                || gone_watcher.load(Ordering::SeqCst)
-            {
-                return;
-            }
-        }
-        if running_watcher.load(Ordering::SeqCst) && !gone_watcher.load(Ordering::SeqCst) {
-            interrupt.interrupt();
+    let _handler = ProgressHandlerGuard::new(c, move || {
+        if Instant::now() >= deadline {
             fired_watcher.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
         }
     });
     let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
-    running.store(false, Ordering::SeqCst);
-    let _ = watcher.join();
+    drop(_handler);
     {
         let mut live = match ctl.lock() {
             Ok(guard) => guard,
@@ -492,6 +543,24 @@ mod tests {
             Err(other) => panic!("expected a timeout error, got {other}"),
             Ok(()) => panic!("expected the multi-million-row CTE to exceed 1s"),
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2279: a re-run reuses the cached streaming handle — two streams,
+    /// one open.
+    #[test]
+    fn stream_handle_is_reused_across_runs() {
+        let path = temp_db();
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false)
+            .expect("open");
+        session
+            .execute_streaming("SELECT 1", None, false, |_| Ok(()))
+            .unwrap();
+        session
+            .execute_streaming("SELECT 2", None, false, |_| Ok(()))
+            .unwrap();
+        assert_eq!(session.stream_opens(), 1, "the second run must reuse the handle");
         let _ = std::fs::remove_file(&path);
     }
 
