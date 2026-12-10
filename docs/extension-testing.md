@@ -165,7 +165,8 @@ jobs:
             ghcr.io/queryahub/querya-headless:0.4.19 /ext \
             --target-version 0.5.0 \
             --connect '{"host":"db","port":5432,"username":"querya","password":"querya","database":"querya"}' \
-            --query 'SELECT 1' --junit /out/junit.xml --trace /out/trace.json
+            --query 'SELECT 1' --junit /out/junit.xml --trace /out/trace.json \
+            --strict
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: rpc-trace, path: out/ }
