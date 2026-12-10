@@ -58,3 +58,13 @@ final result = await rpcClient.sendRequest('db.connect', credentialsMap);
 Для `db.query` хост всегда передаёт `params.limit` (Preferences → Max rows in results), чтобы драйвер обрезал результат **до** сериализации. Драйверы обязаны уважать `limit`.
 
 Чанкованный / бинарный framing для очень больших выборок — follow-up; до него bound + `limit` обязательны.
+
+### Реализация в Tauri-хосте (#2295)
+
+`JsonRpcStdioClient` (apps/tauri/src-tauri/src/extensions/rpc.rs) повторяет контракт:
+
+- **Кап строки** считается в байтах **до** декода поверх потокового чтения чанками по 64 KiB: строка не буферизуется целиком до проверки, переполнение fail-closed (все pending RPC завершаются ошибкой), текст ошибки в форме Flutter'ного `JsonRpcPayloadTooLargeException` («JSON-RPC line is N bytes (max 33554432)…»).
+- **Декод больших строк** (> 64 KiB) уходит в `tokio::task::spawn_blocking` — Rust-эквивалент isolate из таблицы выше.
+- **Backpressure** на tokio-стороне неотъемлемая: ребёнок видит полный pipe между чанками, каждая строка декодится и диспатчится до следующего чтения; явная пауза Flutter на 256 строк / 16 MiB существует потому, что Dart буферизует собственный stream, — в Rust-порту она не нужна.
+
+**Расхождение таймаутов (зафиксировано):** Tauri-хост — `DEFAULT_TIMEOUT` = **10 s** (`rpc.rs`), Flutter — **30 s** (`lib/core/extensions/rpc/json_rpc_stdio_client.dart`). Tauri-клиент для длинных операций имеет `send_request_timeout`; выравнивание на 30 s отложено до первого драйвера, который его потребует.
