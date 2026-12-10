@@ -51,9 +51,10 @@ export type ExtHostError =
   | { kind: "spawn"; message: string }
   | { kind: "handshake"; message: string }
   | { kind: "protocol"; message: string }
-  | { kind: "rpc"; message: string }
+  | { kind: "rpc"; message: string; code?: number | null }
   | { kind: "crashed"; message: string }
   | { kind: "manifest"; message: string }
+  | { kind: "catalog"; message: string }
   | { kind: "exit"; message: string };
 
 /// Recent stderr lines from the extension child (#2301; #2023's ring
