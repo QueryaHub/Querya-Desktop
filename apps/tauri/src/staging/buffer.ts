@@ -225,7 +225,8 @@ export class StagingBuffer {
   toApplySnapshot(): {
     columns: string[];
     primaryKeys: string[];
-    originalRows: string[][];
+    originalRowCount: number;
+    originalRowsDelta: { row: number; values: string[] }[];
     modifiedCells: { row: number; col: number; value: string }[];
     insertedRows: string[][];
     deletedRowIndices: number[];
@@ -237,10 +238,20 @@ export class StagingBuffer {
       }
     }
     const original = this.ensureOriginalRows();
+    // #2277: delta wire — only the rows the apply plan reads (edited +
+    // deleted) carry values; a 5000-row table with three edits ships three.
+    const deltaRows = new Set<number>([
+      ...this.modifiedCells.keys(),
+      ...this.deletedRowIndices,
+    ]);
+    const originalRowsDelta = [...deltaRows]
+      .sort((a, b) => a - b)
+      .map((row) => ({ row, values: [...(original[row] ?? [])] }));
     return {
       columns: [...this.columns],
       primaryKeys: [...this.primaryKeys],
-      originalRows: original.map((r) => [...r]),
+      originalRowCount: original.length,
+      originalRowsDelta,
       modifiedCells,
       insertedRows: this.insertedRows.map((r) => [...r]),
       deletedRowIndices: [...this.deletedRowIndices],
