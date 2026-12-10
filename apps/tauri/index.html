@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- #2289: the two faces the first frame paints with — preloading
+         them closes the FOUT (font-display: swap alone renders the
+         fallback first and reflows on load). crossorigin is required
+         for font preloads even same-origin. -->
+    <link
+      rel="preload"
+      href="/fonts/Geist-Regular.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/Geist-SemiBold.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <title>Querya</title>
   </head>
   <body>
