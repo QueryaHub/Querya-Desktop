@@ -72,14 +72,19 @@ export async function extHostStop(
 const HELLO_SESSION = "hello-panel";
 
 /** Start hello-panel, fetch SDUI descriptor, leave session running for the caller. */
-export async function mountHelloPanel(): Promise<{
+export async function mountHelloPanel(
+  sessionId: string = HELLO_SESSION,
+): Promise<{
   sessionId: string;
   descriptor: SduiPanelNode;
 }> {
+  // The session id is a PARAMETER (#2302): the dialog mounts once per
+  // boot with a generation-keyed id, so a re-entrant open can never stop
+  // the session an in-flight boot just created.
   const executable = await resolveHelloPanelExecutable();
-  await extHostStop(HELLO_SESSION).catch(() => undefined);
+  await extHostStop(sessionId).catch(() => undefined);
   await extHostStart({
-    sessionId: HELLO_SESSION,
+    sessionId,
     executable,
     handshakeParams: {
       // queryaVersion is injected by the host (#2300): a UI hardcode
@@ -88,17 +93,17 @@ export async function mountHelloPanel(): Promise<{
     },
   });
   try {
-    const raw = await extHostCall(HELLO_SESSION, "panel.get");
+    const raw = await extHostCall(sessionId, "panel.get");
     const descriptor = parseSduiPanel(raw);
-    return { sessionId: HELLO_SESSION, descriptor };
+    return { sessionId, descriptor };
   } catch (err) {
     // #2301: capture the child's stderr WHILE the session is still alive —
     // after stop() the diagnostics go with it. (When START itself failed
     // the session never registered, and the tail is simply empty.)
-    const tail = await extHostStderrTail(HELLO_SESSION).catch(
+    const tail = await extHostStderrTail(sessionId).catch(
       () => [] as string[],
     );
-    await extHostStop(HELLO_SESSION).catch(() => undefined);
+    await extHostStop(sessionId).catch(() => undefined);
     const wrapped = err instanceof Error ? err : new Error(String(err));
     (wrapped as Error & { stderrTail?: string[] }).stderrTail = tail;
     throw wrapped;
