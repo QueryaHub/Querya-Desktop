@@ -303,10 +303,16 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             query::write_f64_json(out, v);
             true
         }),
-        CellKind::Numeric => written_str!(decode::<rust_decimal::Decimal>(raw)
-            .map(|v| v.normalize().to_string())),
+        // #2292 R12: decimal straight into the buffer — no temp String.
+        CellKind::Numeric => decode::<rust_decimal::Decimal>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v.normalize());
+            true
+        }),
         CellKind::Money => {
-            written_str!(decode::<PgMoney>(raw).map(|v| v.to_decimal(2).normalize().to_string()))
+            decode::<PgMoney>(raw).is_some_and(|v| {
+                query::write_display_json(out, &v.to_decimal(2).normalize());
+                true
+            })
         }
         CellKind::Text => written_str!(decode::<String>(raw)),
         CellKind::Json => decode::<serde_json::Value>(raw).is_some_and(|v| {
@@ -321,7 +327,10 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
         CellKind::Timetz => written_str!(decode::<PgTimeTz<NaiveTime, FixedOffset>>(raw)
             .map(|v| format!("{}{}", v.time, v.offset))),
         CellKind::Interval => written_str!(decode::<PgInterval>(raw).map(|v| format_interval(&v))),
-        CellKind::Bytea => written_str!(decode::<Vec<u8>>(raw).map(|v| bytes_to_hex(&v))),
+        CellKind::Bytea => decode::<Vec<u8>>(raw).is_some_and(|v| {
+            query::write_hex0x(out, &v);
+            true
+        }),
         CellKind::Uuid => written_str!(decode::<uuid::Uuid>(raw).map(|v| v.to_string())),
         CellKind::Oid => decode::<Oid>(raw).is_some_and(|v| {
             query::write_i64_json(out, i64::from(v.0));
@@ -425,7 +434,7 @@ fn write_textish_fallback(out: &mut String, row: &PgRow, i: usize, type_name: &s
         }
     }
     if let Ok(v) = row.try_get::<Vec<u8>, _>(i) {
-        query::write_json_str(out, &bytes_to_hex(&v));
+        query::write_hex0x(out, &v);
         return true;
     }
     query::write_json_str(out, &format!("<{type_name}>"));
@@ -469,15 +478,7 @@ fn format_interval(v: &PgInterval) -> String {
     }
 }
 
-fn bytes_to_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0xf) as usize] as char);
-    }
-    out
-}
+
 
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64

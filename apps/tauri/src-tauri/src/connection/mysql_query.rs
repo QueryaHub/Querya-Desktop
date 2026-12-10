@@ -230,18 +230,18 @@ fn write_mysql_cell_decoded(
                 query::write_f64_json(out, v);
                 true
             }),
-        CellKind::Decimal => decode::<Decimal>(raw)
-            .is_some_and(|v| {
-                query::write_json_str(out, &v.normalize().to_string());
-                true
-            }),
+        // #2292 R12: decimal straight into the buffer — no temp String.
+        CellKind::Decimal => decode::<Decimal>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v.normalize());
+            true
+        }),
         CellKind::Text => decode::<String>(raw)
             .is_some_and(|v| {
                 query::write_json_str(out, &v);
                 true
             }),
         CellKind::Bytes => decode::<Vec<u8>>(raw).is_some_and(|v| {
-            query::write_json_str(out, &bytes_to_hex(&v));
+            query::write_hex0x(out, &v);
             true
         }),
         CellKind::Date => decode::<NaiveDate>(raw).is_some_and(|v| {
@@ -275,7 +275,7 @@ fn write_mysql_cell_decoded(
                 return true;
             }
             decode::<Vec<u8>>(raw).is_some_and(|v| {
-                query::write_json_str(out, &bytes_to_hex(&v));
+                query::write_hex0x(out, &v);
                 true
             })
         }
@@ -289,15 +289,7 @@ where
     T::decode(raw).ok()
 }
 
-fn bytes_to_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(2 + bytes.len() * 2);
-    s.push_str("0x");
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(s, "{b:02x}");
-    }
-    s
-}
+
 
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
