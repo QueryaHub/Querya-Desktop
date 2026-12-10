@@ -39,7 +39,7 @@ const showAll = ref(false);
    the cap used to collapse on unrelated loads. Reset it when the search
    term changes instead — the moment the result set truly differs. */
 watch(
-  () => tree.stateOf(props.connectionId).filter,
+  () => tree.peek(props.connectionId)?.filter ?? "",
   () => {
     showAll.value = false;
   },
@@ -60,8 +60,9 @@ const emit = defineEmits<{
  * filtered to empty — it renders the "No matching …" row instead
  * (Flutter pg_tree.dart:880-886).
  */
-const q = computed(() =>
-  tree.stateOf(props.connectionId).filter.trim().toLowerCase(),
+const q = computed(
+  () =>
+    (tree.peek(props.connectionId)?.filter ?? "").trim().toLowerCase(),
 );
 
 
