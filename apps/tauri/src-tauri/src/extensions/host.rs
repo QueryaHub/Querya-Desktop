@@ -619,7 +619,16 @@ impl ExtensionHost {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let scratch_for_session = spec.scratch.clone();
         let mut guard = self.sessions.lock().await;
-        // insert() overwrites a dead entry from a previous crash cycle.
+        // insert() overwrites a dead entry from a previous crash cycle —
+        // COLLECT it first (review round): abort its drain, sweep its
+        // group (a dead child can leave grandchildren holding the pipes),
+        // and remove its scratch. The old status_rx drops with it — the
+        // old watcher's send simply fails.
+        if let Some(old) = guard.remove(&session_id) {
+            old.drain.abort();
+            kill_group(old.pid.load(Ordering::SeqCst) as u32);
+            let _ = std::fs::remove_dir_all(&old.scratch);
+        }
         guard.insert(
             session_id,
             LiveSession {
