@@ -66,7 +66,11 @@ function upsertSortedMeta(list: RedisKeyMeta[], m: RedisKeyMeta) {
     else hi = mid;
   }
   const existing = list[lo];
-  if (existing && existing.key.localeCompare(m.key) === 0) {
+  // Equality on the raw key — the binary-search comparator is a COLLATION
+  // (localeCompare), and two distinct keys can compare equal under it;
+  // only === decides replace-vs-insert, so collation-equal keys both
+  // survive (the old Map dedup had exactly these semantics).
+  if (existing && existing.key === m.key) {
     list[lo] = m;
   } else {
     list.splice(lo, 0, m);
@@ -95,7 +99,21 @@ async function loadKeys(reset: boolean) {
     });
     // A newer load owns the pane now — the stale page is dropped whole.
     if (gen !== loadGen) return;
-    for (const m of page.metas) upsertSortedMeta(metas.value, m);
+    const list = metas.value;
+    // #2291 review: keep the anchor row (first visible) under the same
+    // pixel offset — a sorted upsert landing ABOVE the viewport pushes
+    // the content down under a fixed scrollTop, shifting the visible
+    // rows. scrollTop += the distance the anchor moved; the scroll event
+    // re-syncs listTop.
+    const anchorIdx = windowStart.value;
+    const anchorKey = keysListEl.value ? list[anchorIdx]?.key : undefined;
+    for (const m of page.metas) upsertSortedMeta(list, m);
+    if (keysListEl.value && anchorKey !== undefined && listHeight.value > 0) {
+      const newIdx = list.findIndex((m) => m.key === anchorKey);
+      if (newIdx >= 0 && newIdx !== anchorIdx) {
+        keysListEl.value.scrollTop += (newIdx - anchorIdx) * keyRowH.value;
+      }
+    }
     cursor.value = page.nextCursor;
   } catch (err) {
     if (gen !== loadGen) return;
