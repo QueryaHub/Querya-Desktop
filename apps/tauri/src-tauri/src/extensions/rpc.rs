@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex};
@@ -38,6 +38,11 @@ const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
 /// fails the write; the write path re-arms the same line once (below),
 /// and a second timeout fails the request — bounded, never corrupting.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Portion of the request budget reserved for the post-deadline newline
+/// sentinel (#2295 review): the write phase runs against the remainder, so
+/// the sentinel always has a live slice left and the one-deadline
+/// invariant still holds.
+const SENTINEL_RESERVE: Duration = Duration::from_millis(250);
 /// Bound on waiting for the stdin lock. The previous writer's hold is capped
 /// at [WRITE_TIMEOUT], so this covers the common queue; a caller that loses
 /// the race fails fast instead of parking past its own budget. Lock time is
@@ -144,9 +149,11 @@ impl JsonRpcStdioClient {
         // The whole write phase — lock, first attempt, terminator, re-arm —
         // runs under one deadline derived from the caller's request budget,
         // so a parked child cannot push caller-visible latency past the
-        // nominal timeout no matter how the inner bounds stack.
+        // nominal timeout no matter how the inner bounds stack. The outer
+        // Err arm's sentinel below spends only what the budget leaves.
+        let write_started = Instant::now();
         let write = tokio::time::timeout(
-            timeout,
+            timeout.saturating_sub(SENTINEL_RESERVE),
             write_phase(&self.stdin, &format!("{payload}\n"), method),
         )
         .await;
@@ -156,15 +163,21 @@ impl JsonRpcStdioClient {
             Err(_) => {
                 // The outer deadline cancelled the phase mid-write: close
                 // the partial line so the next writer's line parses
-                // cleanly, bounded by the same 1 s as the inner sentinels.
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(1),
-                    async {
-                        let mut stdin = self.stdin.lock().await;
-                        stdin.write_all(b"\n").await
-                    },
-                )
-                .await;
+                // cleanly — under what the budget leaves, so the
+                // one-deadline invariant holds. A fully spent budget skips
+                // the sentinel; the partial line then merges with the next
+                // writer's (documented best-effort).
+                let remaining = timeout.saturating_sub(write_started.elapsed());
+                if !remaining.is_zero() {
+                    let _ = tokio::time::timeout(
+                        remaining,
+                        async {
+                            let mut stdin = self.stdin.lock().await;
+                            stdin.write_all(b"\n").await
+                        },
+                    )
+                    .await;
+                }
                 Some(format!(
                     "write RPC request \"{method}\" exceeded the {timeout:?} request budget"
                 ))
