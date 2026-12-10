@@ -19,21 +19,42 @@ import StatusBar from "./ui/StatusBar.vue";
 import WorkspaceEmptyHero from "./ui/WorkspaceEmptyHero.vue";
 import QueryaDivider from "./ui/QueryaDivider.vue";
 import ConnectionHome from "./ui/ConnectionHome.vue";
-import PreferencesDialog from "./ui/PreferencesDialog.vue";
-import CommandPalette from "./ui/CommandPalette.vue";
-import QuickSwitcher from "./ui/QuickSwitcher.vue";
-import WelcomeTourDialog from "./ui/WelcomeTourDialog.vue";
-import AboutDialog from "./ui/AboutDialog.vue";
-import SduiSampleDialog from "./ui/sdui/SduiSampleDialog.vue";
-import HelloPanelDialog from "./ui/sdui/HelloPanelDialog.vue";
-import NewFolderDialog from "./ui/NewFolderDialog.vue";
-import ReauthPasswordDialog from "./ui/ReauthPasswordDialog.vue";
-import NewConnectionDialog, {
-  type MongoConnectPayload,
-  type MysqlConnectPayload,
-  type PostgresConnectPayload,
-  type RedisConnectPayload,
-  type SqliteConnectPayload,
+// #2290 H3/B4: the ten dialogs render on action, not on boot — async
+// them out of the entry chunk (the defineAsyncComponent pattern already
+// used by TableObjectView/ConnectionHome). Type-only imports stay: they
+// pull no runtime code.
+const PreferencesDialog = defineAsyncComponent(
+  () => import("./ui/PreferencesDialog.vue"),
+);
+const CommandPalette = defineAsyncComponent(() => import("./ui/CommandPalette.vue"));
+const QuickSwitcher = defineAsyncComponent(
+  () => import("./ui/QuickSwitcher.vue"),
+);
+const WelcomeTourDialog = defineAsyncComponent(
+  () => import("./ui/WelcomeTourDialog.vue"),
+);
+const AboutDialog = defineAsyncComponent(() => import("./ui/AboutDialog.vue"));
+const SduiSampleDialog = defineAsyncComponent(
+  () => import("./ui/sdui/SduiSampleDialog.vue"),
+);
+const HelloPanelDialog = defineAsyncComponent(
+  () => import("./ui/sdui/HelloPanelDialog.vue"),
+);
+const NewFolderDialog = defineAsyncComponent(
+  () => import("./ui/NewFolderDialog.vue"),
+);
+const ReauthPasswordDialog = defineAsyncComponent(
+  () => import("./ui/ReauthPasswordDialog.vue"),
+);
+const NewConnectionDialog = defineAsyncComponent(
+  () => import("./ui/NewConnectionDialog.vue"),
+);
+import type {
+  MongoConnectPayload,
+  MysqlConnectPayload,
+  PostgresConnectPayload,
+  RedisConnectPayload,
+  SqliteConnectPayload,
 } from "./ui/NewConnectionDialog.vue";
 
 const shell = useShellStore();
