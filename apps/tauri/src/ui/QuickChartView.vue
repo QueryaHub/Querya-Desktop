@@ -20,6 +20,7 @@ import {
   type ChartAggregation,
   type QuickChartType,
   rowsToChartStrings,
+  sampleChartRows,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
@@ -59,7 +60,14 @@ const valueCol = ref<number | null>(null);
 const aggregation = ref<ChartAggregation>("none");
 const topN = ref<number | null>(DEFAULT_TOP_N);
 
-const stringRows = computed(() => rowsToChartStrings(props.rows));
+const stringRows = computed(() => {
+  // #2285 G3+G4: sample before stringify (one bounded pass, not four
+  // full ones) and read the revision counter — rows mutate in place
+  // behind it, so an identity-only dep froze the chart at the first
+  // snapshot while streaming (#2050).
+  void props.revision;
+  return rowsToChartStrings(sampleChartRows(props.rows));
+});
 const numeric = computed(() =>
   numericColumns(props.columns, stringRows.value),
 );
@@ -183,12 +191,18 @@ function exportChart(kind: "png" | "svg") {
   a.click();
 }
 
+// #2285 G5: notMerge rebuilds the whole ECharts option per revision
+// batch. Data-only updates merge (series data by index); a type change
+// (bar↔line↔pie) swaps the option shape, so only that takes notMerge.
+let lastRenderType: QuickChartType | null = null;
+
 function renderChart() {
   if (!host.value || valueCol.value == null) {
     chart?.clear();
     return;
   }
   if (!chart) chart = echarts.init(host.value, undefined, { renderer: "canvas" });
+  const fresh = lastRenderType !== chartType.value;
   chart.setOption(
     toEchartsOption({
       type: chartType.value,
@@ -197,16 +211,20 @@ function renderChart() {
       dark: dark.value,
       animationMs: animationMs.value,
     }),
-    true,
+    fresh,
   );
+  lastRenderType = chartType.value;
 }
 
 // columns get a fresh identity per query; rows change in place behind the
 // revision counter — watching the counter skips the deep 5000×N scan (#2050).
+// #2285 G5: a revision bump repaints with the CURRENT selections; only a
+// new result set (columns identity change) recomputes the defaults — the
+// old path reset the user's topN/label picks on every streamed batch.
 watch(
   () => [props.columns, props.revision] as const,
-  () => {
-    recomputeDefaults();
+  (next, prev) => {
+    if (prev == null || prev[0] !== next[0]) recomputeDefaults();
     renderChart();
   },
 );
@@ -225,6 +243,8 @@ function bindHost(el: HTMLElement | null) {
   ro = null;
   chart?.dispose();
   chart = null;
+  // A fresh ECharts instance needs the full option again (#2285 G5).
+  lastRenderType = null;
   if (el) {
     chart = echarts.init(el);
     ro = new ResizeObserver(() => chart?.resize());

@@ -234,6 +234,27 @@ export function defaultLabelColumn(
   return null;
 }
 
+/**
+ * #2285 G3: the chart pipeline samples the matrix BEFORE stringify —
+ * evenly spaced rows including the first and last (shape-preserving, the
+ * way Flutter's downsample keeps peaks), bounded like the grid's width
+ * sample (#2044). Every downstream pass (numericColumns, defaultAggregation,
+ * parsePoints/topN) then runs on the sample: one bounded pass instead of
+ * four full ones.
+ */
+export const CHART_SAMPLE_ROWS = 500;
+
+export function sampleChartRows(rows: unknown[][]): unknown[][] {
+  const n = rows.length;
+  if (n <= CHART_SAMPLE_ROWS) return rows;
+  const out: unknown[][] = new Array(CHART_SAMPLE_ROWS);
+  const last = n - 1;
+  for (let i = 0; i < CHART_SAMPLE_ROWS; i++) {
+    out[i] = rows[Math.round((i * last) / (CHART_SAMPLE_ROWS - 1))]!;
+  }
+  return out;
+}
+
 export function rowsToChartStrings(rows: unknown[][]): string[][] {
   return rows.map((row) =>
     row.map((cell) => {
