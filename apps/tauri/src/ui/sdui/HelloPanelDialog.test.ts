@@ -165,6 +165,23 @@ describe("HelloPanelDialog", () => {
     expect(trace.attributes("aria-live")).toBe("polite");
   });
 
+  it("a boot resolving after unmount collects its session (#2302)", async () => {
+    let resolveMount: (v: typeof MOUNTED) => void = () => {};
+    vi.mocked(mountHelloPanel).mockReturnValue(
+      new Promise((resolve) => {
+        resolveMount = resolve;
+      }),
+    );
+    const wrapper = dialog();
+    await wrapper.setProps({ open: true });
+    wrapper.unmount();
+    resolveMount(MOUNTED);
+    await flushPromises();
+    // The zombie session went through the SAME stop path as teardown —
+    // no lingering child, no write into a dead component.
+    expect(extHostStop).toHaveBeenCalledWith(MOUNTED.sessionId);
+  });
+
   it("round-trips the ping action and traces the reply", async () => {
     const wrapper = dialog();
     await open(wrapper);
