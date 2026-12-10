@@ -20,6 +20,19 @@ html.q-theme-anim *::after {
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* #2288 H4: the two heaviest subtrees opt out — CodeMirror's token spans
+   and the Glide grid internals carry few theme-colored surfaces worth a
+   320ms transition track each; attaching six transition properties to
+   every node of both was the style-recalc cost of the bare `*` rule. */
+html.q-theme-anim .cm-editor,
+html.q-theme-anim .cm-editor *,
+html.q-theme-anim .cm-editor *::before,
+html.q-theme-anim .cm-editor *::after,
+html.q-theme-anim .result-grid,
+html.q-theme-anim .result-grid * {
+  transition-property: none;
+}
+
 *,
 *::before,
 *::after {

@@ -432,9 +432,12 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--q-canvas);
   color: var(--q-foreground);
-  /* Flutter ui_scale — keep off modal ancestors (backdrop-filter / bokeh). */
+  /* Flutter ui_scale — keep off modal ancestors (backdrop-filter / bokeh).
+     #2288 H5: zoom is a layout property — transitioning it rebuilt the
+     whole subtree's layout per frame. The scale change now lands in one
+     layout pass (no transition); the theme cross-fade keeps the smooth
+     channel where it is composited. */
   zoom: var(--q-ui-scale);
-  transition: zoom var(--q-motion-slow) var(--q-motion-ease);
 }
 
 .body {
