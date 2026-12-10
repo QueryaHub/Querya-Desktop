@@ -34,6 +34,36 @@ fn main() {
         .position(|a| a == "--flood-stdout-bytes")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok());
+    // `--exit-after N --exit-code C`: answer N requests, then exit with C
+    // — a crash the host must tell apart from "method not found" (#2299).
+    let exit_after: Option<usize> = args
+        .iter()
+        .position(|a| a == "--exit-after")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse().ok());
+    let exit_code: i32 = args
+        .iter()
+        .position(|a| a == "--exit-code")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    // `--sleeper`: spawn a `sleep 300` grandchild inheriting stdio — the
+    // pipes stay open past the child, so only a GROUP kill releases them
+    // (#2299: stop() kills the grandchildren too). The pid lands in
+    // `--sleeper-pid <path>` for the test to check after stop().
+    let sleeper = args.iter().any(|a| a == "--sleeper");
+    let sleeper_pid_file: Option<String> = args
+        .iter()
+        .position(|a| a == "--sleeper-pid")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
+    if sleeper {
+        if let Ok(grandchild) = std::process::Command::new("sleep").arg("300").spawn() {
+            if let Some(path) = &sleeper_pid_file {
+                let _ = std::fs::write(path, grandchild.id().to_string());
+            }
+        }
+    }
     // `--stall-after N`: answer the first N requests, then park — never
     // read (or answer) another one. The host's stdin pipe fills under a
     // parked child, so the write phase gets its own boundedness test
@@ -109,6 +139,11 @@ fn main() {
             break;
         }
         answered += 1;
+        if let Some(n) = exit_after {
+            if answered >= n {
+                std::process::exit(exit_code);
+            }
+        }
     }
 }
 

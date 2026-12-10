@@ -35,8 +35,13 @@ export async function extHostCall(
   return invoke("ext_host_call", { sessionId, method, params: params ?? null });
 }
 
-/** How an extension session's child ended during stop (#2134). */
-export type ExtensionStopOutcome = { kind: "exited" } | { kind: "killed" };
+/** How an extension session's child ended during stop (#2134, #2299):
+ * a crash reports `crashed` with its exit status — never a fabricated
+ * `killed`. */
+export type ExtensionStopOutcome =
+  | { kind: "exited"; code?: number | null }
+  | { kind: "crashed"; code: number | null; signal: number | null }
+  | { kind: "killed" };
 
 /** Typed extension-host failures from the Rust `ExtHostError` (#2126). */
 export type ExtHostError =
@@ -47,6 +52,7 @@ export type ExtHostError =
   | { kind: "handshake"; message: string }
   | { kind: "protocol"; message: string }
   | { kind: "rpc"; message: string }
+  | { kind: "crashed"; message: string }
   | { kind: "exit"; message: string };
 
 export async function extHostStop(
