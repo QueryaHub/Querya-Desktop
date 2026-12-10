@@ -123,6 +123,8 @@ impl StagingBuffer {
 
 pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
     let table_ref = quote_qualified_table(input.table_name, input.schema, input.dialect);
+    // #2280: identifiers, normalized keys, types and meta resolve once.
+    let ctx = PlanContext::new(&input);
     let mut statements = Vec::new();
 
     // 1. UPDATE
@@ -139,22 +141,15 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
             if col_index >= input.columns.len() {
                 continue;
             }
-            let col_name = &input.columns[col_index];
-            let quoted_col = quote_identifier(&unquote_identifier(col_name), input.dialect);
-            let col_type = lookup_data_type(input.column_data_types, col_name);
-            let literal = format_literal(staged_val, input.dialect, col_type.as_deref());
+            let quoted_col = ctx.quoted(col_index);
+            let col_type = ctx.type_of(col_index);
+            let literal = format_literal(staged_val, input.dialect, col_type);
             set_clauses.push(format!("{quoted_col} = {literal}"));
         }
         if set_clauses.is_empty() {
             continue;
         }
-        let where_clause = build_where_clause(
-            input.columns,
-            input.primary_keys,
-            orig_row,
-            input.dialect,
-            input.column_data_types,
-        );
+        let where_clause = build_where_clause(&ctx, orig_row);
         statements.push(TableMutationStatement {
             mutation_type: MutationType::Update,
             sql: format!(
@@ -169,8 +164,8 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
     for (i, row) in input.inserted_rows.iter().enumerate() {
         let mut col_names = Vec::new();
         let mut values = Vec::new();
-        for (c, col_name) in input.columns.iter().enumerate() {
-            let meta = lookup_column_meta(input.column_meta, col_name);
+        for (c, _col_name) in input.columns.iter().enumerate() {
+            let meta = ctx.meta_of(c);
             if meta.is_some_and(|m| m.omit_on_insert) {
                 continue;
             }
@@ -186,15 +181,11 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
                     continue;
                 }
             }
-            let quoted_col = quote_identifier(&unquote_identifier(col_name), input.dialect);
-            let col_type = lookup_data_type(input.column_data_types, col_name)
-                .or_else(|| meta.map(|m| m.data_type.clone()));
-            col_names.push(quoted_col);
-            values.push(format_literal(
-                cell_val,
-                input.dialect,
-                col_type.as_deref(),
-            ));
+            col_names.push(ctx.quoted(c).to_owned());
+            let col_type = ctx
+                .type_of(c)
+                .or_else(|| meta.map(|m| m.data_type.as_str()));
+            values.push(format_literal(cell_val, input.dialect, col_type));
         }
         let sql = if col_names.is_empty() {
             match input.dialect {
@@ -221,13 +212,7 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
             continue;
         }
         let orig_row = &input.original_rows[row_index];
-        let where_clause = build_where_clause(
-            input.columns,
-            input.primary_keys,
-            orig_row,
-            input.dialect,
-            input.column_data_types,
-        );
+        let where_clause = build_where_clause(&ctx, orig_row);
         statements.push(TableMutationStatement {
             mutation_type: MutationType::Delete,
             sql: format!("DELETE FROM {table_ref} WHERE {where_clause}"),
@@ -240,7 +225,7 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
         table_name: input.table_name.to_string(),
         schema: input.schema.map(str::to_string),
         statements,
-        has_primary_key: has_matching_primary_key(input.columns, input.primary_keys),
+        has_primary_key: has_matching_primary_key(&ctx),
     }
 }
 
@@ -333,6 +318,120 @@ pub fn unquote_identifier(identifier: &str) -> String {
 
 fn normalize_identifier(identifier: &str) -> String {
     unquote_identifier(identifier).to_ascii_lowercase()
+}
+
+/// Per-plan caches (#2280): identifiers, normalized keys, data types and
+/// column meta resolve ONCE per plan instead of per cell/row — a 50-column
+/// table with hundreds of staged edits used to re-normalize the schema tens
+/// of thousands of times per apply.
+struct PlanContext<'a> {
+    dialect: SqlDialect,
+    columns: &'a [String],
+    primary_keys: &'a [String],
+    /// Quoted form per column index — stable across rows.
+    quoted: Vec<String>,
+    /// Lowercase unquoted key per column index.
+    norm: Vec<String>,
+    /// Normalized PK names for WHERE matching.
+    pk_norm: Vec<String>,
+    /// Normalized data-type keys → borrowed type names.
+    types: Vec<(String, &'a str)>,
+    /// Resolved meta per column index — the exact→unquoted→normalized
+    /// cascade of `lookup_column_meta`, resolved once per plan (#2280).
+    metas_of: Vec<Option<&'a StagingColumnMeta>>,
+}
+
+impl<'a> PlanContext<'a> {
+    fn new(input: &GeneratePlanInput<'a>) -> Self {
+        let quoted = input
+            .columns
+            .iter()
+            .map(|c| quote_identifier(&unquote_identifier(c), input.dialect))
+            .collect();
+        let norm = input
+            .columns
+            .iter()
+            .map(|c| normalize_identifier(c))
+            .collect();
+        let pk_norm = input
+            .primary_keys
+            .iter()
+            .map(|pk| normalize_identifier(pk))
+            .collect();
+        let types = input
+            .column_data_types
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (normalize_identifier(k), v.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // The exact→unquoted→normalized cascade of the old
+        // lookup_column_meta, resolved per column index once (#2280): a
+        // case-variant meta key still resolves to the exact match first.
+        let metas_of = input
+            .columns
+            .iter()
+            .map(|col| {
+                input.column_meta.and_then(|m| {
+                    if let Some(v) = m.get(col.as_str()) {
+                        return Some(v);
+                    }
+                    let unquoted = unquote_identifier(col);
+                    if let Some(v) = m.get(unquoted.as_str()) {
+                        return Some(v);
+                    }
+                    let norm = normalize_identifier(col);
+                    m.iter()
+                        .find(|(k, _)| normalize_identifier(k) == norm)
+                        .map(|(_, v)| v)
+                })
+            })
+            .collect();
+        Self {
+            dialect: input.dialect,
+            columns: input.columns,
+            primary_keys: input.primary_keys,
+            quoted,
+            norm,
+            pk_norm,
+            types,
+            metas_of,
+        }
+    }
+
+    fn quoted(&self, idx: usize) -> &str {
+        &self.quoted[idx]
+    }
+
+    /// Data type for the column at `idx` — `lookup_data_type`'s semantics
+    /// through the per-plan normalized keys, borrowed instead of cloned.
+    fn type_of(&self, idx: usize) -> Option<&'a str> {
+        let key = self.norm.get(idx)?;
+        self.types
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| *v)
+    }
+
+    /// Data type for a raw column name (the PK fallback path).
+    fn type_of_name(&self, col: &str) -> Option<&'a str> {
+        let key = normalize_identifier(col);
+        self.types
+            .iter()
+            .find(|(k, _)| k == &key)
+            .map(|(_, v)| *v)
+    }
+
+    /// Column index whose normalized name matches a normalized PK — the
+    /// normalized keys are cached, not recomputed per row (#2280).
+    fn pk_index(&self, pk_norm: &str) -> Option<usize> {
+        self.norm.iter().position(|c| c == pk_norm)
+    }
+
+    fn meta_of(&self, idx: usize) -> Option<&'a StagingColumnMeta> {
+        self.metas_of.get(idx).copied().flatten()
+    }
 }
 
 pub fn format_literal(value: &str, dialect: SqlDialect, data_type_name: Option<&str>) -> String {
@@ -436,12 +535,22 @@ pub fn format_literal(value: &str, dialect: SqlDialect, data_type_name: Option<&
 }
 
 fn format_string_literal(value: &str, dialect: SqlDialect) -> String {
-    let mut escaped = value.to_string();
-    if matches!(dialect, SqlDialect::Mysql) {
-        escaped = escaped.replace('\\', "\\\\");
+    // Single pass (#2280): the two-pass replace cloned the value and
+    // scanned it twice per literal; quotes and backslashes escape
+    // independently, so one walk with a worst-case-doubled capacity is
+    // byte-identical.
+    let mysql = matches!(dialect, SqlDialect::Mysql);
+    let mut out = String::with_capacity(value.len() * 2 + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        match ch {
+            '\'' => out.push_str("''"),
+            '\\' if mysql => out.push_str("\\\\"),
+            _ => out.push(ch),
+        }
     }
-    escaped = escaped.replace('\'', "''");
-    format!("'{escaped}'")
+    out.push('\'');
+    out
 }
 
 fn is_plain_number(s: &str) -> bool {
@@ -544,90 +653,57 @@ pub(super) fn lookup_data_type(
         .map(|(_, v)| v.clone())
 }
 
-fn lookup_column_meta<'a>(
-    meta: Option<&'a BTreeMap<String, StagingColumnMeta>>,
-    col_name: &str,
-) -> Option<&'a StagingColumnMeta> {
-    let meta = meta?;
-    if let Some(v) = meta.get(col_name) {
-        return Some(v);
-    }
-    let unquoted = unquote_identifier(col_name);
-    if let Some(v) = meta.get(&unquoted) {
-        return Some(v);
-    }
-    let norm = normalize_identifier(col_name);
-    meta.iter()
-        .find(|(k, _)| normalize_identifier(k) == norm)
-        .map(|(_, v)| v)
-}
-
-fn has_matching_primary_key(columns: &[String], primary_keys: &[String]) -> bool {
-    if primary_keys.is_empty() {
+fn has_matching_primary_key(ctx: &PlanContext<'_>) -> bool {
+    if ctx.primary_keys.is_empty() {
         return false;
     }
-    primary_keys.iter().all(|pk| {
-        columns.iter().any(|c| c == pk)
-            || columns
-                .iter()
-                .any(|c| normalize_identifier(c) == normalize_identifier(pk))
+    ctx.primary_keys.iter().enumerate().all(|(i, pk)| {
+        ctx.columns.iter().any(|c| c == pk)
+            || ctx.norm.iter().any(|c| c == &ctx.pk_norm[i])
     })
 }
 
-fn build_where_clause(
-    columns: &[String],
-    primary_keys: &[String],
-    row: &[String],
-    dialect: SqlDialect,
-    column_data_types: Option<&BTreeMap<String, String>>,
-) -> String {
+fn build_where_clause(ctx: &PlanContext<'_>, row: &[String]) -> String {
     let mut clauses = Vec::new();
 
-    if !primary_keys.is_empty() {
-        for pk in primary_keys {
-            let col_idx = columns
+    if !ctx.primary_keys.is_empty() {
+        for (pk_idx, pk) in ctx.primary_keys.iter().enumerate() {
+            let col_idx = ctx
+                .columns
                 .iter()
                 .position(|c| c == pk)
-                .or_else(|| {
-                    let norm = normalize_identifier(pk);
-                    columns
-                        .iter()
-                        .position(|c| normalize_identifier(c) == norm)
-                });
-            if let Some(col_idx) = col_idx {
-                if col_idx >= row.len() {
-                    continue;
-                }
-                let matched = &columns[col_idx];
-                let col_name = quote_identifier(&unquote_identifier(matched), dialect);
-                let val = &row[col_idx];
-                let col_type = lookup_data_type(column_data_types, matched)
-                    .or_else(|| lookup_data_type(column_data_types, pk));
-                let is_text = col_type.as_deref().is_some_and(is_text_type);
-                if val == NULL_SENTINEL || (!is_text && (val == "NULL" || val == "null")) {
-                    clauses.push(format!("{col_name} IS NULL"));
-                } else {
-                    clauses.push(format!(
-                        "{col_name} = {}",
-                        format_literal(val, dialect, col_type.as_deref())
-                    ));
-                }
+                .or_else(|| ctx.pk_index(&ctx.pk_norm[pk_idx]));
+            let Some(col_idx) = col_idx else { continue };
+            if col_idx >= row.len() {
+                continue;
+            }
+            let val = &row[col_idx];
+            let col_type = ctx.type_of(col_idx).or_else(|| ctx.type_of_name(pk));
+            let is_text = col_type.is_some_and(is_text_type);
+            if val == NULL_SENTINEL || (!is_text && (val == "NULL" || val == "null")) {
+                clauses.push(format!("{} IS NULL", ctx.quoted(col_idx)));
+            } else {
+                clauses.push(format!(
+                    "{} = {}",
+                    ctx.quoted(col_idx),
+                    format_literal(val, ctx.dialect, col_type)
+                ));
             }
         }
     }
 
     if clauses.is_empty() {
-        for (c, col_name) in columns.iter().enumerate() {
-            let quoted = quote_identifier(&unquote_identifier(col_name), dialect);
+        for c in 0..ctx.columns.len() {
             let val = row.get(c).map(String::as_str).unwrap_or(NULL_SENTINEL);
-            let col_type = lookup_data_type(column_data_types, col_name);
-            let is_text = col_type.as_deref().is_some_and(is_text_type);
+            let col_type = ctx.type_of(c);
+            let is_text = col_type.is_some_and(is_text_type);
             if val == NULL_SENTINEL || (!is_text && (val == "NULL" || val == "null")) {
-                clauses.push(format!("{quoted} IS NULL"));
+                clauses.push(format!("{} IS NULL", ctx.quoted(c)));
             } else {
                 clauses.push(format!(
-                    "{quoted} = {}",
-                    format_literal(val, dialect, col_type.as_deref())
+                    "{} = {}",
+                    ctx.quoted(c),
+                    format_literal(val, ctx.dialect, col_type)
                 ));
             }
         }
