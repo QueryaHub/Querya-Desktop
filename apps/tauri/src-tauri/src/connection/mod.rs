@@ -76,5 +76,5 @@ pub use object_tree::{ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
 pub use postgres_object_detail::PostgresObjectDetail;
 pub use query::QueryEvent;
 pub use mongo::MongoFindResult;
-pub use redis::{RedisKeyMeta, RedisKeyView, RedisScanPage};
+pub use redis::{RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas};
 pub use sqlite_introspect::SqliteOverview;

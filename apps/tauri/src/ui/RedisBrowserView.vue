@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { formatConnectionError } from "../api/connection";
 import {
-  redisKeyMetas,
   redisReadKey,
-  redisScan,
+  redisScanPage,
   redisSet,
   type RedisKeyMeta,
   type RedisKeyView,
@@ -48,12 +47,43 @@ function ttlLabel(ttl: Ttl): string {
   return `${Math.floor(secs / 3600)}h`;
 }
 
+/* #2291: loadKeys generation token — the #2033 convention's one gap in
+   this zone: a connection switch mid-scan used to paint the OLD
+   connection's page over the new list. */
+let loadGen = 0;
+
+/** Binary-search upsert keeping `list` sorted by key — SCAN can repeat
+ * keys across pages, so an existing key updates in place. The old path
+ * rebuilt a Map of everything and re-sorted the whole accumulated list
+ * with localeCompare (the slowest comparator) per page: O(N log N) per
+ * 80 keys. Insertion costs O(80 · log N) comparisons + memmoves. */
+function upsertSortedMeta(list: RedisKeyMeta[], m: RedisKeyMeta) {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]!.key.localeCompare(m.key) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  const existing = list[lo];
+  // Equality on the raw key — the binary-search comparator is a COLLATION
+  // (localeCompare), and two distinct keys can compare equal under it;
+  // only === decides replace-vs-insert, so collation-equal keys both
+  // survive (the old Map dedup had exactly these semantics).
+  if (existing && existing.key === m.key) {
+    list[lo] = m;
+  } else {
+    list.splice(lo, 0, m);
+  }
+}
+
 async function loadKeys(reset: boolean) {
   const id = selectedConnectionId.value;
   if (!id) return;
   const conn = connections.byId.get(id);
   if (!conn || conn.driver !== "redis") return;
 
+  const gen = ++loadGen;
   loading.value = true;
   scanError.value = null;
   try {
@@ -61,26 +91,104 @@ async function loadKeys(reset: boolean) {
       cursor.value = 0;
       metas.value = [];
     }
-    const page = await redisScan(id, {
+    // #2291 S11: one IPC per page — scan + typed metas together.
+    const page = await redisScanPage(id, {
       cursor: cursor.value,
       pattern: pattern.value.trim() || "*",
       count: 80,
     });
-    const typed = page.keys.length
-      ? await redisKeyMetas(id, page.keys)
-      : [];
-    const byKey = new Map(metas.value.map((m) => [m.key, m]));
-    for (const m of typed) byKey.set(m.key, m);
-    metas.value = [...byKey.values()].sort((a, b) =>
-      a.key.localeCompare(b.key),
-    );
+    // A newer load owns the pane now — the stale page is dropped whole.
+    if (gen !== loadGen) return;
+    const list = metas.value;
+    // #2291 review: keep the anchor row (first visible) under the same
+    // pixel offset — a sorted upsert landing ABOVE the viewport pushes
+    // the content down under a fixed scrollTop, shifting the visible
+    // rows. scrollTop += the distance the anchor moved; the scroll event
+    // re-syncs listTop.
+    const anchorIdx = windowStart.value;
+    const anchorKey = keysListEl.value ? list[anchorIdx]?.key : undefined;
+    for (const m of page.metas) upsertSortedMeta(list, m);
+    if (keysListEl.value && anchorKey !== undefined && listHeight.value > 0) {
+      const newIdx = list.findIndex((m) => m.key === anchorKey);
+      if (newIdx >= 0 && newIdx !== anchorIdx) {
+        keysListEl.value.scrollTop += (newIdx - anchorIdx) * keyRowH.value;
+      }
+    }
     cursor.value = page.nextCursor;
   } catch (err) {
+    if (gen !== loadGen) return;
     scanError.value = formatConnectionError(err);
   } finally {
-    loading.value = false;
+    if (gen === loadGen) loading.value = false;
   }
 }
+
+/* #2291 G11: window the key list — a 10k-key scan used to render 10k
+   <li> rows. Fixed measured row height (the .key-row metrics); spacers
+   carry the scroll extent, overscan hides fast-scroll gaps. */
+const KEY_OVERSCAN = 8;
+const keysListEl = ref<HTMLUListElement | null>(null);
+const listTop = ref(0);
+const listHeight = ref(0);
+const keyRowH = ref(28);
+let keysRo: ResizeObserver | null = null;
+
+const windowStart = computed(() =>
+  Math.max(0, Math.floor(listTop.value / keyRowH.value) - KEY_OVERSCAN),
+);
+const windowEnd = computed(() =>
+  Math.min(
+    metas.value.length,
+    Math.ceil((listTop.value + listHeight.value) / keyRowH.value) +
+      KEY_OVERSCAN,
+  ),
+);
+const visibleMetas = computed(() =>
+  metas.value.slice(windowStart.value, windowEnd.value),
+);
+const padTopPx = computed(() => windowStart.value * keyRowH.value);
+const padBottomPx = computed(() =>
+  Math.max(0, (metas.value.length - windowEnd.value) * keyRowH.value),
+);
+
+function onKeysScroll() {
+  const el = keysListEl.value;
+  if (!el) return;
+  listTop.value = el.scrollTop;
+  if (listHeight.value === 0) listHeight.value = el.clientHeight;
+}
+
+/** The row height comes from the rendered row (padding + font metrics),
+   not a guess — measured once, rows are uniform. */
+function measureKeyRow() {
+  const row = keysListEl.value?.querySelector(".key-row");
+  const li = row?.parentElement;
+  if (li && li.offsetHeight > 0) keyRowH.value = li.offsetHeight;
+}
+
+watch(keysListEl, (el) => {
+  keysRo?.disconnect();
+  keysRo = null;
+  if (el) {
+    listTop.value = el.scrollTop;
+    listHeight.value = el.clientHeight;
+    keysRo = new ResizeObserver(() => {
+      listHeight.value = el.clientHeight;
+    });
+    keysRo.observe(el);
+  }
+});
+
+watch(
+  () => metas.value.length,
+  (n, oldN) => {
+    if (n > 0 && (oldN === 0 || oldN === undefined)) {
+      void nextTick(measureKeyRow);
+    }
+  },
+);
+
+onBeforeUnmount(() => keysRo?.disconnect());
 
 /* C45: key reads race when the selection moves — a run token keeps the
    newest response for the newest key. */
@@ -202,8 +310,19 @@ onMounted(() => {
            (redis_keys_view.dart:312-354): the list replaces the
            loading/empty pane, and an empty list must not steal the
            centered states' flex space. -->
-      <ul v-if="metas.length" class="keys" data-testid="redis-key-list">
-        <li v-for="m in metas" :key="m.key">
+      <ul
+        v-if="metas.length"
+        ref="keysListEl"
+        class="keys"
+        data-testid="redis-key-list"
+        @scroll.passive="onKeysScroll"
+      >
+        <li
+          v-if="padTopPx > 0"
+          :style="{ height: `${padTopPx}px` }"
+          aria-hidden="true"
+        />
+        <li v-for="m in visibleMetas" :key="m.key">
           <!-- Real buttons, not clickable lis: the key list was
                keyboard-dead (#2144); Enter/Space now select, and the
                selected row announces itself via aria-current. -->
@@ -218,6 +337,11 @@ onMounted(() => {
             <span class="k-type">{{ m.keyType }}</span>
           </button>
         </li>
+        <li
+          v-if="padBottomPx > 0"
+          :style="{ height: `${padBottomPx}px` }"
+          aria-hidden="true"
+        />
       </ul>
       <!-- Gated on metas.length so the empty state below owns the
            continue CTA when the list is empty (Flutter: the load-more
