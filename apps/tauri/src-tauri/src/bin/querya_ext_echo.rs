@@ -34,13 +34,30 @@ fn main() {
         .position(|a| a == "--flood-stdout-bytes")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok());
+    // `--stall-after N`: answer the first N requests, then park — never
+    // read (or answer) another one. The host's stdin pipe fills under a
+    // parked child, so the write phase gets its own boundedness test
+    // (#2298: a stalled child must not hang subsequent calls).
+    let stall_after: Option<usize> = args
+        .iter()
+        .position(|a| a == "--stall-after")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse().ok());
 
+    let mut answered = 0usize;
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
             break;
         };
         if line.trim().is_empty() {
             continue;
+        }
+        if let Some(n) = stall_after {
+            if answered >= n {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }
         }
         let Ok(req) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -91,6 +108,7 @@ fn main() {
         if stdout.flush().is_err() {
             break;
         }
+        answered += 1;
     }
 }
 
