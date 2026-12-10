@@ -96,7 +96,8 @@ async function selectKey(key: string) {
   view.value = null;
   const gen = ++keyGen;
   try {
-    const payload = await redisReadKey(id, key);
+    const knownType = metas.value.find((m) => m.key === key)?.keyType ?? null;
+    const payload = await redisReadKey(id, key, knownType);
     if (gen !== keyGen) return;
     view.value = payload;
     stringEdit.value = payload.keyType === "string" ? (payload.value ?? "") : "";
@@ -337,6 +338,9 @@ onMounted(() => {
             </tbody>
           </table>
           <p v-if="!view.fields.length" class="empty">Empty hash</p>
+          <p v-else-if="view.truncated" class="empty">
+            Truncated — the hash has more fields
+          </p>
         </div>
 
         <ul
@@ -350,6 +354,9 @@ onMounted(() => {
           </li>
           <li v-if="!view.values.length" class="empty">Empty list</li>
         </ul>
+        <p v-if="view && view.keyType === 'list' && view.truncated" class="empty">
+          Truncated — showing the first 200 entries
+        </p>
 
         <ul
           v-else-if="view?.keyType === 'set'"
@@ -359,6 +366,9 @@ onMounted(() => {
           <li v-for="m in view.members" :key="m">{{ m }}</li>
           <li v-if="!view.members.length" class="empty">Empty set</li>
         </ul>
+        <p v-if="view && view.keyType === 'set' && view.truncated" class="empty">
+          Truncated — the set has more members
+        </p>
 
         <div
           v-else-if="view?.keyType === 'zset'"
@@ -380,6 +390,9 @@ onMounted(() => {
             </tbody>
           </table>
           <p v-if="!view.members.length" class="empty">Empty zset</p>
+          <p v-else-if="view.truncated" class="empty">
+            Truncated — showing the first 200 entries
+          </p>
         </div>
 
         <p
