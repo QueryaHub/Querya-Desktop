@@ -105,6 +105,33 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
     }
     _validateDownloadUrl(uri);
 
+    // #2306: one transient network blip must not fail an install — two
+    // attempts with a short backoff, then the last error (clearly worded).
+    Object? lastError;
+    for (var attempt = 0; attempt < _downloadAttempts; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      try {
+        return await _downloadOnce(uri, onProgress: onProgress);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw MarketplaceException(
+      'Could not download the extension archive — offline? (Reinstalling a '
+      'version already cached needs no network.) The last error: $lastError',
+    );
+  }
+
+  /// Two attempts for the transient class (#2306); the constant exists so
+  /// a test can pin the behaviour.
+  static const int _downloadAttempts = 2;
+
+  Future<File> _downloadOnce(
+    Uri uri, {
+    void Function(double)? onProgress,
+  }) async {
     final request = http.Request('GET', uri);
     final response = await _client.send(request).timeout(const Duration(seconds: 30));
     if (response.statusCode != 200) {
@@ -162,11 +189,24 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
       throw MarketplaceException('Extension manifest is missing downloadUrl');
     }
 
-    // Step 1: Download archive with progress reporting (up to 80% of total progress)
-    final archiveFile = await download(
-      downloadUrl,
-      onProgress: (p) => onProgress?.call(p * 0.8),
-    );
+    // Step 1: Archive — CACHE FIRST (#2306): reinstalling the same
+    // version works offline; the download itself retries on a blip.
+    final cacheFile = await _archiveCacheFile(downloadUrl);
+    final hasCached =
+        cacheFile != null && await cacheFile.exists() && await cacheFile.length() > 0;
+    final File archiveFile;
+    File? tempDownload;
+    if (hasCached) {
+      archiveFile = cacheFile;
+      // No download phase — jump to verification.
+      onProgress?.call(0.8);
+    } else {
+      tempDownload = await download(
+        downloadUrl,
+        onProgress: (p) => onProgress?.call(p * 0.8),
+      );
+      archiveFile = tempDownload;
+    }
 
     try {
       // Step 2: SHA-256 Integrity Verification (stream — no full-buffer hash)
@@ -186,10 +226,22 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
 
       final actualSha256 = (await sha256HexOfFile(archiveFile)).toLowerCase();
       if (actualSha256 != expectedSha256) {
+        // A stale cache entry lied about this URL — drop it so the next
+        // install re-downloads (#2306).
+        if (identical(archiveFile, cacheFile)) {
+          final stale = cacheFile!;
+          if (await stale.exists()) await stale.delete();
+        }
         throw MarketplaceException(
           'SHA256 checksum mismatch for "${manifest.id}". '
           'Expected: $expectedSha256, Actual: $actualSha256. Installation aborted.',
         );
+      }
+
+      // Promote the VERIFIED archive into the cache (#2306): the next
+      // install of this version needs no network.
+      if (tempDownload != null && cacheFile != null) {
+        await tempDownload.copy(cacheFile.path);
       }
 
       onProgress?.call(0.85);
@@ -211,9 +263,30 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
         onProgress: (value) => onProgress?.call(0.85 + value * 0.15),
       );
     } finally {
-      if (await archiveFile.exists()) {
-        await archiveFile.delete();
+      // The cache copy SURVIVES (#2306) — only the temp download goes.
+      if (tempDownload != null && await tempDownload.exists()) {
+        await tempDownload.delete();
       }
+    }
+  }
+
+  /// The per-URL archive cache (#2306): `<extensions>/../archive_cache/
+  /// <basename>`. Best-effort — a filesystem hiccup degrades to
+  /// download-every-time, never a failed install.
+  Future<File?> _archiveCacheFile(String url) async {
+    try {
+      final extensionsDir = await ExtensionPaths.extensionsDirectory();
+      final dir = Directory(
+        p.join(extensionsDir.parent.path, 'archive_cache'),
+      );
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final segments = Uri.tryParse(url)?.pathSegments ?? const <String>[];
+      final base = segments.isEmpty ? 'archive.zip' : segments.last;
+      return File(p.join(dir.path, base));
+    } catch (_) {
+      return null;
     }
   }
 
