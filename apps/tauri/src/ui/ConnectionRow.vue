@@ -51,9 +51,9 @@ function onConnClick() {
 
 function onConnExpand(e: MouseEvent) {
   e.stopPropagation();
-  const willExpand = !expanded.value;
+  // #2293 S13: no direct ensureLoaded — the store's expanded-ids watcher
+  // covers it (and peeks loaded ones), so the toggle paid the call twice.
   nav.toggleExpanded(props.conn.id);
-  if (willExpand) void tree.ensureLoaded(props.conn.id);
 }
 
 function onNodeChevron(node: TreeUiNode, e: MouseEvent) {
