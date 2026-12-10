@@ -39,6 +39,13 @@ async function teardown() {
       useShellStatusStore().setError(
         "Extension did not answer in 5 s — killed",
       );
+    } else if (outcome?.kind === "crashed") {
+      // #2299: the child died on its own terms — report the exit status.
+      const how =
+        outcome.signal != null
+          ? `signal ${outcome.signal}`
+          : `code ${outcome.code ?? "?"}`;
+      useShellStatusStore().setError(`Extension crashed (${how})`);
     }
   }
 }

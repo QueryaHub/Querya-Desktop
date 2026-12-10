@@ -1,6 +1,6 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
-use querya_desktop_tauri_lib::{ExtensionHost, ExtensionStopOutcome};
+use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -42,7 +42,7 @@ async fn echo_extension_handshake_ping_roundtrip_shutdown() {
     assert_eq!(echoed, json!({ "message": "hello-from-host" }));
 
     let outcome = host.stop("echo-1").await.expect("stop");
-    assert_eq!(outcome, ExtensionStopOutcome::Exited);
+    assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
     assert!(host.list().await.is_empty());
 }
 
@@ -195,4 +195,97 @@ async fn large_stdout_line_roundtrips() {
     assert_eq!(result.as_str().map(str::len), Some(128 * 1024));
 
     host.stop("flood-large").await.expect("stop");
+}
+
+/// #2299: a crash-looping child is told apart from "method not found",
+/// auto-restarted a bounded number of times, then EVICTED from list() —
+/// and a crash that preceded stop() still reports its true outcome
+/// (Crashed), never a fabricated Killed.
+#[tokio::test]
+async fn crashed_child_is_evicted_and_still_reports() {
+    let host = ExtensionHost::new();
+    host.start(
+        "crash-1".into(),
+        echo_bin(),
+        vec!["--exit-after".into(), "1".into(), "--exit-code".into(), "3".into()],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+
+    // Watchdog: crash → dead → MAX_RESTARTS respawns → dead for good.
+    // Each cycle costs a 250 ms tick + a spawn, so poll with a budget.
+    let mut evicted = false;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if host.list().await.is_empty() {
+            evicted = true;
+            break;
+        }
+    }
+    assert!(evicted, "a crash-looping session leaves list()");
+
+    // The dead session is still callable — and the answer says CRASHED,
+    // not "method not found".
+    match host.call("crash-1", "system.ping", None).await {
+        Err(ExtHostError::Crashed { .. }) => {}
+        other => panic!("dead child should answer Crashed, got {other:?}"),
+    }
+
+    // And stop() on the corpse reports the crash (buffered status), not
+    // the timeout kill.
+    let outcome = host.stop("crash-1").await.expect("stop");
+    assert!(
+        matches!(outcome, ExtensionStopOutcome::Crashed { code: Some(3), .. }),
+        "crash before stop reports Crashed(3), got {outcome:?}"
+    );
+}
+
+/// #2299: stop() kills the GRANDCHILDREN — the sleeper inherits the pipes,
+/// so only the group kill (kill(-pgid)) releases them; the sweep also runs
+/// after a clean exit so a departed child cannot orphan its offspring.
+#[tokio::test]
+#[cfg(unix)]
+async fn stop_kills_the_grandchildren() {
+    let dir = std::env::temp_dir();
+    let pid_path = dir.join(format!("querya-sleeper-{}.pid", std::process::id()));
+    let host = ExtensionHost::new();
+    host.start(
+        "sleeper-1".into(),
+        echo_bin(),
+        vec![
+            "--sleeper".into(),
+            "--sleeper-pid".into(),
+            pid_path.display().to_string(),
+        ],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+    let sleeper: u32 = std::fs::read_to_string(&pid_path)
+        .expect("sleeper pid file")
+        .trim()
+        .parse()
+        .expect("sleeper pid");
+    assert!(
+        std::path::Path::new(&format!("/proc/{sleeper}")).exists(),
+        "the grandchild should be running before stop"
+    );
+
+    // Echo answers shutdown and exits cleanly; the sleeper must die with
+    // it through the group sweep.
+    let outcome = host.stop("sleeper-1").await.expect("stop");
+    assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
+
+    // SIGKILL + reparent-reap is async — poll briefly for the corpse.
+    let mut gone = false;
+    for _ in 0..20 {
+        if !std::path::Path::new(&format!("/proc/{sleeper}")).exists() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the grandchild outlived its session");
+    let _ = std::fs::remove_file(&pid_path);
 }
