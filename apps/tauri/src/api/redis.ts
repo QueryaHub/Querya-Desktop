@@ -111,6 +111,25 @@ export async function redisScan(
   });
 }
 
+export type RedisScanPageWithMetas = {
+  nextCursor: number;
+  keys: string[];
+  /** Typed metas for `keys`, in scan order (#2291 S11). */
+  metas: RedisKeyMeta[];
+};
+
+export async function redisScanPage(
+  id: string,
+  opts?: { cursor?: number; pattern?: string | null; count?: number },
+): Promise<RedisScanPageWithMetas> {
+  return invoke<RedisScanPageWithMetas>("redis_scan_page", {
+    id,
+    cursor: opts?.cursor ?? 0,
+    pattern: opts?.pattern ?? null,
+    count: opts?.count ?? 100,
+  });
+}
+
 export async function redisSet(
   id: string,
   key: string,

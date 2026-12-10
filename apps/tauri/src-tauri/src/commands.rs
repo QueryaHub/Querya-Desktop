@@ -2,7 +2,8 @@ use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
-    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView, RedisScanPage,
+    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView,
+    RedisScanPage, RedisScanPageWithMetas,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
@@ -313,6 +314,35 @@ pub async fn redis_scan(
             pattern.as_deref(),
             count.map(|n| n as usize),
         )
+    })
+}
+
+/// #2291 S11: scan + typed metas in one round trip — the browser used
+/// to pay two sequential IPCs per 80-key page.
+#[tauri::command]
+pub async fn redis_scan_page(
+    id: ConnectionId,
+    cursor: Option<u64>,
+    pattern: Option<String>,
+    count: Option<u32>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<RedisScanPageWithMetas, ConnectionError> {
+    registry.with_redis(&id, |s| {
+        let page = s.scan(
+            cursor.unwrap_or(0),
+            pattern.as_deref(),
+            count.map(|n| n as usize),
+        )?;
+        let metas = if page.keys.is_empty() {
+            Vec::new()
+        } else {
+            s.types_and_ttls(&page.keys)?
+        };
+        Ok(RedisScanPageWithMetas {
+            next_cursor: page.next_cursor,
+            keys: page.keys,
+            metas,
+        })
     })
 }
 

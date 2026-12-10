@@ -428,6 +428,16 @@ pub struct RedisScanPage {
     pub keys: Vec<String>,
 }
 
+/// A scan page WITH the typed metas for its keys — one IPC per page
+/// instead of scan→metas (#2291 S11).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScanPageWithMetas {
+    pub next_cursor: u64,
+    pub keys: Vec<String>,
+    pub metas: Vec<RedisKeyMeta>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedisKeyMeta {
