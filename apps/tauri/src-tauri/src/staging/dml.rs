@@ -336,8 +336,9 @@ struct PlanContext<'a> {
     pk_norm: Vec<String>,
     /// Normalized data-type keys → borrowed type names.
     types: Vec<(String, &'a str)>,
-    /// Normalized column-meta keys → borrowed metas.
-    metas: Vec<(String, &'a StagingColumnMeta)>,
+    /// Resolved meta per column index — the exact→unquoted→normalized
+    /// cascade of `lookup_column_meta`, resolved once per plan (#2280).
+    metas_of: Vec<Option<&'a StagingColumnMeta>>,
 }
 
 impl<'a> PlanContext<'a> {
@@ -365,14 +366,28 @@ impl<'a> PlanContext<'a> {
                     .collect()
             })
             .unwrap_or_default();
-        let metas = input
-            .column_meta
-            .map(|m| {
-                m.iter()
-                    .map(|(k, v)| (normalize_identifier(k), v))
-                    .collect()
+        // The exact→unquoted→normalized cascade of the old
+        // lookup_column_meta, resolved per column index once (#2280): a
+        // case-variant meta key still resolves to the exact match first.
+        let metas_of = input
+            .columns
+            .iter()
+            .map(|col| {
+                input.column_meta.and_then(|m| {
+                    if let Some(v) = m.get(col.as_str()) {
+                        return Some(v);
+                    }
+                    let unquoted = unquote_identifier(col);
+                    if let Some(v) = m.get(unquoted.as_str()) {
+                        return Some(v);
+                    }
+                    let norm = normalize_identifier(col);
+                    m.iter()
+                        .find(|(k, _)| normalize_identifier(k) == norm)
+                        .map(|(_, v)| v)
+                })
             })
-            .unwrap_or_default();
+            .collect();
         Self {
             dialect: input.dialect,
             columns: input.columns,
@@ -381,7 +396,7 @@ impl<'a> PlanContext<'a> {
             norm,
             pk_norm,
             types,
-            metas,
+            metas_of,
         }
     }
 
@@ -415,11 +430,7 @@ impl<'a> PlanContext<'a> {
     }
 
     fn meta_of(&self, idx: usize) -> Option<&'a StagingColumnMeta> {
-        let key = self.norm.get(idx)?;
-        self.metas
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| *v)
+        self.metas_of.get(idx).copied().flatten()
     }
 }
 
