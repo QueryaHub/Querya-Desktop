@@ -1,4 +1,5 @@
 import dagre from "@dagrejs/dagre";
+import { markRaw } from "vue";
 import type { Edge, Node } from "@vue-flow/core";
 import type { ErdColumn, ErdSchema, ErdTable } from "../../api/connection";
 
@@ -112,7 +113,13 @@ export function schemaToFlow(schema: ErdSchema): {
         x: (pos?.x ?? 0) - w / 2,
         y: (pos?.y ?? 0) - h / 2,
       },
-      data: { table, headerSlot: headerSlotFor(table.name) },
+      // #2287 G6: the live ErdTable (columns array and all) goes into the
+      // flow data marked raw — a deep-reactive proxy over the whole
+      // catalog re-proxied every column read per drag frame.
+      data: {
+        table: markRaw(table),
+        headerSlot: headerSlotFor(table.name),
+      },
       draggable: true,
       style: { width: `${w}px` },
     };
