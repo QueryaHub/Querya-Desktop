@@ -33,10 +33,38 @@ export type RedisZsetMember = {
 export type RedisKeyView =
   | { keyType: "none"; key: string; ttl: Ttl }
   | { keyType: "string"; key: string; ttl: Ttl; value: string | null }
-  | { keyType: "hash"; key: string; ttl: Ttl; fields: RedisHashField[] }
-  | { keyType: "list"; key: string; ttl: Ttl; values: string[] }
-  | { keyType: "set"; key: string; ttl: Ttl; members: string[] }
-  | { keyType: "zset"; key: string; ttl: Ttl; members: RedisZsetMember[] }
+  | {
+      keyType: "hash";
+      key: string;
+      ttl: Ttl;
+      fields: RedisHashField[];
+      /** The HSCAN batch stopped at a non-zero cursor (#2278). */
+      truncated: boolean;
+    }
+  | {
+      keyType: "list";
+      key: string;
+      ttl: Ttl;
+      values: string[];
+      /** The page hit the LRANGE cap (#2278). */
+      truncated: boolean;
+    }
+  | {
+      keyType: "set";
+      key: string;
+      ttl: Ttl;
+      members: string[];
+      /** The SSCAN batch stopped at a non-zero cursor (#2278). */
+      truncated: boolean;
+    }
+  | {
+      keyType: "zset";
+      key: string;
+      ttl: Ttl;
+      members: RedisZsetMember[];
+      /** The page hit the ZRANGE cap (#2278). */
+      truncated: boolean;
+    }
   | { keyType: "unsupported"; key: string; ttl: Ttl; raw: string };
 
 export async function profilesConnectRedis(opts: {
@@ -101,6 +129,9 @@ export async function redisKeyMetas(
 export async function redisReadKey(
   id: string,
   key: string,
+  /** The key's type from the meta page — lets Rust pack TTL + content in
+   * one round-trip (#2278). Null resolves the type first. */
+  keyType?: string | null,
 ): Promise<RedisKeyView> {
-  return invoke<RedisKeyView>("redis_read_key", { id, key });
+  return invoke<RedisKeyView>("redis_read_key", { id, key, keyType });
 }
