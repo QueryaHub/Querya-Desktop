@@ -78,14 +78,17 @@ const sortedView = computed(() => {
   const base = displayRows.value;
   const col = sortColumn.value;
   if (col === null || base.length === 0) {
-    return { rows: base, indices: base.map((_, i) => i) };
+    // #2283: unsorted — the display→model mapping is the identity;
+    // rebuilding an index array per recompute was pure waste.
+    return { rows: base, indices: null as number[] | null };
   }
   return sortRowsWithIndices(base, col, sortOrder.value);
 });
 
 /** Grid row → model (staging) row under the active sort. */
 function modelRow(gridRow: number): number {
-  return sortedView.value.indices[gridRow] ?? gridRow;
+  if (sortColumn.value === null) return gridRow;
+  return sortedView.value.indices?.[gridRow] ?? gridRow;
 }
 
 function onCellEdited(row: number, col: number, value: string) {

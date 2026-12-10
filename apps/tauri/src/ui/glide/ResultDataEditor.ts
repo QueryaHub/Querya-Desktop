@@ -19,7 +19,11 @@ import {
   type Theme,
 } from "@glideapps/glide-data-grid";
 import type { StagedCellStatus, StagedRowStatus } from "../../staging/buffer";
-import { sizeGlideColumns } from "./columnWidths";
+import {
+  COLUMN_WIDTH_SAMPLE_ROWS,
+  sizeGlideColumns,
+} from "./columnWidths";
+import { damagedCells } from "./gridDamage";
 import type { GridSortOrder } from "./gridSorting";
 import {
   buildQueryaGridPalette,
@@ -141,20 +145,22 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   // itself, so this effect stays idle for streamed batches.
   const editorRef = useRef<DataEditorRef | null>(null);
   const skipFirstRepaint = useRef(true);
+  // #2283: the previous row buffer, for the identity diff below — a
+  // staged edit replaces exactly the edited row arrays, so the damage
+  // covers those rows instead of the whole grid.
+  const prevRowsRef = useRef<unknown[][] | null>(null);
   useEffect(() => {
+    const prev = prevRowsRef.current;
+    prevRowsRef.current = rows;
     if (skipFirstRepaint.current) {
       skipFirstRepaint.current = false;
       return;
     }
     const editor = editorRef.current;
     if (!editor || rows.length === 0 || columns.length === 0) return;
-    const cells: { cell: Item }[] = [];
-    for (let r = 0; r < rows.length; r++) {
-      for (let c = 0; c < columns.length; c++) {
-        cells.push({ cell: [c, r] });
-      }
-    }
-    editor.updateCells(cells);
+    const cells = damagedCells(prev, rows, columns.length);
+    if (cells.length === 0) return;
+    editor.updateCells(cells.map(([c, r]) => ({ cell: [c, r] as Item })));
   }, [rows, columns.length]);
 
   // ResultGrid re-creates these closures every render (per streamed chunk);
@@ -190,15 +196,40 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   // grid from headers alone and never invalidate (#2044). The length dep
   // is the streaming signal: batches grow the buffer; resets replace it
   // (identity change); staging paths hand a fresh array every time.
+  // #2283: widths sample only the first N rows (COLUMN_WIDTH_SAMPLE_ROWS)
+  // — the memo keeps its `rows.length` streaming dep (#2044), but the
+  // cellChars pass re-runs only when that sample actually changed:
+  // streamed chunks past the sample window hit the cache.
+  const sizedCacheRef = useRef<{
+    sig: string;
+    sample: unknown[][];
+    sized: { id: string; title: string; width: number; grow: number }[];
+  } | null>(null);
   const gridColumns = useMemo(() => {
+    const withOverrides = (
+      sized: { id: string; title: string; width: number; grow: number }[],
+    ) =>
+      sized.map((c, i) => {
+        const w = widthOverrides.get(i);
+        // A user resize stops the spare-width distribution entirely
+        // (Flutter `_userHasResized`).
+        if (w !== undefined) return { ...c, width: w, grow: 0 };
+        return anyResized ? { ...c, grow: 0 } : c;
+      });
+    const sample = rows.slice(0, COLUMN_WIDTH_SAMPLE_ROWS);
+    const sig = `${columns.join("\u001f")}|${width}`;
+    const cache = sizedCacheRef.current;
+    if (
+      cache !== null &&
+      cache.sig === sig &&
+      cache.sample.length === sample.length &&
+      cache.sample.every((r, i) => r === sample[i])
+    ) {
+      return withOverrides(cache.sized);
+    }
     const sized = sizeGlideColumns({ columns, rows, viewportWidth: width });
-    return sized.map((c, i) => {
-      const w = widthOverrides.get(i);
-      // A user resize stops the spare-width distribution entirely
-      // (Flutter `_userHasResized`).
-      if (w !== undefined) return { ...c, width: w, grow: 0 };
-      return anyResized ? { ...c, grow: 0 } : c;
-    });
+    sizedCacheRef.current = { sig, sample, sized };
+    return withOverrides(sized);
   }, [columns, rows, rows.length, width, widthOverrides, anyResized]);
 
   const handleColumnResize = useCallback(
