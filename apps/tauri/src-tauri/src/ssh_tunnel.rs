@@ -157,6 +157,8 @@ impl client::Handler for ClientHandler {
 struct LiveTunnel {
     info: SshTunnelInfo,
     stop: Arc<AtomicBool>,
+    /// #2292 R14: wakes the accept loop on close — no idle polling.
+    stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
     session: Arc<client::Handle<ClientHandler>>,
 }
@@ -209,6 +211,7 @@ impl SshTunnelRegistry {
             return Ok(false);
         };
         live.stop.store(true, Ordering::SeqCst);
+        live.stop_notify.notify_waiters();
         live.accept_task.abort();
         let session = live.session;
         // Disconnect off the caller's thread so `close` is safe from inside
@@ -319,26 +322,33 @@ async fn open_tunnel(
     let remote_host = info.remote_host.clone();
     let remote_port = info.remote_port;
 
+    // #2292 R14: event-driven stop — the 400 ms accept timeout woke the
+    // runtime every idle tick and added shutdown lag; the notify wakes
+    // the loop the moment close() runs (abort() stays as the backstop).
+    let stop_notify = Arc::new(tokio::sync::Notify::new());
+    let accept_notify = Arc::clone(&stop_notify);
     let accept_task = tokio::spawn(async move {
         loop {
             if stop_flag.load(Ordering::SeqCst) {
                 break;
             }
-            let accept = tokio::time::timeout(Duration::from_millis(400), listener.accept()).await;
-            match accept {
-                Ok(Ok((socket, origin))) => {
-                    let handle = Arc::clone(&handle);
-                    let remote_host = remote_host.clone();
-                    tokio::spawn(async move {
-                        if let Err(e) =
-                            relay_one(handle, socket, origin, &remote_host, remote_port).await
-                        {
-                            eprintln!("ssh tunnel relay error: {e}");
-                        }
-                    });
-                }
-                Ok(Err(_)) => break,
-                Err(_) => continue, // accept timeout — recheck stop flag
+            tokio::select! {
+                biased;
+                _ = accept_notify.notified() => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((socket, origin)) => {
+                        let handle = Arc::clone(&handle);
+                        let remote_host = remote_host.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) =
+                                relay_one(handle, socket, origin, &remote_host, remote_port).await
+                            {
+                                eprintln!("ssh tunnel relay error: {e}");
+                            }
+                        });
+                    }
+                    Err(_) => break,
+                },
             }
         }
     });
@@ -346,6 +356,7 @@ async fn open_tunnel(
     let live = LiveTunnel {
         info: info.clone(),
         stop,
+        stop_notify,
         accept_task,
         session,
     };
