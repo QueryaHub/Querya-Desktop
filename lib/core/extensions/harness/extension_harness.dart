@@ -237,7 +237,8 @@ class QueryaExtensionHarness {
         final failed = level == HarnessMethodLevel.required;
         checks.add(HarnessCheck(
           name: name,
-          status: failed ? HarnessCheckStatus.failed : HarnessCheckStatus.warning,
+          status:
+              failed ? HarnessCheckStatus.failed : HarnessCheckStatus.warning,
           duration: sw.elapsed,
           message: _describe(e),
         ));
@@ -348,7 +349,8 @@ class QueryaExtensionHarness {
       final c = client;
       if (c == null) throw StateError('plugin is not running');
       final started = Stopwatch()..start();
-      final requestBytes = params == null ? 0 : utf8.encode(jsonEncode(params)).length;
+      final requestBytes =
+          params == null ? 0 : utf8.encode(jsonEncode(params)).length;
       void record({Object? result, String? error}) {
         rpc.add(HarnessRpcCall(
           method: method,
@@ -368,7 +370,8 @@ class QueryaExtensionHarness {
         record(result: result);
         return result;
       } on JsonRpcException catch (e) {
-        record(error: '${e.message}${e.code == null ? '' : ' (code ${e.code})'}');
+        record(
+            error: '${e.message}${e.code == null ? '' : ' (code ${e.code})'}');
         if (e.code == -32601) {
           throw StateError('method "$method" is not implemented (-32601)');
         }
@@ -417,65 +420,145 @@ class QueryaExtensionHarness {
     await method('system.ping', () async {
       await call('system.ping');
     });
-    if (injectPassword) {
-      await method('system.injectCredentials', () async {
-        await call('system.injectCredentials', {
-          'connectionId': _connectionId,
-          'password': password,
+
+    // #2307 E5: script extensions speak SDUI, not SQL — their lifecycle
+    // is the manifest, the launch, the handshake and the panel itself.
+    // The hello-panel sample runs this path (the action dogfoodes it).
+    if (manifest?['type'] == 'script') {
+      final caps = manifest?['capabilities'];
+      if (caps is Map && caps['sduiPanels'] == true) {
+        await step('panel.get', () async {
+          final r = await call('panel.get');
+          if (r is! Map || r['type'] != 'panel' || r['children'] is! List) {
+            throw StateError(
+              'result must be a panel node {"type": "panel", '
+              '"children": [...]}, got ${r.runtimeType}',
+            );
+          }
         });
-      });
-    }
-    await method('db.connect', () async {
-      await call('db.connect', connectParams);
-    });
-    await method('db.getCapabilities', () async {
-      final r = await call('db.getCapabilities', idOnly);
-      if (r != null && r is! Map) {
-        throw StateError('result must be an object, got ${r.runtimeType}');
       }
-    });
-    await method('db.getServerStats', () async {
-      final r = await call('db.getServerStats', idOnly);
-      if (r != null && r is! Map) {
-        throw StateError('result must be an object, got ${r.runtimeType}');
-      }
-    });
-    await method('db.getSchemaTree', () async {
-      final r = await call('db.getSchemaTree', idOnly);
-      if (r is! Map && r is! List) {
-        throw StateError(
-            'result must be an object or a list of nodes, got ${r.runtimeType}');
-      }
-    });
-    await method('db.query', () async {
-      final r = await call('db.query', {
-        ...idOnly,
-        'sql': connection.query,
-        'limit': 100,
-      });
-      if (r is! Map || r['columns'] is! List || r['rows'] is! List) {
-        throw StateError(
-          'result must be {"columns": [...], "rows": [...]}; the host shows an '
-          'empty grid for anything else',
-        );
-      }
-    });
-    final table = connection.tableName;
-    if (table != null && table.isNotEmpty) {
-      await method('db.getTableSchema', () async {
-        final r = await call('db.getTableSchema', {
-          ...idOnly,
-          'database': connection.database ?? '',
-          'tableName': table,
+    } else {
+      if (injectPassword) {
+        await method('system.injectCredentials', () async {
+          await call('system.injectCredentials', {
+            'connectionId': _connectionId,
+            'password': password,
+          });
         });
-        if (r is! Map) {
+      }
+      await method('db.connect', () async {
+        await call('db.connect', connectParams);
+      });
+      await method('db.getCapabilities', () async {
+        final r = await call('db.getCapabilities', idOnly);
+        if (r != null && r is! Map) {
           throw StateError('result must be an object, got ${r.runtimeType}');
         }
       });
+      await method('db.getServerStats', () async {
+        final r = await call('db.getServerStats', idOnly);
+        if (r != null && r is! Map) {
+          throw StateError('result must be an object, got ${r.runtimeType}');
+        }
+      });
+      Object? schemaTree;
+      await method('db.getSchemaTree', () async {
+        final r = await call('db.getSchemaTree', idOnly);
+        if (r is! Map && r is! List) {
+          throw StateError(
+              'result must be an object or a list of nodes, got ${r.runtimeType}');
+        }
+        schemaTree = r;
+      });
+      String? probeQueryId;
+      await method('db.query', () async {
+        final r = await call('db.query', {
+          ...idOnly,
+          'sql': connection.query,
+          'limit': 100,
+        });
+        if (r is! Map || r['columns'] is! List || r['rows'] is! List) {
+          throw StateError(
+            'result must be {"columns": [...], "rows": [...]}; the host shows an '
+            'empty grid for anything else',
+          );
+        }
+        final qid = r['queryId'];
+        if (qid is String && qid.isNotEmpty) probeQueryId = qid;
+      });
+      final table = connection.tableName;
+      if (table != null && table.isNotEmpty) {
+        await method('db.getTableSchema', () async {
+          final r = await call('db.getTableSchema', {
+            ...idOnly,
+            'database': connection.database ?? '',
+            'tableName': table,
+          });
+          if (r is! Map) {
+            throw StateError('result must be an object, got ${r.runtimeType}');
+          }
+        });
+      }
+      // #2307 D2: the Block D Mutation Standard — db.mutate rides the same
+      // wire the app's table view uses. The no-op delete keeps the probe
+      // safe on any database; the result contract is the check.
+      if (table != null && table.isNotEmpty) {
+        await method('db.mutate', () async {
+          final r = await call('db.mutate', {
+            ...idOnly,
+            'database': connection.database ?? '',
+            'tableName': table,
+            'mutations': [
+              {'type': 'delete', 'where': <String, Object?>{}},
+            ],
+          });
+          if (r is! Map) {
+            throw StateError('result must be an object, got ${r.runtimeType}');
+          }
+        });
+      }
+
+      // #2307 D2: lazy expansion and object metadata — the probes reuse
+      // the first node the schema tree handed back.
+      final probeNodeId = _firstNodeId(schemaTree);
+      if (probeNodeId != null) {
+        await method('db.expandTreeNode', () async {
+          final r = await call('db.expandTreeNode', {
+            ...idOnly,
+            'nodeId': probeNodeId,
+          });
+          if (r is! Map && r is! List) {
+            throw StateError(
+                'result must be a node list or an object, got ${r.runtimeType}');
+          }
+        });
+        await method('db.getObjectMetadata', () async {
+          final r = await call('db.getObjectMetadata', {
+            ...idOnly,
+            'nodeId': probeNodeId,
+            'nodeType': 'table',
+          });
+          if (r is! Map) {
+            throw StateError('result must be an object, got ${r.runtimeType}');
+          }
+        });
+      }
+
+      // #2307 D2: cancellation — the app sends it for a live query id; when
+      // the query result carried one, cancel it.
+      if (probeQueryId != null) {
+        await method('db.cancelQuery', () async {
+          await call('db.cancelQuery', {
+            ...idOnly,
+            'queryId': probeQueryId,
+          });
+        });
+      }
+
+      await method('db.disconnect', () async {
+        await call('db.disconnect', idOnly);
+      });
     }
-    await method('db.disconnect', () async {
-      await call('db.disconnect', idOnly);
-    });
 
     // system.shutdown runs even after earlier failures so the process is
     // always asked to exit cleanly first.
@@ -551,4 +634,23 @@ Future<int?> _rssKb(int pid) async {
 /// the app's log): the line goes to stderr.
 void _ignored(String where, Object error) {
   stderr.writeln('[$where] ignored: $error');
+}
+
+/// The first node id a getSchemaTree result handed back (#2307 D2 — the
+/// expandTreeNode / getObjectMetadata probes reuse it).
+String? _firstNodeId(Object? value) {
+  if (value is Map) {
+    final id = value['id'];
+    if (id is String && id.isNotEmpty) return id;
+    for (final v in value.values) {
+      final found = _firstNodeId(v);
+      if (found != null) return found;
+    }
+  } else if (value is List) {
+    for (final v in value) {
+      final found = _firstNodeId(v);
+      if (found != null) return found;
+    }
+  }
+  return null;
 }
