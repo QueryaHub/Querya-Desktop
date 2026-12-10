@@ -66,6 +66,32 @@ describe("HelloPanelDialog", () => {
     expect(wrapper.find("[data-testid='sdui-panel']").exists()).toBe(false);
   });
 
+  it("renders the child's stderr tail in the error state (#2301)", async () => {
+    const err = new Error("handshake boom") as Error & {
+      stderrTail?: string[];
+    };
+    err.stderrTail = ["first diagnostic line", "second diagnostic line"];
+    vi.mocked(mountHelloPanel).mockRejectedValue(err);
+    const wrapper = dialog();
+    await open(wrapper);
+    const stderr = wrapper.get("[data-testid='hello-panel-stderr']");
+    expect(stderr.text()).toContain("first diagnostic line");
+    expect(stderr.text()).toContain("second diagnostic line");
+    // The error itself still renders.
+    expect(wrapper.get("[data-testid='hello-panel-error']").text()).toContain(
+      "handshake boom",
+    );
+  });
+
+  it("no stderr block without a tail (#2301)", async () => {
+    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("spawn boom"));
+    const wrapper = dialog();
+    await open(wrapper);
+    expect(wrapper.find("[data-testid='hello-panel-stderr']").exists()).toBe(
+      false,
+    );
+  });
+
   it("round-trips the ping action and traces the reply", async () => {
     const wrapper = dialog();
     await open(wrapper);
