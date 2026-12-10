@@ -15,11 +15,15 @@ const input = ref<HTMLInputElement | null>(null);
 const draft = ref(tree.stateOf(props.connectionId).filter);
 
 // Debounce the store filter — the tree clone must not re-run per keystroke.
+// #2286 S3: the counter walks the whole tree too, so it rides the SAME
+// debounce — typing costs one walk per pause, not per character.
+const debouncedQ = ref("");
 let timer: ReturnType<typeof setTimeout> | null = null;
 watch(draft, (value) => {
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => {
     tree.setFilter(props.connectionId, value);
+    debouncedQ.value = value.trim().toLowerCase();
   }, 150);
 });
 
@@ -27,6 +31,7 @@ function clear() {
   draft.value = "";
   if (timer !== null) clearTimeout(timer);
   tree.setFilter(props.connectionId, "");
+  debouncedQ.value = "";
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -38,10 +43,12 @@ function onKeydown(e: KeyboardEvent) {
 
 // Audit C51: the counter logic lives in treeSearch.ts (unit-tested) —
 // this component only feeds it.
-const roots = computed(() => tree.stateOf(props.connectionId).roots);
-const q = computed(() => draft.value.trim().toLowerCase());
+// #2286 S9: peek, not stateOf — no store write during computed evaluation.
+const roots = computed(
+  () => tree.peek(props.connectionId)?.roots ?? [],
+);
 const matched = computed(() =>
-  q.value ? countMatches(roots.value, q.value) : 0,
+  debouncedQ.value ? countMatches(roots.value, debouncedQ.value) : 0,
 );
 const total = computed(() => countAll(roots.value));
 
@@ -78,7 +85,7 @@ onBeforeUnmount(() => {
 <template>
   <span class="tree-search">
     <span
-      v-if="q"
+      v-if="debouncedQ"
       class="count"
       data-testid="tree-search-count"
       :aria-label="`${matched} of ${total} loaded nodes match`"
