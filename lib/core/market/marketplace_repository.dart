@@ -71,6 +71,9 @@ class MockMarketplaceRepository implements MarketplaceRepository {
   MockMarketplaceRepository({List<ExtensionManifest>? seed})
       : _items = List<ExtensionManifest>.from(seed ?? _defaultMocks);
 
+  @override
+  IndexParseStats? get lastParseStats => null;
+
   final List<ExtensionManifest> _items;
 
   static final List<ExtensionManifest> _defaultMocks = [
@@ -82,9 +85,12 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.databaseDriver,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'index.js',
-      description: 'Full support for ClickHouse databases including Dictionaries, Materialized Views, and real-time query metrics.',
-      downloadUrl: 'https://cdn.queryahub.com/extensions/clickhouse-driver-1.0.0.zip',
-      sha256Checksum: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      description:
+          'Full support for ClickHouse databases including Dictionaries, Materialized Views, and real-time query metrics.',
+      downloadUrl:
+          'https://cdn.queryahub.com/extensions/clickhouse-driver-1.0.0.zip',
+      sha256Checksum:
+          'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
       homepage: 'https://queryahub.com/drivers/clickhouse',
       license: 'MIT',
       tags: ['database', 'clickhouse', 'olap', 'official'],
@@ -97,9 +103,12 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.databaseDriver,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'index.js',
-      description: 'Connect to Redis instances, visualize key-value storage, inspect Pub/Sub channels, and edit JSON documents.',
-      downloadUrl: 'https://cdn.queryahub.com/extensions/redis-driver-0.9.5.zip',
-      sha256Checksum: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
+      description:
+          'Connect to Redis instances, visualize key-value storage, inspect Pub/Sub channels, and edit JSON documents.',
+      downloadUrl:
+          'https://cdn.queryahub.com/extensions/redis-driver-0.9.5.zip',
+      sha256Checksum:
+          '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
       homepage: 'https://github.com/queryahub/redis-driver',
       license: 'Apache-2.0',
       tags: ['database', 'redis', 'nosql', 'key-value'],
@@ -112,9 +121,11 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.theme,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'theme.json',
-      description: 'Vibrant neon color scheme inspired by Cyberpunk 2077 with glowing syntax highlighting and dark futuristic workbench.',
+      description:
+          'Vibrant neon color scheme inspired by Cyberpunk 2077 with glowing syntax highlighting and dark futuristic workbench.',
       downloadUrl: 'https://cdn.queryahub.com/themes/cyberpunk-neon-1.2.0.zip',
-      sha256Checksum: 'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0',
+      sha256Checksum:
+          'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0',
       homepage: 'https://queryahub.com/themes/cyberpunk',
       license: 'MIT',
       tags: ['theme', 'dark', 'cyberpunk', 'neon', 'official'],
@@ -127,9 +138,11 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.theme,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'theme.json',
-      description: 'An arctic, north-bluish clean and elegant color palette designed for focused, distraction-free SQL coding.',
+      description:
+          'An arctic, north-bluish clean and elegant color palette designed for focused, distraction-free SQL coding.',
       downloadUrl: 'https://cdn.queryahub.com/themes/nord-theme-0.8.2.zip',
-      sha256Checksum: 'b2c3d4e5f6a10718293a4b5c6d7e8f90123456789abcdef0123456789abcdef1',
+      sha256Checksum:
+          'b2c3d4e5f6a10718293a4b5c6d7e8f90123456789abcdef0123456789abcdef1',
       homepage: 'https://github.com/arcticicestudio/nord',
       license: 'MIT',
       tags: ['theme', 'dark', 'nord', 'arctic', 'minimal'],
@@ -142,9 +155,12 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.databaseDriver,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'index.js',
-      description: 'Explore MongoDB collections, execute aggregation pipelines, and view BSON documents in an interactive tree view.',
-      downloadUrl: 'https://cdn.queryahub.com/extensions/mongodb-driver-1.1.0.zip',
-      sha256Checksum: 'c3d4e5f6a1b20718293a4b5c6d7e8f90123456789abcdef0123456789abcdef2',
+      description:
+          'Explore MongoDB collections, execute aggregation pipelines, and view BSON documents in an interactive tree view.',
+      downloadUrl:
+          'https://cdn.queryahub.com/extensions/mongodb-driver-1.1.0.zip',
+      sha256Checksum:
+          'c3d4e5f6a1b20718293a4b5c6d7e8f90123456789abcdef0123456789abcdef2',
       homepage: 'https://queryahub.com/drivers/mongodb',
       license: 'MIT',
       tags: ['database', 'mongodb', 'nosql', 'bson', 'official'],
@@ -157,9 +173,12 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       type: ExtensionType.databaseDriver,
       engines: {'querya_desktop': '^0.4.7'},
       main: 'index.js',
-      description: 'Export complex PostgreSQL schemas to dbdiagram.io, Mermaid ERD, and DDL scripts with one click.',
-      downloadUrl: 'https://cdn.queryahub.com/extensions/postgres-exporter-0.5.0.zip',
-      sha256Checksum: 'd4e5f6a1b2c30718293a4b5c6d7e8f90123456789abcdef0123456789abcdef3',
+      description:
+          'Export complex PostgreSQL schemas to dbdiagram.io, Mermaid ERD, and DDL scripts with one click.',
+      downloadUrl:
+          'https://cdn.queryahub.com/extensions/postgres-exporter-0.5.0.zip',
+      sha256Checksum:
+          'd4e5f6a1b2c30718293a4b5c6d7e8f90123456789abcdef0123456789abcdef3',
       homepage: 'https://github.com/querya-community/postgres-exporter',
       license: 'MIT',
       tags: ['postgresql', 'schema', 'export', 'erd', 'mermaid'],
@@ -176,7 +195,8 @@ class MockMarketplaceRepository implements MarketplaceRepository {
   }
 
   @override
-  Future<List<ExtensionManifest>> search(String query, {ExtensionType? type}) async {
+  Future<List<ExtensionManifest>> search(String query,
+      {ExtensionType? type}) async {
     await Future.delayed(const Duration(milliseconds: 150));
     final normalized = query.trim().toLowerCase();
     return _items.where((item) {
@@ -197,7 +217,8 @@ class MockMarketplaceRepository implements MarketplaceRepository {
       onProgress?.call(i / 10.0);
     }
     final tmpDir = Directory.systemTemp;
-    final file = File(p.join(tmpDir.path, 'querya_ext_mock_${DateTime.now().millisecondsSinceEpoch}.zip'));
+    final file = File(p.join(tmpDir.path,
+        'querya_ext_mock_${DateTime.now().millisecondsSinceEpoch}.zip'));
     await file.writeAsString('mock archive payload');
     return file;
   }
@@ -206,7 +227,7 @@ class MockMarketplaceRepository implements MarketplaceRepository {
   Future<void> install(
     ExtensionManifest manifest, {
     void Function(double)? onProgress,
-  }  ) async {
+  }) async {
     if (ExtensionSupport.isPreviewOnlyManifest(manifest)) {
       throw MarketplaceException(ExtensionSupport.databaseDriverPreviewNotice);
     }
@@ -323,7 +344,7 @@ class MockMarketplaceRepository implements MarketplaceRepository {
     }
   ]
 }''';
-    }
+  }
 
   @override
   Future<void> uninstall(String extensionId) async {

@@ -97,17 +97,20 @@ jobs:
             "${paths[@]}"
 
   # Single required check for the whole suite: passes only when every section did.
+  # The dogfood job joins the gate (#2307 review): an action step that
+  # breaks must fail the suite, not merely report beside it.
   test:
     name: Run Tests
     if: always()
-    needs: [test-sections, test-coverage]
+    needs: [test-sections, test-coverage, test-extension-action]
     runs-on: ubuntu-latest
     steps:
       - name: All test sections passed
         run: |
           echo "sections: ${{ needs.test-sections.result }}"
           echo "coverage: ${{ needs.test-coverage.result }}"
-          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ]
+          echo "dogfood: ${{ needs.test-extension-action.result }}"
+          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ]
 
   # Every test file must belong to exactly one section.
   test-coverage:
@@ -166,6 +169,54 @@ jobs:
           dart analyze --fatal-infos
           dart compile exe bin/querya_mcp.dart -o "$RUNNER_TEMP/querya-mcp"
           "$RUNNER_TEMP/querya-mcp" --help | grep -q "Usage: querya-mcp"
+
+  # #2307 E5: the composite action dogfoodes itself — the hello-panel
+  # sample (type "script") runs through querya-ext-tester built from
+  # THIS checkout, so a broken action step fails here, not at an
+  # external author.
+  test-extension-action:
+    name: Dogfood the test-extension action (hello-panel)
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The repo's caching convention (tauri-ci parity): a cold build of
+      # the sidecar must not gate the required check (#2307 review).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Build the sample sidecar and the tester
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//; s/+.*//')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cd apps/tauri/src-tauri
+          cargo build --release --bin querya-ext-hello-panel
+          cp target/release/querya-ext-hello-panel ../extensions/hello-panel/
+          cd ../..
+          # The repo's tester build — `dart compile exe` refuses the app's
+          # build-hook graph, so the script builds from a throwaway package
+          # (#2307 review).
+          ./scripts/ci/build_ext_tester.sh build/ext-tester/querya-ext-tester
+
+      - uses: ./.github/actions/test-extension
+        with:
+          extension-dir: apps/tauri/extensions/hello-panel
+          tester-bin: ${{ github.workspace }}/build/ext-tester/querya-ext-tester
+          target-version: ${{ steps.version.outputs.version }}
+          junit-path: hello-panel-junit.xml
 
   # Release smoke build: runs after tests + analyze only when the workflow was
   # triggered by a version tag (semver X.Y.Z or legacy v*), not on branch/PR pushes.
