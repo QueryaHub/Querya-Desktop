@@ -43,6 +43,10 @@ const descriptor = ref<SduiPanelNode | null>(null);
 const sessionId = ref<string | null>(null);
 const lastAction = ref<string | null>(null);
 
+/// #2310 U13: the status-bar error THIS dialog reported — the next boot
+/// clears it, so a stale "crashed/killed" does not outlive the flow.
+let reportedStatusError = false;
+
 /// Stop one session and report its outcome — the SINGLE path for both
 /// teardown and the replaced-boot collection (#2302 review): a zombie
 /// boot's outcome gets the same treatment as the live session's.
@@ -52,8 +56,11 @@ async function stopSession(id: string) {
     // A kill-on-timeout is a distinguishable state (#2134) — say so on
     // the status bar instead of swallowing it.
     useShellStatusStore().setError(
-      "Extension did not answer in 5 s — killed",
+      // The timeout lives in Rust (SHUTDOWN_TIMEOUT) — no number here
+      // to lie when it changes (#2310 U13).
+      "Extension did not answer in time — killed",
     );
+    reportedStatusError = true;
   } else if (outcome?.kind === "crashed") {
     // #2299: the child died on its own terms — report the exit status.
     const how =
@@ -61,6 +68,7 @@ async function stopSession(id: string) {
         ? `signal ${outcome.signal}`
         : `code ${outcome.code ?? "?"}`;
     useShellStatusStore().setError(`Extension crashed (${how})`);
+    reportedStatusError = true;
   }
 }
 
@@ -83,6 +91,12 @@ async function boot() {
   // state over the live one — the U2 root cause was the shared constant
   // session id, now keyed by the generation.
   const generation = ++bootGeneration;
+  // #2310 U13: a new boot takes over the status bar — clear the previous
+  // boot's reported error (and only that one).
+  if (reportedStatusError && useShellStatusStore().status.phase === "error") {
+    useShellStatusStore().clear();
+  }
+  reportedStatusError = false;
   loading.value = true;
   error.value = null;
   stderrTail.value = [];
@@ -155,10 +169,9 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKey);
-  void teardown();
-});
+// The teardown half lives in the unmounted-flag hook above (#2310 U14:
+// this block used to register a second, dead teardown).
+onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
@@ -233,39 +246,20 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  position: fixed;
-  inset: 0;
   z-index: 2200;
-  display: grid;
   place-items: center;
   padding: 24px;
 }
 
 .shell {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px;
-  border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  width: min(520px, 100%);
   /* #2302: a long descriptor scrolls INSIDE the shell — Close stays
      reachable (sticky footer below). */
   max-height: min(80vh, 100%);
   overflow-y: auto;
 }
 
-.eyebrow {
-  margin: 0;
-  /* #2302: the eyebrow is a real <h2> now (dialog heading semantics) —
-     the visual weight stays where it was. */
-  font-weight: 400;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--q-muted-foreground);
-}
+
+
 
 .status {
   margin: 0;
@@ -300,12 +294,6 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-.trace {
-  margin: 0;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--q-muted-foreground);
-}
 
 .footer {
   position: sticky;

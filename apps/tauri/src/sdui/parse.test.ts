@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   parseSduiPanel,
@@ -99,6 +100,52 @@ describe("parseSduiPanel", () => {
     expect(diagnostics[0]?.message).toContain("using []");
   });
 
+  it("pins the product defaults with tests (#2310 E8)", () => {
+    // The fallbacks are decisions, not accidents: a missing variant is
+    // "secondary", a missing role is "body", a missing direction/gap is
+    // column/md — all silent (only TYPOS get diagnostics).
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [
+        { type: "button", id: "b", label: "B" },
+        { type: "text", text: "t" },
+        { type: "stack", children: [{ type: "text", text: "x" }] },
+      ],
+    });
+    const button = panel.children.find((n) => n.type === "button");
+    expect(button?.type === "button" && button.variant).toBe("secondary");
+    const text = panel.children.find((n) => n.type === "text");
+    expect(text?.type === "text" && text.role).toBe("body");
+    const stack = panel.children.find((n) => n.type === "stack");
+    expect(stack?.type === "stack" && stack.direction).toBe("column");
+    expect(stack?.type === "stack" && stack.gap).toBe("md");
+    expect(diagnostics).toHaveLength(0);
+  });
+
+  it("rejects an empty button id and a missing label (#2310 E8)", () => {
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [
+        { type: "button", id: "", label: "B" },
+        { type: "button", id: "b2" },
+      ],
+    });
+    expect(panel.children).toHaveLength(0);
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      "id: required non-empty string — node skipped",
+      "label: required string — node skipped",
+    ]);
+  });
+
+  it("nested defects carry the full JSON path (#2310 E8)", () => {
+    const { diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [{ type: "stack", children: [{ type: "text" }] }],
+    });
+    expect(diagnostics[0]?.path).toBe("$.children[0].children[0]");
+    expect(diagnostics[0]?.message).toContain("required string");
+  });
+
   it("children:null is a defect, children missing is not (#2303)", () => {
     const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
       type: "panel",
@@ -111,5 +158,25 @@ describe("parseSduiPanel", () => {
     const silent = parseSduiPanelWithDiagnostics({ type: "panel" });
     expect(silent.panel.children).toEqual([]);
     expect(silent.diagnostics).toHaveLength(0);
+  });
+});
+
+describe("sample ↔ live binary (#2310 U12)", () => {
+  it("the preview and the binary serve the same muted line", () => {
+    // The two "canonical" hello-panels drifted apart (the preview said
+    // "Extensions will mount…", the binary "Served live by…"). One
+    // string, one check: the binary's source IS the gate.
+    // vitest runs from apps/tauri; jsdom gives no file:// URL for
+    // import.meta, so the path is resolved from the process cwd.
+    const binSrc = readFileSync(
+      `${process.cwd()}/src-tauri/src/bin/querya_ext_hello_panel.rs`,
+      "utf8",
+    );
+    const muted = SAMPLE_HELLO_PANEL_DESCRIPTOR.children.find(
+      (c) => c.type === "text" && c.role === "muted",
+    );
+    const line = muted && "text" in muted ? muted.text : null;
+    expect(line).toBeTruthy();
+    expect(binSrc).toContain(line as string);
   });
 });

@@ -18,3 +18,42 @@
   font-weight: 600;
   color: var(--q-foreground);
 }
+/* The dialog CHROME base (#2310 S-add3): every overlay dialog repeats the
+   same position/inset/grid rules and the card shell repeats the same
+   flex-column card rules — one base for all. Per-dialog scoped rules keep
+   only their deltas (z-index, place-items, padding, width). */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--q-border);
+  background: var(--q-surface);
+  width: min(520px, 100%);
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 11px;
+  /* The eyebrow is a real <h2> (dialog heading semantics, #2302) — the
+     visual weight stays where it was. */
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--q-muted-foreground);
+}
+
+.trace {
+  margin: 0;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--q-muted-foreground);
+}

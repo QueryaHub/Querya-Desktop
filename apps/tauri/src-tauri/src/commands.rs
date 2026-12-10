@@ -1321,10 +1321,11 @@ pub fn mcp_shim_executable() -> Result<String, crate::mcp::McpError> {
 /// [`crate::extensions::paths::hello_panel_executable`], which itself honours
 /// `QUERYA_HELLO_PANEL_BIN`. New extensions join this list; validation keeps
 /// the spawn surface the catalog rather than the whole disk.
-fn extension_catalog() -> Vec<std::path::PathBuf> {
-    crate::extensions::paths::hello_panel_executable()
-        .into_iter()
-        .collect()
+fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
+    // #2310 M12: a broken QUERYA_HELLO_PANEL_BIN used to swallow its own
+    // error into an EMPTY catalog — every spawn then answered the opaque
+    // NotInCatalog. The message rides to the UI now.
+    crate::extensions::paths::hello_panel_executable().map(|p| vec![p])
 }
 
 /// Canonical-path membership: a symlink to a catalog binary is the same
@@ -1344,7 +1345,13 @@ pub async fn ext_host_start(
     handshake_params: Option<serde_json::Value>,
 ) -> Result<crate::extensions::ExtensionSessionInfo, crate::extensions::ExtHostError> {
     let path = std::path::PathBuf::from(executable);
-    if !executable_in_catalog(&path, &extension_catalog()) {
+    let catalog = match extension_catalog() {
+        Ok(catalog) => catalog,
+        Err(message) => {
+            return Err(crate::extensions::ExtHostError::Catalog { message })
+        }
+    };
+    if !executable_in_catalog(&path, &catalog) {
         return Err(crate::extensions::ExtHostError::NotInCatalog {
             executable: path.display().to_string(),
         });

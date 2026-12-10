@@ -53,19 +53,44 @@ const STDIN_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug)]
 pub struct RpcError {
     pub message: String,
+    /// The JSON-RPC error code (e.g. -32601) — #2310 H9: Flutter's
+    /// JsonRpcException carries it; the UI can branch on it.
+    pub code: Option<i64>,
+    /// The error's `data` payload, verbatim — parity field.
+    pub data: Option<Value>,
 }
 
 impl RpcError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: None,
+            data: None,
+        }
+    }
+
+    /// Build from a JSON-RPC `error` member — code and data ride along
+    /// (#2310 H9; Flutter parity `JsonRpcException.fromJson`).
+    fn from_json_error(err: &Value) -> Self {
+        Self {
+            message: err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("JSON-RPC error")
+                .to_owned(),
+            code: err.get("code").and_then(Value::as_i64),
+            data: err.get("data").cloned(),
         }
     }
 }
 
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        // Flutter parity: 'JsonRpcException($code): $message' (#2310 H9).
+        match self.code {
+            Some(code) => write!(f, "JSON-RPC error {code}: {}", self.message),
+            None => f.write_str(&self.message),
+        }
     }
 }
 
@@ -351,12 +376,7 @@ async fn dispatch_line(
         return false;
     };
     let result = if let Some(err) = map.get("error") {
-        Err(RpcError::new(
-            err.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("JSON-RPC error")
-                .to_owned(),
-        ))
+        Err(RpcError::from_json_error(err))
     } else {
         Ok(map.remove("result").unwrap_or(Value::Null))
     };

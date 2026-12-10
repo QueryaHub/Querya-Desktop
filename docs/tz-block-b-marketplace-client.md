@@ -14,7 +14,9 @@
 
 Все расширения устанавливаются в пользовательскую директорию для обеспечения изоляции от системных файлов.
 - **Linux/macOS:** `~/.querya/extensions/`
-- **Windows:** `%APPDATA%\Querya\extensions\`
+- **Windows:** `%USERPROFILE%\.querya\extensions\` (the code ships
+  `%APPDATA%` out on purpose: one install root per OS family, portable
+  mode overrides both — #2310 M10)
 
 Каждое расширение распаковывается в папку со своим ID (например, `~/.querya/extensions/queryahub.clickhouse-driver/`).
 Внутри папки обязательно присутствует `manifest.json`.
