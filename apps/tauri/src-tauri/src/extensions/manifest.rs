@@ -5,7 +5,7 @@
 //! manifest supplies the plugin id (sandbox env + handshake fallback) and
 //! its `engines.querya_desktop` range is checked against the app version.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -71,7 +71,7 @@ pub struct ManifestContributions {
     pub commands: Vec<ManifestCommand>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestCommand {
     pub id: String,
