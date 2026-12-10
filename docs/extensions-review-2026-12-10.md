@@ -266,26 +266,25 @@
 
 ## Трекер: план — epic + 15 issues
 
-| Приоритет | Зона | Findings | Title |
+| Issue | Приоритет | Зона | Findings | Title |
 |---|---|---|---|
-| P1 | host | H1 ← D4 | fix(extensions): stream-bound RPC reads and align line limits with the Block C contract |
-| P1 | tests-ci | E1 ← U15 | test(tauri): mount and cover the Vue SDUI surface (jsdom + @vue/test-utils) |
-| P1 | marketplace | M1 | feat(extensions): stand up the Tauri marketplace/registry/installer layer (children of #2110) |
-| P2 | host | H2, H8, host-add1, E-add4 | fix(extensions): harden RPC client failure paths (stdin timeout, dead-reader fast-fail, pending leak, closed semantics) |
-| P2 | host | H4 ← D5, H10 ← host-add3, host-add4 | feat(extensions): process lifecycle — crash detection, watchdog, process-group kill, ExitStatus |
-| P2 | host | H3 ← M2, H5 ← D8, M7 | feat(extensions): sandbox the child process and make the handshake honest |
-| P2 | host | H6 ← U7 | feat(extensions): expose stderr diagnostics to the UI (stderr_tail command + error state) |
-| P2 | sdui | U2, S-add2, S-add1, U4 ← D15, U5 | fix(sdui): dialog lifecycle, scroll and a11y (generation-token boot, per-mount session, overflow, heading/aria-live) |
-| P2 | sdui | U1, U10, U11, S-add4 | fix(sdui): unified parser degradation policy (liberal fallbacks, diagnostics with JSON paths, depth guard) |
-| P2 | sdui | U6 ← D3 ← E4, D14 | fix(sdui): make hello-panel manifest a real, validated contract and reconcile capabilities |
-| P2 | marketplace | M3 ← M-add1, M5 ← M-add2, M11 | fix(marketplace): connect the Update path and surface registry/parse failures |
-| P2 | marketplace | M4, M8 | feat(marketplace): consume compat.json test records and harden downloads |
-| P2 | tests-ci | E5 ← M9, E10, D2 | fix(ci): publish and dogfood the test-extension action; fail release-hooks visibly; test all 16 wire methods |
-| P2 | tz-parity | D1 ← D13, D6, D9, D10, D11, D12, M6 ← M-add3 | docs(extensions): document the Tauri subsystem and reconcile doc↔wire names |
-| P2 | tests-ci | E2 ← host-add2, E7, E-add2, E-add3, E-add1, E3 | test(extensions): cover host/rpc error paths and stderr edge cases |
-| P3 | mixed | M12, M10, E8, S-add3, U12, U9, U13, U14, E9, D7, D-add2, D-add4, H9, host-add4(nits) | chore(extensions): low-severity polish and micro-test sweep |
+| #2295 | P1 | host | H1 ← D4 | fix(extensions): stream-bound RPC reads and align line limits with the Block C contract |
+| #2296 | P1 | tests-ci | E1 ← U15 | test(tauri): mount and cover the Vue SDUI surface (jsdom + @vue/test-utils) |
+| #2297 | P1 | marketplace | M1 | feat(extensions): stand up the Tauri marketplace/registry/installer layer (children of #2110) |
+| #2298 | P2 | host | H2, H8, host-add1, E-add4 | fix(extensions): harden RPC client failure paths (stdin timeout, dead-reader fast-fail, pending leak, closed semantics) |
+| #2299 | P2 | host | H4 ← D5, H10 ← host-add3, host-add4 | feat(extensions): process lifecycle — crash detection, watchdog, process-group kill, ExitStatus |
+| #2300 | P2 | host | H3 ← M2, H5 ← D8, M7 | feat(extensions): sandbox the child process and make the handshake honest |
+| #2301 | P2 | host | H6 ← U7 | feat(extensions): expose stderr diagnostics to the UI (stderr_tail command + error state) |
+| #2302 | P2 | sdui | U2, S-add2, S-add1, U4 ← D15, U5 | fix(sdui): dialog lifecycle, scroll and a11y (generation-token boot, per-mount session, overflow, heading/aria-live) |
+| #2303 | P2 | sdui | U1, U10, U11, S-add4 | fix(sdui): unified parser degradation policy (liberal fallbacks, diagnostics with JSON paths, depth guard) |
+| #2304 | P2 | sdui | U6 ← D3 ← E4, D14 | fix(sdui): make hello-panel manifest a real, validated contract and reconcile capabilities |
+| #2305 | P2 | marketplace | M3 ← M-add1, M5 ← M-add2, M11 | fix(marketplace): connect the Update path and surface registry/parse failures |
+| #2306 | P2 | marketplace | M4, M8 | feat(marketplace): consume compat.json test records and harden downloads |
+| #2307 | P2 | tests-ci | E5 ← M9, E10, D2 | fix(ci): publish and dogfood the test-extension action; fail release-hooks visibly; test all 16 wire methods |
+| #2308 | P2 | tz-parity | D1 ← D13, D6, D9, D10, D11, D12, M6 ← M-add3 | docs(extensions): document the Tauri subsystem and reconcile doc↔wire names |
+| #2309 | P2 | tests-ci | E2 ← host-add2, E7, E-add2, E-add3, E-add1, E3 | test(extensions): cover host/rpc error paths and stderr edge cases |
+| #2310 | P3 | mixed | M12, M10, E8, S-add3, U12, U9, U13, U14, E9, D7, D-add2, D-add4, H9, host-add4(nits) | chore(extensions): low-severity polish and micro-test sweep |
 
-Номера issue подставятся после создания epic/children.
 
 ## Ожидаемый выигрыш
 
