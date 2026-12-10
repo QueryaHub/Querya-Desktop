@@ -35,7 +35,8 @@ const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
 /// (`json_rpc_stdio_client.dart`). Independent of the per-request timeout so
 /// a child parked on a full stdout pipe cannot eat the caller's whole
 /// response budget. Assumes a draining child: a momentarily busy child
-/// fails the write and the caller retries — bounded, never corrupting.
+/// fails the write; the write path re-arms the same line once (below),
+/// and a second timeout fails the request — bounded, never corrupting.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Bound on waiting for the stdin lock. The previous writer's hold is capped
 /// at [WRITE_TIMEOUT], so this covers the common queue; a caller that loses
@@ -186,9 +187,36 @@ impl JsonRpcStdioClient {
                     },
                 )
                 .await;
-                Some(format!(
-                    "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
-                ))
+                // One re-arm of the same line under a fresh lock hold,
+                // keeping the pending id: a momentarily busy child may have
+                // drained by now. A second timeout fails the request.
+                let retry_lock =
+                    tokio::time::timeout(STDIN_LOCK_TIMEOUT, self.stdin.lock()).await;
+                match retry_lock {
+                    Ok(mut stdin) => {
+                        let line = format!("{payload}\n");
+                        let retry = tokio::time::timeout(
+                            WRITE_TIMEOUT,
+                            async move {
+                                stdin.write_all(line.as_bytes()).await?;
+                                stdin.flush().await
+                            },
+                        )
+                        .await;
+                        match retry {
+                            Ok(Ok(())) => None,
+                            Ok(Err(io_err)) => {
+                                Some(format!("write RPC request: {io_err}"))
+                            }
+                            Err(_) => Some(format!(
+                                "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
+                            )),
+                        }
+                    }
+                    Err(_) => Some(format!(
+                        "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
+                    )),
+                }
             }
         };
         if let Some(message) = write_failure {
