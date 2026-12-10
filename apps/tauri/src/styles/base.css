@@ -39,6 +39,17 @@ html.q-theme-anim .result-grid * {
   box-sizing: border-box;
 }
 
+/* #2293 H11: paint isolation — the hot list rows and modal overlays keep
+   hover/selection repaints inside their own box instead of invalidating
+   the surrounding tree. `layout paint` (no `size`): the box is sized by
+   its content as before. */
+.conn,
+.node-row,
+.folder-row,
+.overlay > .panel {
+  contain: layout paint;
+}
+
 html {
   /* Preferences → Appearance → Interface scale (Flutter ui_scale). */
   --q-ui-scale: 1;
