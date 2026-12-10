@@ -171,6 +171,13 @@ impl SqliteSession {
             .stream_cache
             .lock()
             .map_err(|_| ConnectionError::io("sqlite stream cache lock poisoned"))?;
+        // #2279 review TOCTOU: the taken-gate above reads the primary;
+        // between that gate and this guard, disconnect() may have run and
+        // drained the cache — re-check so a dead session cannot re-open
+        // the stream handle behind its own back.
+        if self.disconnecting.load(Ordering::SeqCst) {
+            return Err(ConnectionError::Disconnected { id: self.id.clone() });
+        }
         let needs_open = match cached.as_ref() {
             Some((flags, _)) => *flags != ro,
             None => true,
@@ -234,14 +241,52 @@ impl ConnectionSession for SqliteSession {
             }
             live.clear();
         }
-        let mut guard = self
-            .conn
-            .lock()
-            .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
-        if let Some(conn) = guard.take() {
-            conn.close().map_err(|(_, e)| ConnectionError::from(e))?;
+        // #2279 review: a cached streaming handle pins the file lock and
+        // the WAL read mark just like the primary — drain (and close) it
+        // too, or a disconnected session keeps its fds alive. In-flight
+        // streams hold the cache mutex for the stream, so this waits for
+        // them; the interrupt above is what releases them. Cleanup runs to
+        // the end and the first error is reported last — a failed cache
+        // close must not skip the primary drain.
+        let mut drain_error: Option<ConnectionError> = None;
+        {
+            match self.stream_cache.lock() {
+                Ok(mut cache) => {
+                    if let Some((_, conn)) = cache.take() {
+                        if let Err((_, e)) = conn.close() {
+                            drain_error = Some(ConnectionError::from(e));
+                        }
+                    }
+                }
+                Err(_) => {
+                    drain_error =
+                        Some(ConnectionError::io("sqlite stream cache lock poisoned"));
+                }
+            }
         }
-        Ok(())
+        {
+            match self.conn.lock() {
+                Ok(mut guard) => {
+                    if let Some(conn) = guard.take() {
+                        if let Err((_, e)) = conn.close() {
+                            if drain_error.is_none() {
+                                drain_error = Some(ConnectionError::from(e));
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    if drain_error.is_none() {
+                        drain_error =
+                            Some(ConnectionError::io("sqlite connection lock poisoned"));
+                    }
+                }
+            }
+        }
+        match drain_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -347,7 +392,7 @@ fn stream_with_deadline(
     c: &Connection,
     sql: &str,
     limit: Option<usize>,
-    emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
+    mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ctl: &Arc<Mutex<Vec<Arc<InterruptHandle>>>>,
     gone: &Arc<AtomicBool>,
 ) -> (ConnectionResult<()>, bool) {
@@ -381,23 +426,50 @@ fn stream_with_deadline(
             false
         }
     });
-    let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
+    // #2279 review: count emitted row batches AND completion events so
+    // the backstop below can tell "the statement finished and produced
+    // output of any kind" (keep the result — clobbering it would report
+    // a timeout over a committed effect, DML included) from "the wall
+    // clock ran out with nothing to show".
+    let emitted = Arc::new(AtomicUsize::new(0));
+    let emit_counted = {
+        let counter = Arc::clone(&emitted);
+        move |event: QueryEvent| {
+            if matches!(event, QueryEvent::Rows { .. } | QueryEvent::Done { .. }) {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            emit(event)
+        }
+    };
+    let result = super::sqlite_query::execute_streaming(
+        c, sql, limit, None, emit_counted,
+    );
     drop(_handler);
+    // #2279 review backstop: the progress handler only fires inside the
+    // VDBE loop — a statement parked in prepare or busy-wait would run
+    // unbounded. When the wall clock ran out without a handler interrupt,
+    // report the deadline like the interrupt path does.
+    let backstop = !fired.load(Ordering::SeqCst)
+        && !gone.load(Ordering::SeqCst)
+        && Instant::now() >= deadline;
     {
         let mut live = match ctl.lock() {
             Ok(guard) => guard,
             Err(_) => {
                 // The stream outcome outranks a poisoned control lock —
                 // still report the poison, without losing the result.
+                // The backstop rides along: a deadline that elapsed
+                // without a handler interrupt must not be masked by the
+                // poison on this path either.
                 return (
                     Err(ConnectionError::io("sqlite stream-ctl lock poisoned")),
-                    fired.load(Ordering::SeqCst),
+                    fired.load(Ordering::SeqCst) || backstop,
                 );
             }
         };
         live.retain(|h| !Arc::ptr_eq(h, &published));
     }
-    let fired_now = fired.load(Ordering::SeqCst);
+    let fired_now = fired.load(Ordering::SeqCst) || backstop;
     let mapped = match result {
         // rusqlite surfaces the interrupt as a plain "interrupted" — say
         // what actually happened instead. Attribution: when the session was
@@ -418,6 +490,23 @@ fn stream_with_deadline(
             ))
         }
         other => other,
+    };
+    // The backstop deadline outranks a clean finish — but only when the
+    // stream produced nothing visible: a statement that emitted rows
+    // finished and committed its effect, and relabelling that as a
+    // timeout would report a deadline over committed work. Nothing
+    // emitted + deadline elapsed = the unbounded run the handler cannot
+    // see, reported as the timeout it became.
+    let mapped = if backstop && mapped.is_ok() && emitted.load(Ordering::Relaxed) == 0 {
+        Err(ConnectionError::driver(
+            DriverKind::Sqlite,
+            format!(
+                "query timed out after {}s (deadline elapsed)",
+                timeout.as_secs()
+            ),
+        ))
+    } else {
+        mapped
     };
     (mapped, fired_now)
 }
