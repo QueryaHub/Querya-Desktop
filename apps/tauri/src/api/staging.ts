@@ -6,7 +6,10 @@ export type StagingApplyRequest = {
   schema?: string | null;
   columns: string[];
   primaryKeys: string[];
-  originalRows: string[][];
+  /** Row count of the untouched baseline (#2277 delta wire). */
+  originalRowCount: number;
+  /** Original values of the rows the plan reads: edited + deleted rows. */
+  originalRowsDelta: { row: number; values: string[] }[];
   modifiedCells: { row: number; col: number; value: string }[];
   insertedRows: string[][];
   deletedRowIndices: number[];
