@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, watch, type ComputedRef } from "vue";
 import {
   dbListChildren,
   formatConnectionError,
@@ -67,14 +67,25 @@ export function filterTree(nodes: TreeUiNode[], q: string): TreeUiNode[] {
   for (const n of nodes) {
     const nameHit = n.name.toLowerCase().includes(q);
     const kids =
-      n.children.s === "loaded" ? filterTree(n.children.items, q) : null;
+      n.children.s === "loaded"
+        ? filterTree(n.children.items, q)
+        : null;
     const kidHit = (kids?.length ?? 0) > 0;
     if (nameHit || kidHit) {
-      out.push({
-        ...n,
-        expanded: nameHit || kidHit || n.expanded,
-        children: kids ? { s: "loaded", items: kids } : n.children,
-      });
+      // #2286 S10: reuse the node when the projection is identical. A
+      // leaf carries no caret, so the forced `expanded` is a no-op there
+      // and a matching leaf goes out by reference — the spread clone per
+      // surviving node per keystroke was the cost the per-connection
+      // memo could not amortize.
+      const leaf = !n.expandable;
+      const expanded = leaf ? n.expanded : nameHit || kidHit || n.expanded;
+      const children =
+        !leaf && kids ? { s: "loaded" as const, items: kids } : n.children;
+      if (expanded === n.expanded && children === n.children) {
+        out.push(n);
+      } else {
+        out.push({ ...n, expanded, children });
+      }
     }
   }
   return out;
@@ -106,6 +117,13 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   function stateOf(connId: string): ConnTreeState {
     if (!byConnection[connId]) byConnection[connId] = emptyState();
     return byConnection[connId]!;
+  }
+
+  /** #2286 S9: read-only lookup for computeds — `stateOf` writes a key
+   * during evaluation, which made every computed that touched it a
+   * side-effecting computed. */
+  function peek(connId: string): ConnTreeState | undefined {
+    return byConnection[connId];
   }
 
   function isMock(id: string): boolean {
@@ -249,6 +267,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   function drop(connId: string) {
     delete byConnection[connId];
+    filteredByConn.delete(connId);
   }
 
   function refresh(connId: string) {
@@ -259,22 +278,23 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   /** Selected connection — for ConnectionHome / QuickSwitcher. */
   const connectionId = computed(() => nav.selectedConnectionId);
+  // #2286 S9: plain reads — no state creation during computed evaluation.
   const roots = computed(() => {
     const id = nav.selectedConnectionId;
-    return id ? stateOf(id).roots : [];
+    return (id ? byConnection[id]?.roots : undefined) ?? [];
   });
   const loading = computed(() => {
     const id = nav.selectedConnectionId;
-    return id ? stateOf(id).loading : false;
+    return (id ? byConnection[id]?.loading : undefined) ?? false;
   });
   const error = computed(() => {
     const id = nav.selectedConnectionId;
-    return id ? stateOf(id).error : null;
+    return (id ? byConnection[id]?.error : undefined) ?? null;
   });
   const filter = computed({
     get: () => {
       const id = nav.selectedConnectionId;
-      return id ? stateOf(id).filter : "";
+      return (id ? byConnection[id]?.filter : undefined) ?? "";
     },
     set: (v: string) => {
       const id = nav.selectedConnectionId;
@@ -299,19 +319,23 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     { immediate: true },
   );
 
-  /** Memoized filter per connection — avoids recloning the tree every panel paint. */
-  const filteredRootsByConnection = computed(() => {
-    const out: Record<string, TreeUiNode[]> = {};
-    for (const id of Object.keys(byConnection)) {
-      const st = byConnection[id]!;
-      const q = st.filter.trim().toLowerCase();
-      out[id] = q ? filterTree(st.roots, q) : st.roots;
-    }
-    return out;
-  });
+  /** #2286 S2: one memo PER connection — the old single computed re-ran
+   * for ALL connections on any tree/filter change (ConnectionRow reads it
+   * per row, so one keystroke in one sidebar re-filtered every expanded
+   * tree). Each entry invalidates on its own connection's state only. */
+  const filteredByConn = new Map<string, ComputedRef<TreeUiNode[]>>();
 
   function filteredRootsFor(connId: string): TreeUiNode[] {
-    return filteredRootsByConnection.value[connId] ?? stateOf(connId).roots;
+    let memo = filteredByConn.get(connId);
+    if (!memo) {
+      memo = computed(() => {
+        const st = byConnection[connId];
+        const q = st?.filter.trim().toLowerCase() ?? "";
+        return st && q ? filterTree(st.roots, q) : (st?.roots ?? []);
+      });
+      filteredByConn.set(connId, memo);
+    }
+    return memo.value;
   }
 
   return {
@@ -322,9 +346,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     loading,
     error,
     filter,
-    filteredRootsByConnection,
     filteredRootsFor,
     stateOf,
+    peek,
     ensureLoaded,
     loadFor,
     expandNode,
