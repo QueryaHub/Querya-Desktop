@@ -173,7 +173,17 @@ impl RedisSession {
                     pipe.query::<(i64, Value)>(c)
                 };
                 if let Ok((ttl, content)) = packed {
-                    return Ok(build_view(key, t, Ttl::from_redis(ttl), content));
+                    let ttl = Ttl::from_redis(ttl);
+                    // A key deleted between the meta page and the click:
+                    // both paths must render the "expired" state, not an
+                    // empty value of the stale type.
+                    if matches!(ttl, Ttl::Absent) {
+                        return Ok(RedisKeyView::None {
+                            key: key.to_owned(),
+                            ttl,
+                        });
+                    }
+                    return Ok(build_view(key, t, ttl, content));
                 }
             }
             let mut pipe = redis::pipe();
@@ -183,7 +193,7 @@ impl RedisSession {
                 .query(c)
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
             let ttl = Ttl::from_redis(ttl);
-            if key_type == "none" {
+            if key_type == "none" || matches!(ttl, Ttl::Absent) {
                 return Ok(RedisKeyView::None {
                     key: key.to_owned(),
                     ttl,
@@ -246,6 +256,16 @@ fn value_to_string(v: &Value) -> Option<String> {
     }
 }
 
+/// Lossy decode for content values: binary-safe keys and fields must not
+/// drop the whole reply (or the whole list) on one bad utf-8 sequence.
+fn value_to_string_lossy(v: &Value) -> String {
+    match v {
+        Value::BulkString(b) => String::from_utf8_lossy(b).into_owned(),
+        Value::SimpleString(s) => s.clone(),
+        _ => String::new(),
+    }
+}
+
 /// HSCAN/SSCAN reply: [cursor, flat field/value (or member) array].
 fn scan_reply(
     v: &Value,
@@ -261,7 +281,7 @@ fn scan_reply(
     };
     let mut flat = Vec::with_capacity(pairs.len());
     for item in pairs {
-        flat.push(value_to_string(item)?);
+        flat.push(value_to_string_lossy(item));
     }
     Some((cursor, flat))
 }
@@ -278,11 +298,15 @@ fn build_view(
             ttl,
             value: match &content {
                 Value::Nil => None,
-                other => value_to_string(other),
+                other => Some(value_to_string_lossy(other)),
             },
         },
         "hash" => {
             let (cursor, flat) = scan_reply(&content).unwrap_or_default();
+            let max_values = REDIS_SCAN_BATCH * 2;
+            let capped = flat.len() > max_values;
+            let truncated = (!cursor.is_empty() && cursor != "0") || capped;
+            let flat: Vec<String> = flat.into_iter().take(max_values).collect();
             let mut fields: Vec<RedisHashField> = flat
                 .chunks(2)
                 .map(|pair| RedisHashField {
@@ -295,17 +319,19 @@ fn build_view(
                 key: key.to_owned(),
                 ttl,
                 fields,
-                truncated: !cursor.is_empty() && cursor != "0",
+                truncated,
             }
         }
         "list" => {
-            let values: Vec<String> = match &content {
-                Value::Array(items) => {
-                    items.iter().filter_map(value_to_string).collect()
-                }
+            // Truncation is derived from the pre-decode reply length: a
+            // lossy-decoded entry must not shrink the cap check.
+            let items: Vec<&Value> = match &content {
+                Value::Array(items) => items.iter().collect(),
                 _ => Vec::new(),
             };
-            let truncated = values.len() == REDIS_PAGE_CAP;
+            let truncated = items.len() == REDIS_PAGE_CAP;
+            let values: Vec<String> =
+                items.iter().map(|v| value_to_string_lossy(v)).collect();
             RedisKeyView::List {
                 key: key.to_owned(),
                 ttl,
@@ -314,13 +340,17 @@ fn build_view(
             }
         }
         "set" => {
-            let (cursor, mut members) = scan_reply(&content).unwrap_or_default();
+            let (cursor, members) = scan_reply(&content).unwrap_or_default();
+            let capped = members.len() > REDIS_SCAN_BATCH;
+            let truncated = (!cursor.is_empty() && cursor != "0") || capped;
+            let mut members: Vec<String> =
+                members.into_iter().take(REDIS_SCAN_BATCH).collect();
             members.sort();
             RedisKeyView::Set {
                 key: key.to_owned(),
                 ttl,
                 members,
-                truncated: !cursor.is_empty() && cursor != "0",
+                truncated,
             }
         }
         _ => {
@@ -329,6 +359,7 @@ fn build_view(
                 Value::Array(items) => items.clone(),
                 _ => Vec::new(),
             };
+            let truncated = items.len() >= REDIS_PAGE_CAP * 2;
             let mut members: Vec<RedisZsetMember> = Vec::new();
             let mut pair = items.into_iter();
             while let (Some(m), Some(s)) = (pair.next(), pair.next()) {
@@ -339,12 +370,14 @@ fn build_view(
                     Value::SimpleString(s) => s.parse::<f64>().unwrap_or(0.0),
                     _ => 0.0,
                 };
+                if members.len() == REDIS_PAGE_CAP {
+                    break;
+                }
                 members.push(RedisZsetMember {
-                    member: value_to_string(&m).unwrap_or_default(),
+                    member: value_to_string_lossy(&m),
                     score,
                 });
             }
-            let truncated = members.len() == REDIS_PAGE_CAP;
             RedisKeyView::ZSet {
                 key: key.to_owned(),
                 ttl,
@@ -442,8 +475,10 @@ pub struct RedisZsetMember {
 /// members (#2115). `Unsupported` keeps future types (stream, …)
 /// renderable with their raw name.
 /// HSCAN/SSCAN batch cap (#2278): one capped round-trip replaces the
-/// unbounded HGETALL/SMEMBERS; the scan cursor flags truncation.
-const REDIS_SCAN_BATCH: &str = "500";
+/// unbounded HGETALL/SMEMBERS. COUNT is a hint — the reply is also hard-
+/// sliced client-side so the bound holds regardless of Redis iteration
+/// behaviour; the scan cursor flags truncation.
+const REDIS_SCAN_BATCH: usize = 500;
 /// LRANGE/ZRANGE page cap (#2278): the pre-existing 0..=199 bound, named.
 /// A full page flags truncation — the key may have more entries.
 const REDIS_PAGE_CAP: usize = 200;
@@ -810,7 +845,7 @@ mod tests {
                     ..
                 },
             ) => {
-                assert_eq!(fields.len(), REDIS_SCAN_BATCH.parse::<usize>().unwrap());
+                assert_eq!(fields.len(), REDIS_SCAN_BATCH);
                 assert!(
                     *truncated,
                     "3000-field hash must report a non-zero scan cursor"
