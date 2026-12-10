@@ -54,23 +54,37 @@ async function teardown() {
   }
 }
 
+let bootGeneration = 0;
+
 async function boot() {
+  // #2302: every boot is a generation. A replaced boot (open→close→open
+  // or a fast re-open) collects its OWN session instead of writing stale
+  // state over the live one — the U2 root cause was the shared constant
+  // session id, now keyed by the generation.
+  const generation = ++bootGeneration;
   loading.value = true;
   error.value = null;
   stderrTail.value = [];
   lastAction.value = null;
   try {
-    const mounted = await mountHelloPanel();
+    const mounted = await mountHelloPanel(`hello-panel-g${generation}`);
+    if (generation !== bootGeneration) {
+      // Replaced mid-mount: the new boot owns the dialog. Take this
+      // session down so it does not linger.
+      await extHostStop(mounted.sessionId).catch(() => undefined);
+      return;
+    }
     sessionId.value = mounted.sessionId;
     descriptor.value = mounted.descriptor;
   } catch (err) {
+    if (generation !== bootGeneration) return;
     error.value = formatConnectionError(err);
     // #2301: the diagnostics the mount captured — render them with the
     // error, not after teardown swallowed the session.
     stderrTail.value = (err as MountFailure).stderrTail ?? [];
     await teardown();
   } finally {
-    loading.value = false;
+    if (generation === bootGeneration) loading.value = false;
   }
 }
 
@@ -136,11 +150,20 @@ onUnmounted(() => {
       aria-modal="true"
       aria-label="Hello panel extension"
     >
-      <p class="eyebrow">Extension · querya.hello-panel</p>
-      <p v-if="loading" class="status">Starting extension…</p>
+      <h2 class="eyebrow">Extension · querya.hello-panel</h2>
+      <p
+        v-if="loading"
+        class="status"
+        role="status"
+        aria-live="polite"
+        data-testid="hello-panel-loading"
+      >
+        Starting extension…
+      </p>
       <template v-else-if="error">
         <p
           class="status status--error"
+          role="alert"
           data-testid="hello-panel-error"
         >
           {{ error }}
@@ -157,7 +180,13 @@ onUnmounted(() => {
         :descriptor="descriptor"
         @action="onAction"
       />
-      <p v-if="lastAction" class="trace" data-testid="hello-panel-last-action">
+      <p
+        v-if="lastAction"
+        class="trace"
+        role="status"
+        aria-live="polite"
+        data-testid="hello-panel-last-action"
+      >
         {{ lastAction }}
       </p>
       <div class="footer">
@@ -188,10 +217,17 @@ onUnmounted(() => {
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   width: min(520px, 100%);
+  /* #2302: a long descriptor scrolls INSIDE the shell — Close stays
+     reachable (sticky footer below). */
+  max-height: min(80vh, 100%);
+  overflow-y: auto;
 }
 
 .eyebrow {
   margin: 0;
+  /* #2302: the eyebrow is a real <h2> now (dialog heading semantics) —
+     the visual weight stays where it was. */
+  font-weight: 400;
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -231,6 +267,11 @@ onUnmounted(() => {
 }
 
 .footer {
+  position: sticky;
+  bottom: -20px;
+  margin-bottom: -20px;
+  padding-bottom: 20px;
+  background: var(--q-surface);
   display: flex;
   justify-content: flex-end;
 }
