@@ -226,10 +226,22 @@ pub fn relation_id(driver: DriverKind, kind: SqlObjectKind, schema: &str, name: 
     )
 }
 
-pub fn column_id(driver: DriverKind, schema: &str, table: &str, column: &str) -> String {
+/// Column ids carry their parent relation's kind (#2282 review): a table
+/// and a view can share one schema+name, and a kind-less id would collide
+/// between the two — the kind segment is inherited from the parent, so
+/// uniqueness comes from `relation_id` instead of being re-derived.
+pub fn column_id(
+    driver: DriverKind,
+    kind: SqlObjectKind,
+    schema: &str,
+    table: &str,
+    column: &str,
+) -> String {
+    debug_assert!(kind.is_relation());
     format!(
-        "{}:column:{}:{}:{}",
+        "{}:{}:{}:{}:{}",
         driver.as_str(),
+        kind.as_str(),
         enc_segment(schema),
         enc_segment(table),
         enc_segment(column)
@@ -290,6 +302,8 @@ pub enum ParsedObjectId {
     },
     Column {
         driver: DriverKind,
+        /// Parent relation kind — the id's second segment (#2282 review).
+        kind: SqlObjectKind,
         schema: String,
         table: String,
         column: String,
@@ -357,8 +371,23 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
                 name: dec_segment(parts[3]),
             })
         }
+        // Kind-bearing column ids: `driver:<relkind>:schema:table:column`
+        // (#2282 review) — the relkind segment is the parent's.
+        SqlObjectKind::Table | SqlObjectKind::View | SqlObjectKind::MaterializedView
+            if parts.len() == 5 =>
+        {
+            Ok(ParsedObjectId::Column {
+                driver,
+                kind,
+                schema: dec_segment(parts[2]),
+                table: dec_segment(parts[3]),
+                column: dec_segment(parts[4]),
+            })
+        }
+        // Legacy kind-less column ids: `driver:column:schema:table:column`.
         SqlObjectKind::Column if parts.len() == 5 => Ok(ParsedObjectId::Column {
             driver,
+            kind: SqlObjectKind::Column,
             schema: dec_segment(parts[2]),
             table: dec_segment(parts[3]),
             column: dec_segment(parts[4]),
@@ -408,15 +437,18 @@ mod tests {
 
     #[test]
     fn column_id_round_trip() {
-        let id = column_id(DriverKind::Sqlite, "main", "users", "id");
-        assert_eq!(id, "sqlite:column:main:users:id");
+        let id =
+            column_id(DriverKind::Sqlite, SqlObjectKind::Table, "main", "users", "id");
+        assert_eq!(id, "sqlite:table:main:users:id");
         match parse_object_id(&id).unwrap() {
             ParsedObjectId::Column {
+                kind,
                 schema,
                 table,
                 column,
                 ..
             } => {
+                assert_eq!(kind, SqlObjectKind::Table);
                 assert_eq!(schema, "main");
                 assert_eq!(table, "users");
                 assert_eq!(column, "id");
