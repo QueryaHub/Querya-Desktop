@@ -1368,6 +1368,16 @@ pub async fn ext_host_call(
     host.call(&session_id, &method, params).await
 }
 
+/// Recent stderr lines from an extension child (#2023's ring buffer,
+/// exposed to the UI by #2301) — bounded diagnostics, oldest first.
+#[tauri::command]
+pub async fn ext_host_stderr_tail(
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    session_id: String,
+) -> Result<Vec<String>, String> {
+    Ok(host.stderr_tail(&session_id).await)
+}
+
 #[tauri::command]
 pub async fn ext_host_stop(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
