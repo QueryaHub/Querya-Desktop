@@ -1,9 +1,10 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
+use querya_desktop_tauri_lib::extensions::rpc::JsonRpcStdioClient;
 use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
 use serde_json::json;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn echo_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_querya-ext-echo"))
@@ -288,4 +289,79 @@ async fn stop_kills_the_grandchildren() {
     }
     assert!(gone, "the grandchild outlived its session");
     let _ = std::fs::remove_file(&pid_path);
+}
+
+/// #2298: a parked child (stopped reading stdin) must not hang later
+/// calls — every call stays inside its budget, the WRITE phase is bounded
+/// once the stdin pipe fills, and consecutive failures do not poison the
+/// client (each dropped its pending entry; the stdin mutex stayed free).
+#[tokio::test]
+async fn stalled_child_bounds_every_call() {
+    let mut child = tokio::process::Command::new(echo_bin())
+        .arg("--stall-after")
+        .arg("0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn echo");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let client = JsonRpcStdioClient::new(stdin, stdout);
+
+    let started = Instant::now();
+    let r1 = client
+        .send_request_timeout("system.ping", None, Duration::from_millis(300))
+        .await;
+    assert!(r1.is_err(), "a parked child never answers");
+    // Consecutive calls stay bounded — the first failure leaked neither a
+    // pending entry nor the stdin lock.
+    let r2 = client
+        .send_request_timeout("system.ping", None, Duration::from_millis(300))
+        .await;
+    assert!(r2.is_err());
+    // A payload past the 64 KiB pipe on the parked child: the WRITE
+    // itself blocks — the request budget bounds it (H2's scenario).
+    let big = client
+        .send_request_timeout(
+            "echo.echo",
+            Some(json!({ "x": "z".repeat(200_000) })),
+            Duration::from_millis(400),
+        )
+        .await;
+    assert!(big.is_err());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "bounded calls finished in {:?}",
+        started.elapsed()
+    );
+    let _ = client.close().await;
+    let _ = child.kill().await;
+}
+
+/// #2298: closed-client semantics — a call after close() fails immediately
+/// instead of queueing onto a dead client.
+#[tokio::test]
+async fn closed_client_fails_fast() {
+    let mut child = tokio::process::Command::new(echo_bin())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn echo");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let client = JsonRpcStdioClient::new(stdin, stdout);
+
+    let pong = client
+        .send_request("system.ping", None)
+        .await
+        .expect("ping");
+    assert_eq!(pong, json!("pong"));
+
+    let _ = client.close().await;
+    let after = client.send_request("system.ping", None).await;
+    let err = after.expect_err("a closed client fails");
+    assert!(err.message.contains("closed"), "{err}");
+    let _ = child.kill().await;
 }
