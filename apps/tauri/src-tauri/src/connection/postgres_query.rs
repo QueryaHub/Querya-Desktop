@@ -14,7 +14,7 @@ use sqlx::postgres::types::{
 use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
 use sqlx::postgres::PgRow;
 use serde_json::value::RawValue;
-use sqlx::{Column, Decode, Executor, Row, TypeInfo, ValueRef};
+use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::time::Instant;
 
 const DEFAULT_BATCH: usize = 256;
@@ -43,12 +43,20 @@ pub fn execute_streaming(
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
-        let desc = conn
-            .describe(sql)
+        // #2281 R8: describe() runs a per-query NOT NULL round-trip on top
+        // of the cached parse (get_nullable_for_columns); prepare() returns
+        // the cached statement metadata directly — the grid only needs
+        // column names and types, and a repeated SELECT no longer re-parses.
+        // Freshness parity: the replaced describe() also read names/types
+        // from this per-connection statement cache, so after DDL a repeated
+        // identical query text keeps the cached metadata until the
+        // connection recycles — same behaviour as before, minus the probe.
+        let stmt = conn
+            .prepare(sql)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
-        let columns = desc.columns();
+        let columns = stmt.columns();
         if columns.is_empty() {
             let result = sqlx::query(sql)
                 .execute(&mut *conn)
