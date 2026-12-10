@@ -52,6 +52,10 @@ function ttlLabel(ttl: Ttl): string {
    connection's page over the new list. */
 let loadGen = 0;
 
+/** How far the collation-equal run is walked looking for a raw match
+ * (#2291 round 24) — the walk stays O(1) against the list, not O(N). */
+const RUN_SCAN_CAP = 64;
+
 /** Binary-search upsert keeping `list` sorted by key — SCAN can repeat
  * keys across pages, so an existing key updates in place. The old path
  * rebuilt a Map of everything and re-sorted the whole accumulated list
@@ -70,12 +74,14 @@ function upsertSortedMeta(list: RedisKeyMeta[], m: RedisKeyMeta) {
   // invariant: everything before lo compares strictly less). Scan the
   // run for the raw match — only a truly absent key inserts, so
   // collation-equal-but-distinct keys both survive and a repeated key
-  // never duplicates the v-for key.
-  for (
-    let j = lo;
-    j < list.length && list[j]!.key.localeCompare(m.key) === 0;
-    j++
-  ) {
+  // never duplicates the v-for key. The run walk is CAPPED (#2291 round
+  // 24): a case-variant-heavy keyspace could make the collation run
+  // O(N) and the upsert O(N²) — past the cap the insert path wins, and
+  // the pathological duplicate is cosmetic (a v-for key warning) beside
+  // the unbounded scan.
+  const runEnd = Math.min(list.length, lo + RUN_SCAN_CAP);
+  for (let j = lo; j < runEnd; j++) {
+    if (list[j]!.key.localeCompare(m.key) !== 0) break;
     if (list[j]!.key === m.key) {
       list[j] = m;
       return;
@@ -114,7 +120,12 @@ async function loadKeys(reset: boolean) {
     // re-syncs listTop.
     const anchorIdx = windowStart.value;
     const anchorKey = keysListEl.value ? list[anchorIdx]?.key : undefined;
-    for (const m of page.metas) upsertSortedMeta(list, m);
+    // Page-level raw dedup — the old Map collapsed a key repeated inside
+    // ONE page to its last occurrence; the per-key upsert would keep
+    // both otherwise.
+    const pageByKey = new Map<string, RedisKeyMeta>();
+    for (const m of page.metas) pageByKey.set(m.key, m);
+    for (const m of pageByKey.values()) upsertSortedMeta(list, m);
     cursor.value = page.nextCursor;
     if (keysListEl.value && anchorKey !== undefined && listHeight.value > 0) {
       // #2291 review: compensate AFTER the list re-rendered — against
