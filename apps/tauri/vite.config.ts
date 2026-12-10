@@ -9,7 +9,18 @@ const host = process.env.TAURI_DEV_HOST;
 // baseline placement; unlisted modules stay unassigned, as before. The
 // object form could not express the `__vitePreload` helper's chunk (it is a
 // virtual module, not a resolvable package) — see manualChunks below.
+// #2273 adds the vue-runtime rows: unassigned, the runtime was absorbed into
+// the vue-flow chunk and kept a static entry edge even with ErdView async.
 const VENDOR_PACKAGES: ReadonlyArray<readonly [pkg: string, chunk: string]> = [
+  // #2273: the vue runtime needs its own chunk home — unassigned it was
+  // absorbed into the vue-flow chunk, keeping a static entry→vue-flow edge
+  // even with ErdView async (boot needs vue, never vue-flow). The compiler
+  // and devtools packages stay unassigned: build-time / dev-only.
+  ["vue", "vue"],
+  ["@vue/runtime-dom", "vue"],
+  ["@vue/runtime-core", "vue"],
+  ["@vue/reactivity", "vue"],
+  ["@vue/shared", "vue"],
   ["react", "react"],
   ["react-dom", "react"],
   ["@glideapps/glide-data-grid", "glide"],
