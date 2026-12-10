@@ -3,17 +3,23 @@ class ExtensionCapabilities {
   const ExtensionCapabilities({
     this.databaseDriver = false,
     this.sduiForms = false,
+    this.sduiPanels = false,
     this.extra = const {},
   });
 
   final bool databaseDriver;
   final bool sduiForms;
 
+  /// Declares that the extension mounts SDUI panels — the hello-panel
+  /// sample's `sduiPanels: true` is a RECOGNIZED capability now (#2304),
+  /// not an `extra` flag.
+  final bool sduiPanels;
+
   /// Additional boolean flags preserved for round-trip.
   final Map<String, bool> extra;
 
   factory ExtensionCapabilities.fromJson(Map<String, dynamic> json) {
-    final known = {'databaseDriver', 'sduiForms'};
+    final known = {'databaseDriver', 'sduiForms', 'sduiPanels'};
     final extra = <String, bool>{};
     for (final entry in json.entries) {
       if (known.contains(entry.key)) continue;
@@ -24,6 +30,7 @@ class ExtensionCapabilities {
     return ExtensionCapabilities(
       databaseDriver: json['databaseDriver'] == true,
       sduiForms: json['sduiForms'] == true,
+      sduiPanels: json['sduiPanels'] == true,
       extra: extra,
     );
   }
@@ -31,10 +38,12 @@ class ExtensionCapabilities {
   Map<String, dynamic> toJson() => {
         if (databaseDriver) 'databaseDriver': true,
         if (sduiForms) 'sduiForms': true,
+        if (sduiPanels) 'sduiPanels': true,
         ...extra,
       };
 
-  bool get isEmpty => !databaseDriver && !sduiForms && extra.isEmpty;
+  bool get isEmpty =>
+      !databaseDriver && !sduiForms && !sduiPanels && extra.isEmpty;
 }
 
 /// A single database driver contribution under `contributions.drivers`.

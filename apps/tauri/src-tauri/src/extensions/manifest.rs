@@ -31,12 +31,72 @@ pub struct ExtensionManifest {
     /// `engines` — the host range lives under `querya_desktop`.
     #[serde(default)]
     pub engines: HashMap<String, String>,
+    /// Capability flags (#2304): the known set mirrors the Flutter model
+    /// (`ExtensionCapabilities`) — unknown booleans round-trip untouched.
+    #[serde(default)]
+    pub capabilities: Option<ManifestCapabilities>,
+    /// Contributions block (#2304): the palette commands, validated
+    /// against the `ext.` prefix rule.
+    #[serde(default)]
+    pub contributions: Option<ManifestContributions>,
+}
+
+/// The recognized capability flags — the documented vocabulary (#2304,
+/// parity with `ExtensionCapabilities` in the Flutter model).
+pub const KNOWN_CAPABILITIES: &[&str] = &["databaseDriver", "sduiForms", "sduiPanels"];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestCapabilities {
+    #[serde(default)]
+    pub database_driver: bool,
+    /// Declarative today — recognized, not yet consumed (docs parity).
+    #[serde(default)]
+    pub sdui_forms: bool,
+    /// Marks an extension that mounts SDUI panels (the hello-panel
+    /// sample's contract).
+    #[serde(default)]
+    pub sdui_panels: bool,
+    /// Unknown flags, preserved for round-trip (Flutter parity: only
+    /// booleans ride along; a non-boolean value fails the parse — the
+    /// Rust side is the stricter host, deliberately).
+    #[serde(default, flatten)]
+    pub extra: HashMap<String, bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestContributions {
+    #[serde(default)]
+    pub commands: Vec<ManifestCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestCommand {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Palette aliases — the Flutter `CommandContribution.aliases`
+    /// fan-out parity (#2304 review).
+    #[serde(default)]
+    pub aliases: Vec<String>,
+}
+
+/// Whether an extension may publish a command id into the palette —
+/// contributions carry the `ext.` prefix so they cannot clobber the
+/// built-ins (Flutter `isAllowedExtensionCommandId`, #2304).
+fn allowed_extension_command_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    !trimmed.is_empty() && !trimmed.starts_with("querya.") && trimmed.starts_with("ext.")
 }
 
 impl ExtensionManifest {
     /// Parse + validate a manifest document.
     pub fn parse(json: &str) -> Result<Self, String> {
-        let manifest: Self =
+        let mut manifest: Self =
             serde_json::from_str(json).map_err(|e| format!("manifest.json: {e}"))?;
         if manifest.manifest_version > CURRENT_MANIFEST_VERSION {
             return Err(format!(
@@ -46,6 +106,33 @@ impl ExtensionManifest {
         }
         if manifest.id.trim().is_empty() {
             return Err("manifest.json: empty extension id".into());
+        }
+        // #2304: a contribution command that would be FILTERED at palette
+        // sync (no `ext.` prefix) is a manifest defect — fail closed.
+        if let Some(contributions) = &mut manifest.contributions {
+            // Normalize first (Flutter's fromJson trims): the validated
+            // form and the STORED form are identical.
+            for command in &mut contributions.commands {
+                command.id = command.id.trim().to_owned();
+                if let Some(title) = &mut command.title {
+                    *title = title.trim().to_owned();
+                }
+                command.aliases = command
+                    .aliases
+                    .iter()
+                    .map(|alias| alias.trim().to_owned())
+                    .filter(|alias| !alias.is_empty())
+                    .collect();
+            }
+            for command in &contributions.commands {
+                if !allowed_extension_command_id(&command.id) {
+                    return Err(format!(
+                        "manifest.json: command {:?} lacks the ext. prefix — \
+                         contributions cannot clobber the built-ins",
+                        command.id
+                    ));
+                }
+            }
         }
         Ok(manifest)
     }
@@ -134,6 +221,13 @@ impl ExtensionManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::LazyLock;
+
+    /// The CI schema gate (#2304 done-when) lives in the test build.
+    static SAMPLE_MANIFEST_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../extensions/hello-panel/manifest.json")
+    });
 
     fn manifest_json(version: i64, id: &str, engines: Option<&str>) -> String {
         let engines = match engines {
@@ -187,6 +281,87 @@ mod tests {
             .expect_err("a present-but-broken manifest is an error");
         assert!(err.contains("manifest.json"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn capabilities_recognize_the_known_set() {
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","capabilities":{"sduiPanels":true,"futureFlag":true}}"#,
+        )
+        .expect("valid");
+        let caps = m.capabilities.expect("capabilities");
+        assert!(caps.sdui_panels, "sduiPanels is a KNOWN flag (#2304)");
+        assert!(!caps.sdui_forms && !caps.database_driver);
+        // Unknown flags ride along untouched (Flutter parity).
+        assert_eq!(caps.extra.get("futureFlag"), Some(&true));
+    }
+
+    #[test]
+    fn command_ids_are_trimmed_before_validation() {
+        // A padded id must not slip the ext.-prefix rule by whitespace.
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"  ext.padded  ","title":" T "}]}}"#,
+        )
+        .expect("padded id normalizes");
+        let command = &m.contributions.as_ref().unwrap().commands[0];
+        assert_eq!(command.id, "ext.padded");
+        assert_eq!(command.title.as_deref(), Some("T"));
+        // An empty-after-trim id fails closed.
+        assert!(ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"   "}]}}"#,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_command_without_the_ext_prefix_fails_closed() {
+        let err = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"helloPanel.open","title":"Open"}]}}"#,
+        )
+        .expect_err("no ext. prefix");
+        assert!(err.contains("ext. prefix"), "{err}");
+        // The prefixed form passes.
+        ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"ext.helloPanel.open","title":"Open"}]}}"#,
+        )
+        .expect("ext. prefix");
+        // Built-in ids collide by the same rule.
+        assert!(ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"querya.prefs","title":"P"}]}}"#,
+        )
+        .is_err());
+    }
+
+    /// The CI schema gate (#2304 done-when): the sample manifest that
+    /// authors copy is validated against the real rules — format, engines
+    /// against THIS build, the capability vocabulary, and the command-id
+    /// prefix rule.
+    #[test]
+    fn the_sample_manifest_passes_the_schema_gate() {
+        let path = SAMPLE_MANIFEST_PATH.as_path();
+        assert!(path.is_file(), "sample manifest missing: {}", path.display());
+        let raw = std::fs::read_to_string(path).expect("read");
+        let m = ExtensionManifest::parse(&raw).expect("sample parses");
+        m.validate_engines(env!("CARGO_PKG_VERSION"))
+            .expect("engines match this build");
+        let caps = m.capabilities.as_ref().expect("capabilities");
+        assert!(caps.sdui_panels, "the sample declares sduiPanels");
+        let commands = &m.contributions.as_ref().expect("commands").commands;
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].id, "ext.helloPanel.open");
+        // The aliases fan-out survives the gate (#2304 review).
+        assert_eq!(commands[0].aliases, ["sdui", "hello"]);
+    }
+
+    /// The Rust known-set mirrors the Flutter `ExtensionCapabilities`
+    /// known set exactly (#2304 parity — a flag the other host does not
+    /// know would silently land in ITS `extra`).
+    #[test]
+    fn the_known_capability_set_matches_flutter() {
+        assert_eq!(
+            KNOWN_CAPABILITIES,
+            ["databaseDriver", "sduiForms", "sduiPanels"]
+        );
     }
 
     #[test]
