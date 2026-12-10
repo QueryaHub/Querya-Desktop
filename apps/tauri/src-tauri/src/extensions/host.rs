@@ -392,6 +392,11 @@ fn spawn_watchdog(
                 }
             };
             let Some(status) = status else { continue };
+            // The group sweep happens HERE, at the reap — the pid is
+            // still unrecycled, so kill(-pgid) cannot hit a stranger's
+            // group (stop() would race the recycling; #2300 review).
+            // Grandchildren holding the pipes die with the child.
+            kill_group(pid.load(Ordering::SeqCst) as u32);
             if stopping.load(Ordering::SeqCst) {
                 // stop() owns the outcome — report, exit.
                 let _ = status_tx.send(Some(status)).await;
@@ -754,9 +759,8 @@ impl ExtensionHost {
         // fabricated Killed (#2299 done-when).
         let outcome = match tokio::time::timeout(SHUTDOWN_TIMEOUT, status_rx.recv()).await {
             Ok(Some(Some(status))) => {
-                // Even a clean exit sweeps the group: a grandchild that
-                // inherited the pipes would otherwise outlive the session.
-                kill_group(pid.load(Ordering::SeqCst) as u32);
+                // The watchdog already swept the group at the reap —
+                // sweeping again here would race a recycled pid.
                 outcome_from_status(status)
             }
             // The status is UNKNOWN (wedged waitpid): report a crash —
