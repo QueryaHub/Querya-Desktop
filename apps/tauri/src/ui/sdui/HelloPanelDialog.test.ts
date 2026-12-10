@@ -1,0 +1,153 @@
+//! #2296: the hello-panel dialog's lifecycle — boot, error state, action
+//! round-trips, close paths and the mid-boot race (C125/U2) — mounted in
+//! jsdom against a mocked extension host. App.vue keeps the dialog mounted
+//! and flips `open`, so every test starts closed and opens it, exactly like
+//! the shell does.
+import { createPinia, setActivePinia } from "pinia";
+import { flushPromises, mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  extHostCall,
+  extHostStop,
+  mountHelloPanel,
+} from "../../api/extensions";
+import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "../../sdui/sampleHelloPanel";
+import HelloPanelDialog from "./HelloPanelDialog.vue";
+
+vi.mock("../../api/extensions", () => ({
+  extHostCall: vi.fn(),
+  extHostStop: vi.fn(),
+  mountHelloPanel: vi.fn(),
+}));
+
+const MOUNTED = {
+  sessionId: "hello-1",
+  descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+};
+
+/** Mount closed, like App.vue does; `open()` flips the prop on. */
+function dialog() {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  return mount(HelloPanelDialog, {
+    props: { open: false },
+    global: { plugins: [pinia] },
+  });
+}
+
+async function open(wrapper: ReturnType<typeof dialog>) {
+  await wrapper.setProps({ open: true });
+  await flushPromises();
+}
+
+describe("HelloPanelDialog", () => {
+  beforeEach(() => {
+    vi.mocked(extHostStop).mockReset().mockResolvedValue({ kind: "exited" });
+    vi.mocked(extHostCall).mockReset().mockResolvedValue("pong");
+    vi.mocked(mountHelloPanel).mockReset().mockResolvedValue(MOUNTED);
+  });
+
+  it("boots the extension and renders the panel descriptor", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    expect(mountHelloPanel).toHaveBeenCalledTimes(1);
+    expect(
+      wrapper.find("[data-panel-id='querya.hello-panel']").exists(),
+    ).toBe(true);
+    expect(wrapper.text()).toContain("Hello from SDUI");
+  });
+
+  it("surfaces a mount failure in the error state", async () => {
+    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("spawn boom"));
+    const wrapper = dialog();
+    await open(wrapper);
+    const error = wrapper.get("[data-testid='hello-panel-error']");
+    expect(error.text()).toContain("spawn boom");
+    expect(wrapper.find("[data-testid='sdui-panel']").exists()).toBe(false);
+  });
+
+  it("round-trips the ping action and traces the reply", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    await wrapper.get("[data-sdui-button='hello.ping']").trigger("click");
+    await flushPromises();
+    expect(extHostCall).toHaveBeenCalledWith("hello-1", "system.ping");
+    expect(
+      wrapper.get("[data-testid='hello-panel-last-action']").text(),
+    ).toBe('system.ping → "pong"');
+  });
+
+  it("closes on dismiss, Escape and the Close button", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    await wrapper.get("[data-sdui-button='hello.dismiss']").trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+
+    // Escape lives on a window listener, not the overlay element.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(wrapper.emitted("close")).toHaveLength(2);
+
+    const closeBtn = wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Close");
+    await closeBtn!.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(3);
+  });
+
+  it("tears the session down when the dialog closes and on unmount", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+    expect(extHostStop).toHaveBeenCalledWith("hello-1");
+    await wrapper.unmount();
+    await flushPromises();
+    // teardown guards on a null sessionId — no second stop for the same one.
+    expect(extHostStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the session that mounted after a mid-boot close (C125)", async () => {
+    let resolveMount: ((value: typeof MOUNTED) => void) | undefined;
+    vi.mocked(mountHelloPanel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveMount = resolve as (value: typeof MOUNTED) => void;
+        }),
+    );
+    const wrapper = dialog();
+    await wrapper.setProps({ open: true });
+    await wrapper.setProps({ open: false });
+    resolveMount?.(MOUNTED);
+    await flushPromises();
+    expect(extHostStop).toHaveBeenCalledWith("hello-1");
+  });
+
+  it("re-entrant boots settle on the last session", async () => {
+    const gates: Array<(value: typeof MOUNTED) => void> = [];
+    vi.mocked(mountHelloPanel).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          gates.push(resolve as (value: typeof MOUNTED) => void);
+        }),
+    );
+    const wrapper = dialog();
+    await wrapper.setProps({ open: true });
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    gates[0]?.({
+      sessionId: "boot-a",
+      descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+    });
+    gates[1]?.({
+      sessionId: "boot-b",
+      descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+    });
+    await flushPromises();
+    expect(
+      wrapper.find("[data-panel-id='querya.hello-panel']").exists(),
+    ).toBe(true);
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+    expect(extHostStop).toHaveBeenCalledWith("boot-b");
+  });
+});
