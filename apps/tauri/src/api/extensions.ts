@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SduiPanelNode } from "../sdui";
-import { parseSduiPanel } from "../sdui";
+import { parseSduiPanelWithDiagnostics, type SduiDiagnostic } from "../sdui";
 
 export type ExtensionSessionInfo = {
   sessionId: string;
@@ -77,6 +77,9 @@ export async function mountHelloPanel(
 ): Promise<{
   sessionId: string;
   descriptor: SduiPanelNode;
+  /** #2303: the descriptor's degradation trail — skipped nodes and enum
+   * fallbacks, each with its JSON path. */
+  diagnostics: SduiDiagnostic[];
 }> {
   // The session id is a PARAMETER (#2302): the dialog mounts once per
   // boot with a generation-keyed id, so a re-entrant open can never stop
@@ -94,8 +97,8 @@ export async function mountHelloPanel(
   });
   try {
     const raw = await extHostCall(sessionId, "panel.get");
-    const descriptor = parseSduiPanel(raw);
-    return { sessionId, descriptor };
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics(raw);
+    return { sessionId, descriptor: panel, diagnostics };
   } catch (err) {
     // #2301: capture the child's stderr WHILE the session is still alive —
     // after stop() the diagnostics go with it. (When START itself failed
