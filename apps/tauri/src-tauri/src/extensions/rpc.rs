@@ -61,17 +61,24 @@ pub struct JsonRpcStdioClient {
     next_id: AtomicI64,
     pending: Arc<Mutex<PendingMap>>,
     reader_task: JoinHandle<()>,
-    closed: Arc<std::sync::atomic::AtomicBool>,
+    closed: Arc<AtomicBool>,
+    /// Set when the reader task reaches a terminal state (oversize line,
+    /// EOF, read error): responses can never arrive again, but the stdin
+    /// write still reaches a live child — `system.shutdown` keeps working.
+    reader_done: Arc<AtomicBool>,
 }
 
 impl JsonRpcStdioClient {
     pub fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let pending_reader = Arc::clone(&pending);
-        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let closed_reader = Arc::clone(&closed);
+        let reader_done = Arc::new(AtomicBool::new(false));
+        let reader_done_task = Arc::clone(&reader_done);
 
-        let reader_task = tokio::spawn(read_lines(stdout, pending_reader, closed_reader));
+        let reader_task =
+            tokio::spawn(read_lines(stdout, pending_reader, closed_reader, reader_done_task));
 
         Self {
             stdin: Arc::new(Mutex::new(stdin)),
@@ -79,6 +86,7 @@ impl JsonRpcStdioClient {
             pending,
             reader_task,
             closed,
+            reader_done,
         }
     }
 
@@ -129,6 +137,16 @@ impl JsonRpcStdioClient {
                 .map_err(|e| RpcError::new(format!("flush RPC request: {e}")))?;
         }
 
+        // The request line above already reached the child; only the
+        // response wait is gated. A terminal reader means the answer can
+        // never arrive — fail fast instead of burning the timeout, while
+        // result-ignoring callers (system.shutdown) keep their write.
+        if self.reader_done.load(Ordering::SeqCst) {
+            let mut guard = self.pending.lock().await;
+            guard.remove(&id);
+            return Err(RpcError::new("extension process stdout closed"));
+        }
+
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(RpcError::new("RPC response channel dropped")),
@@ -169,6 +187,7 @@ async fn read_lines<R>(
     stdout: R,
     pending: Arc<Mutex<PendingMap>>,
     closed: Arc<AtomicBool>,
+    reader_done: Arc<AtomicBool>,
 ) where
     R: AsyncRead + Unpin,
 {
@@ -193,9 +212,9 @@ async fn read_lines<R>(
             // a terminated oversized line must fail closed before decode.
             if line.len() > MAX_LINE_BYTES {
                 let received = line.len();
-                // Reader-terminal: later sends must fail fast, not queue
-                // into a dead reader until their per-request timeout.
-                closed.store(true, Ordering::SeqCst);
+                // Reader-terminal: later sends must fail fast on the wait,
+                // not queue into a dead reader until their timeout.
+                reader_done.store(true, Ordering::SeqCst);
                 fail_all(&pending, RpcError::new(payload_too_large(received))).await;
                 return;
             }
@@ -210,14 +229,15 @@ async fn read_lines<R>(
         line.extend_from_slice(&chunk[consumed..n]);
         if line.len() > MAX_LINE_BYTES {
             let received = line.len();
-            closed.store(true, Ordering::SeqCst);
+            reader_done.store(true, Ordering::SeqCst);
             fail_all(&pending, RpcError::new(payload_too_large(received))).await;
             break;
         }
     }
-    // Reader-terminal (EOF, read error, end-stream): mark the client closed
-    // so `send_request` fails fast instead of queueing into a dead reader.
-    closed.store(true, Ordering::SeqCst);
+    // Reader-terminal (EOF, read error, end-stream): mark responses dead so
+    // `send_request_timeout` fails fast instead of queueing into a dead
+    // reader — while the stdin write still reaches a live child.
+    reader_done.store(true, Ordering::SeqCst);
     fail_all(
         &pending,
         RpcError::new("extension process stdout closed"),
@@ -310,10 +330,12 @@ mod tests {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let (tx, rx) = oneshot::channel();
         let closed = Arc::new(AtomicBool::new(false));
+        let reader_done = Arc::new(AtomicBool::new(false));
         let task = tokio::spawn(read_lines(
             reader,
             Arc::clone(&pending),
             Arc::clone(&closed),
+            Arc::clone(&reader_done),
         ));
         pending.lock().await.insert(id, tx);
         (writer, pending, rx, task)
