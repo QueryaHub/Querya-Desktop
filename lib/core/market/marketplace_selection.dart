@@ -15,6 +15,14 @@ const _indexUrl = String.fromEnvironment(
 /// working on the Marketplace page without a registry. Never in a release.
 const _useMock = bool.fromEnvironment('QUERYA_MARKETPLACE_MOCK');
 
+/// The host version the marketplace resolves against (#2306): the same
+/// version the engines filter uses; the compat badge asks for it.
+final class MarketplaceHostVersion {
+  const MarketplaceHostVersion._();
+
+  static String value = '0.0.0';
+}
+
 /// Chooses the Marketplace catalog once, at startup. The app lists and installs
 /// what the extension registry publishes; nothing else reaches users.
 Future<void> installMarketplaceRepository() async {
@@ -30,6 +38,7 @@ Future<void> installMarketplaceRepository() async {
     // catalog rather than extensions that might not run.
     debugPrint('Marketplace: could not read the app version: $e');
   }
+  MarketplaceHostVersion.value = version;
   MarketplaceRepository.instance = StaticRegistryRepository(
     indexUrl: _indexUrl,
     hostVersion: version,
