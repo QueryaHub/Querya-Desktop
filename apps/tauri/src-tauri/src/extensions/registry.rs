@@ -1,0 +1,363 @@
+//! Discovery: the installed-extension catalog (#2317) — Flutter culture:
+//! `LocalExtensionRegistry` (folder scan + manifest model + silent drops
+//! WITH a visible reason, #2305/M5).
+//!
+//! The identity source is `manifest.json` — never a folder name or a
+//! hardcoded sidecar (M1). Two directories feed one scan:
+//!
+//! 1. the INSTALL directory (`~/.querya/extensions`, overridable with
+//!    `QUERYA_EXTENSIONS_DIR` for tests and sandboxes);
+//! 2. the DEV catalog (`apps/tauri/extensions` — the hello-panel sample's
+//!    home). The sidecar binary keeps resolving through
+//!    [`crate::extensions::paths::hello_panel_executable`] as the fallback;
+//!    a manifest in the install directory with the same id SHADOWS the
+//!    catalog copy (the installed version wins, like Flutter's install
+//!    over the bundled sample).
+//!
+//! Every drop carries its reason — a vanished extension is diagnosable
+//! instead of silent (M5).
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::manifest::{ExtensionManifest, ManifestCommand};
+
+/// One installed extension — the manifest IS the identity (M1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledExtension {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The extension's OWN version (distinct from the manifest format).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    /// The extension root — contains `manifest.json` and `main`.
+    pub path: PathBuf,
+    /// The resolved executable (`path` + manifest `main`), verified a file.
+    pub executable: PathBuf,
+    /// `capabilities.sduiPanels` — the UI mounts panels for these.
+    pub sdui_panels: bool,
+    /// Palette contributions, validated by [`ExtensionManifest::parse`].
+    pub commands: Vec<ManifestCommand>,
+    /// Which directory the extension came from — "install" or "catalog".
+    pub source: Source,
+}
+
+/// The two scan roots (serialised as a plain string for the wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    Install,
+    Catalog,
+}
+
+/// One silent drop WITH its reason (M5): the UI lists these instead of
+/// the extension mysteriously not being there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistrySkip {
+    /// The offending directory's name (never a full path — privacy and
+    /// shorter wire payloads).
+    pub dir: String,
+    pub reason: String,
+    pub source: Source,
+}
+
+/// The whole scan: what installed, what dropped and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryScan {
+    pub installed: Vec<InstalledExtension>,
+    pub skipped: Vec<RegistrySkip>,
+}
+
+/// Scan one directory for extensions. A missing directory is NOT an
+/// error — it is the first run (or a portable install without one).
+pub fn scan_directory(
+    dir: &Path,
+    source: Source,
+    app_version: &str,
+) -> (Vec<InstalledExtension>, Vec<RegistrySkip>) {
+    let mut installed = Vec::new();
+    let mut skipped = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return (installed, skipped),
+    };
+    // Collect first: the iterator borrows `dir`, the drop reasons borrow
+    // entry names — keeping both alive across the loop is easier than
+    // interleaving.
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            // Dot-folders are editor/OS residue (Flutter parity: the
+            // registry skips them too).
+            continue;
+        }
+        dirs.push((name, path));
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0)); // stable, readable order
+    for (name, path) in dirs {
+        let manifest_file = path.join("manifest.json");
+        if !manifest_file.is_file() {
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason: "no manifest.json".to_owned(),
+                source,
+            });
+            continue;
+        }
+        let raw = match std::fs::read_to_string(&manifest_file) {
+            Ok(raw) => raw,
+            Err(e) => {
+                skipped.push(RegistrySkip {
+                    dir: name,
+                    reason: format!("manifest.json: {e}"),
+                    source,
+                });
+                continue;
+            }
+        };
+        let manifest = match ExtensionManifest::parse(&raw) {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                skipped.push(RegistrySkip { dir: name, reason: e, source });
+                continue;
+            }
+        };
+        // D7 parity: the engines range filters LOCAL side-loads the same
+        // way the market reader filters installs — hidden WITH a reason.
+        if let Err(e) = manifest.validate_engines(app_version) {
+            skipped.push(RegistrySkip { dir: name, reason: e, source });
+            continue;
+        }
+        let main = manifest.main.clone().unwrap_or_default();
+        let main = main.trim();
+        if main.is_empty() {
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason: "manifest declares no main entry point".to_owned(),
+                source,
+            });
+            continue;
+        }
+        let executable = path.join(main);
+        if !executable.is_file() {
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason: format!("entry point not found: {main}"),
+                source,
+            });
+            continue;
+        }
+        let sdui_panels = manifest
+            .capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.sdui_panels);
+        let commands = manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.commands.clone())
+            .unwrap_or_default();
+        installed.push(InstalledExtension {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            publisher: manifest.publisher.clone(),
+            path,
+            executable,
+            sdui_panels,
+            commands,
+            source,
+        });
+    }
+    (installed, skipped)
+}
+
+/// The install directory: `QUERYA_EXTENSIONS_DIR` → `~/.querya/extensions`.
+pub fn install_directory() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("QUERYA_EXTENSIONS_DIR") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    Some(PathBuf::from(home).join(".querya").join("extensions"))
+}
+
+/// The dev catalog: `apps/tauri/extensions` beside the source tree.
+/// Resolved from the current exe (dev builds and `cargo test`); absent in
+/// a packaged app — the sidecar fallback covers that shape.
+pub fn catalog_directory() -> Option<PathBuf> {
+    // current_exe lives under <repo>/apps/tauri/src-tauri/target/… — the
+    // ancestors walk finds the repo's apps/tauri/extensions. A packaged
+    // app resolves to None: the sidecar fallback covers that shape.
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors().find_map(|p| {
+        let candidate = p.join("apps").join("tauri").join("extensions");
+        candidate.is_dir().then_some(candidate)
+    })
+}
+
+/// The whole discovery (#2317): install directory FIRST, then the dev
+/// catalog — an installed id shadows the catalog copy (the install wins).
+pub fn scan(app_version: &str) -> RegistryScan {
+    let mut scan = RegistryScan::default();
+    let mut installed_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    for (dir, source) in [
+        (install_directory(), Source::Install),
+        (catalog_directory(), Source::Catalog),
+    ] {
+        let Some(dir) = dir else { continue };
+        let (installed, skipped) = scan_directory(&dir, source, app_version);
+        for ext in installed {
+            if installed_ids.insert(ext.id.clone()) {
+                scan.installed.push(ext);
+            }
+            // A shadowed catalog copy is not a defect — it is the
+            // install taking over (no skip row: the UI shows one card).
+        }
+        scan.skipped.extend(skipped);
+    }
+    scan
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_manifest(dir: &Path, id: &str, extra: &str) {
+        std::fs::create_dir_all(dir).expect("dir");
+        std::fs::write(
+            dir.join("manifest.json"),
+            format!(
+                r#"{{"manifestVersion":1,"id":"{id}","name":"{id}","version":"1.0.0","main":"querya-ext-{id}"{extra}}}"#
+            ),
+        )
+        .expect("manifest");
+        std::fs::write(dir.join(format!("querya-ext-{id}")), "x").expect("exe");
+    }
+
+    #[test]
+    fn a_good_extension_installs() {
+        let dir = std::env::temp_dir().join(format!("querya-registry-{}", std::process::id()));
+        let ext = dir.join("good");
+        write_manifest(&ext, "good", r#","capabilities":{"sduiPanels":true}"#);
+        let (installed, skipped) = scan_directory(ext.parent().unwrap(), Source::Install, "0.1.0");
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].id, "good");
+        assert!(installed[0].sdui_panels);
+        assert_eq!(installed[0].executable, ext.join("querya-ext-good"));
+        assert!(skipped.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_drop_carries_its_reason() {
+        // M5: no silent drops — each shape gets a diagnosable row.
+        let dir = std::env::temp_dir().join(format!("querya-registry-drops-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        // No manifest.
+        std::fs::create_dir_all(dir.join("nameless")).expect("dir");
+        // Broken JSON.
+        std::fs::create_dir_all(dir.join("broken")).expect("dir");
+        std::fs::write(dir.join("broken").join("manifest.json"), "{oops").expect("json");
+        // Wrong engines range.
+        let old = dir.join("old-host");
+        write_manifest(&old, "old", r#","engines":{"querya_desktop":">=99.0.0"}"#);
+        // Missing entry point.
+        std::fs::create_dir_all(dir.join("headless")).expect("dir");
+        std::fs::write(
+            dir.join("headless").join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"querya.headless","main":"querya-ext-headless"}"#,
+        )
+        .expect("manifest");
+        // Dot-folder: ignored, not skipped.
+        std::fs::create_dir_all(dir.join(".hidden")).expect("dir");
+
+        let (installed, skipped) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert!(installed.is_empty());
+        let reasons: Vec<(&str, String)> = skipped
+            .iter()
+            .map(|s| (s.dir.as_str(), s.reason.clone()))
+            .collect();
+        assert!(reasons.contains(&("nameless", "no manifest.json".to_owned())));
+        assert!(reasons.iter().any(|(d, r)| *d == "broken" && r.contains("manifest.json")));
+        assert!(reasons.iter().any(|(d, r)| *d == "old-host" && r.contains(">=99.0.0")));
+        assert!(reasons.contains(&(
+            "headless",
+            "entry point not found: querya-ext-headless".to_owned()
+        )));
+        assert!(!reasons.iter().any(|(d, _)| *d == ".hidden"), "dot-folders are ignored");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_missing_directory_is_the_first_run() {
+        let (installed, skipped) =
+            scan_directory(Path::new("/nonexistent/querya-extensions"), Source::Install, "0.1.0");
+        assert!(installed.is_empty());
+        assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn the_install_shadows_the_catalog() {
+        // Same id in both roots: the install wins, the catalog copy does
+        // not double up (and is not a skip — one card in the UI).
+        let root = std::env::temp_dir().join(format!("querya-registry-shadow-{}", std::process::id()));
+        let install = root.join("install");
+        let catalog = root.join("catalog");
+        write_manifest(&install.join("x"), "x", "");
+        write_manifest(&catalog.join("x"), "x", "");
+
+        let mut scan = RegistryScan::default();
+        let mut seen = std::collections::HashSet::new();
+        for (dir, source) in [(&install, Source::Install), (&catalog, Source::Catalog)] {
+            let (installed, _) = scan_directory(dir, source, "0.1.0");
+            for ext in installed {
+                if seen.insert(ext.id.clone()) {
+                    scan.installed.push(ext);
+                }
+            }
+        }
+        assert_eq!(scan.installed.len(), 1);
+        assert_eq!(scan.installed[0].source, Source::Install);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_dev_catalog_resolves_from_the_repo() {
+        // cargo tests run inside the repo — the sample manifest must be
+        // discoverable through the same scan (hello-panel, M1 done-when).
+        let Some(catalog) = catalog_directory() else {
+            panic!("the dev catalog resolved to nothing from a cargo test");
+        };
+        assert!(catalog.join("hello-panel").join("manifest.json").is_file());
+        let (installed, skipped) =
+            scan_directory(&catalog, Source::Catalog, env!("CARGO_PKG_VERSION"));
+        let hello_installed = installed.iter().any(|e| e.id == "querya.hello-panel");
+        let hello_skipped = skipped.iter().any(|s| s.dir == "hello-panel");
+        // CI may run cargo test before the sidecar is built — then the
+        // sample drops WITH its reason (M5) instead of silently vanishing.
+        assert!(
+            hello_installed || hello_skipped,
+            "hello-panel is scanned through the registry path"
+        );
+        if let Some(hello) = installed.iter().find(|e| e.id == "querya.hello-panel") {
+            assert!(hello.sdui_panels);
+        }
+    }
+}
