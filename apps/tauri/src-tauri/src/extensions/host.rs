@@ -7,7 +7,9 @@
 //! Killed. Children spawn in their own process group (setsid + PDEATHSIG on
 //! unix) so stop() kills the grandchildren through the group.
 
+use super::manifest::ExtensionManifest;
 use super::rpc::{JsonRpcStdioClient, RpcError};
+use super::sandbox::{self, SandboxSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -23,6 +25,9 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The JSON-RPC protocol this host speaks (#2300): a child declaring
+/// another version is a startup error, not a silent mismatch.
+const SUPPORTED_PROTOCOL_VERSION: i64 = 1;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bound of the stderr diagnostic tail (#2023) — diagnostics, not a log sink.
 const STDERR_TAIL_LINES: usize = 200;
@@ -94,6 +99,9 @@ pub enum ExtHostError {
     /// The child is gone — a crash, not a "method not found" (#2299): the
     /// question could never be answered by this process.
     Crashed { message: String },
+    /// The manifest beside the executable failed to parse or validate
+    /// (#2300).
+    Manifest { message: String },
     /// Waiting for the child's exit status failed.
     Exit { message: String },
 }
@@ -115,6 +123,7 @@ impl std::fmt::Display for ExtHostError {
             | Self::Protocol { message }
             | Self::Rpc { message }
             | Self::Crashed { message }
+            | Self::Manifest { message }
             | Self::Exit { message } => {
                 f.write_str(message)
             }
@@ -151,6 +160,8 @@ struct LiveSession {
     status_rx: mpsc::Receiver<Option<ExitStatus>>,
     /// #2299 review: this session's start generation (see ExtensionHost).
     generation: u64,
+    /// Per-session sandbox scratch (#2300) — removed on stop().
+    scratch: PathBuf,
 }
 
 /// In-process registry of running extension sessions. The Arc is shared
@@ -170,13 +181,25 @@ pub struct ExtensionHost {
 /// the GROUP so grandchildren die too, #2299) and PDEATHSIG so a dead
 /// parent never orphans it (unix; Windows keeps single-pid kill — the Job
 /// Object deferral is noted in #2299).
-fn spawn_extension(executable: &Path, args: &[String]) -> std::io::Result<Child> {
-    let mut cmd = Command::new(executable);
-    cmd.args(args)
+fn spawn_extension(
+    executable: &Path,
+    args: &[String],
+    spec: &SandboxSpec,
+) -> std::io::Result<Child> {
+    // #2300: bwrap / sandbox-exec wrap the plugin; the fallback (Windows,
+    // probe failure) launches the binary directly.
+    let (outer, argv) = sandbox::build_launch(executable, args, spec);
+    let mut cmd = Command::new(&outer);
+    cmd.args(&argv)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        // Never inherit the parent's secrets — the sanitized map is the
+        // whole environment (#2300; Flutter: includeParentEnvironment=false).
+        .env_clear()
+        .envs(sandbox::sanitized_env(spec))
+        .current_dir(&spec.scratch);
     #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
@@ -203,9 +226,38 @@ fn spawn_extension(executable: &Path, args: &[String]) -> std::io::Result<Child>
 /// group primitive here — single-pid kill_on_drop stays the fallback.
 #[cfg(unix)]
 fn kill_group(pid: u32) {
+    if pid == 0 {
+        // The unseeded sentinel: kill(0) would mean the CALLER's whole
+        // process group — not the intent anywhere here.
+        return;
+    }
     unsafe {
         libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
     }
+}
+
+/// Take the three stdio pipes — a missing pipe is a protocol failure, and
+/// the caller cleans the scratch (the child is dropped: kill_on_drop).
+fn take_stdio(
+    child: &mut Child,
+) -> Result<
+    (
+        tokio::process::ChildStderr,
+        tokio::process::ChildStdin,
+        tokio::process::ChildStdout,
+    ),
+    ExtHostError,
+> {
+    let stderr = child.stderr.take().ok_or(ExtHostError::Protocol {
+        message: "extension stderr unavailable".into(),
+    })?;
+    let stdin = child.stdin.take().ok_or(ExtHostError::Protocol {
+        message: "extension stdin unavailable".into(),
+    })?;
+    let stdout = child.stdout.take().ok_or(ExtHostError::Protocol {
+        message: "extension stdout unavailable".into(),
+    })?;
+    Ok((stderr, stdin, stdout))
 }
 
 /// Drain the stderr pipe into the bounded ring buffer (#2023): an unread
@@ -264,8 +316,18 @@ async fn handshake_extension(
             }
         })?
         .to_owned();
-    let protocol_version = handshake.get("protocolVersion").cloned().unwrap_or(json!(1));
-    Ok((extension_id, protocol_version))
+    // Protocol honesty (#2300): the child must DECLARE a supported version.
+    match handshake.get("protocolVersion").and_then(Value::as_i64) {
+        Some(SUPPORTED_PROTOCOL_VERSION) => {}
+        other => {
+            return Err(ExtHostError::Handshake {
+                message: format!(
+                    "extension speaks protocolVersion {other:?}; this host speaks {SUPPORTED_PROTOCOL_VERSION}"
+                ),
+            })
+        }
+    }
+    Ok((extension_id, json!(SUPPORTED_PROTOCOL_VERSION)))
 }
 
 /// #2299: read the ExitStatus — a clean exit, a crash (non-zero code or a
@@ -307,6 +369,7 @@ fn spawn_watchdog(
     sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
     status_tx: mpsc::Sender<Option<ExitStatus>>,
     generation: u64,
+    spec: SandboxSpec,
 ) {
     tokio::spawn(async move {
         let mut child = child;
@@ -351,6 +414,7 @@ fn spawn_watchdog(
                 &sessions,
                 &session_id,
                 generation,
+                &spec,
             )
             .await
             {
@@ -377,6 +441,9 @@ fn spawn_watchdog(
 /// swaps on success (#2299 auto-restart). Returns the new child, or None
 /// when the respawn or the handshake failed — the caller keeps the dead
 /// session (the watcher then reports the original status).
+// The argument count mirrors spawn_watchdog — the respawn needs the full
+// session recipe (exe, args, params, tail, registry, id, generation, spec).
+#[allow(clippy::too_many_arguments)]
 async fn respawn_extension(
     executable: &Path,
     args: &[String],
@@ -385,8 +452,11 @@ async fn respawn_extension(
     sessions: &Arc<Mutex<HashMap<String, LiveSession>>>,
     session_id: &str,
     generation: u64,
+    spec: &SandboxSpec,
 ) -> Option<Child> {
-    let mut child = spawn_extension(executable, args)
+    // The SAME scratch survives the restart — sandbox state persists
+    // across a crash (#2300).
+    let mut child = spawn_extension(executable, args, spec)
         .map_err(|e| ExtHostError::Spawn {
             message: format!("respawn extension process: {e}"),
         })
@@ -448,42 +518,89 @@ impl ExtensionHost {
             }
         }
 
-        let mut child = spawn_extension(&executable, &args).map_err(|e| {
+        // The manifest beside the executable (#2300): parsed, format- and
+        // engine-validated; its id seeds the sandbox env and the handshake
+        // pluginId fallback.
+        let manifest = match ExtensionManifest::find_near(&executable) {
+            Ok(found) => found,
+            Err(message) => return Err(ExtHostError::Manifest { message }),
+        };
+        if let Some((m, _)) = &manifest {
+            m.validate_engines(env!("CARGO_PKG_VERSION")).map_err(|message| {
+                ExtHostError::Manifest { message }
+            })?;
+        }
+
+        // One generation per start — the watchdog's swap key AND the
+        // scratch directory's uniqueness (#2299/#2300 review rounds).
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        // Per-session scratch: the child's cwd and read-write zone (#2300).
+        // The generation rides the directory name — a restart under the
+        // same session id gets a FRESH scratch, so the collect path below
+        // can never remove the directory the new child is using.
+        let scratch_key = format!("{session_id}_g{generation}");
+        let scratch = sandbox::create_scratch(&scratch_key).map_err(|e| {
             ExtHostError::Spawn {
-                message: format!("spawn extension process: {e}"),
+                message: format!("create sandbox scratch: {e}"),
             }
         })?;
+        let spec = SandboxSpec {
+            scratch,
+            extension_root: manifest.as_ref().map(|(_, root)| root.clone()),
+            plugin_id: manifest
+                .as_ref()
+                .map(|(m, _)| m.id.clone())
+                .unwrap_or_else(|| session_id.clone()),
+        };
+
+        let mut child = match spawn_extension(&executable, &args, &spec) {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&spec.scratch);
+                return Err(ExtHostError::Spawn {
+                    message: format!("spawn extension process: {e}"),
+                });
+            }
+        };
 
         // The handshake failure paths below abort the drain: the session
         // never lands in the registry, nothing would abort it for us (the
         // child's kill_on_drop closes the pipe, but an inherited fd could
-        // keep it parked — #2023).
-        let stderr = child.stderr.take().ok_or(ExtHostError::Protocol {
-            message: "extension stderr unavailable".into(),
-        })?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or(ExtHostError::Protocol {
-                message: "extension stdin unavailable".into(),
-            })?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or(ExtHostError::Protocol {
-                message: "extension stdout unavailable".into(),
-            })?;
+        // keep it parked — #2023). Every error between scratch creation
+        // and registry insert cleans the scratch up (review round).
+        let (stderr, stdin, stdout) = match take_stdio(&mut child) {
+            Ok(pipes) => pipes,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&spec.scratch);
+                return Err(e);
+            }
+        };
 
         let stderr_tail: Arc<Mutex<VecDeque<String>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
+        // The handshake is HONEST (#2300, #2136): queryaVersion is THIS
+        // build's version — a caller hardcode never wins; a found manifest
+        // supplies the pluginId fallback.
+        let mut handshake_params =
+            if handshake_params.is_object() { handshake_params } else { json!({}) };
+        if let Some(obj) = handshake_params.as_object_mut() {
+            obj.insert(
+                "queryaVersion".into(),
+                json!(env!("CARGO_PKG_VERSION")),
+            );
+            obj.entry("pluginId".to_owned())
+                .or_insert_with(|| json!(spec.plugin_id));
+        }
+
         let (extension_id, protocol_version) =
             match handshake_extension(&rpc, &handshake_params).await {
                 Ok(pair) => pair,
                 Err(e) => {
                     drain.abort();
+                    let _ = std::fs::remove_dir_all(&spec.scratch);
                     return Err(e);
                 }
             };
@@ -498,16 +615,30 @@ impl ExtensionHost {
         let dead = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let pid = Arc::new(AtomicUsize::new(0));
+        // Seed the pid NOW — the watchdog's first poll can land after
+        // `start()` returns, and stop()/child_pid must never read 0.
+        pid.store(
+            child.id().map_or(0, |id| id as usize),
+            Ordering::SeqCst,
+        );
         let (status_tx, status_rx) = mpsc::channel::<Option<ExitStatus>>(1);
 
         // The watchdog needs its own Arc (the session's copy moves into
         // the registry below) — respawn writes its drain into the SAME tail.
         let stderr_tail_wd = Arc::clone(&stderr_tail);
         let session_id_wd = session_id.clone();
-        // One generation per start — the watchdog's swap key (#2299 review).
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let scratch_for_session = spec.scratch.clone();
         let mut guard = self.sessions.lock().await;
-        // insert() overwrites a dead entry from a previous crash cycle.
+        // insert() overwrites a dead entry from a previous crash cycle —
+        // COLLECT it first (review round): abort its drain, sweep its
+        // group (a dead child can leave grandchildren holding the pipes),
+        // and remove its scratch. The old status_rx drops with it — the
+        // old watcher's send simply fails.
+        if let Some(old) = guard.remove(&session_id) {
+            old.drain.abort();
+            kill_group(old.pid.load(Ordering::SeqCst) as u32);
+            let _ = std::fs::remove_dir_all(&old.scratch);
+        }
         guard.insert(
             session_id,
             LiveSession {
@@ -520,6 +651,7 @@ impl ExtensionHost {
                 pid: Arc::clone(&pid),
                 status_rx,
                 generation,
+                scratch: scratch_for_session,
             },
         );
         drop(guard);
@@ -537,6 +669,7 @@ impl ExtensionHost {
             Arc::clone(&self.sessions),
             status_tx,
             generation,
+            spec,
         );
         Ok(info)
     }
@@ -591,7 +724,7 @@ impl ExtensionHost {
     }
 
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
-        let (rpc, stopping, pid, mut status_rx, drain) = {
+        let (rpc, stopping, pid, mut status_rx, drain, scratch) = {
             let mut guard = self.sessions.lock().await;
             let session = guard.remove(session_id).ok_or_else(|| {
                 ExtHostError::UnknownSession {
@@ -604,6 +737,7 @@ impl ExtensionHost {
                 session.pid,
                 session.status_rx,
                 session.drain,
+                session.scratch,
             )
         };
 
@@ -649,7 +783,21 @@ impl ExtensionHost {
         // The child is gone; abort the drain even if an inherited stderr fd
         // (grandchild process) would keep it parked on read (#2023 review).
         drain.abort();
+        // The sandbox scratch belonged to the session (#2300) — remove it;
+        // best effort, a parked fd may only release it a moment later.
+        let _ = std::fs::remove_dir_all(&scratch);
         Ok(outcome)
+    }
+
+    /// The current child pid of a session (#2299's group-kill target;
+    /// updated on every auto-restart). Exposed for tests and UI
+    /// diagnostics — the sandbox may put the child in a PID namespace,
+    /// so host-visible pids come from HERE, not from the child.
+    pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .map(|s| s.pid.load(Ordering::SeqCst) as u32)
     }
 
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
