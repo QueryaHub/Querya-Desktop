@@ -124,17 +124,31 @@ impl JsonRpcStdioClient {
             payload["params"] = p;
         }
 
-        {
+        // The write is bounded like the wait: a child parked on a full
+        // stdout pipe never reads stdin, and an ungated write_all would
+        // park the caller forever. Every exit below drops the pending
+        // entry — a failed write must not leak it.
+        let write = {
             let mut stdin = self.stdin.lock().await;
             let line = format!("{payload}\n");
-            stdin
-                .write_all(line.as_bytes())
-                .await
-                .map_err(|e| RpcError::new(format!("write RPC request: {e}")))?;
-            stdin
-                .flush()
-                .await
-                .map_err(|e| RpcError::new(format!("flush RPC request: {e}")))?;
+            tokio::time::timeout(
+                timeout,
+                async {
+                    stdin.write_all(line.as_bytes()).await?;
+                    stdin.flush().await
+                },
+            )
+            .await
+        };
+        let write_failure = match write {
+            Ok(Ok(())) => None,
+            Ok(Err(io_err)) => Some(format!("write RPC request: {io_err}")),
+            Err(_) => Some(format!("write RPC request: timed out after {timeout:?}")),
+        };
+        if let Some(message) = write_failure {
+            let mut guard = self.pending.lock().await;
+            guard.remove(&id);
+            return Err(RpcError::new(message));
         }
 
         // The request line above already reached the child; only the
@@ -143,8 +157,12 @@ impl JsonRpcStdioClient {
         // result-ignoring callers (system.shutdown) keep their write.
         if self.reader_done.load(Ordering::SeqCst) {
             let mut guard = self.pending.lock().await;
-            guard.remove(&id);
-            return Err(RpcError::new("extension process stdout closed"));
+            // remove() is Some only when nobody answered yet: a response
+            // delivered before the reader went terminal still wins, and
+            // the rx match below resolves it immediately.
+            if guard.remove(&id).is_some() {
+                return Err(RpcError::new("extension process stdout closed"));
+            }
         }
 
         match tokio::time::timeout(timeout, rx).await {
