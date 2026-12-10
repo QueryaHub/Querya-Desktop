@@ -1146,13 +1146,24 @@ pub fn db_list_tables(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Vec<SchemaObject>, ConnectionError> {
-    let main = registry
-        .list_children(&id, None)?
-        .into_iter()
-        .find(|n| n.name == "main")
-        .ok_or_else(|| ConnectionError::invalid_config("sqlite schema main missing"))?;
+    // #2292 M2: the schema lookup was a whole list_children just to find
+    // "main" — sqlite's main id is derivable, so the shim spends ONE
+    // list_children there. Other drivers keep the scan (their legacy
+    // callers were sqlite anyway).
+    let main_id = if registry.driver_of(&id) == Some(DriverKind::Sqlite) {
+        Some(crate::connection::schema_id(DriverKind::Sqlite, "main"))
+    } else {
+        registry
+            .list_children(&id, None)?
+            .into_iter()
+            .find(|n| n.name == "main")
+            .map(|n| n.id)
+    };
+    let Some(main_id) = main_id else {
+        return Err(ConnectionError::invalid_config("sqlite schema main missing"));
+    };
     Ok(registry
-        .list_children(&id, Some(&main.id))?
+        .list_children(&id, Some(&main_id))?
         .into_iter()
         .filter_map(|n| {
             let kind = match n.kind {
