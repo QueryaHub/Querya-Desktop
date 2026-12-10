@@ -42,6 +42,11 @@ class LocalExtensionRegistry {
     }
   }
 
+  /// Why extensions went missing during the last load (#2305): one
+  /// human-readable reason per hidden folder — the dialog surfaces these
+  /// instead of a silent debugPrint.
+  final List<String> skipped = [];
+
   Future<List<ExtensionManifest>> _doLoad() async {
     final dir = await ExtensionPaths.extensionsDirectory();
     final loadedManifests = <ExtensionManifest>[];
@@ -64,6 +69,7 @@ class LocalExtensionRegistry {
                   ExtensionSupport.manifestFormatProblem(manifest);
               if (formatProblem != null) {
                 debugPrint('LocalExtensionRegistry: skipped — $formatProblem');
+                skipped.add('${p.basename(entity.path)}: $formatProblem');
                 continue;
               }
               final violations = SandboxPolicy.validate(manifest);
@@ -72,6 +78,9 @@ class LocalExtensionRegistry {
                   'LocalExtensionRegistry: skipped "${manifest.id}" — '
                   'sandbox policy violations: ${violations.join(' ')}',
                 );
+                skipped.add(
+                  '"${manifest.id}" — sandbox policy: ${violations.join(' ')}',
+                );
                 continue;
               }
               loadedManifests.add(manifest);
@@ -79,6 +88,7 @@ class LocalExtensionRegistry {
               debugPrint(
                 'LocalExtensionRegistry: invalid manifest in ${entity.path} ($e)',
               );
+              skipped.add('${p.basename(entity.path)}: invalid manifest ($e)');
             }
           }
         }
