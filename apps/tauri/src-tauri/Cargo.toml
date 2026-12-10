@@ -49,6 +49,11 @@ libc = "0.2"
 semver = "1"
 rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 dirs = "5"
+# The marketplace pipeline (#2318): download with retries, checksums,
+# extraction. reqwest dedupes with the updater plugin's (rustls).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "io-std", "process"] }
 sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio-rustls",

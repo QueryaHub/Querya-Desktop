@@ -1407,6 +1407,109 @@ pub async fn ext_registry_scan() -> Result<crate::extensions::RegistryScan, Stri
     Ok(crate::extensions::registry::scan(env!("CARGO_PKG_VERSION")))
 }
 
+/// The install directory (#2318) — the same resolution the registry scan
+/// uses, so install and discovery never disagree about a location.
+fn extensions_root() -> Result<std::path::PathBuf, String> {
+    crate::extensions::registry::install_directory()
+        .ok_or_else(|| "no extensions directory (HOME and USERPROFILE are unset)".to_owned())
+}
+
+/// Stop every live session of one extension before its directory swaps
+/// (#891 parity: a running child holds the executable open and the swap
+/// would fail on Windows' mandatory lock).
+async fn stop_sessions_for(host: &crate::extensions::ExtensionHost, id: &str) {
+    for session in host.list().await {
+        if session.extension_id == id {
+            let _ = host.stop(&session.session_id).await;
+        }
+    }
+}
+
+/// The progress event payload (#2318; the UI-EXT-4 flow listens on
+/// "ext-install-progress").
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallProgress {
+    phase: String,
+    percent: f64,
+}
+
+fn emit_progress(app: &tauri::AppHandle, phase: &str, percent: f64) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "ext-install-progress",
+        InstallProgress {
+            phase: phase.to_owned(),
+            percent,
+        },
+    );
+}
+
+/// Install one local archive (.zip/.qext) — sha256 fail-closed when the
+/// caller knows it (#2318).
+#[tauri::command]
+pub async fn ext_install_archive(
+    app: tauri::AppHandle,
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    path: String,
+    expected_sha256: Option<String>,
+) -> Result<crate::extensions::InstalledExtension, String> {
+    let root = extensions_root()?;
+    let archive = std::path::PathBuf::from(&path);
+    // Peek the id FIRST so live sessions stop before the swap (#891).
+    let manifest = crate::extensions::installer::peek_manifest(&archive)?;
+    stop_sessions_for(&host, manifest.id.as_str()).await;
+    let app_handle = app.clone();
+    crate::extensions::installer::install_archive(
+        &archive,
+        expected_sha256.as_deref(),
+        &root,
+        env!("CARGO_PKG_VERSION"),
+        Some(&move |phase, percent| emit_progress(&app_handle, phase, percent)),
+    )
+}
+
+/// Install from the marketplace index: fetch, find the platform build,
+/// download (one retry, M8), verify, extract, register (#2318).
+#[tauri::command]
+pub async fn ext_install_marketplace(
+    app: tauri::AppHandle,
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    id: String,
+    index_url: Option<String>,
+) -> Result<crate::extensions::InstalledExtension, String> {
+    let root = extensions_root()?;
+    let client = reqwest::Client::new();
+    let url = index_url
+        .unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
+    stop_sessions_for(&host, id.as_str()).await;
+    let app_handle = app.clone();
+    crate::extensions::marketplace::install_from_marketplace(
+        &client,
+        &id,
+        &url,
+        &root,
+        env!("CARGO_PKG_VERSION"),
+        Some(&move |phase, percent| emit_progress(&app_handle, phase, percent)),
+    )
+    .await
+}
+
+/// Remove one installed extension: the directory and its manifest go
+/// together (#2318). A missing directory is not an error.
+#[tauri::command]
+pub async fn ext_uninstall(
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    id: String,
+) -> Result<(), String> {
+    let root = extensions_root()?;
+    // The id round-trips VERBATIM — install_dir_for normalises it in the
+    // one place a path is derived (#2318 review): trimming here too
+    // would let `install` and `uninstall` disagree about identity.
+    stop_sessions_for(&host, &id).await;
+    crate::extensions::installer::uninstall(&root, &id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
