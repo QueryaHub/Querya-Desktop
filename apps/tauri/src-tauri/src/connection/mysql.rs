@@ -54,16 +54,24 @@ impl MysqlSession {
         &self,
         f: impl FnOnce(&MySqlPool) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let guard = self
-            .pool
-            .lock()
-            .map_err(|_| ConnectionError::io("mysql pool lock poisoned"))?;
-        let pool = guard
-            .as_ref()
-            .ok_or_else(|| ConnectionError::Disconnected {
-                id: self.id.clone(),
-            })?;
-        f(pool)
+        // Clone the handle out from under the guard and drop the lock
+        // before the stream runs: the pools are Arc-backed clones, so the
+        // guard only covers the hand-off. A guard held across `block_on`
+        // serialized every concurrent query through one lock slot (R2) —
+        // UI and MCP waits behind each other's streams.
+        let pool = {
+            let guard = self
+                .pool
+                .lock()
+                .map_err(|_| ConnectionError::io("mysql pool lock poisoned"))?;
+            guard
+                .as_ref()
+                .ok_or_else(|| ConnectionError::Disconnected {
+                    id: self.id.clone(),
+                })?
+                .clone()
+        };
+        f(&pool)
     }
 
     pub fn execute_streaming(
