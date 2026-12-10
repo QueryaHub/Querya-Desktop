@@ -69,7 +69,9 @@ class SduiTreeNode {
   }
 }
 
-/// Schema returned by `extension.getTreeSchema`.
+/// Schema of the sidebar tree. Historical name note (#2308): the ТЗ
+/// called the source `extension.getTreeSchema`; on the wire the tree
+/// arrives via `db.getSchemaTree` (+ `db.expandTreeNode` per node).
 class SduiTreeSchema {
   const SduiTreeSchema({this.roots = const []});
 
@@ -92,6 +94,7 @@ class SduiTreeSchema {
   }
 }
 
-/// Loads children for an expandable node (`fetchTreeChildren` RPC).
+/// Loads children for an expandable node (`db.expandTreeNode` RPC —
+/// `fetchTreeChildren` was the ТЗ name, review D13).
 typedef SduiFetchTreeChildren = Future<List<SduiTreeNode>> Function(
     String nodeId);
