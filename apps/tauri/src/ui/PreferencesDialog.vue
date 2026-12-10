@@ -27,6 +27,7 @@ import {
   shortcutCategories,
   type ShortcutItem,
 } from "../preferences/shortcutsCatalog";
+import ExtensionsSection from "./ExtensionsSection.vue";
 import InterfaceScaleSlider from "./InterfaceScaleSlider.vue";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaSwitch from "./QueryaSwitch.vue";
@@ -140,7 +141,6 @@ const themeMode = ref<QueryaThemeMode>(readStoredTheme());
 const prefs = usePreferencesStore();
 const connections = useConnectionsStore();
 const motion = useQueryaMotion();
-const extMsg = ref<string | null>(null);
 const mcpLive = ref<McpStatus | null>(null);
 const mcpBusy = ref(false);
 const mcpMsg = ref<string | null>(null);
@@ -333,14 +333,6 @@ function clearSearch() {
   searchEl.value?.focus();
 }
 
-function onInstallExtStub() {
-  extMsg.value = "Extension install dialog lands with the marketplace epic.";
-}
-
-function onOpenExtFolderStub() {
-  extMsg.value = "Open extensions folder — path plumbing next.";
-}
-
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
   if (e.key === "Escape") {
@@ -366,7 +358,6 @@ watch(
     mcpMsg.value = null;
     mcpLive.value = null;
     mcpBusy.value = false;
-    extMsg.value = null;
   },
 );
 
@@ -670,19 +661,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             </div>
           </div>
 
-          <!-- Extensions -->
-          <div v-else-if="category === 'extensions'" class="section">
-            <h2 class="sec-title">Extensions</h2>
-            <p class="hint">
-              Install a local .zip or .qext package without the Marketplace.
-              Useful for development and offline environments.
-            </p>
-            <div class="btn-row">
-              <QueryaButton variant="secondary" size="sm" @click="onInstallExtStub">Install from file…</QueryaButton>
-              <QueryaButton variant="secondary" size="sm" @click="onOpenExtFolderStub">Open extensions folder</QueryaButton>
-            </div>
-            <p v-if="extMsg" class="msg">{{ extMsg }}</p>
-          </div>
+          <!-- Extensions (#2319): the marketplace/updates UI moved into
+               its own component — stubs gone. -->
+          <ExtensionsSection v-else-if="category === 'extensions'" />
 
           <!-- MCP -->
           <div v-else-if="category === 'mcp'" class="section" data-testid="prefs-mcp">

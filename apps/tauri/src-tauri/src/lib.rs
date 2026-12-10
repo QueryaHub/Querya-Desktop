@@ -46,6 +46,7 @@ use commands::{
     ext_install_archive,
     ext_install_marketplace,
     ext_uninstall,
+    ext_marketplace_list,
     ext_hello_panel_executable,
 };
 use updates::update_check;
@@ -179,6 +180,7 @@ pub fn run() {
     ext_install_archive,
     ext_install_marketplace,
     ext_uninstall,
+    ext_marketplace_list,
             ext_hello_panel_executable,
         ])
         .run(tauri::generate_context!())

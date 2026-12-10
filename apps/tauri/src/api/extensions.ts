@@ -100,6 +100,25 @@ export interface RegistryScan {
   skipped: RegistrySkip[];
 }
 
+/// One marketplace index entry — the platform build resolved (#2319).
+export interface MarketplaceEntry {
+  id: string;
+  name?: string;
+  description?: string;
+  publisher?: string;
+  version?: string;
+  downloadUrl: string;
+  sha256: string;
+}
+
+/// The marketplace catalog for the UI (#2319): every non-yanked entry
+/// with a platform build for this machine.
+export async function extMarketplaceList(
+  indexUrl?: string,
+): Promise<MarketplaceEntry[]> {
+  return invoke("ext_marketplace_list", { indexUrl: indexUrl ?? null });
+}
+
 export async function extRegistryScan(): Promise<RegistryScan> {
   return invoke("ext_registry_scan");
 }
