@@ -59,10 +59,10 @@ final result = await rpcClient.sendRequest('db.connect', credentialsMap);
 | `db.getServerStats` | recommended | статистика сервера |
 | `db.getTableSchema` | recommended (хост ≥ 0.4.14) | схема колонок таблицы |
 | `commands.execute` | recommended (хост ≥ 0.4.16) | палитра-команды вкладки Extensions |
-| `db.mutate` | — (driver session) | мутация |
-| `db.cancelQuery` | — (driver session) | отмена долгого запроса |
-| `db.expandTreeNode` | — (driver session) | ленивое раскрытие узла (историч. `fetchTreeChildren`) |
-| `db.getObjectMetadata` | — (driver session) | метаданные объекта |
+| `db.mutate` | recommended (driver session, #2307 D2) | мутация |
+| `db.cancelQuery` | recommended (driver session, #2307 D2) | отмена долгого запроса |
+| `db.expandTreeNode` | recommended (driver session, #2307 D2) | ленивое раскрытие узла (историч. `fetchTreeChildren`) |
+| `db.getObjectMetadata` | recommended (driver session, #2307 D2) | метаданные объекта |
 | `panel.get` | — (SDUI) | SDUI-дескриптор панели (hello-panel) |
 
 Имена из ТЗ (`fetchTreeChildren`, `executeSql`, `getConnectionSchema`,

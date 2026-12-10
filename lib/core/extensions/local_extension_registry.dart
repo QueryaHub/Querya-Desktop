@@ -59,7 +59,10 @@ class LocalExtensionRegistry {
     // #2310 D7: the engines range filters LOCAL side-loads the same way
     // the market reader filters installs — a driver built for another
     // host range is hidden with a reason, not loaded-and-hoped.
-    final HostVersion hostVersion;
+    // Non-final: the analyzer will not prove try/catch exclusivity for a
+    // final local (the same code compiled in the 2310 branch where it
+    // was written; here it blocks the whole suite — #2307 ride-along).
+    HostVersion hostVersion;
     try {
       hostVersion = HostVersion.parse(MarketplaceHostVersion.value);
     } catch (_) {
@@ -77,7 +80,7 @@ class LocalExtensionRegistry {
               final content = await manifestFile.readAsString();
               final json = jsonDecode(content) as Map<String, dynamic>;
               final manifest = ExtensionManifest.fromJson(
-                json, 
+                json,
                 installPath: entity.path,
               );
               final formatProblem =
@@ -125,7 +128,7 @@ class LocalExtensionRegistry {
         }
       }
     }
-    
+
     _manifests = loadedManifests;
     _loaded = true;
     ExtensionCommandSync.instance.sync(_manifests);

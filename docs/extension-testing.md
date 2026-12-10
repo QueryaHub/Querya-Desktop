@@ -1,31 +1,41 @@
 # Testing extensions in CI
 
-`querya-ext-tester` is a headless runner for Querya database-driver
-extensions. It starts your extension the way Querya Desktop does, drives its
+`querya-ext-tester` is a headless runner for Querya database-driver and
+script extensions. It starts your extension the way Querya Desktop does, drives its
 JSON-RPC lifecycle and reports what a user would run into — without a display
 server, Flutter or the Querya Desktop source tree.
 
 ## What it checks
 
-1. **`manifest.json`** — `id`, `name`, `version`, `type: "database_driver"`,
+1. **`manifest.json`** — `id`, `name`, `version`, `type` (`"database_driver"`
+   or `"script"` — #2307 E5: the hello-panel sample is a script),
    `main`, `engines.querya_desktop` and `manifestVersion` (both against the
    emulated host version; see [extension-registry.md](extension-registry.md#versions-what-is-checked-against-what)),
    `contributions.drivers[]` (`driverId`, `displayName`). Every problem is
    reported with its JSON path.
 2. **Launch** — the `main` entry point exists and starts.
-3. **RPC lifecycle**, in this order: `system.handshake`, `system.ping`,
-   `system.injectCredentials` (only when `--connect` has a `password`),
-   `db.connect`, `db.getCapabilities`, `db.getServerStats`,
-   `db.getSchemaTree`, `db.query` (must return `{"columns": [...], "rows":
-   [...]}`), `db.getTableSchema` (only with `--table`), `db.disconnect`,
-   `system.shutdown` (the process must exit afterwards).
+3. **RPC lifecycle**, in this order. For a **database driver**:
+   `system.handshake`, `system.ping`, `system.injectCredentials` (only when
+   `--connect` has a `password`), `db.connect`, `db.getCapabilities`,
+   `db.getServerStats`, `db.getSchemaTree`, `db.query` (must return
+   `{"columns": [...], "rows": [...]}`), `db.getTableSchema` (only with
+   `--table`), `db.mutate` (only with `--table` — a no-op delete probing the
+   Block D Mutation Standard), `db.expandTreeNode` + `db.getObjectMetadata`
+   (only when the schema tree handed back a node id), `db.cancelQuery` (only
+   when the query result carried a `queryId`), `db.disconnect`,
+   `system.shutdown` (the process must exit afterwards). For a **script**
+   extension (type `"script"`, #2307 E5): `system.handshake`, `system.ping`
+   and — when the manifest declares `capabilities.sduiPanels` — `panel.get`
+   (must return a `{"type": "panel", "children": [...]}` node), then
+   `system.shutdown`.
 
 `system.handshake`, `system.shutdown` and the `db.connect` / `db.disconnect` /
 `db.query` / `db.getSchemaTree` calls are **required**: a failure fails the
 run. `system.ping`, `system.injectCredentials`, `db.getCapabilities`,
-`db.getServerStats` and `db.getTableSchema` are **recommended**: the host falls back gracefully, so
-the runner only warns. Methods the emulated host version does not send are
-skipped.
+`db.getServerStats`, `db.getTableSchema`, `db.mutate`, `db.cancelQuery`,
+`db.expandTreeNode` and `db.getObjectMetadata` are **recommended**: the host
+falls back gracefully, so the runner only warns. Methods the emulated host
+version does not send are skipped.
 
 ## Host versions
 
@@ -33,7 +43,7 @@ skipped.
 
 | Host version | Adds |
 | --- | --- |
-| 0.4.11 | extension RPC: handshake, connect/disconnect, query, schema tree, capabilities, server stats, ping, shutdown |
+| 0.4.11 | extension RPC: handshake, connect/disconnect, query, schema tree, capabilities, server stats, ping, shutdown; the driver-session methods (`db.mutate`, `db.cancelQuery`, `db.expandTreeNode`, `db.getObjectMetadata`) — #2307 D2 took the profile from 12 to all 16 wire methods |
 | 0.4.14 | `db.getTableSchema` |
 | 0.4.16 | `commands.execute` (Command Palette actions) |
 
