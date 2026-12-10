@@ -21,15 +21,26 @@ function onButton(nodeId: string, action: string | undefined) {
  * siblings still gets unique keys — the repeats get an occurrence
  * suffix, so Vue never sees a key collision (#2310 review). */
 const keys = computed(() => {
+  // Two passes: a base that occurs ONCE stays the base (reorder-stable
+  // for unique ids); a repeated base gets occurrence AND position in the
+  // key, so an id that literally contains "#1" cannot collide with the
+  // suffix of a duplicated "b" (#2310 review round 2).
+  const baseOf = (node: SduiNode, i: number) =>
+    "id" in node && node.id != null
+      ? node.id
+      : `${node.type}:${i}`;
+  const counts = new Map<string, number>();
+  for (const [i, node] of props.nodes.entries()) {
+    const base = baseOf(node, i);
+    counts.set(base, (counts.get(base) ?? 0) + 1);
+  }
   const seen = new Map<string, number>();
   return props.nodes.map((node, i) => {
-    const base =
-      "id" in node && node.id != null
-        ? node.id
-        : `${node.type}:${i}`;
+    const base = baseOf(node, i);
+    if ((counts.get(base) ?? 0) === 1) return base;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    return n === 0 ? base : `${base}#${n}`;
+    return `${base}#${n}#${i}`;
   });
 });
 </script>
