@@ -133,3 +133,58 @@ async fn chatty_stderr_extension_stays_responsive() {
     host.stop("flood-1").await.expect("stop");
     assert!(host.list().await.is_empty());
 }
+
+/// #2295: a 33 MiB response line exceeds the 32 MiB cap — the host fails
+/// closed with the byte-count message instead of buffering the line.
+#[tokio::test]
+async fn oversize_stdout_line_fails_closed() {
+    let host = ExtensionHost::new();
+    host.start(
+        "flood-big".into(),
+        echo_bin(),
+        vec!["--flood-stdout-bytes".into(), (33 * 1024 * 1024).to_string()],
+        json!({
+            "queryaVersion": "0.1.0",
+            "pluginId": "querya.echo",
+        }),
+    )
+    .await
+    .expect("start");
+
+    let err = host
+        .call("flood-big", "echo.echo", Some(json!({ "message": "hi" })))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("max 33554432"),
+        "unexpected error: {err}"
+    );
+
+    host.stop("flood-big").await.expect("stop");
+}
+
+/// #2295: a 128 KiB line — above the 64 KiB off-task decode threshold,
+/// under the cap — round-trips intact through the blocking-pool decode.
+#[tokio::test]
+async fn large_stdout_line_roundtrips() {
+    let host = ExtensionHost::new();
+    host.start(
+        "flood-large".into(),
+        echo_bin(),
+        vec!["--flood-stdout-bytes".into(), (128 * 1024).to_string()],
+        json!({
+            "queryaVersion": "0.1.0",
+            "pluginId": "querya.echo",
+        }),
+    )
+    .await
+    .expect("start");
+
+    let result = host
+        .call("flood-large", "echo.echo", Some(json!({})))
+        .await
+        .expect("echo");
+    assert_eq!(result.as_str().map(str::len), Some(128 * 1024));
+
+    host.stop("flood-large").await.expect("stop");
+}
