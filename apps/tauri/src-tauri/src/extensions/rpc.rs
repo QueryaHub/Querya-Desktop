@@ -16,7 +16,13 @@ use tokio::task::JoinHandle;
 /// the divergence is documented in docs/tz-block-c-rpc-bridge.md §5.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// One NDJSON line, counted in bytes **before** decode — parity with
-/// Flutter's `kDefaultJsonRpcMaxLineBytes` and Block C §5.
+/// Flutter's `kDefaultJsonRpcMaxLineBytes` and Block C §5. The cap bounds
+/// the *input*: a decoded Value can outrun its line bytes (structural
+/// amplification on many-small-string payloads), but one reader task per
+/// child process keeps exactly one decode in flight per session, and the
+/// result is moved out of the parsed message rather than cloned — the
+/// decoded tree never coexists with a second copy of itself. Flutter's
+/// isolate decode has the same shape.
 const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 /// Reader chunk: the only fixed buffer the stream read pins. A hostile line
 /// can pin at most [MAX_LINE_BYTES] of line bytes on top of it.
@@ -187,6 +193,9 @@ async fn read_lines<R>(
             // a terminated oversized line must fail closed before decode.
             if line.len() > MAX_LINE_BYTES {
                 let received = line.len();
+                // Reader-terminal: later sends must fail fast, not queue
+                // into a dead reader until their per-request timeout.
+                closed.store(true, Ordering::SeqCst);
                 fail_all(&pending, RpcError::new(payload_too_large(received))).await;
                 return;
             }
@@ -201,10 +210,14 @@ async fn read_lines<R>(
         line.extend_from_slice(&chunk[consumed..n]);
         if line.len() > MAX_LINE_BYTES {
             let received = line.len();
+            closed.store(true, Ordering::SeqCst);
             fail_all(&pending, RpcError::new(payload_too_large(received))).await;
             break;
         }
     }
+    // Reader-terminal (EOF, read error, end-stream): mark the client closed
+    // so `send_request` fails fast instead of queueing into a dead reader.
+    closed.store(true, Ordering::SeqCst);
     fail_all(
         &pending,
         RpcError::new("extension process stdout closed"),
@@ -240,10 +253,15 @@ async fn dispatch_line(
     let Ok(msg) = parsed else {
         return false;
     };
-    let Some(id) = msg.get("id").and_then(Value::as_i64) else {
+    // Destructure so the result can be *moved* out of the map below —
+    // `get(...).cloned()` would keep source and clone alive at once.
+    let Value::Object(mut map) = msg else {
         return false;
     };
-    let result = if let Some(err) = msg.get("error") {
+    let Some(id) = map.get("id").and_then(Value::as_i64) else {
+        return false;
+    };
+    let result = if let Some(err) = map.get("error") {
         Err(RpcError::new(
             err.get("message")
                 .and_then(Value::as_str)
@@ -251,7 +269,7 @@ async fn dispatch_line(
                 .to_owned(),
         ))
     } else {
-        Ok(msg.get("result").cloned().unwrap_or(Value::Null))
+        Ok(map.remove("result").unwrap_or(Value::Null))
     };
     let mut guard = pending.lock().await;
     if let Some(tx) = guard.remove(&id) {
