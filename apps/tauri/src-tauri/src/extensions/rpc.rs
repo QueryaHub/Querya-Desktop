@@ -38,6 +38,11 @@ const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
 /// fails the write; the write path re-arms the same line once (below),
 /// and a second timeout fails the request — bounded, never corrupting.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Portion of the request budget reserved for the post-deadline newline
+/// sentinel (#2295 review): the write phase runs against the remainder, so
+/// the sentinel always has a live slice left and the one-deadline
+/// invariant still holds.
+const SENTINEL_RESERVE: Duration = Duration::from_millis(250);
 /// Bound on waiting for the stdin lock. The previous writer's hold is capped
 /// at [WRITE_TIMEOUT], so this covers the common queue; a caller that loses
 /// the race fails fast instead of parking past its own budget. Lock time is
@@ -148,7 +153,7 @@ impl JsonRpcStdioClient {
         // Err arm's sentinel below spends only what the budget leaves.
         let write_started = Instant::now();
         let write = tokio::time::timeout(
-            timeout,
+            timeout.saturating_sub(SENTINEL_RESERVE),
             write_phase(&self.stdin, &format!("{payload}\n"), method),
         )
         .await;
