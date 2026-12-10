@@ -160,6 +160,14 @@ async fn oversize_stdout_line_fails_closed() {
         "unexpected error: {err}"
     );
 
+    // The reader is terminal after an oversize line: the next call must
+    // fail fast on the closed gate, not queue until its timeout.
+    let err2 = host
+        .call("flood-big", "echo.echo", Some(json!({})))
+        .await
+        .unwrap_err();
+    assert!(err2.to_string().contains("closed"), "unexpected error: {err2}");
+
     host.stop("flood-big").await.expect("stop");
 }
 
