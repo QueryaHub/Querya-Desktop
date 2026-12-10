@@ -65,16 +65,23 @@ function upsertSortedMeta(list: RedisKeyMeta[], m: RedisKeyMeta) {
     if (list[mid]!.key.localeCompare(m.key) < 0) lo = mid + 1;
     else hi = mid;
   }
-  const existing = list[lo];
-  // Equality on the raw key — the binary-search comparator is a COLLATION
-  // (localeCompare), and two distinct keys can compare equal under it;
-  // only === decides replace-vs-insert, so collation-equal keys both
-  // survive (the old Map dedup had exactly these semantics).
-  if (existing && existing.key === m.key) {
-    list[lo] = m;
-  } else {
-    list.splice(lo, 0, m);
+  // #2291 review: the raw-equal entry, when present, sits inside the
+  // contiguous run of collation-equal keys at lo (the binary search's
+  // invariant: everything before lo compares strictly less). Scan the
+  // run for the raw match — only a truly absent key inserts, so
+  // collation-equal-but-distinct keys both survive and a repeated key
+  // never duplicates the v-for key.
+  for (
+    let j = lo;
+    j < list.length && list[j]!.key.localeCompare(m.key) === 0;
+    j++
+  ) {
+    if (list[j]!.key === m.key) {
+      list[j] = m;
+      return;
+    }
   }
+  list.splice(lo, 0, m);
 }
 
 async function loadKeys(reset: boolean) {
@@ -108,13 +115,17 @@ async function loadKeys(reset: boolean) {
     const anchorIdx = windowStart.value;
     const anchorKey = keysListEl.value ? list[anchorIdx]?.key : undefined;
     for (const m of page.metas) upsertSortedMeta(list, m);
+    cursor.value = page.nextCursor;
     if (keysListEl.value && anchorKey !== undefined && listHeight.value > 0) {
+      // #2291 review: compensate AFTER the list re-rendered — against
+      // the stale layout the scroll distance would be wrong.
+      await nextTick();
+      if (gen !== loadGen) return;
       const newIdx = list.findIndex((m) => m.key === anchorKey);
       if (newIdx >= 0 && newIdx !== anchorIdx) {
         keysListEl.value.scrollTop += (newIdx - anchorIdx) * keyRowH.value;
       }
     }
-    cursor.value = page.nextCursor;
   } catch (err) {
     if (gen !== loadGen) return;
     scanError.value = formatConnectionError(err);
