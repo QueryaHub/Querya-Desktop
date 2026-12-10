@@ -20,6 +20,18 @@ pub struct PostgresObjectTree {
     session: PostgresSession,
 }
 
+/// relkind values a tree relation kind expands to (#2282 review: a table
+/// and a view can share one schema+name — the node's kind picks the right
+/// relation instead of merging both attribute lists).
+fn relation_kinds(kind: SqlObjectKind) -> Vec<String> {
+    match kind {
+        SqlObjectKind::Table => vec!["r".to_string(), "p".to_string()],
+        SqlObjectKind::View => vec!["v".to_string()],
+        SqlObjectKind::MaterializedView => vec!["m".to_string()],
+        _ => vec!["r".to_string(), "p".to_string(), "v".to_string(), "m".to_string()],
+    }
+}
+
 impl PostgresObjectTree {
     pub fn new(session: PostgresSession) -> Self {
         Self { session }
@@ -50,7 +62,9 @@ impl ObjectTreeProvider for PostgresObjectTree {
 
     fn describe(&self, object_id: &str) -> ConnectionResult<TableSchema> {
         match parse_object_id(object_id)? {
-            ParsedObjectId::Relation { schema, name, .. } => self.describe_relation(&schema, &name),
+            ParsedObjectId::Relation {
+                kind, schema, name, ..
+            } => self.describe_relation(kind, &schema, &name),
             _ => Err(ConnectionError::invalid_config(
                 "describe expects table or view id",
             )),
@@ -330,6 +344,10 @@ impl PostgresObjectTree {
         // pg_get_expr defaults + format_type) stays for the detail view.
         let schema_owned = schema.to_owned();
         let table_owned = table.to_owned();
+        // #2282 review: constrain the relation kind — the listing folders
+        // query the same relkinds, so an expansion can only see the
+        // relation the node was built from.
+        let kinds = relation_kinds(kind);
         let parent = relation_id(DriverKind::Postgres, kind, schema, table);
         let names = self.session.with_pool(|pool| {
             runtime::block_on(async {
@@ -340,12 +358,14 @@ impl PostgresObjectTree {
                      JOIN pg_namespace n ON n.oid = c.relnamespace
                      WHERE n.nspname = $1
                        AND c.relname = $2
+                       AND c.relkind::text = ANY($3)
                        AND a.attnum > 0
                        AND NOT a.attisdropped
                      ORDER BY a.attnum",
                 )
                 .bind(&schema_owned)
                 .bind(&table_owned)
+                .bind(&kinds)
                 .fetch_all(pool)
                 .await
                 .map_err(postgres_err)?;
@@ -367,9 +387,17 @@ impl PostgresObjectTree {
             .collect())
     }
 
-    fn describe_relation(&self, schema: &str, table: &str) -> ConnectionResult<TableSchema> {
+    fn describe_relation(
+        &self,
+        kind: SqlObjectKind,
+        schema: &str,
+        table: &str,
+    ) -> ConnectionResult<TableSchema> {
         let schema = schema.to_owned();
         let table = table.to_owned();
+        // #2282 review: same relkind constraint as the light query — a
+        // same-named table/view pair must not merge into one detail.
+        let kinds = relation_kinds(kind);
         self.session.with_pool(|pool| {
             runtime::block_on(async {
                 let rows = sqlx::query(
@@ -393,12 +421,14 @@ impl PostgresObjectTree {
                        ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
                      WHERE n.nspname = $1
                        AND c.relname = $2
+                       AND c.relkind::text = ANY($3)
                        AND a.attnum > 0
                        AND NOT a.attisdropped
                      ORDER BY a.attnum",
                 )
                 .bind(&schema)
                 .bind(&table)
+                .bind(&kinds)
                 .fetch_all(pool)
                 .await
                 .map_err(postgres_err)?;

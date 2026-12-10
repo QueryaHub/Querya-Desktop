@@ -17,6 +17,24 @@ pub struct MysqlObjectTree {
     session: MysqlSession,
 }
 
+/// information_schema TABLE_TYPE values a tree relation kind expands to
+/// (#2282 review: a table and a view can share one schema+name — the
+/// node's kind picks the right relation instead of merging both column
+/// lists).
+fn table_types(kind: SqlObjectKind) -> Vec<String> {
+    match kind {
+        SqlObjectKind::Table => vec!["BASE TABLE".to_string()],
+        SqlObjectKind::View => vec!["VIEW".to_string(), "SYSTEM VIEW".to_string()],
+        SqlObjectKind::MaterializedView => vec!["MATERIALIZED VIEW".to_string()],
+        _ => vec![
+            "BASE TABLE".to_string(),
+            "VIEW".to_string(),
+            "SYSTEM VIEW".to_string(),
+            "MATERIALIZED VIEW".to_string(),
+        ],
+    }
+}
+
 impl MysqlObjectTree {
     pub fn new(session: MysqlSession) -> Self {
         Self { session }
@@ -29,9 +47,9 @@ impl ObjectTreeProvider for MysqlObjectTree {
             None => self.list_schemas(),
             Some(id) => match parse_object_id(id)? {
                 ParsedObjectId::Schema { schema, .. } => self.list_relations(&schema, id),
-                ParsedObjectId::Relation { schema, name, .. } => {
-                    self.list_columns(&schema, &name, id)
-                }
+                ParsedObjectId::Relation {
+                    kind, schema, name, ..
+                } => self.list_columns(kind, &schema, &name, id),
                 ParsedObjectId::Column { .. }
                 | ParsedObjectId::Folder { .. }
                 | ParsedObjectId::Named { .. }
@@ -42,7 +60,9 @@ impl ObjectTreeProvider for MysqlObjectTree {
 
     fn describe(&self, object_id: &str) -> ConnectionResult<TableSchema> {
         match parse_object_id(object_id)? {
-            ParsedObjectId::Relation { schema, name, .. } => self.describe_relation(&schema, &name),
+            ParsedObjectId::Relation {
+                kind, schema, name, ..
+            } => self.describe_relation(kind, &schema, &name),
             _ => Err(ConnectionError::invalid_config(
                 "describe requires a table or view id",
             )),
@@ -126,26 +146,31 @@ impl MysqlObjectTree {
 
     fn list_columns(
         &self,
+        kind: SqlObjectKind,
         schema: &str,
         table: &str,
         parent_id: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         // #2282 R9: the tree only shows column names — the six-column
         // information_schema.COLUMNS read (COLUMN_TYPE + defaults + key)
-        // stays for the detail view.
+        // stays for the detail view. #2282 review: the TABLE_TYPE filter
+        // keeps a same-named table/view pair from merging.
         let schema_owned = schema.to_owned();
         let table_owned = table.to_owned();
         let parent_owned = parent_id.to_owned();
+        let types = table_types(kind).join(",");
         let names = self.session.with_pool(|pool| {
             runtime::block_on(async {
                 let rows = sqlx::query(
                     "SELECT COLUMN_NAME
                      FROM information_schema.COLUMNS
                      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                       AND FIND_IN_SET(TABLE_TYPE, ?)
                      ORDER BY ORDINAL_POSITION",
                 )
                 .bind(&schema_owned)
                 .bind(&table_owned)
+                .bind(&types)
                 .fetch_all(pool)
                 .await
                 .map_err(mysql_err)?;
@@ -167,9 +192,16 @@ impl MysqlObjectTree {
             .collect())
     }
 
-    fn describe_relation(&self, schema: &str, table: &str) -> ConnectionResult<TableSchema> {
+    fn describe_relation(
+        &self,
+        kind: SqlObjectKind,
+        schema: &str,
+        table: &str,
+    ) -> ConnectionResult<TableSchema> {
         let schema = schema.to_owned();
         let table = table.to_owned();
+        // #2282 review: same TABLE_TYPE constraint as the light query.
+        let types = table_types(kind).join(",");
         self.session.with_pool(|pool| {
             runtime::block_on(async {
                 let rows = sqlx::query(
@@ -181,10 +213,12 @@ impl MysqlObjectTree {
                             ORDINAL_POSITION
                      FROM information_schema.COLUMNS
                      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                       AND FIND_IN_SET(TABLE_TYPE, ?)
                      ORDER BY ORDINAL_POSITION",
                 )
                 .bind(&schema)
                 .bind(&table)
+                .bind(&types)
                 .fetch_all(pool)
                 .await
                 .map_err(mysql_err)?;
