@@ -314,7 +314,12 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   watch(
     () => nav.expandedConnectionIds,
     (ids) => {
-      for (const id of ids) void ensureLoaded(id);
+      // #2293 S13: the watcher fires on ANY toggle and used to run
+      // ensureLoaded for every expanded id — peek first, load only the
+      // not-yet-loaded ones.
+      for (const id of ids) {
+        if (!peek(id)?.loaded) void ensureLoaded(id);
+      }
     },
     { immediate: true },
   );
