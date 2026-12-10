@@ -47,6 +47,10 @@ pub fn execute_streaming(
         // of the cached parse (get_nullable_for_columns); prepare() returns
         // the cached statement metadata directly — the grid only needs
         // column names and types, and a repeated SELECT no longer re-parses.
+        // Freshness parity: the replaced describe() also read names/types
+        // from this per-connection statement cache, so after DDL a repeated
+        // identical query text keeps the cached metadata until the
+        // connection recycles — same behaviour as before, minus the probe.
         let stmt = conn
             .prepare(sql)
             .await

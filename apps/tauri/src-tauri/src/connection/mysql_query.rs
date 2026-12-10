@@ -40,7 +40,11 @@ pub fn execute_streaming(
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
         // #2281 R8: the cached statement's metadata replaces the describe
-        // round-trip — a repeated SELECT no longer re-parses.
+        // round-trip — a repeated SELECT no longer re-parses. Freshness
+        // parity: the replaced describe() also read names/types from this
+        // per-connection statement cache, so after DDL a repeated identical
+        // query text keeps the cached metadata until the connection
+        // recycles — same behaviour as before.
         let stmt = conn
             .prepare(sql)
             .await
