@@ -19,7 +19,9 @@ import {
   TOP_N_CHOICES,
   type ChartAggregation,
   type QuickChartType,
+  CHART_SAMPLE_ROWS,
   rowsToChartStrings,
+  sampleChartRows,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
@@ -59,7 +61,14 @@ const valueCol = ref<number | null>(null);
 const aggregation = ref<ChartAggregation>("none");
 const topN = ref<number | null>(DEFAULT_TOP_N);
 
-const stringRows = computed(() => rowsToChartStrings(props.rows));
+const stringRows = computed(() => {
+  // #2285 G3+G4: sample before stringify (one bounded pass, not four
+  // full ones) and read the revision counter — rows mutate in place
+  // behind it, so an identity-only dep froze the chart at the first
+  // snapshot while streaming (#2050).
+  void props.revision;
+  return rowsToChartStrings(sampleChartRows(props.rows));
+});
 const numeric = computed(() =>
   numericColumns(props.columns, stringRows.value),
 );
@@ -101,11 +110,18 @@ const animationMs = computed(() =>
  * Screen-reader summary of the canvas (#2146) — echarts paints pixels,
  * so the chart needs a spoken stand-in: kind, point count, max value.
  */
+// #2285 review: the sample changes reported totals (sum/avg over the
+// sampled rows) — surface it instead of silently shrinking them.
+const sampledBadge = computed(() => props.rows.length > CHART_SAMPLE_ROWS);
+
 const chartSummary = computed(() => {
   const pts = series.value.points;
-  if (pts.length === 0) return `${chartType.value} chart — no data`;
+  const sampled = sampledBadge.value
+    ? ` — sampled ${CHART_SAMPLE_ROWS} of ${props.rows.length} rows`
+    : "";
+  if (pts.length === 0) return `${chartType.value} chart — no data${sampled}`;
   const max = Math.max(...pts.map((p) => p.value));
-  return `${chartType.value} chart, ${pts.length} points, max ${max}`;
+  return `${chartType.value} chart, ${pts.length} points, max ${max}${sampled}`;
 });
 
 function recomputeDefaults() {
@@ -183,12 +199,18 @@ function exportChart(kind: "png" | "svg") {
   a.click();
 }
 
+// #2285 G5: notMerge rebuilds the whole ECharts option per revision
+// batch. Data-only updates merge (series data by index); a type change
+// (bar↔line↔pie) swaps the option shape, so only that takes notMerge.
+let lastRenderType: QuickChartType | null = null;
+
 function renderChart() {
   if (!host.value || valueCol.value == null) {
     chart?.clear();
     return;
   }
   if (!chart) chart = echarts.init(host.value, undefined, { renderer: "canvas" });
+  const fresh = lastRenderType !== chartType.value;
   chart.setOption(
     toEchartsOption({
       type: chartType.value,
@@ -197,16 +219,20 @@ function renderChart() {
       dark: dark.value,
       animationMs: animationMs.value,
     }),
-    true,
+    fresh,
   );
+  lastRenderType = chartType.value;
 }
 
 // columns get a fresh identity per query; rows change in place behind the
 // revision counter — watching the counter skips the deep 5000×N scan (#2050).
+// #2285 G5: a revision bump repaints with the CURRENT selections; only a
+// new result set (columns identity change) recomputes the defaults — the
+// old path reset the user's topN/label picks on every streamed batch.
 watch(
   () => [props.columns, props.revision] as const,
-  () => {
-    recomputeDefaults();
+  (next, prev) => {
+    if (prev == null || prev[0] !== next[0]) recomputeDefaults();
     renderChart();
   },
 );
@@ -225,6 +251,8 @@ function bindHost(el: HTMLElement | null) {
   ro = null;
   chart?.dispose();
   chart = null;
+  // A fresh ECharts instance needs the full option again (#2285 G5).
+  lastRenderType = null;
   if (el) {
     chart = echarts.init(el);
     ro = new ResizeObserver(() => chart?.resize());
@@ -383,6 +411,10 @@ onBeforeUnmount(() => {
       role="img"
       :aria-label="chartSummary"
     />
+    <p v-if="sampledBadge" class="hint" data-testid="chart-sampled">
+      Sampled {{ CHART_SAMPLE_ROWS }} of {{ rows.length }} rows —
+      aggregated values reflect the sample
+    </p>
     <p v-if="series.droppedRows" class="hint">
       Showing first {{ series.points.length }} points ·
       {{ series.droppedRows }} omitted
