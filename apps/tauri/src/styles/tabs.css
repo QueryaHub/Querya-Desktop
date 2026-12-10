@@ -15,6 +15,10 @@
   border-radius: var(--q-radius-control);
   background: var(--q-background);
   pointer-events: none;
+  /* #2288 H6: the pill animates transform-only — origin at the left
+     edge, box width written once per gesture by useSlidingPill. */
+  transform-origin: left top;
+  will-change: transform;
 }
 
 .q-tab-row {

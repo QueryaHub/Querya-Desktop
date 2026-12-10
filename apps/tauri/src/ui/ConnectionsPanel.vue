@@ -230,12 +230,31 @@ function onResizeStart(e: PointerEvent) {
   /* C16: the clamp hides how far left the pointer actually went — the
      raw overshoot past the floor is the honest collapse signal. */
   let pastMin = 0;
+  /* #2288 H7: coalesce pointer writes into one per frame — a raw
+     pointermove fires faster than the display refreshes, and every write
+     re-ran the panel style computed. The pending values land on the
+     frame, and onUp flushes whatever the last frame had not. */
+  let moveRaf = 0;
+  let pendingW = startW;
+  let pendingPast = 0;
+  const flush = () => {
+    moveRaf = 0;
+    liveWidth.value = pendingW;
+    pastMin = pendingPast;
+  };
   const onMove = (ev: PointerEvent) => {
     const rawW = startW + (ev.clientX - startX);
-    liveWidth.value = clampWidth(rawW);
-    pastMin = Math.max(0, SIDEBAR_MIN - rawW);
+    pendingW = clampWidth(rawW);
+    pendingPast = Math.max(0, SIDEBAR_MIN - rawW);
+    if (moveRaf === 0) moveRaf = requestAnimationFrame(flush);
   };
   const onUp = () => {
+    if (moveRaf !== 0) {
+      cancelAnimationFrame(moveRaf);
+      moveRaf = 0;
+    }
+    liveWidth.value = pendingW;
+    pastMin = pendingPast;
     dragging.value = false;
     const w = liveWidth.value;
     liveWidth.value = null;
@@ -253,6 +272,10 @@ function onResizeStart(e: PointerEvent) {
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   dragTeardown = () => {
+    if (moveRaf !== 0) {
+      cancelAnimationFrame(moveRaf);
+      moveRaf = 0;
+    }
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
   };
