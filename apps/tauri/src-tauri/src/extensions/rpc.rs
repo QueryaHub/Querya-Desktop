@@ -78,7 +78,12 @@ impl RpcError {
                 .and_then(Value::as_str)
                 .unwrap_or("JSON-RPC error")
                 .to_owned(),
-            code: err.get("code").and_then(Value::as_i64),
+            // A child may send the code as any JSON number — 32601 and
+            // 32601.0 are the same code (#2310 review): coerce, do not
+            // drop the parity field on a float.
+            code: err
+                .get("code")
+                .and_then(|c| c.as_i64().or_else(|| c.as_f64().map(|f| f as i64))),
             data: err.get("data").cloned(),
         }
     }

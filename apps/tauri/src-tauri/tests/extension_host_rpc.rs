@@ -553,7 +553,7 @@ async fn unknown_method_maps_to_rpc_error() {
     .expect("start");
     let call = host.call("unknown-1", "nope.nope", None).await;
     match call {
-        Err(ExtHostError::Rpc { message, code }) => {
+        Err(ExtHostError::Rpc { message, code, .. }) => {
             assert!(message.contains("method not found"), "{message}");
             // #2310 H9: the JSON-RPC code rides to the host mapping.
             assert_eq!(code, Some(-32601), "the code rides along");
