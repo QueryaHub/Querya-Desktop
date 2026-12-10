@@ -141,17 +141,20 @@ pub fn build_launch(
             let r = root.display().to_string();
             argv.extend(["--ro-bind".into(), r.clone(), r]);
         }
-        // The plugin binary's own directory must stay readable: /home is
-        // tmpfs-masked (exfiltration parity) and a dev build's exe lives
-        // under it. Already covered by the extension root? Then nothing.
+        // The plugin binary itself must survive the mask: /home is
+        // tmpfs'd (exfiltration parity) and a dev build's exe lives under
+        // it. Bind the FILE, not its whole directory — sibling build
+        // artifacts stay hidden behind the mask (review round). The bind
+        // lands AFTER the tmpfs on purpose: bwrap mounts in order, so the
+        // ro-bind wins. Covered by the extension root already? Nothing.
         if let Some(dir) = exe.parent() {
             let covered = spec
                 .extension_root
                 .as_ref()
                 .is_some_and(|root| dir.starts_with(root));
             if !covered && dir != Path::new("/") {
-                let d = dir.display().to_string();
-                argv.extend(["--ro-bind".into(), d.clone(), d]);
+                let f = exe.display().to_string();
+                argv.extend(["--ro-bind".into(), f.clone(), f]);
             }
         }
         argv.extend([
