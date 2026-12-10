@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseSduiPanel, SduiParseError } from "./parse";
+import {
+  parseSduiPanel,
+  parseSduiPanelWithDiagnostics,
+  SduiParseError,
+} from "./parse";
 import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "./sampleHelloPanel";
 
 describe("parseSduiPanel", () => {
@@ -24,12 +28,74 @@ describe("parseSduiPanel", () => {
     );
   });
 
-  it("rejects unknown node types", () => {
-    expect(() =>
-      parseSduiPanel({
-        type: "panel",
-        children: [{ type: "wizard", steps: [] }],
-      }),
-    ).toThrow(/unknown/);
+  it("skips unknown node types with a diagnostic (#2303)", () => {
+    // The liberal policy: a broken node never takes the descriptor down.
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [
+        { type: "text", text: "kept" },
+        { type: "wizard", steps: [] },
+      ],
+    });
+    expect(panel.children).toHaveLength(1);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.path).toBe("$.children[1].type");
+    expect(diagnostics[0]?.message).toContain('unknown "wizard"');
+  });
+
+  it("reports enum typos with the fallback chosen (#2303)", () => {
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [
+        { type: "button", id: "b", label: "B", variant: "primarry" },
+        { type: "text", text: "t", role: "bold" },
+      ],
+    });
+    const button = panel.children.find((n) => n.type === "button");
+    expect(button?.type === "button" && button.variant).toBe("secondary");
+    expect(diagnostics.map((d) => d.path)).toEqual([
+      "$.children[0].variant",
+      "$.children[1].role",
+    ]);
+    expect(diagnostics[0]?.message).toContain('falling back to "secondary"');
+  });
+
+  it("depth guard: a nested descriptor throws typed, never RangeError (#2303)", () => {
+    // Build 100 nested stacks — beyond any sane descriptor.
+    let node: unknown = { type: "text", text: "bottom" };
+    for (let i = 0; i < 100; i++) {
+      node = { type: "stack", children: [node] };
+    }
+    let caught: unknown;
+    try {
+      parseSduiPanelWithDiagnostics({ type: "panel", children: [node] });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(SduiParseError);
+    expect(String(caught)).toMatch(/too deep/);
+  });
+
+  it("a broken child is skipped, siblings render (#2303)", () => {
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: [
+        { type: "text" }, // no text — skipped
+        { type: "text", text: "kept" },
+        42, // not an object — skipped
+      ],
+    });
+    expect(panel.children).toHaveLength(1);
+    expect(diagnostics).toHaveLength(2);
+  });
+
+  it("non-array children degrade to [] with a diagnostic (#2303)", () => {
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: { not: "an array" },
+    });
+    expect(panel.children).toEqual([]);
+    expect(diagnostics[0]?.path).toBe("$.children");
+    expect(diagnostics[0]?.message).toContain("using []");
   });
 });
