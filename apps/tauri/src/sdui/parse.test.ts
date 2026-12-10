@@ -98,4 +98,18 @@ describe("parseSduiPanel", () => {
     expect(diagnostics[0]?.path).toBe("$.children");
     expect(diagnostics[0]?.message).toContain("using []");
   });
+
+  it("children:null is a defect, children missing is not (#2303)", () => {
+    const { panel, diagnostics } = parseSduiPanelWithDiagnostics({
+      type: "panel",
+      children: null,
+    });
+    expect(panel.children).toEqual([]);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toContain("null");
+    // Missing entirely: silent, legitimately empty.
+    const silent = parseSduiPanelWithDiagnostics({ type: "panel" });
+    expect(silent.panel.children).toEqual([]);
+    expect(silent.diagnostics).toHaveLength(0);
+  });
 });
