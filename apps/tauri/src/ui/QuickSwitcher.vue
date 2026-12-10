@@ -31,7 +31,15 @@ type Hit = {
   objectId: string;
 };
 
+/** Shared empty reference — a fresh `[]` per evaluation would retrigger
+ * every watcher on each tree load (#2286 S4). */
+const NO_HITS: Hit[] = [];
+
 const hits = computed(() => {
+  // #2286 S4: lazy hits — the dialog is usually closed, but the watchers
+  // below re-ran on every tree load and walked the full relation list
+  // (Hit objects for the whole relation, sliced to 50 at the end).
+  if (!props.open) return NO_HITS;
   const q = query.value.trim().toLowerCase();
   const out: Hit[] = [];
   for (const c of connections.items) {
