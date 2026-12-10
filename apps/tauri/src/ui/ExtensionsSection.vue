@@ -1,0 +1,398 @@
+<script setup lang="ts">
+//! #2319: the Marketplace/Updates UI — cards, install/update/uninstall
+//! with live progress, and the error states the empty catalog used to
+//! hide (M3/M4). Discovery comes from the registry scan (#2317); the
+//! catalog from the marketplace index; both through the wire the Rust
+//! side already speaks.
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import {
+  extInstallMarketplace,
+  extMarketplaceList,
+  extRegistryScan,
+  extUninstall,
+  type InstallProgress,
+  type InstalledExtension,
+  type MarketplaceEntry,
+  type RegistrySkip,
+} from "../api/extensions";
+import QueryaButton from "./QueryaButton.vue";
+
+type Tab = "installed" | "marketplace" | "updates";
+
+const tab = ref<Tab>("installed");
+const installed = ref<InstalledExtension[]>([]);
+const skipped = ref<RegistrySkip[]>([]);
+const catalog = ref<MarketplaceEntry[]>([]);
+const installedError = ref<string | null>(null);
+const catalogError = ref<string | null>(null);
+const busyId = ref<string | null>(null);
+const progress = ref<InstallProgress | null>(null);
+const resultMsg = ref<{ ok: boolean; text: string } | null>(null);
+
+async function loadInstalled() {
+  try {
+    const scan = await extRegistryScan();
+    installed.value = scan.installed;
+    skipped.value = scan.skipped;
+    installedError.value = null;
+  } catch (err) {
+    installedError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function loadCatalog() {
+  try {
+    catalog.value = await extMarketplaceList();
+    catalogError.value = null;
+  } catch (err) {
+    catalogError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** Simple x.y.z comparison — the index versions are release strings. */
+function compareVersions(a?: string, b?: string): number {
+  const parts = (v?: string) =>
+    (v ?? "")
+      .split(/[.+-]/)
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parts(a);
+  const pb = parts(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The catalog entries whose version is NEWER than the installed one. */
+const updates = computed(() =>
+  catalog.value.filter((entry) => {
+    const local = installed.value.find((ext) => ext.id === entry.id);
+    if (!local?.version) return false;
+    return compareVersions(entry.version, local.version) > 0;
+  }),
+);
+
+async function install(entry: MarketplaceEntry) {
+  busyId.value = entry.id;
+  resultMsg.value = null;
+  progress.value = null;
+  try {
+    await extInstallMarketplace(entry.id);
+    resultMsg.value = { ok: true, text: `Installed ${entry.id}.` };
+    await loadInstalled();
+  } catch (err) {
+    resultMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    busyId.value = null;
+    progress.value = null;
+  }
+}
+
+async function uninstall(ext: InstalledExtension) {
+  busyId.value = ext.id;
+  resultMsg.value = null;
+  try {
+    await extUninstall(ext.id);
+    resultMsg.value = { ok: true, text: `Removed ${ext.id}.` };
+    await loadInstalled();
+  } catch (err) {
+    resultMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    busyId.value = null;
+  }
+}
+
+let unlisten: UnlistenFn | null = null;
+onMounted(async () => {
+  unlisten = await listen<InstallProgress>("ext-install-progress", (event) => {
+    // Progress only paints while an operation is in flight — a stray
+    // event after the fact must not resurrect a dead bar.
+    if (busyId.value) progress.value = event.payload;
+  });
+  await Promise.all([loadInstalled(), loadCatalog()]);
+});
+onUnmounted(() => {
+  unlisten?.();
+  unlisten = null;
+});
+
+defineExpose({ loadInstalled, loadCatalog });
+</script>
+
+<template>
+  <div class="ext-section" data-testid="ext-section">
+    <h2 class="sec-title">Extensions</h2>
+    <p class="hint">
+      Installed extensions and the marketplace catalog — install, update and
+      remove without leaving the app.
+    </p>
+
+    <div class="tabs" role="tablist" aria-label="Extension views">
+      <button
+        v-for="t in (['installed', 'marketplace', 'updates'] as const)"
+        :key="t"
+        role="tab"
+        :aria-selected="tab === t"
+        class="tab"
+        :class="{ 'tab--on': tab === t }"
+        :data-testid="`ext-tab-${t}`"
+        @click="tab = t"
+      >
+        {{ t === "installed" ? "Installed" : t === "marketplace" ? "Marketplace" : `Updates${updates.length ? ` (${updates.length})` : ""}` }}
+      </button>
+    </div>
+
+    <p v-if="resultMsg" class="msg" :class="{ 'msg--bad': !resultMsg.ok }" role="status">
+      {{ resultMsg.text }}
+    </p>
+
+    <!-- INSTALLED -->
+    <div v-if="tab === 'installed'" data-testid="ext-installed">
+      <p v-if="installedError" class="msg msg--bad" role="alert">
+        {{ installedError }}
+      </p>
+      <p v-else-if="!installed.length && !skipped.length" class="hint">
+        Nothing installed yet — the Marketplace tab lists what the registry
+        publishes.
+      </p>
+      <ul v-else class="cards">
+        <li v-for="ext in installed" :key="ext.id" class="card" :data-testid="`ext-card-${ext.id}`">
+          <div class="card-copy">
+            <p class="card-title">
+              {{ ext.name || ext.id }}
+              <span v-if="ext.version" class="ver">v{{ ext.version }}</span>
+            </p>
+            <p v-if="ext.publisher" class="card-body">{{ ext.publisher }}</p>
+            <p class="card-body mono">{{ ext.source === "catalog" ? "dev catalog" : ext.path }}</p>
+          </div>
+          <div class="card-actions">
+            <span
+              v-if="busyId === ext.id && progress"
+              class="prog"
+              data-testid="ext-progress"
+              role="status"
+              >{{ progress.phase }} {{ Math.round(progress.percent * 100) }}%</span
+            >
+            <QueryaButton
+              variant="secondary"
+              size="sm"
+              :disabled="busyId !== null"
+              data-testid="ext-uninstall"
+              @click="uninstall(ext)"
+            >
+              Uninstall
+            </QueryaButton>
+          </div>
+        </li>
+      </ul>
+      <!-- M5: the dropped manifests, WITH their reasons. -->
+      <div v-if="skipped.length" class="skipped" data-testid="ext-skipped">
+        <p class="hint">
+          {{ skipped.length }} folder{{ skipped.length === 1 ? "" : "s" }} skipped:
+        </p>
+        <ul>
+          <li v-for="s in skipped" :key="`${s.source}:${s.dir}`" class="mono">
+            {{ s.dir }} — {{ s.reason }}
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- MARKETPLACE -->
+    <div v-else-if="tab === 'marketplace'" data-testid="ext-marketplace">
+      <p v-if="catalogError" class="msg msg--bad" role="alert">
+        The catalog could not load: {{ catalogError }}
+      </p>
+      <p v-else-if="!catalog.length" class="hint">
+        The registry index is empty — nothing published yet.
+      </p>
+      <ul v-else class="cards">
+        <li
+          v-for="entry in catalog"
+          :key="entry.id"
+          class="card"
+          :data-testid="`ext-cat-${entry.id}`"
+        >
+          <div class="card-copy">
+            <p class="card-title">
+              {{ entry.name || entry.id }}
+              <span v-if="entry.version" class="ver">v{{ entry.version }}</span>
+            </p>
+            <p v-if="entry.description" class="card-body">{{ entry.description }}</p>
+            <p v-if="entry.publisher" class="card-body">{{ entry.publisher }}</p>
+          </div>
+          <div class="card-actions">
+            <span
+              v-if="busyId === entry.id && progress"
+              class="prog"
+              data-testid="ext-progress"
+              role="status"
+              >{{ progress.phase }} {{ Math.round(progress.percent * 100) }}%</span
+            >
+            <QueryaButton
+              variant="primary"
+              size="sm"
+              :disabled="busyId !== null"
+              :data-testid="`ext-install-${entry.id}`"
+              @click="install(entry)"
+            >
+              Install
+            </QueryaButton>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- UPDATES -->
+    <div v-else data-testid="ext-updates">
+      <p v-if="catalogError" class="msg msg--bad" role="alert">
+        The catalog could not load: {{ catalogError }}
+      </p>
+      <p v-else-if="!updates.length" class="hint">
+        Everything installed is at its latest published version.
+      </p>
+      <ul v-else class="cards">
+        <li
+          v-for="entry in updates"
+          :key="entry.id"
+          class="card"
+          :data-testid="`ext-update-${entry.id}`"
+        >
+          <div class="card-copy">
+            <p class="card-title">
+              {{ entry.name || entry.id }}
+              <span class="ver" v-if="installed.find((e) => e.id === entry.id)?.version">
+                v{{ installed.find((e) => e.id === entry.id)?.version }} →
+                v{{ entry.version }}
+              </span>
+            </p>
+            <p v-if="entry.description" class="card-body">{{ entry.description }}</p>
+          </div>
+          <div class="card-actions">
+            <span
+              v-if="busyId === entry.id && progress"
+              class="prog"
+              data-testid="ext-progress"
+              role="status"
+              >{{ progress.phase }} {{ Math.round(progress.percent * 100) }}%</span
+            >
+            <QueryaButton
+              variant="primary"
+              size="sm"
+              :disabled="busyId !== null"
+              :data-testid="`ext-update-btn-${entry.id}`"
+              @click="install(entry)"
+            >
+              Update
+            </QueryaButton>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ext-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.tab {
+  border: 1px solid var(--q-border);
+  background: transparent;
+  color: var(--q-muted-foreground);
+  border-radius: 8px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab--on {
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  border-color: var(--q-accent, var(--q-border));
+}
+
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--q-border);
+  border-radius: 10px;
+  background: var(--q-surface);
+  padding: 10px 12px;
+}
+
+.card-copy {
+  min-width: 0;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
+
+.ver {
+  font-weight: 400;
+  color: var(--q-muted-foreground);
+  font-size: 11px;
+}
+
+.card-body {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.prog {
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--q-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.skipped ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+</style>
