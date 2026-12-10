@@ -19,7 +19,9 @@ export const SAMPLE_HELLO_PANEL_DESCRIPTOR: SduiPanelNode = {
     {
       type: "text",
       role: "muted",
-      text: "Extensions will mount panels like this over NDJSON RPC.",
+      // #2310 U12: the same line the live binary serves — the desync
+      // test below reads the binary source.
+      text: "Served live by querya-ext-hello-panel over NDJSON RPC.",
     },
     { type: "divider" },
     {

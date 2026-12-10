@@ -14,10 +14,18 @@ const emit = defineEmits<{
 function onButton(nodeId: string, action: string | undefined) {
   emit("action", { nodeId, action: action ?? nodeId });
 }
+
+/** Stable key: the node's id when it has one (button/panel), otherwise
+ * type+position — reorder-safe identity (#2310 U9). */
+function nodeKey(node: SduiNode, i: number): string {
+  return "id" in node && node.id != null
+    ? node.id
+    : `${node.type}:${i}`;
+}
 </script>
 
 <template>
-  <template v-for="(node, i) in nodes" :key="i">
+  <template v-for="(node, i) in nodes" :key="nodeKey(node, i)">
     <p
       v-if="node.type === 'text'"
       class="sdui-text"
