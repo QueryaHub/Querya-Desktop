@@ -31,6 +31,18 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 /// reader task — the Rust counterpart of Flutter's
 /// `kJsonRpcOffIsolateDecodeThresholdBytes` (Block C §5).
 const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
+/// Write/flush budget — parity with Flutter's 3 s stdin-flush timeout
+/// (`json_rpc_stdio_client.dart`). Independent of the per-request timeout so
+/// a child parked on a full stdout pipe cannot eat the caller's whole
+/// response budget. Assumes a draining child: a momentarily busy child
+/// fails the write and the caller retries — bounded, never corrupting.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Bound on waiting for the stdin lock. The previous writer's hold is capped
+/// at [WRITE_TIMEOUT], so this covers the common queue; a caller that loses
+/// the race fails fast instead of parking past its own budget. Lock time is
+/// excluded from [WRITE_TIMEOUT] — the flush cap bounds the flush, not the
+/// queue.
+const STDIN_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct RpcError {
@@ -61,17 +73,24 @@ pub struct JsonRpcStdioClient {
     next_id: AtomicI64,
     pending: Arc<Mutex<PendingMap>>,
     reader_task: JoinHandle<()>,
-    closed: Arc<std::sync::atomic::AtomicBool>,
+    closed: Arc<AtomicBool>,
+    /// Set when the reader task reaches a terminal state (oversize line,
+    /// EOF, read error): responses can never arrive again, but the stdin
+    /// write still reaches a live child — `system.shutdown` keeps working.
+    reader_done: Arc<AtomicBool>,
 }
 
 impl JsonRpcStdioClient {
     pub fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let pending_reader = Arc::clone(&pending);
-        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let closed = Arc::new(AtomicBool::new(false));
         let closed_reader = Arc::clone(&closed);
+        let reader_done = Arc::new(AtomicBool::new(false));
+        let reader_done_task = Arc::clone(&reader_done);
 
-        let reader_task = tokio::spawn(read_lines(stdout, pending_reader, closed_reader));
+        let reader_task =
+            tokio::spawn(read_lines(stdout, pending_reader, closed_reader, reader_done_task));
 
         Self {
             stdin: Arc::new(Mutex::new(stdin)),
@@ -79,6 +98,7 @@ impl JsonRpcStdioClient {
             pending,
             reader_task,
             closed,
+            reader_done,
         }
     }
 
@@ -116,17 +136,79 @@ impl JsonRpcStdioClient {
             payload["params"] = p;
         }
 
-        {
-            let mut stdin = self.stdin.lock().await;
+        // The write is bounded like the wait: a child parked on a full
+        // stdout pipe never reads stdin, and an ungated write_all would
+        // park the caller forever. Every exit below drops the pending
+        // entry — a failed write must not leak it.
+        // The lock acquisition lives inside the deadline: a caller that
+        // loses the race for stdin fails fast instead of queueing past its
+        // budget. The bound is WRITE_TIMEOUT (Flutter's flush parity), not
+        // the request timeout. A timed-out write leaves a partial line in
+        // the pipe — the newline sentinel terminates it so the next
+        // request's line parses cleanly (children skip unparseable lines).
+        let write = {
+            let guard = match tokio::time::timeout(STDIN_LOCK_TIMEOUT, self.stdin.lock()).await {
+                Ok(guard) => guard,
+                Err(_) => {
+                    let mut pending_guard = self.pending.lock().await;
+                    pending_guard.remove(&id);
+                    return Err(RpcError::new(format!(
+                        "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
+                    )));
+                }
+            };
             let line = format!("{payload}\n");
-            stdin
-                .write_all(line.as_bytes())
-                .await
-                .map_err(|e| RpcError::new(format!("write RPC request: {e}")))?;
-            stdin
-                .flush()
-                .await
-                .map_err(|e| RpcError::new(format!("flush RPC request: {e}")))?;
+            tokio::time::timeout(
+                WRITE_TIMEOUT,
+                async move {
+                    let mut guard = guard;
+                    guard.write_all(line.as_bytes()).await?;
+                    guard.flush().await
+                },
+            )
+            .await
+        };
+        let write_failure = match write {
+            Ok(Ok(())) => None,
+            Ok(Err(io_err)) => Some(format!("write RPC request: {io_err}")),
+            Err(_) => {
+                // Best-effort terminator for the partial line, bounded by
+                // 1 s including the lock re-acquire. The guarantee is
+                // best-effort, not exact: a queued writer may win the lock
+                // first and merge with the fragment — that request then
+                // times out (bounded) and the stream never corrupts, since
+                // children skip unparseable lines.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    async {
+                        let mut stdin = self.stdin.lock().await;
+                        stdin.write_all(b"\n").await
+                    },
+                )
+                .await;
+                Some(format!(
+                    "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
+                ))
+            }
+        };
+        if let Some(message) = write_failure {
+            let mut guard = self.pending.lock().await;
+            guard.remove(&id);
+            return Err(RpcError::new(message));
+        }
+
+        // The request line above already reached the child; only the
+        // response wait is gated. A terminal reader means the answer can
+        // never arrive — fail fast instead of burning the timeout, while
+        // result-ignoring callers (system.shutdown) keep their write.
+        if self.reader_done.load(Ordering::SeqCst) {
+            let mut guard = self.pending.lock().await;
+            // remove() is Some only when nobody answered yet: a response
+            // delivered before the reader went terminal still wins, and
+            // the rx match below resolves it immediately.
+            if guard.remove(&id).is_some() {
+                return Err(RpcError::new("extension process stdout closed"));
+            }
         }
 
         match tokio::time::timeout(timeout, rx).await {
@@ -169,6 +251,7 @@ async fn read_lines<R>(
     stdout: R,
     pending: Arc<Mutex<PendingMap>>,
     closed: Arc<AtomicBool>,
+    reader_done: Arc<AtomicBool>,
 ) where
     R: AsyncRead + Unpin,
 {
@@ -193,9 +276,9 @@ async fn read_lines<R>(
             // a terminated oversized line must fail closed before decode.
             if line.len() > MAX_LINE_BYTES {
                 let received = line.len();
-                // Reader-terminal: later sends must fail fast, not queue
-                // into a dead reader until their per-request timeout.
-                closed.store(true, Ordering::SeqCst);
+                // Reader-terminal: later sends must fail fast on the wait,
+                // not queue into a dead reader until their timeout.
+                reader_done.store(true, Ordering::SeqCst);
                 fail_all(&pending, RpcError::new(payload_too_large(received))).await;
                 return;
             }
@@ -210,14 +293,15 @@ async fn read_lines<R>(
         line.extend_from_slice(&chunk[consumed..n]);
         if line.len() > MAX_LINE_BYTES {
             let received = line.len();
-            closed.store(true, Ordering::SeqCst);
+            reader_done.store(true, Ordering::SeqCst);
             fail_all(&pending, RpcError::new(payload_too_large(received))).await;
             break;
         }
     }
-    // Reader-terminal (EOF, read error, end-stream): mark the client closed
-    // so `send_request` fails fast instead of queueing into a dead reader.
-    closed.store(true, Ordering::SeqCst);
+    // Reader-terminal (EOF, read error, end-stream): mark responses dead so
+    // `send_request_timeout` fails fast instead of queueing into a dead
+    // reader — while the stdin write still reaches a live child.
+    reader_done.store(true, Ordering::SeqCst);
     fail_all(
         &pending,
         RpcError::new("extension process stdout closed"),
@@ -310,10 +394,12 @@ mod tests {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let (tx, rx) = oneshot::channel();
         let closed = Arc::new(AtomicBool::new(false));
+        let reader_done = Arc::new(AtomicBool::new(false));
         let task = tokio::spawn(read_lines(
             reader,
             Arc::clone(&pending),
             Arc::clone(&closed),
+            Arc::clone(&reader_done),
         ));
         pending.lock().await.insert(id, tx);
         (writer, pending, rx, task)
