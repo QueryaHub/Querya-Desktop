@@ -62,7 +62,7 @@ Querya Desktop — это клиент базы данных, поэтому б�
 
         Linux/macOS: ~/.querya/extensions/themes/ и ~/.querya/extensions/plugins/
 
-        Windows: %APPDATA%\Querya\extensions\
+        Windows: %USERPROFILE%\.querya\extensions\
 
     Процесс установки (Флоу):
 

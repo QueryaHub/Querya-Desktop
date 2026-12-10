@@ -119,16 +119,23 @@ async fn chatty_stderr_extension_stays_responsive() {
         .expect("ping");
     assert_eq!(pong, json!("pong"));
 
-    // The ring buffer captured diagnostics and stays bounded.
+    // The ring buffer captured diagnostics and stays bounded. The poll
+    // budget is generous and the failure diagnostic carries the attempt
+    // count (#2310 E9 — a loaded runner must not flake on 20 ms ticks).
     let mut tail = Vec::new();
-    for _ in 0..50 {
+    let mut attempts = 0;
+    for _ in 0..100 {
+        attempts += 1;
         tail = host.stderr_tail("flood-1").await;
         if !tail.is_empty() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(!tail.is_empty(), "drain task should capture stderr");
+    assert!(
+        !tail.is_empty(),
+        "drain task should capture stderr (budget exhausted after {attempts} polls)"
+    );
     assert!(tail.len() <= 200, "ring buffer must stay bounded");
 
     host.stop("flood-1").await.expect("stop");
@@ -546,8 +553,10 @@ async fn unknown_method_maps_to_rpc_error() {
     .expect("start");
     let call = host.call("unknown-1", "nope.nope", None).await;
     match call {
-        Err(ExtHostError::Rpc { message }) => {
+        Err(ExtHostError::Rpc { message, code, .. }) => {
             assert!(message.contains("method not found"), "{message}");
+            // #2310 H9: the JSON-RPC code rides to the host mapping.
+            assert_eq!(code, Some(-32601), "the code rides along");
         }
         other => panic!("expected Rpc error, got {other:?}"),
     }
@@ -590,7 +599,7 @@ async fn hello_panel_error_maps_to_rpc() {
     .expect("start");
     let call = host.call("panel-err-1", "panel.get", None).await;
     match call {
-        Err(ExtHostError::Rpc { message }) => {
+        Err(ExtHostError::Rpc { message, .. }) => {
             assert!(message.contains("panel boom"), "{message}");
         }
         other => panic!("expected Rpc error, got {other:?}"),

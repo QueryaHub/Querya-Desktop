@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import {
   SAMPLE_HELLO_PANEL_DESCRIPTOR,
@@ -32,6 +32,15 @@ function onKey(e: KeyboardEvent) {
 
 onMounted(() => window.addEventListener("keydown", onKey));
 onUnmounted(() => window.removeEventListener("keydown", onKey));
+
+// #2310 U14: a re-opened preview must not show the previous visit's
+// stale action trace — reset on open, like HelloPanelDialog's boot.
+watch(
+  () => props.open,
+  (open) => {
+    if (open) lastAction.value = null;
+  },
+);
 </script>
 
 <template>
@@ -62,39 +71,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  position: fixed;
-  inset: 0;
   z-index: 2200;
-  display: grid;
   place-items: center;
   padding: 24px;
 }
 
-.shell {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px;
-  border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  width: min(520px, 100%);
-}
 
-.eyebrow {
-  margin: 0;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--q-muted-foreground);
-}
 
-.trace {
-  margin: 0;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--q-muted-foreground);
-}
+
 
 .footer {
   display: flex;

@@ -94,14 +94,24 @@ pub enum ExtHostError {
     Handshake { message: String },
     /// A stdio pipe was unavailable at spawn time.
     Protocol { message: String },
-    /// A JSON-RPC call round-tripped an error.
-    Rpc { message: String },
+    /// A JSON-RPC call round-tripped an error. `code` is the JSON-RPC
+    /// error code (-32601 for "method not found", application codes for
+    /// the extension's own errors) — #2310 H9 lets the UI branch on it.
+    Rpc {
+        message: String,
+        code: Option<i64>,
+        data: Option<Value>,
+    },
     /// The child is gone — a crash, not a "method not found" (#2299): the
     /// question could never be answered by this process.
     Crashed { message: String },
     /// The manifest beside the executable failed to parse or validate
     /// (#2300).
     Manifest { message: String },
+    /// The extensions CATALOG itself failed to resolve — a broken
+    /// `QUERYA_HELLO_PANEL_BIN` used to empty the catalog and every
+    /// spawn answered the opaque NotInCatalog (#2310 M12).
+    Catalog { message: String },
     /// Waiting for the child's exit status failed.
     Exit { message: String },
 }
@@ -121,10 +131,13 @@ impl std::fmt::Display for ExtHostError {
             Self::Spawn { message }
             | Self::Handshake { message }
             | Self::Protocol { message }
-            | Self::Rpc { message }
             | Self::Crashed { message }
             | Self::Manifest { message }
+            | Self::Catalog { message }
             | Self::Exit { message } => {
+                f.write_str(message)
+            }
+            Self::Rpc { message, .. } => {
                 f.write_str(message)
             }
         }
@@ -719,7 +732,11 @@ impl ExtensionHost {
                     // the failure is the process, not the method (#2299).
                     ExtHostError::Crashed { message: e.message }
                 } else {
-                    ExtHostError::Rpc { message: e.message }
+                    ExtHostError::Rpc {
+                        message: e.message,
+                        code: e.code,
+                        data: e.data,
+                    }
                 }
             })
     }
