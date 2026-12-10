@@ -472,9 +472,16 @@ impl ConnectionRegistry {
             }),
         };
         let tree = tree?;
-        // insert's old value is always None here (the cache miss above);
-        // a racing second builder would simply overwrite with an equivalent.
-        self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
+        // #2281 review: validate liveness at insert — disconnect() may
+        // have run between the cache miss and here, which would orphan
+        // the entry under a dead session. Sessions→trees lock order
+        // matches disconnect() (map first, then trees), so no inversion.
+        {
+            let sessions = self.lock()?;
+            if sessions.contains_key(id) {
+                self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
+            }
+        }
         Ok(tree)
     }
 
@@ -552,6 +559,11 @@ impl ConnectionManager for ConnectionRegistry {
         let mut map = self.lock()?;
         if map.contains_key(&id) {
             return Err(ConnectionError::AlreadyConnected { id });
+        }
+        // #2281 review: a re-open of a previously disconnected id must not
+        // inherit the old provider — evict before inserting the session.
+        if let Ok(mut trees) = self.object_trees.lock() {
+            trees.remove(&id);
         }
         map.insert(id.clone(), session);
         Ok(id)
