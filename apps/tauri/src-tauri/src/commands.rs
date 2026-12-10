@@ -1059,9 +1059,16 @@ pub fn db_is_connected(id: ConnectionId, registry: State<'_, std::sync::Arc<Conn
     registry.is_connected(&id)
 }
 
+/// Async on purpose (the #2042 lesson, R1a): a sync command runs inline on
+/// the GTK main thread, so a tree load for PG/MySQL was a synchronous
+/// network round-trip per node with the window repaint frozen until the
+/// server answered. Async command bodies block a `tauri::async_runtime`
+/// worker instead — the drivers enter their own `querya-sqlx` runtime via
+/// `connection::runtime::block_on`, rusqlite is plain sync, so nothing nests
+/// the same runtime. The frontend `invoke` promise is unchanged.
 /// Universal object tree: `parent_id = null` → schemas; schema → relations; table/view → columns.
 #[tauri::command]
-pub fn db_list_children(
+pub async fn db_list_children(
     id: ConnectionId,
     parent_id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1071,7 +1078,7 @@ pub fn db_list_children(
 
 /// Describe a table/view by stable object id (`sqlite:table:main:users`).
 #[tauri::command]
-pub fn db_describe_object(
+pub async fn db_describe_object(
     id: ConnectionId,
     object_id: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1081,7 +1088,7 @@ pub fn db_describe_object(
 
 /// Postgres function / sequence / index / trigger / type detail (or schema listing).
 #[tauri::command]
-pub fn db_postgres_object_detail(
+pub async fn db_postgres_object_detail(
     id: ConnectionId,
     object_id: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1143,7 +1150,7 @@ pub fn db_list_columns(
 
 /// SQLite Overview / Database Info (Flutter `SqliteOverviewTab`).
 #[tauri::command]
-pub fn db_sqlite_overview(
+pub async fn db_sqlite_overview(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<SqliteOverview, ConnectionError> {
@@ -1152,7 +1159,7 @@ pub fn db_sqlite_overview(
 
 /// ER diagram catalog: tables/views + FK edges (optional neighbourhood).
 #[tauri::command]
-pub fn db_erd_schema(
+pub async fn db_erd_schema(
     id: ConnectionId,
     schema: Option<String>,
     focus: Option<String>,
