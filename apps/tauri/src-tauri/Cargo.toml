@@ -11,7 +11,9 @@ default-run = "querya_desktop_tauri"
 
 [lib]
 name = "querya_desktop_tauri_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only: the staticlib/cdylib pair was mobile-template inheritance
+# (#2290 B8) — the bin links the rlib; nothing consumes a cdylib here.
+crate-type = ["rlib"]
 
 [[bin]]
 name = "querya_desktop_tauri"
