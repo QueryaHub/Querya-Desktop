@@ -53,6 +53,7 @@ export type ExtHostError =
   | { kind: "protocol"; message: string }
   | { kind: "rpc"; message: string }
   | { kind: "crashed"; message: string }
+  | { kind: "manifest"; message: string }
   | { kind: "exit"; message: string };
 
 /// Recent stderr lines from the extension child (#2301; #2023's ring
@@ -81,7 +82,8 @@ export async function mountHelloPanel(): Promise<{
     sessionId: HELLO_SESSION,
     executable,
     handshakeParams: {
-      queryaVersion: "0.1.0",
+      // queryaVersion is injected by the host (#2300): a UI hardcode
+      // would go stale against CARGO_PKG_VERSION.
       pluginId: "querya.hello-panel",
     },
   });

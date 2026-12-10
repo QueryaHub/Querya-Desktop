@@ -248,33 +248,35 @@ async fn crashed_child_is_evicted_and_still_reports() {
 #[tokio::test]
 #[cfg(unix)]
 async fn stop_kills_the_grandchildren() {
-    let dir = std::env::temp_dir();
-    let pid_path = dir.join(format!("querya-sleeper-{}.pid", std::process::id()));
     let host = ExtensionHost::new();
     host.start(
         "sleeper-1".into(),
         echo_bin(),
-        vec![
-            "--sleeper".into(),
-            "--sleeper-pid".into(),
-            pid_path.display().to_string(),
-        ],
+        vec!["--sleeper".into()],
         json!({ "extensionId": "echo" }),
     )
     .await
     .expect("start");
-    let sleeper: u32 = std::fs::read_to_string(&pid_path)
-        .expect("sleeper pid file")
-        .trim()
-        .parse()
-        .expect("sleeper pid");
-    assert!(
-        std::path::Path::new(&format!("/proc/{sleeper}")).exists(),
-        "the grandchild should be running before stop"
-    );
+    // The child's pid anchors the process tree. The sandbox may give the
+    // child a PID namespace AND a new group (bwrap re-groups its plugin),
+    // so the sleeper is found as a DESCENDANT of the child — not by a pid
+    // the child wrote for itself, not by group membership.
+    let child = host
+        .child_pid("sleeper-1")
+        .await
+        .expect("child pid");
+    // A `sleep` binary is common on a desktop — the sleeper is the one
+    // descending from the child. Under bwrap the group kill alone does not
+    // carry the grandchildren (they live in bwrap's re-grouped tree); the
+    // die-with-parent chain does. The OUTCOME — the grandchild dies with
+    // the session — is what's tested.
+    let sleeper = group_members()
+        .into_iter()
+        .find(|pid| comm_of(*pid) == "sleep" && is_descendant_of(*pid, child))
+        .expect("the sleep grandchild descends from the child");
 
     // Echo answers shutdown and exits cleanly; the sleeper must die with
-    // it through the group sweep.
+    // it (group sweep + die-with-parent chain).
     let outcome = host.stop("sleeper-1").await.expect("stop");
     assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
 
@@ -288,7 +290,170 @@ async fn stop_kills_the_grandchildren() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(gone, "the grandchild outlived its session");
-    let _ = std::fs::remove_file(&pid_path);
+}
+
+/// /proc helpers for the grandchild test: every process' pid, its comm,
+/// and its process group.
+#[cfg(unix)]
+fn group_members() -> Vec<u32> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        if let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() {
+            if entry.path().join("stat").is_file() {
+                out.push(pid);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn comm_of(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|c| c.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Is `pid` a process-tree descendant of `ancestor`? Walks ppid links.
+#[cfg(unix)]
+fn is_descendant_of(pid: u32, ancestor: u32) -> bool {
+    let mut cur = pid;
+    for _ in 0..32 {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{cur}/stat")) else {
+            return false;
+        };
+        let Some((_, after)) = stat.rsplit_once(')') else {
+            return false;
+        };
+        let mut fields = after.split_whitespace();
+        fields.next(); // state
+        // Field order after comm: state, PPID, PGRP — PPID is next.
+        let ppid: u32 = match fields.next().and_then(|v| v.parse().ok()) {
+            Some(v) => v,
+            None => return false,
+        };
+        if ppid == ancestor {
+            return true;
+        }
+        if ppid <= 1 {
+            return false;
+        }
+        cur = ppid;
+    }
+    false
+}
+
+/// #2300: the handshake is honest — the child receives THIS build's
+/// queryaVersion (a caller hardcode never wins), and a manifest beside the
+/// executable supplies the plugin id and passes engine validation.
+#[tokio::test]
+async fn handshake_carries_true_version_and_manifest_id() {
+    let dir = std::env::temp_dir().join(format!(
+        "querya-ext-manifest-{}-{}",
+        std::process::id(),
+        // Unique per run: a stale temp dir from a previous crash would
+        // otherwise hand the test a manifest twice.
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(&payload).expect("dirs");
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "manifestVersion": 1,
+            "id": "querya.test-ext",
+            "name": "Test",
+            "version": "0.1.0",
+            "engines": { "querya_desktop": ">=0.1.0" },
+        })
+        .to_string(),
+    )
+    .expect("manifest");
+    // The exe sits one level under the manifest (packaged layout).
+    let exe = payload.join("querya-ext-echo");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(echo_bin(), &exe).expect("symlink");
+    #[cfg(not(unix))]
+    std::fs::copy(echo_bin(), &exe).expect("copy");
+
+    let host = ExtensionHost::new();
+    let info = host
+        .start(
+            "manifest-1".into(),
+            exe,
+            vec![],
+            json!({ "callerVersion": "stale", "queryaVersion": "0.0.1" }),
+        )
+        .await
+        .expect("start");
+
+    // The manifest's id wins the identity.
+    assert_eq!(info.extension_id, "querya.test-ext");
+    // The child receives THIS build's version — the caller's stale
+    // hardcode is overridden, not merged through.
+    let seen = host
+        .call("manifest-1", "echo.lastHandshake", None)
+        .await
+        .expect("lastHandshake");
+    assert_eq!(
+        seen.get("queryaVersion").and_then(serde_json::Value::as_str),
+        Some(env!("CARGO_PKG_VERSION")),
+        "the handshake must carry the true version"
+    );
+    // Caller params survive.
+    assert_eq!(
+        seen.get("callerVersion").and_then(serde_json::Value::as_str),
+        Some("stale")
+    );
+    let _ = host.stop("manifest-1").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2300: an engine range this build does not satisfy fails at start —
+/// a runtime surprise beats a startup error never.
+#[tokio::test]
+async fn manifest_engine_range_validates_at_start() {
+    let dir = std::env::temp_dir().join(format!(
+        "querya-ext-engines-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "manifestVersion": 1,
+            "id": "querya.future",
+            "engines": { "querya_desktop": ">=99.0.0" },
+        })
+        .to_string(),
+    )
+    .expect("manifest");
+    let exe = dir.join("querya-ext-echo");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(echo_bin(), &exe).expect("symlink");
+    #[cfg(not(unix))]
+    std::fs::copy(echo_bin(), &exe).expect("copy");
+
+    let host = ExtensionHost::new();
+    let err = host
+        .start("future-1".into(), exe, vec![], json!({}))
+        .await
+        .expect_err("engines >=99.0.0 cannot match this build");
+    match err {
+        ExtHostError::Manifest { message } => assert!(message.contains("99.0.0"), "{message}"),
+        other => panic!("expected Manifest, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// #2298: a parked child (stopped reading stdin) must not hang later
