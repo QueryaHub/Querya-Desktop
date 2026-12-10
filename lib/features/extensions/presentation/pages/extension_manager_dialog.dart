@@ -44,6 +44,14 @@ class _ExtensionManagerContentState
   List<ExtensionManifest> _installed = [];
   List<ExtensionManifest> _marketplace = [];
 
+  /// #2305: why installed folders went missing during the load — the
+  /// registry used to debugPrint these and the UI never saw them.
+  List<String> _skipped = [];
+
+  /// #2305: the index fan-out — distinguishes «empty registry» from
+  /// «nothing compatible» in the marketplace empty state.
+  IndexParseStats? _marketplaceStats;
+
   /// Why the catalog could not be loaded (offline, registry down); null when it
   /// loaded, even if it is empty.
   String? _marketplaceError;
@@ -75,6 +83,7 @@ class _ExtensionManagerContentState
     setState(() => _loading = true);
     await LocalExtensionRegistry.instance.load();
     final installed = LocalExtensionRegistry.instance.manifests;
+    final skipped = List.of(LocalExtensionRegistry.instance.skipped);
     var market = const <ExtensionManifest>[];
     String? error;
     try {
@@ -84,11 +93,14 @@ class _ExtensionManagerContentState
           ? e.message
           : 'Could not load the Marketplace.';
     }
+    final stats = MarketplaceRepository.instance.lastParseStats;
     if (mounted) {
       setState(() {
         _installed = installed;
+        _skipped = skipped;
         _marketplace = market;
         _marketplaceError = error;
+        _marketplaceStats = stats;
         _loading = false;
       });
     }
@@ -325,6 +337,7 @@ class _ExtensionManagerContentState
             padding: const material.EdgeInsets.fromLTRB(24, 8, 24, 0),
             child: Text(_sideloadError!).small(),
           ),
+        if (_skipped.isNotEmpty) _buildSkippedBanner(),
         material.Expanded(
           child: _installed.isEmpty
               ? const material.Center(
@@ -346,12 +359,28 @@ class _ExtensionManagerContentState
                     final isInstalling =
                         _installingProgress.containsKey(manifest.id);
                     final progress = _installingProgress[manifest.id];
+                    // #2305: the Update button was DEAD here — when the
+                    // registry carries a different version, offer the
+                    // re-install.
+                    ExtensionManifest? inRegistry;
+                    for (final candidate in _marketplace) {
+                      if (candidate.id == manifest.id) {
+                        inRegistry = candidate;
+                        break;
+                      }
+                    }
+                    final hasUpdate = inRegistry != null &&
+                        inRegistry.version != manifest.version;
                     return ExtensionCard(
                       manifest: manifest,
                       isInstalled: true,
+                      hasUpdate: hasUpdate,
                       isInstalling: isInstalling,
                       installProgress: progress,
                       onUninstall: () => _uninstallExtension(manifest),
+                      onUpdate: hasUpdate && inRegistry != null
+                          ? () => _installExtension(inRegistry)
+                          : null,
                     );
                   },
                 ),
@@ -416,10 +445,22 @@ class _ExtensionManagerContentState
               : _marketplace.isEmpty
               ? (_query.isEmpty
                   ? _buildMarketplaceMessage(
-                      'No extensions in the registry yet',
-                      'Authors publish by adding a record to the extension '
-                          'registry. You can still install an extension from a '
-                          'file.',
+                      // #2305: a fully-incompatible registry is NOT an
+                      // empty one — say which it is.
+                      (_marketplaceStats != null &&
+                              _marketplaceStats!.total > 0 &&
+                              _marketplaceStats!.kept == 0)
+                          ? 'Nothing compatible here yet'
+                          : 'No extensions in the registry yet',
+                      (_marketplaceStats != null &&
+                              _marketplaceStats!.total > 0 &&
+                              _marketplaceStats!.kept == 0)
+                          ? '${_marketplaceStats!.total} extensions are in '
+                              'the registry, but none matches this host or '
+                              'platform.'
+                          : 'Authors publish by adding a record to the '
+                              'extension registry. You can still install an '
+                              'extension from a file.',
                     )
                   : const material.Center(
                       child: material.Padding(
@@ -435,23 +476,77 @@ class _ExtensionManagerContentState
                       const material.SizedBox(height: 16),
                   itemBuilder: (ctx, i) {
                     final manifest = _marketplace[i];
-                    final isInstalled =
-                        _installed.any((e) => e.id == manifest.id);
+                    ExtensionManifest? installed;
+                    for (final candidate in _installed) {
+                      if (candidate.id == manifest.id) {
+                        installed = candidate;
+                        break;
+                      }
+                    }
                     final isInstalling =
                         _installingProgress.containsKey(manifest.id);
                     final progress = _installingProgress[manifest.id];
+                    // #2305: a DIFFERENT installed version means an
+                    // update — Update re-installs the new version over
+                    // the old one (the button was dead before).
+                    final hasUpdate = installed != null &&
+                        installed.version != manifest.version;
                     return ExtensionCard(
                       manifest: manifest,
-                      isInstalled: isInstalled,
+                      isInstalled: installed != null,
+                      hasUpdate: hasUpdate,
                       isInstalling: isInstalling,
                       installProgress: progress,
                       onInstall: () => _installExtension(manifest),
-                      onUninstall: () => _uninstallExtension(manifest),
+                      onUninstall: installed != null
+                          ? () => _uninstallExtension(installed)
+                          : null,
+                      onUpdate: hasUpdate
+                          ? () => _installExtension(manifest)
+                          : null,
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+
+  /// #2305: why folders went missing during the load — the reasons used
+  /// to be debugPrint-only; a hidden extension now shows its cause.
+  material.Widget _buildSkippedBanner() {
+    return material.Container(
+      margin: const material.EdgeInsets.fromLTRB(24, 16, 24, 0),
+      padding: const material.EdgeInsets.all(12),
+      decoration: material.BoxDecoration(
+        color: context.colors.card,
+        border: material.Border.all(color: context.colors.border),
+        borderRadius: material.BorderRadius.circular(7),
+      ),
+      child: material.Column(
+        crossAxisAlignment: material.CrossAxisAlignment.start,
+        children: [
+          material.Row(
+            children: [
+              const material.Icon(
+                material.Icons.info_rounded,
+                size: 16,
+                color: material.Colors.amber,
+              ),
+              const material.SizedBox(width: 8),
+              Text('Hidden while loading (${_skipped.length})')
+                  .semiBold()
+                  .small(),
+            ],
+          ),
+          ..._skipped.map(
+            (reason) => material.Padding(
+              padding: const material.EdgeInsets.only(top: 6),
+              child: Text(reason).muted().small(),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
