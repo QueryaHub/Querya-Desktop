@@ -126,6 +126,33 @@ Boot-граф сейчас: entry 252 KB + glide 313 KB + vue-flow 247 KB = **81
 5. **MCP nested-runtime starvation** (#2267-класс): block_on с той же 2-worker runtime при 2+ конкурентных MCP-запросах — нужен живой тест, по коду не подтверждено.
 6. **Vue Flow internals / glide-data-grid internals** не аудировались (стоимость updateCells оценена по вызывающей стороне).
 
+## Трекер: epic #2271 + 22 children
+
+| Issue | Приоритет | Findings |
+|---|---|---|
+| #2272 | P1 | B1/H2 — preload-helper в свой чанк |
+| #2273 | P1 | B2/H1 — async ErdView в ConnectionHome |
+| #2274 | P1 | R1a — async IPC tree/detail-путь |
+| #2275 | P2 | R1b — async IPC apply + redis/mongo |
+| #2276 | P2 | R2 — pool Mutex через стрим |
+| #2277 | P2 | R3 — delta apply snapshot |
+| #2278 | P2 | R4 — redis 1-RTT key read + caps |
+| #2279 | P2 | R5 — sqlite per-query overhead |
+| #2280 | P2 | R6 — dml allocation storm |
+| #2281 | P2 | R7+R8 — provider cache + prepared statements |
+| #2282 | P2 | R9 — describe_relation → column names (PG+MySQL) |
+| #2283 | P2 | G1/S6+S5/G2 — grid damage/sort-keys/widths |
+| #2284 | P3 | S7+G9 — rAF coalescing grid |
+| #2285 | P2 | G3+G4+G5 — charts sampling/incremental/staleness |
+| #2286 | P2 | S2+S3+S4+S9+S10 — tree computeds |
+| #2287 | P2 | G6+G7+G12 — ERD shallowRef/palette/fitView |
+| #2288 | P2 | H4+H5+H6+H7 — motion/layout-анимации |
+| #2289 | P2 | B3/H8 — шрифты woff2+preload |
+| #2290 | P3 | B4/H3+B5+B7+B8+B9+B11 — lazy dialogs + cleanup |
+| #2291 | P3 | S11/G11 — redis browser |
+| #2292 | P3 | R10–R15+M1+M2 — rust micro-sweep |
+| #2293 | P3 | G8/S8+S12+S13+G13+H11+H12+H13 — frontend micro-sweep |
+
 ## Ожидаемый выигрыш
 
 - **Первый кадр**: 813 KB → ~252 KB boot-JS (B1+B2), + preload-ссылки на шрифты убирают FOUT (H8/B3).
