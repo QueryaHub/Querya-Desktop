@@ -1399,6 +1399,14 @@ pub fn ext_hello_panel_executable() -> Result<String, String> {
     crate::extensions::hello_panel_executable().map(|p| p.display().to_string())
 }
 
+/// The installed-extension catalog (#2317): manifest.json IS the
+/// identity source, every drop carries its reason (M5) — the UI lists
+/// this instead of extensions mysteriously not being there.
+#[tauri::command]
+pub async fn ext_registry_scan() -> Result<crate::extensions::RegistryScan, String> {
+    Ok(crate::extensions::registry::scan(env!("CARGO_PKG_VERSION")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
