@@ -109,6 +109,14 @@ pub fn build_launch(
 ) -> (PathBuf, Vec<String>) {
     let scratch = spec.scratch.display().to_string();
     let mask = exfiltration_mask();
+    // The scratch BASE (the host dir holding every session's scratch):
+    // tmpfs'd inside the sandbox so sibling sessions are not readable,
+    // then THIS session's scratch is bind-mounted at a fixed path.
+    let scratch_base = spec
+        .scratch
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "/tmp/querya_sandbox".into());
     // The sandbox chdirs into the scratch — a RELATIVE exe path would
     // resolve against it and vanish. Absolute (or canonicalized through a
     // symlink) or nothing.
@@ -126,17 +134,29 @@ pub fn build_launch(
             // Root fs read-only; a fresh empty tmpfs over the user-state
             // root (HOME's parent — /home on this host) blocks
             // exfiltration of SSH keys, cloud credentials, shell histories.
+            // A degenerate mask (`/`) would shadow the whole tree — the
+            // read-only root already covers it, so it is skipped.
             "--ro-bind".into(),
             "/".into(),
             "/".into(),
+        ];
+        if mask != Path::new("/") {
+            argv.extend(["--tmpfs".into(), mask.display().to_string()]);
+        }
+        // Sibling sessions' scratch stays INVISIBLE: a fresh tmpfs over
+        // the scratch BASE, then this session's scratch re-mounted at its
+        // own path (the destination already exists under the read-only
+        // root — a bind ON it works; mkdir under ro would not, which is
+        // why there is no fixed in-sandbox alias here).
+        argv.extend([
             "--tmpfs".into(),
-            mask.display().to_string(),
+            scratch_base,
             "--bind".into(),
             scratch.clone(),
             scratch.clone(),
             "--chdir".into(),
             scratch.clone(),
-        ];
+        ]);
         if let Some(root) = &spec.extension_root {
             let r = root.display().to_string();
             argv.extend(["--ro-bind".into(), r.clone(), r]);
@@ -163,7 +183,7 @@ pub fn build_launch(
             DEFAULT_MAX_OPEN_FILES.into(),
             "--setenv".into(),
             "QUERYA_SANDBOX_SCRATCH".into(),
-            scratch,
+            scratch.clone(),
         ]);
         argv.push("--".into());
         argv.push(exe.display().to_string());
