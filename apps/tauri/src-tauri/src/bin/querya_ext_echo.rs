@@ -84,6 +84,25 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok());
 
+    // `--one-long-stderr N`: ONE N-byte stderr line — #2023's cut is
+    // char-boundary safe and the ring entry is lossy at STDERR_MAX_LINE
+    // (4096); the regression test pins the truncation.
+    let one_long_stderr: Option<usize> = args
+        .iter()
+        .position(|a| a == "--one-long-stderr")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse().ok());
+    if let Some(n) = one_long_stderr {
+        // 'я' is two bytes — the cut at 4096 lands on a char boundary.
+        let mut buf = String::new();
+        while buf.len() < n {
+            buf.push('я');
+        }
+        let mut stderr = io::stderr();
+        let _ = writeln!(stderr, "{buf}");
+        let _ = stderr.flush();
+    }
+
     // The handshake params this child actually received — `echo.lastHandshake`
     // reports them so the host-side injection (#2300) is testable.
     let mut last_handshake_params: Option<Value> = None;

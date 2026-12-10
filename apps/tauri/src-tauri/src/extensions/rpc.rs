@@ -115,6 +115,12 @@ impl JsonRpcStdioClient {
         self.reader_done.load(Ordering::SeqCst)
     }
 
+    /// Pending-map size — the leak surface for tests (#2309): after a
+    /// failed or timed-out call the entry must be gone.
+    pub async fn pending_len(&self) -> usize {
+        self.pending.lock().await.len()
+    }
+
     pub async fn send_request(
         &self,
         method: &str,

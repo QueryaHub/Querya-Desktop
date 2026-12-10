@@ -1,0 +1,105 @@
+//! #2309: the TS half of the extensions wire contract — the invoke
+//! commands, the ExtHostError union the Rust series maps onto, and
+//! mountHelloPanel's session lifecycle (start → panel.get → diagnostics
+//! → stop-on-failure).
+import { describe, expect, it, vi } from "vitest";
+import { extHostStderrTail, mountHelloPanel } from "./extensions";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
+const SESSION_INFO = {
+  sessionId: "hello-panel",
+  extensionId: "querya.hello-panel",
+  protocolVersion: 1,
+  executable: "/opt/querya/querya-ext-hello-panel",
+};
+
+const PANEL = { type: "panel", id: "querya.hello-panel", children: [] };
+
+function mockHostCallSequence(opts: {
+  panel?: unknown;
+  panelError?: unknown;
+  tail?: string[];
+}): void {
+  invokeMock.mockReset();
+  invokeMock.mockImplementation((cmd: string) => {
+    switch (cmd) {
+      case "ext_hello_panel_executable":
+        return Promise.resolve(SESSION_INFO.executable);
+      case "ext_host_start":
+        return Promise.resolve(SESSION_INFO);
+      case "ext_host_call":
+        return opts.panelError
+          ? Promise.reject(opts.panelError)
+          : Promise.resolve(opts.panel ?? PANEL);
+      case "ext_host_stderr_tail":
+        return Promise.resolve(opts.tail ?? []);
+      case "ext_host_stop":
+        return Promise.resolve({ kind: "exited", code: 0 });
+      default:
+        throw new Error(`unexpected invoke: ${String(cmd)}`);
+    }
+  });
+}
+
+describe("mountHelloPanel (#2309)", () => {
+  it("starts the session, parses the descriptor, keeps the session", async () => {
+    mockHostCallSequence({});
+    const mounted = await mountHelloPanel();
+    expect(mounted.sessionId).toBe("hello-panel");
+    expect(mounted.descriptor.type).toBe("panel");
+    expect(mounted.diagnostics).toEqual([]);
+    // The session stays RUNNING for the caller (teardown is theirs).
+    const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
+    expect(commands).toEqual([
+      "ext_hello_panel_executable",
+      "ext_host_stop",
+      "ext_host_start",
+      "ext_host_call",
+    ]);
+  });
+
+  it("a failed panel.get stops the session and wraps stderrTail (#2301)", async () => {
+    mockHostCallSequence({
+      panelError: { kind: "rpc", message: "panel boom" },
+      tail: ["line one", "line two"],
+    });
+    const failure = await mountHelloPanel().catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+    const wrapped = failure as Error & { stderrTail?: string[] };
+    expect(wrapped.message).toContain("panel boom");
+    // #2301: the diagnostics rode the error, captured BEFORE teardown.
+    expect(wrapped.stderrTail).toEqual(["line one", "line two"]);
+    const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
+    expect(commands[commands.length - 1]).toBe("ext_host_stop");
+  });
+
+  it("degrades a broken descriptor with diagnostics (#2303)", async () => {
+    mockHostCallSequence({
+      panel: {
+        type: "panel",
+        children: [
+          { type: "text", text: "kept" },
+          { type: "wizard" }, // unknown type — skipped with a diagnostic
+        ],
+      },
+    });
+    const mounted = await mountHelloPanel();
+    expect(mounted.descriptor.children).toHaveLength(1);
+    expect(mounted.diagnostics).toHaveLength(1);
+    expect(mounted.diagnostics[0]?.path).toContain("children[1]");
+  });
+
+  it("extHostStderrTail passes the command through", async () => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValueOnce(["a", "b"]);
+    await expect(extHostStderrTail("hello-panel")).resolves.toEqual([
+      "a",
+      "b",
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith("ext_host_stderr_tail", {
+      sessionId: "hello-panel",
+    });
+  });
+});

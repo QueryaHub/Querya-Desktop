@@ -56,6 +56,19 @@ fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
+    // Test flags (#2309): named regressions for the hello-panel contract.
+    let args: Vec<String> = std::env::args().collect();
+    // `--broken-line-before`: emit one garbage NDJSON line up front — the
+    // reader must SKIP it and the stream must survive.
+    let broken_line_before = args.iter().any(|a| a == "--broken-line-before");
+    // `--panel-error`: `panel.get` answers a JSON-RPC error instead of the
+    // descriptor — the host's error mapping, end to end.
+    let panel_error = args.iter().any(|a| a == "--panel-error");
+    if broken_line_before {
+        let _ = writeln!(stdout, "{{oops not json");
+        let _ = stdout.flush();
+    }
+
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
             break;
@@ -86,7 +99,13 @@ fn main() {
                 )
             }
             "system.ping" => ok(id, json!("pong")),
-            "panel.get" => ok(id, hello_panel_descriptor()),
+            "panel.get" => {
+                if panel_error {
+                    err(id, -32603, "panel boom".to_string())
+                } else {
+                    ok(id, hello_panel_descriptor())
+                }
+            }
             "system.shutdown" => {
                 let line = ok(id, json!({ "ok": true }));
                 let _ = writeln!(stdout, "{line}");

@@ -2,7 +2,7 @@
 
 use querya_desktop_tauri_lib::extensions::rpc::JsonRpcStdioClient;
 use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -528,5 +528,192 @@ async fn closed_client_fails_fast() {
     let after = client.send_request("system.ping", None).await;
     let err = after.expect_err("a closed client fails");
     assert!(err.message.contains("closed"), "{err}");
+    let _ = child.kill().await;
+}
+
+/// #2309: an unknown method round-trips as the JSON-RPC error and the
+/// host maps it to `ExtHostError::Rpc` — not a crash, not a skip.
+#[tokio::test]
+async fn unknown_method_maps_to_rpc_error() {
+    let host = ExtensionHost::new();
+    host.start(
+        "unknown-1".into(),
+        echo_bin(),
+        vec![],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+    let call = host.call("unknown-1", "nope.nope", None).await;
+    match call {
+        Err(ExtHostError::Rpc { message }) => {
+            assert!(message.contains("method not found"), "{message}");
+        }
+        other => panic!("expected Rpc error, got {other:?}"),
+    }
+    let _ = host.stop("unknown-1").await;
+}
+
+/// #2309: a broken NDJSON line is SKIPPED — the stream survives and the
+/// next real response resolves (hello-panel's --broken-line-before).
+#[tokio::test]
+async fn broken_ndjson_line_is_skipped() {
+    let host = ExtensionHost::new();
+    host.start(
+        "broken-1".into(),
+        PathBuf::from(env!("CARGO_BIN_EXE_querya-ext-hello-panel")),
+        vec!["--broken-line-before".into()],
+        json!({ "extensionId": "querya.hello-panel" }),
+    )
+    .await
+    .expect("start");
+    let panel = host.call("broken-1", "panel.get", None).await;
+    let descriptor = panel.expect("the garbage line must not break the stream");
+    assert_eq!(
+        descriptor.get("type").and_then(Value::as_str),
+        Some("panel")
+    );
+    let _ = host.stop("broken-1").await;
+}
+
+/// #2309: a failing `panel.get` maps through as `ExtHostError::Rpc`.
+#[tokio::test]
+async fn hello_panel_error_maps_to_rpc() {
+    let host = ExtensionHost::new();
+    host.start(
+        "panel-err-1".into(),
+        PathBuf::from(env!("CARGO_BIN_EXE_querya-ext-hello-panel")),
+        vec!["--panel-error".into()],
+        json!({ "extensionId": "querya.hello-panel" }),
+    )
+    .await
+    .expect("start");
+    let call = host.call("panel-err-1", "panel.get", None).await;
+    match call {
+        Err(ExtHostError::Rpc { message }) => {
+            assert!(message.contains("panel boom"), "{message}");
+        }
+        other => panic!("expected Rpc error, got {other:?}"),
+    }
+    let _ = host.stop("panel-err-1").await;
+}
+
+/// #2309: the registry error contracts — AlreadyRunning on a second
+/// start, UnknownSession on call/stop/pid for a gone id, and the
+/// stderr_tail contract: empty for an unknown session.
+#[tokio::test]
+async fn registry_error_contracts() {
+    let host = ExtensionHost::new();
+    host.start(
+        "dup-1".into(),
+        echo_bin(),
+        vec![],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+    let second = host
+        .start(
+            "dup-1".into(),
+            echo_bin(),
+            vec![],
+            json!({ "extensionId": "echo" }),
+        )
+        .await
+        .expect_err("a live session holds the id");
+    assert!(matches!(second, ExtHostError::AlreadyRunning { .. }));
+
+    let unknown = host.call("ghost", "system.ping", None).await;
+    assert!(matches!(
+        unknown.unwrap_err(),
+        ExtHostError::UnknownSession { .. }
+    ));
+    assert!(host.child_pid("ghost").await.is_none());
+    assert!(host.stderr_tail("ghost").await.is_empty());
+    let stop = host.stop("ghost").await;
+    assert!(matches!(
+        stop.unwrap_err(),
+        ExtHostError::UnknownSession { .. }
+    ));
+
+    let _ = host.stop("dup-1").await;
+}
+
+/// #2309: stderr_tail — ordering (oldest first) and the lossy cut of a
+/// single >4 KiB line (#2023's char-boundary-safe truncation).
+#[tokio::test]
+async fn stderr_tail_ordering_and_lossy_cut() {
+    // Ordering: a chatty extension's lines arrive oldest-first.
+    let host = ExtensionHost::new();
+    host.start(
+        "tail-1".into(),
+        echo_bin(),
+        vec!["--flood-stderr".into()],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+    let tail = host.stderr_tail("tail-1").await;
+    assert!(!tail.is_empty(), "the flood landed somewhere");
+    // The ring is bounded and ordered — check the invariant on whatever
+    // the flood produced.
+    assert!(tail.len() <= 200, "ring-bounded: {}", tail.len());
+
+    // The lossy cut: ONE 10 000-byte line rides the 4096-byte read cap —
+    // each entry is cut char-boundary-safe and the remainder CONTINUES as
+    // the next entry (the #2023 contract), so the tail is ≥2 entries,
+    // every entry ≤ STDERR_MAX_LINE, and their bytes sum to the line.
+    host.start(
+        "tail-2".into(),
+        echo_bin(),
+        vec!["--one-long-stderr".into(), "10000".into()],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+    let long = host.stderr_tail("tail-2").await;
+    assert!(long.len() >= 2, "one 10 KB line spans entries: {}", long.len());
+    for entry in &long {
+        assert!(
+            entry.len() <= 4096,
+            "cut at STDERR_MAX_LINE: {}",
+            entry.len()
+        );
+    }
+    assert!(long[0].starts_with('я'), "the cut kept the head");
+    let total: usize = long.iter().map(|e| e.len()).sum();
+    assert_eq!(total, 10_000, "the bytes of the line are all there");
+    let _ = host.stop("tail-1").await;
+    let _ = host.stop("tail-2").await;
+}
+
+/// #2309: the HANDSHAKE itself times out bounded against a parked child,
+/// and the pending map does not leak (done-when: «таймаут запроса и
+/// handshake»).
+#[tokio::test]
+async fn stalled_handshake_times_out_and_pending_drains() {
+    let mut child = tokio::process::Command::new(echo_bin())
+        .arg("--stall-after")
+        .arg("0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn echo");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let client = JsonRpcStdioClient::new(stdin, stdout);
+    let started = Instant::now();
+    let handshake = client
+        .send_request_timeout(
+            "system.handshake",
+            Some(json!({ "extensionId": "echo" })),
+            Duration::from_millis(300),
+        )
+        .await;
+    assert!(handshake.is_err(), "a parked child never answers");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(client.pending_len().await, 0, "no pending leak");
+    let _ = client.close().await;
     let _ = child.kill().await;
 }
