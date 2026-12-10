@@ -28,9 +28,9 @@ impl ObjectTreeProvider for SqliteObjectTree {
             None => self.list_schemas(),
             Some(id) => match parse_object_id(id)? {
                 ParsedObjectId::Schema { schema, .. } => self.list_relations(&schema, id),
-                ParsedObjectId::Relation { schema, name, .. } => {
-                    self.list_columns(&schema, &name, id)
-                }
+                ParsedObjectId::Relation {
+                    kind, schema, name, ..
+                } => self.list_columns(kind, &schema, &name, id),
                 ParsedObjectId::Column { .. }
                 | ParsedObjectId::Folder { .. }
                 | ParsedObjectId::Named { .. }
@@ -99,6 +99,7 @@ impl SqliteObjectTree {
 
     fn list_columns(
         &self,
+        kind: SqlObjectKind,
         schema: &str,
         table: &str,
         parent_id: &str,
@@ -110,7 +111,7 @@ impl SqliteObjectTree {
             .into_iter()
             .map(|c| {
                 SqlObjectNode::new(
-                    column_id(DRIVER, schema, table, &c.name),
+                    column_id(DRIVER, kind, schema, table, &c.name),
                     c.name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),
@@ -172,7 +173,7 @@ mod tests {
             .expect("users");
         let cols = reg.list_children(&id, Some(&users.id)).unwrap();
         assert_eq!(cols.len(), 2);
-        assert_eq!(cols[0].id, "sqlite:column:main:users:id");
+        assert_eq!(cols[0].id, "sqlite:table:main:users:id");
 
         let schema = reg.describe_object(&id, &users.id).unwrap();
         assert_eq!(schema.primary_keys, vec!["id".to_string()]);
