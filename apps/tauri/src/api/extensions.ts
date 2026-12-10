@@ -107,7 +107,14 @@ export async function mountHelloPanel(
       () => [] as string[],
     );
     await extHostStop(sessionId).catch(() => undefined);
-    const wrapped = err instanceof Error ? err : new Error(String(err));
+    // The Rust side serialises ExtHostError as a plain object (the serde
+    // tag) — `String(err)` would say "[object Object]"; its `message`
+    // field is the real story.
+    const message = (err as { message?: unknown })?.message;
+    const wrapped =
+      err instanceof Error
+        ? err
+        : new Error(typeof message === "string" ? message : String(err));
     (wrapped as Error & { stderrTail?: string[] }).stderrTail = tail;
     throw wrapped;
   }
