@@ -58,10 +58,20 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .cloned();
     if sleeper {
-        if let Ok(grandchild) = std::process::Command::new("sleep").arg("300").spawn() {
-            if let Some(path) = &sleeper_pid_file {
-                let _ = std::fs::write(path, grandchild.id().to_string());
+        // The sandbox strips the parent env (#2300) — with no PATH, a
+        // bare "sleep" does not resolve. Try the usual absolute homes.
+        let mut grandchild = None;
+        for candidate in ["sleep", "/usr/bin/sleep", "/bin/sleep"] {
+            match std::process::Command::new(candidate).arg("300").spawn() {
+                Ok(child) => {
+                    grandchild = Some(child);
+                    break;
+                }
+                Err(_) => continue,
             }
+        }
+        if let (Some(grandchild), Some(path)) = (&grandchild, &sleeper_pid_file) {
+            let _ = std::fs::write(path, grandchild.id().to_string());
         }
     }
     // `--stall-after N`: answer the first N requests, then park — never
@@ -73,6 +83,10 @@ fn main() {
         .position(|a| a == "--stall-after")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok());
+
+    // The handshake params this child actually received — `echo.lastHandshake`
+    // reports them so the host-side injection (#2300) is testable.
+    let mut last_handshake_params: Option<Value> = None;
 
     let mut answered = 0usize;
     for line in stdin.lock().lines() {
@@ -98,6 +112,7 @@ fn main() {
 
         let response = match method {
             "system.handshake" => {
+                last_handshake_params = params.clone();
                 if omit_id {
                     ok(id, json!({ "protocolVersion": 1 }))
                 } else {
@@ -116,6 +131,10 @@ fn main() {
                 }
             }
             "system.ping" => ok(id, json!("pong")),
+            "echo.lastHandshake" => ok(
+                id,
+                last_handshake_params.clone().unwrap_or(Value::Null),
+            ),
             "echo.echo" => match flood_stdout_bytes {
                 Some(n) => ok(id, json!("x".repeat(n))),
                 None => ok(id, params.unwrap_or(Value::Null)),
