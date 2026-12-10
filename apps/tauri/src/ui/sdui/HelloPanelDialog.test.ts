@@ -52,7 +52,7 @@ describe("HelloPanelDialog", () => {
     await open(wrapper);
     expect(mountHelloPanel).toHaveBeenCalledTimes(1);
     expect(
-      wrapper.get("[data-panel-id='querya.hello-panel']").exists(),
+      wrapper.find("[data-panel-id='querya.hello-panel']").exists(),
     ).toBe(true);
     expect(wrapper.text()).toContain("Hello from SDUI");
   });
@@ -144,7 +144,7 @@ describe("HelloPanelDialog", () => {
     });
     await flushPromises();
     expect(
-      wrapper.get("[data-panel-id='querya.hello-panel']").exists(),
+      wrapper.find("[data-panel-id='querya.hello-panel']").exists(),
     ).toBe(true);
     await wrapper.setProps({ open: false });
     await flushPromises();
