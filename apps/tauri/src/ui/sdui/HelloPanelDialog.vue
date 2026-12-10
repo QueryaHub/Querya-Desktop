@@ -50,8 +50,12 @@ let reportedStatusError = false;
 /// Stop one session and report its outcome — the SINGLE path for both
 /// teardown and the replaced-boot collection (#2302 review): a zombie
 /// boot's outcome gets the same treatment as the live session's.
-async function stopSession(id: string) {
+/// `stale` = a NEWER boot owns the dialog: the outcome still tears the
+/// session down, but its status-bar error must not land over the live
+/// boot's state (#2310 review round 2).
+async function stopSession(id: string, { stale = false } = {}) {
   const outcome = await extHostStop(id).catch(() => undefined);
+  if (stale) return;
   if (outcome?.kind === "killed") {
     // A kill-on-timeout is a distinguishable state (#2134) — say so on
     // the status bar instead of swallowing it.
@@ -108,7 +112,7 @@ async function boot() {
       // Replaced mid-mount or the component unmounted: the new boot (or
       // nobody) owns the dialog. Take this session down through the SAME
       // outcome path as teardown so nothing lingers, silently or not.
-      await stopSession(mounted.sessionId);
+      await stopSession(mounted.sessionId, { stale: true });
       return;
     }
     sessionId.value = mounted.sessionId;
