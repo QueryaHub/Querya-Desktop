@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, nextTick, ref, watch } from "vue";
+import { computed, markRaw, nextTick, shallowRef, watch } from "vue";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
 import { Controls } from "@vue-flow/controls";
 import type { Edge, EdgeTypesObject, Node } from "@vue-flow/core";
@@ -19,8 +19,11 @@ const props = defineProps<{
 }>();
 
 const FLOW_ID = "erd-canvas";
-const nodes = ref<Node<ErdTableNodeData>[]>([]);
-const edges = ref<Edge[]>([]);
+// #2287 G6: shallow — Vue Flow mutates node.position per drag frame; a
+// deep ref turned every frame into proxy churn over the whole catalog.
+// The flow store drives the transform; these refs carry the data.
+const nodes = shallowRef<Node<ErdTableNodeData>[]>([]);
+const edges = shallowRef<Edge[]>([]);
 const nodeTypes = { erdTable: markRaw(ErdTableNode) };
 /* The relation edge is a custom component: the Flutter relation painter's
    route, crow's feet and cardinality labels (#2070). */
@@ -31,8 +34,19 @@ const { fitView, onNodesInitialized } = useVueFlow({ id: FLOW_ID });
 // reduced / 0 off — a hard-coded 200 ignored the preference (#2147).
 const motion = useQueryaMotion();
 
-onNodesInitialized(() => {
+// #2287 G12: one fitView per schema load. onNodesInitialized and the
+// schema watch both race to fit the first paint (and the fit-view-on-init
+// prop fit a third time with default padding) — fitOnce dedupes: whichever
+// timing fires first wins, later ones no-op for the same schema.
+let fittedFor: ErdSchema | null = null;
+function fitOnce(schema: ErdSchema | null) {
+  if (!schema || fittedFor === schema) return;
+  fittedFor = schema;
   void fitView({ padding: 0.15, duration: motion.duration("standard") });
+}
+
+onNodesInitialized(() => {
+  fitOnce(props.schema);
 });
 
 const empty = computed(
@@ -51,7 +65,7 @@ watch(
     nodes.value = mapped.nodes;
     edges.value = mapped.edges;
     await nextTick();
-    void fitView({ padding: 0.15, duration: motion.duration("standard") });
+    fitOnce(schema);
   },
   { immediate: true },
 );
@@ -74,7 +88,6 @@ watch(
       :min-zoom="0.2"
       :max-zoom="2"
       :only-render-visible-elements="true"
-      fit-view-on-init
       class="flow"
     >
       <!-- No dot grid: the Flutter canvas is a plain surface (#2070 — the
