@@ -83,6 +83,9 @@ watch(
 
 watch(hits, () => {
   selected.value = 0;
+  // #2293 review: the reset lands on the top row — consume any stale
+  // armed flag so the next HOVER does not scroll.
+  scrollActive = false;
 });
 
 /** id of the highlighted option — the input's aria-activedescendant (#2141). */
@@ -92,7 +95,12 @@ const activeDescendant = computed(() => {
 });
 
 // Keep the highlighted row visible inside the 320px list (#2141).
+// #2293 H12: keyboard selection only — hover moves the highlight, the
+// querySelector+scrollIntoView pair stays off the mouse path.
+let scrollActive = false;
 watch(selected, async () => {
+  if (!scrollActive) return;
+  scrollActive = false;
   await nextTick();
   overlayRef.value
     ?.querySelector(`[data-idx="${selected.value}"]`)
@@ -121,10 +129,20 @@ function onKey(e: KeyboardEvent) {
     emit("close");
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
-    selected.value = Math.min(selected.value + 1, hits.value.length - 1);
+    // #2293 review: arm the scroll only when the clamp actually moves —
+    // a flag armed at the list edge would fire on the next HOVER.
+    const next = Math.min(selected.value + 1, hits.value.length - 1);
+    if (next !== selected.value) {
+      scrollActive = true;
+      selected.value = next;
+    }
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
-    selected.value = Math.max(selected.value - 1, 0);
+    const next = Math.max(selected.value - 1, 0);
+    if (next !== selected.value) {
+      scrollActive = true;
+      selected.value = next;
+    }
   } else if (e.key === "Enter") {
     e.preventDefault();
     openHit();
