@@ -245,26 +245,48 @@ impl ConnectionSession for SqliteSession {
         // the WAL read mark just like the primary — drain (and close) it
         // too, or a disconnected session keeps its fds alive. In-flight
         // streams hold the cache mutex for the stream, so this waits for
-        // them; the interrupt above is what releases them. Errors
-        // propagate like the sibling locks — a silent swallow here would
-        // leak the fd on the exact path that is supposed to release it.
+        // them; the interrupt above is what releases them. Cleanup runs to
+        // the end and the first error is reported last — a failed cache
+        // close must not skip the primary drain.
+        let mut drain_error: Option<ConnectionError> = None;
         {
-            let mut cache = self
-                .stream_cache
-                .lock()
-                .map_err(|_| ConnectionError::io("sqlite stream cache lock poisoned"))?;
-            if let Some((_, conn)) = cache.take() {
-                conn.close().map_err(|(_, e)| ConnectionError::from(e))?;
+            match self.stream_cache.lock() {
+                Ok(mut cache) => {
+                    if let Some((_, conn)) = cache.take() {
+                        if let Err((_, e)) = conn.close() {
+                            drain_error = Some(ConnectionError::from(e));
+                        }
+                    }
+                }
+                Err(_) => {
+                    drain_error =
+                        Some(ConnectionError::io("sqlite stream cache lock poisoned"));
+                }
             }
         }
-        let mut guard = self
-            .conn
-            .lock()
-            .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
-        if let Some(conn) = guard.take() {
-            conn.close().map_err(|(_, e)| ConnectionError::from(e))?;
+        {
+            match self.conn.lock() {
+                Ok(mut guard) => {
+                    if let Some(conn) = guard.take() {
+                        if let Err((_, e)) = conn.close() {
+                            if drain_error.is_none() {
+                                drain_error = Some(ConnectionError::from(e));
+                            }
+                        }
+                    }
+                }
+                Err(_) => {
+                    if drain_error.is_none() {
+                        drain_error =
+                            Some(ConnectionError::io("sqlite connection lock poisoned"));
+                    }
+                }
+            }
         }
-        Ok(())
+        match drain_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -404,15 +426,16 @@ fn stream_with_deadline(
             false
         }
     });
-    // #2279 review: count emitted row batches so the backstop below can
-    // tell "the statement finished and produced visible rows" (keep the
-    // result — clobbering it would report a timeout over a committed
-    // effect) from "the wall clock ran out with nothing to show".
+    // #2279 review: count emitted row batches AND completion events so
+    // the backstop below can tell "the statement finished and produced
+    // output of any kind" (keep the result — clobbering it would report
+    // a timeout over a committed effect, DML included) from "the wall
+    // clock ran out with nothing to show".
     let emitted = Arc::new(AtomicUsize::new(0));
     let emit_counted = {
         let counter = Arc::clone(&emitted);
         move |event: QueryEvent| {
-            if matches!(event, QueryEvent::Rows { .. }) {
+            if matches!(event, QueryEvent::Rows { .. } | QueryEvent::Done { .. }) {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             emit(event)
