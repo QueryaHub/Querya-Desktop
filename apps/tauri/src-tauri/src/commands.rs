@@ -248,7 +248,7 @@ pub fn db_connect_mongo(
 }
 
 #[tauri::command]
-pub fn mongo_ping(
+pub async fn mongo_ping(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<String, ConnectionError> {
@@ -256,7 +256,7 @@ pub fn mongo_ping(
 }
 
 #[tauri::command]
-pub fn mongo_list_databases(
+pub async fn mongo_list_databases(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Vec<String>, ConnectionError> {
@@ -264,7 +264,7 @@ pub fn mongo_list_databases(
 }
 
 #[tauri::command]
-pub fn mongo_list_collections(
+pub async fn mongo_list_collections(
     id: ConnectionId,
     database: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -273,7 +273,7 @@ pub fn mongo_list_collections(
 }
 
 #[tauri::command]
-pub fn mongo_find(
+pub async fn mongo_find(
     id: ConnectionId,
     database: String,
     collection: String,
@@ -292,7 +292,7 @@ pub fn mongo_find(
 }
 
 #[tauri::command]
-pub fn redis_ping(
+pub async fn redis_ping(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<String, ConnectionError> {
@@ -300,7 +300,7 @@ pub fn redis_ping(
 }
 
 #[tauri::command]
-pub fn redis_scan(
+pub async fn redis_scan(
     id: ConnectionId,
     cursor: Option<u64>,
     pattern: Option<String>,
@@ -317,7 +317,7 @@ pub fn redis_scan(
 }
 
 #[tauri::command]
-pub fn redis_get(
+pub async fn redis_get(
     id: ConnectionId,
     key: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -326,7 +326,7 @@ pub fn redis_get(
 }
 
 #[tauri::command]
-pub fn redis_set(
+pub async fn redis_set(
     id: ConnectionId,
     key: String,
     value: String,
@@ -336,7 +336,7 @@ pub fn redis_set(
 }
 
 #[tauri::command]
-pub fn redis_key_metas(
+pub async fn redis_key_metas(
     id: ConnectionId,
     keys: Vec<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -345,7 +345,7 @@ pub fn redis_key_metas(
 }
 
 #[tauri::command]
-pub fn redis_read_key(
+pub async fn redis_read_key(
     id: ConnectionId,
     key: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1208,8 +1208,13 @@ pub async fn db_execute_query(
 }
 
 /// Apply frontend staging edits in a single transaction (#1891).
+/// Async on purpose (the #2042 lesson): a sync apply ran inline on the GTK
+/// main thread, so a large-table apply froze window repaints for the whole
+/// transaction. The async body blocks a `tauri::async_runtime` worker —
+/// the drivers enter their own runtime via `connection::runtime::block_on`,
+/// rusqlite stays plain sync.
 #[tauri::command]
-pub fn db_apply_staging(
+pub async fn db_apply_staging(
     request: StagingApplyRequest,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ApplyResult, ConnectionError> {
