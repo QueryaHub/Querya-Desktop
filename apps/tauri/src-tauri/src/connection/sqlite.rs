@@ -234,6 +234,16 @@ impl ConnectionSession for SqliteSession {
             }
             live.clear();
         }
+        // #2279 review: a cached streaming handle pins the file lock and
+        // the WAL read mark just like the primary — drain (and close) it
+        // too, or a disconnected session keeps its fds alive. In-flight
+        // streams hold the cache mutex for the stream, so this waits for
+        // them; the interrupt above is what releases them.
+        if let Ok(mut cache) = self.stream_cache.lock() {
+            if let Some((_, conn)) = cache.take() {
+                let _ = conn.close();
+            }
+        }
         let mut guard = self
             .conn
             .lock()
@@ -383,6 +393,13 @@ fn stream_with_deadline(
     });
     let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit);
     drop(_handler);
+    // #2279 review backstop: the progress handler only fires inside the
+    // VDBE loop — a statement parked in prepare or busy-wait would run
+    // unbounded. When the wall clock ran out without a handler interrupt,
+    // report the deadline like the interrupt path does.
+    let backstop = !fired.load(Ordering::SeqCst)
+        && !gone.load(Ordering::SeqCst)
+        && Instant::now() >= deadline;
     {
         let mut live = match ctl.lock() {
             Ok(guard) => guard,
@@ -397,7 +414,7 @@ fn stream_with_deadline(
         };
         live.retain(|h| !Arc::ptr_eq(h, &published));
     }
-    let fired_now = fired.load(Ordering::SeqCst);
+    let fired_now = fired.load(Ordering::SeqCst) || backstop;
     let mapped = match result {
         // rusqlite surfaces the interrupt as a plain "interrupted" — say
         // what actually happened instead. Attribution: when the session was
@@ -418,6 +435,20 @@ fn stream_with_deadline(
             ))
         }
         other => other,
+    };
+    // The backstop deadline outranks a clean finish: the wall clock ran
+    // out without the handler ever firing (prepare/busy-wait), so the
+    // result is reported as the timeout it became.
+    let mapped = if backstop && mapped.is_ok() {
+        Err(ConnectionError::driver(
+            DriverKind::Sqlite,
+            format!(
+                "query timed out after {}s (deadline elapsed)",
+                timeout.as_secs()
+            ),
+        ))
+    } else {
+        mapped
     };
     (mapped, fired_now)
 }
