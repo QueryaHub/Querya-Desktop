@@ -4,7 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::{ConnectionId, DriverKind};
 use super::manager::ConnectionSession;
 use super::url_sanitize::{strip_userinfo, with_password};
-use redis::{Client, Commands, Connection};
+use redis::{Client, Commands, Connection, RedisResult, Value};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
@@ -151,87 +151,239 @@ impl RedisSession {
         })
     }
 
-    /// Load key contents by TYPE (Flutter `RedisKeyEditor._load` parity).
-    pub fn read_key(&self, key: &str) -> ConnectionResult<RedisKeyView> {
-        let key_type = self.key_type(key)?;
-        let ttl = Ttl::from_redis(self.ttl(key)?);
-        match key_type.as_str() {
-            "none" => Ok(RedisKeyView::None {
-                key: key.to_owned(),
-                ttl,
-            }),
-            "string" => {
-                let value = self.get(key)?;
-                Ok(RedisKeyView::String {
-                    key: key.to_owned(),
-                    ttl,
-                    value,
-                })
+    /// Load key contents (#2278): the browser knows the key's type from
+    /// its meta page, so the click path packs TTL + the matching content
+    /// command into ONE round-trip. Without a known type (or on a stale
+    /// known type — WRONGTYPE aborts the packed read) the host resolves
+    /// TYPE + TTL in one round-trip and fetches the content second.
+    /// HSCAN/SSCAN replace the unbounded HGETALL/SMEMBERS: one capped
+    /// batch plus a `truncated` flag; LRANGE/ZRANGE keep the 0..199 cap
+    /// and flag truncation at the bound.
+    pub fn read_key(
+        &self,
+        key: &str,
+        known_type: Option<&str>,
+    ) -> ConnectionResult<RedisKeyView> {
+        self.with_connection(|c| {
+            if let Some(t) = known_type.filter(|t| CONTENT_TYPES.contains(t)) {
+                let packed = {
+                    let mut pipe = redis::pipe();
+                    pipe.cmd("TTL").arg(key);
+                    pipe.add_command(content_command(t, key));
+                    pipe.query::<(i64, Value)>(c)
+                };
+                if let Ok((ttl, content)) = packed {
+                    let ttl = Ttl::from_redis(ttl);
+                    // A key deleted between the meta page and the click:
+                    // both paths must render the "expired" state, not an
+                    // empty value of the stale type.
+                    if matches!(ttl, Ttl::Absent) {
+                        return Ok(RedisKeyView::None {
+                            key: key.to_owned(),
+                            ttl,
+                        });
+                    }
+                    return Ok(build_view(key, t, ttl, content));
+                }
             }
-            "hash" => self.with_connection(|c| {
-                let map: std::collections::HashMap<String, String> = redis::cmd("HGETALL")
-                    .arg(key)
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                let mut hash_fields: Vec<RedisHashField> = map
-                    .into_iter()
-                    .map(|(field, value)| RedisHashField { field, value })
-                    .collect();
-                hash_fields.sort_by(|a, b| a.field.cmp(&b.field));
-                Ok(RedisKeyView::Hash {
+            let mut pipe = redis::pipe();
+            pipe.cmd("TYPE").arg(key);
+            pipe.cmd("TTL").arg(key);
+            let (key_type, ttl): (String, i64) = pipe
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let ttl = Ttl::from_redis(ttl);
+            if key_type == "none" || matches!(ttl, Ttl::Absent) {
+                return Ok(RedisKeyView::None {
                     key: key.to_owned(),
                     ttl,
-                    fields: hash_fields,
-                })
-            }),
-            "list" => self.with_connection(|c| {
-                let list_values: Vec<String> = redis::cmd("LRANGE")
-                    .arg(key)
-                    .arg(0)
-                    .arg(199)
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                Ok(RedisKeyView::List {
+                });
+            }
+            if !CONTENT_TYPES.contains(&key_type.as_str()) {
+                return Ok(RedisKeyView::Unsupported {
                     key: key.to_owned(),
                     ttl,
-                    values: list_values,
+                    raw: key_type,
+                });
+            }
+            let content = fetch_content(c, key, &key_type)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(build_view(key, &key_type, ttl, content))
+        })
+    }
+}
+
+/// The content command for a key type — shared by the fast and resolved
+/// paths so a WRONGTYPE fall-through re-sends the identical command.
+fn content_command(key_type: &str, key: &str) -> redis::Cmd {
+    let name = match key_type {
+        "string" => "GET",
+        "hash" => "HSCAN",
+        "list" => "LRANGE",
+        "set" => "SSCAN",
+        _ => "ZRANGE",
+    };
+    let mut cmd = redis::cmd(name);
+    cmd.arg(key);
+    match key_type {
+        "hash" | "set" => {
+            cmd.arg(0).arg("COUNT").arg(REDIS_SCAN_BATCH);
+        }
+        "list" => {
+            cmd.arg(0).arg(REDIS_PAGE_CAP - 1);
+        }
+        "zset" => {
+            cmd.arg(0).arg(REDIS_PAGE_CAP - 1).arg("WITHSCORES");
+        }
+        _ => {}
+    }
+    cmd
+}
+
+fn fetch_content(
+    c: &mut redis::Connection,
+    key: &str,
+    key_type: &str,
+) -> RedisResult<Value> {
+    content_command(key_type, key).query(c)
+}
+
+fn value_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::BulkString(b) => String::from_utf8(b.clone()).ok(),
+        Value::SimpleString(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Lossy decode for content values: binary-safe keys and fields must not
+/// drop the whole reply (or the whole list) on one bad utf-8 sequence.
+fn value_to_string_lossy(v: &Value) -> String {
+    match v {
+        Value::BulkString(b) => String::from_utf8_lossy(b).into_owned(),
+        Value::SimpleString(s) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+/// HSCAN/SSCAN reply: [cursor, flat field/value (or member) array].
+fn scan_reply(
+    v: &Value,
+) -> Option<(String, Vec<String>)> {
+    let items = match v {
+        Value::Array(items) if items.len() == 2 => items,
+        _ => return None,
+    };
+    let cursor = value_to_string(&items[0])?;
+    let pairs = match &items[1] {
+        Value::Array(pairs) => pairs,
+        _ => return None,
+    };
+    let mut flat = Vec::with_capacity(pairs.len());
+    for item in pairs {
+        flat.push(value_to_string_lossy(item));
+    }
+    Some((cursor, flat))
+}
+
+fn build_view(
+    key: &str,
+    key_type: &str,
+    ttl: Ttl,
+    content: Value,
+) -> RedisKeyView {
+    match key_type {
+        "string" => RedisKeyView::String {
+            key: key.to_owned(),
+            ttl,
+            value: match &content {
+                Value::Nil => None,
+                other => Some(value_to_string_lossy(other)),
+            },
+        },
+        "hash" => {
+            let (cursor, flat) = scan_reply(&content).unwrap_or_default();
+            let max_values = REDIS_SCAN_BATCH * 2;
+            let capped = flat.len() > max_values;
+            let truncated = (!cursor.is_empty() && cursor != "0") || capped;
+            let flat: Vec<String> = flat.into_iter().take(max_values).collect();
+            let mut fields: Vec<RedisHashField> = flat
+                .chunks(2)
+                .map(|pair| RedisHashField {
+                    field: pair[0].clone(),
+                    value: pair.get(1).cloned().unwrap_or_default(),
                 })
-            }),
-            "set" => self.with_connection(|c| {
-                let mut set_members: Vec<String> = redis::cmd("SMEMBERS")
-                    .arg(key)
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                set_members.sort();
-                Ok(RedisKeyView::Set {
-                    key: key.to_owned(),
-                    ttl,
-                    members: set_members,
-                })
-            }),
-            "zset" => self.with_connection(|c| {
-                let raw: Vec<(String, f64)> = redis::cmd("ZRANGE")
-                    .arg(key)
-                    .arg(0)
-                    .arg(199)
-                    .arg("WITHSCORES")
-                    .query(c)
-                    .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-                let zset_members = raw
-                    .into_iter()
-                    .map(|(member, score)| RedisZsetMember { member, score })
-                    .collect();
-                Ok(RedisKeyView::ZSet {
-                    key: key.to_owned(),
-                    ttl,
-                    members: zset_members,
-                })
-            }),
-            other => Ok(RedisKeyView::Unsupported {
+                .collect();
+            fields.sort_by(|a, b| a.field.cmp(&b.field));
+            RedisKeyView::Hash {
                 key: key.to_owned(),
                 ttl,
-                raw: other.to_owned(),
-            }),
+                fields,
+                truncated,
+            }
+        }
+        "list" => {
+            // Truncation is derived from the pre-decode reply length: a
+            // lossy-decoded entry must not shrink the cap check.
+            let items: Vec<&Value> = match &content {
+                Value::Array(items) => items.iter().collect(),
+                _ => Vec::new(),
+            };
+            let truncated = items.len() == REDIS_PAGE_CAP;
+            let values: Vec<String> =
+                items.iter().map(|v| value_to_string_lossy(v)).collect();
+            RedisKeyView::List {
+                key: key.to_owned(),
+                ttl,
+                values,
+                truncated,
+            }
+        }
+        "set" => {
+            let (cursor, members) = scan_reply(&content).unwrap_or_default();
+            let capped = members.len() > REDIS_SCAN_BATCH;
+            let truncated = (!cursor.is_empty() && cursor != "0") || capped;
+            let mut members: Vec<String> =
+                members.into_iter().take(REDIS_SCAN_BATCH).collect();
+            members.sort();
+            RedisKeyView::Set {
+                key: key.to_owned(),
+                ttl,
+                members,
+                truncated,
+            }
+        }
+        _ => {
+            // zset: flat member/score array.
+            let items: Vec<Value> = match &content {
+                Value::Array(items) => items.clone(),
+                _ => Vec::new(),
+            };
+            let truncated = items.len() >= REDIS_PAGE_CAP * 2;
+            let mut members: Vec<RedisZsetMember> = Vec::new();
+            let mut pair = items.into_iter();
+            while let (Some(m), Some(s)) = (pair.next(), pair.next()) {
+                let score = match &s {
+                    Value::BulkString(b) => {
+                        String::from_utf8_lossy(b).parse::<f64>().unwrap_or(0.0)
+                    }
+                    Value::SimpleString(s) => s.parse::<f64>().unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                if members.len() == REDIS_PAGE_CAP {
+                    break;
+                }
+                members.push(RedisZsetMember {
+                    member: value_to_string_lossy(&m),
+                    score,
+                });
+            }
+            RedisKeyView::ZSet {
+                key: key.to_owned(),
+                ttl,
+                members,
+                truncated,
+            }
         }
     }
 }
@@ -322,6 +474,17 @@ pub struct RedisZsetMember {
 /// one variant per Redis type, so a hash view can never carry zset
 /// members (#2115). `Unsupported` keeps future types (stream, …)
 /// renderable with their raw name.
+/// HSCAN/SSCAN batch cap (#2278): one capped round-trip replaces the
+/// unbounded HGETALL/SMEMBERS. COUNT is a hint — the reply is also hard-
+/// sliced client-side so the bound holds regardless of Redis iteration
+/// behaviour; the scan cursor flags truncation.
+const REDIS_SCAN_BATCH: usize = 500;
+/// LRANGE/ZRANGE page cap (#2278): the pre-existing 0..=199 bound, named.
+/// A full page flags truncation — the key may have more entries.
+const REDIS_PAGE_CAP: usize = 200;
+/// Types the content fast-path can serve without a TYPE round-trip.
+const CONTENT_TYPES: [&str; 5] = ["string", "hash", "list", "set", "zset"];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "keyType", rename_all = "lowercase")]
 pub enum RedisKeyView {
@@ -336,21 +499,29 @@ pub enum RedisKeyView {
         key: String,
         ttl: Ttl,
         fields: Vec<RedisHashField>,
+        /// The HSCAN batch stopped at a non-zero cursor (#2278).
+        truncated: bool,
     },
     List {
         key: String,
         ttl: Ttl,
         values: Vec<String>,
+        /// The page hit the LRANGE cap (#2278) — more entries may exist.
+        truncated: bool,
     },
     Set {
         key: String,
         ttl: Ttl,
         members: Vec<String>,
+        /// The SSCAN batch stopped at a non-zero cursor (#2278).
+        truncated: bool,
     },
     ZSet {
         key: String,
         ttl: Ttl,
         members: Vec<RedisZsetMember>,
+        /// The page hit the ZRANGE cap (#2278) — more entries may exist.
+        truncated: bool,
     },
     Unsupported {
         key: String,
@@ -542,7 +713,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let view = session.read_key(&hash_key).unwrap();
+        let view = session.read_key(&hash_key, None).unwrap();
         match view {
             RedisKeyView::Hash { fields, .. } => {
                 assert!(fields.iter().any(|f| f.field == "name" && f.value == "Ada"));
@@ -625,5 +796,84 @@ mod tests {
             });
         }
         session.disconnect().unwrap();
+    }
+    /// #2278: the HSCAN cap holds — a 3000-field hash ships one capped
+    /// batch with `truncated`, and the known-type fast path agrees with
+    /// the resolved path; the string fast path round-trips a value.
+    #[test]
+    fn live_read_key_caps_and_truncates() {
+        if skip_live() {
+            return;
+        }
+        let session = match open_redis(live_params()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip redis live test (connect failed: {e})");
+                return;
+            }
+        };
+        let key = "querya:2278:hash";
+        let setup: ConnectionResult<()> = session.with_connection(|c| {
+            let _: () = redis::cmd("DEL")
+                .arg(key)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let mut hset = redis::cmd("HSET");
+            hset.arg(key);
+            for i in 0..3000 {
+                hset.arg(format!("f{i:04}")).arg(format!("v{i:04}"));
+            }
+            let _: () = hset
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(())
+        });
+        setup.unwrap();
+
+        let fast = session.read_key(key, Some("hash")).unwrap();
+        let resolved = session.read_key(key, None).unwrap();
+        match (&fast, &resolved) {
+            (
+                RedisKeyView::Hash {
+                    fields,
+                    truncated,
+                    ..
+                },
+                RedisKeyView::Hash {
+                    fields: other_fields,
+                    truncated: other_truncated,
+                    ..
+                },
+            ) => {
+                assert_eq!(fields.len(), REDIS_SCAN_BATCH);
+                assert!(
+                    *truncated,
+                    "3000-field hash must report a non-zero scan cursor"
+                );
+                assert_eq!(fields, other_fields);
+                assert_eq!(truncated, other_truncated);
+            }
+            _ => panic!("expected hash views, got {fast:?} / {resolved:?}"),
+        }
+
+        session.set("querya:2278:str", "hello").unwrap();
+        let string_view = session
+            .read_key("querya:2278:str", Some("string"))
+            .unwrap();
+        match string_view {
+            RedisKeyView::String { value, .. } => {
+                assert_eq!(value.as_deref(), Some("hello"));
+            }
+            _ => panic!("expected a string view, got {string_view:?}"),
+        }
+
+        let _: ConnectionResult<()> = session.with_connection(|c| {
+            let _: () = redis::cmd("DEL")
+                .arg(key)
+                .arg("querya:2278:str")
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(())
+        });
     }
 }
