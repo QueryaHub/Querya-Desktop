@@ -63,8 +63,10 @@ function describe(value: unknown): string {
 }
 
 function parseChildren(raw: unknown, path: string, ctx: Ctx): SduiNode[] {
-  // Missing children is a legitimate empty container — not a defect.
-  if (raw === undefined || raw === null) return [];
+  // MISSING children is a legitimate empty container — not a defect.
+  // PRESENT-but-null gets the diagnostic like any other non-array
+  // (the review differential: null used to bypass it silently).
+  if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     note(ctx, path, `expected array, got ${describe(raw)} — using []`);
     return [];
