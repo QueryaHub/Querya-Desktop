@@ -104,6 +104,35 @@ export async function extRegistryScan(): Promise<RegistryScan> {
   return invoke("ext_registry_scan");
 }
 
+/** Install one local archive (.zip/.qext) — sha256 fail-closed (#2318). */
+export async function extInstallArchive(
+  path: string,
+  expectedSha256?: string,
+): Promise<InstalledExtension> {
+  return invoke("ext_install_archive", { path, expectedSha256: expectedSha256 ?? null });
+}
+
+/** Install from the marketplace index: fetch → download (one retry) →
+ * verify → extract → register (#2318). */
+export async function extInstallMarketplace(
+  id: string,
+  indexUrl?: string,
+): Promise<InstalledExtension> {
+  return invoke("ext_install_marketplace", { id, indexUrl: indexUrl ?? null });
+}
+
+/** Remove one installed extension; a missing directory is not an error. */
+export async function extUninstall(id: string): Promise<void> {
+  return invoke("ext_uninstall", { id });
+}
+
+/// The progress event payload (#2318; UI-EXT-4 flow).
+export interface InstallProgress {
+  /** "fetch" | "download" | "verify" | "extract" | "register". */
+  phase: string;
+  percent: number;
+}
+
 const HELLO_SESSION = "hello-panel";
 
 /** Start hello-panel, fetch SDUI descriptor, leave session running for the caller. */
