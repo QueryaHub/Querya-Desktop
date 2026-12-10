@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [ main, dev, '**-connector', '**-connection-pull' ]
+    branches: [ main, dev, epic/tauri-migration, '**-connector', '**-connection-pull' ]
     tags:
       - '*.*.*'
       - 'v*'
   pull_request:
-    branches: [ main, dev ]
+    branches: [ main, dev, epic/tauri-migration ]
 
 jobs:
   # The suite is split into independent sections (scripts/ci/test_sections.sh)
