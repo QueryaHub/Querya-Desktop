@@ -69,6 +69,21 @@ final result = await rpcClient.sendRequest('db.connect', credentialsMap);
 `extension.getConnectionForm`, `extension.getTreeSchema`) — исторические;
 сопоставление — в extension-system-tz.md §4.
 
+#### Payload-контракты двух «плавающих» методов (D-add2 / D-add4)
+
+- **`commands.execute`** (`extension_command_sync.dart`) — запрос
+  `{id, commandId, connectionId}`: `id` дублирует `commandId` ради
+  legacy-плагинов, `connectionId` выбирает сессию, в которой команда
+  выполняется. Ответ — результат действия самой команды (или пустой
+  результат); ошибка маппится в `JsonRpcException`.
+- **`db.mutate`** (`extension_driver_session.dart`) — запрос
+  `{connectionId, database, schema?, tableName, mutations}`, где
+  `mutations` — список мутаций строк (`{type: insert|update|delete, …}`:
+  `where` для delete/update, значения — для insert/update). Ответ — карта
+  драйвера; хост требует `affectedRows: int` (представление бросает
+  `StateError`, если драйвер не вернул счётчик), иначе фолбэк
+  `{'success': true, 'affectedRows': mutations.length}`.
+
 ---
 
 ## 3. Обработка Ошибок и Жизненный Цикл Процесса (Watchdog)
