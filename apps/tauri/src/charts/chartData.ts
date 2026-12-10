@@ -236,11 +236,14 @@ export function defaultLabelColumn(
 
 /**
  * #2285 G3: the chart pipeline samples the matrix BEFORE stringify —
- * evenly spaced rows including the first and last (shape-preserving, the
- * way Flutter's downsample keeps peaks), bounded like the grid's width
- * sample (#2044). Every downstream pass (numericColumns, defaultAggregation,
- * parsePoints/topN) then runs on the sample: one bounded pass instead of
- * four full ones.
+ * UNIFORM STRIDE including the first and last row (not Flutter's LTTB
+ * downsample: this issue asks for one bounded pass, not shape-perfect
+ * peaks — stride keeps the head, the tail and the overall distribution,
+ * a lone spike between two sample points can still be missed), bounded
+ * like the grid's width sample (#2044). Every downstream pass
+ * (numericColumns, defaultAggregation, parsePoints/topN) then runs on the
+ * sample: one bounded pass instead of four full ones. The reported
+ * values are sample values — QuickChartView surfaces that.
  */
 export const CHART_SAMPLE_ROWS = 500;
 

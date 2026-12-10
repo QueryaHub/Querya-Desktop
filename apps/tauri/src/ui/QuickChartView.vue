@@ -19,6 +19,7 @@ import {
   TOP_N_CHOICES,
   type ChartAggregation,
   type QuickChartType,
+  CHART_SAMPLE_ROWS,
   rowsToChartStrings,
   sampleChartRows,
 } from "../charts/chartData";
@@ -109,11 +110,18 @@ const animationMs = computed(() =>
  * Screen-reader summary of the canvas (#2146) — echarts paints pixels,
  * so the chart needs a spoken stand-in: kind, point count, max value.
  */
+// #2285 review: the sample changes reported totals (sum/avg over the
+// sampled rows) — surface it instead of silently shrinking them.
+const sampledBadge = computed(() => props.rows.length > CHART_SAMPLE_ROWS);
+
 const chartSummary = computed(() => {
   const pts = series.value.points;
-  if (pts.length === 0) return `${chartType.value} chart — no data`;
+  const sampled = sampledBadge.value
+    ? ` — sampled ${CHART_SAMPLE_ROWS} of ${props.rows.length} rows`
+    : "";
+  if (pts.length === 0) return `${chartType.value} chart — no data${sampled}`;
   const max = Math.max(...pts.map((p) => p.value));
-  return `${chartType.value} chart, ${pts.length} points, max ${max}`;
+  return `${chartType.value} chart, ${pts.length} points, max ${max}${sampled}`;
 });
 
 function recomputeDefaults() {
@@ -403,6 +411,10 @@ onBeforeUnmount(() => {
       role="img"
       :aria-label="chartSummary"
     />
+    <p v-if="sampledBadge" class="hint" data-testid="chart-sampled">
+      Sampled {{ CHART_SAMPLE_ROWS }} of {{ rows.length }} rows —
+      aggregated values reflect the sample
+    </p>
     <p v-if="series.droppedRows" class="hint">
       Showing first {{ series.points.length }} points ·
       {{ series.droppedRows }} omitted
