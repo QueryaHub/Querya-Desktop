@@ -81,7 +81,10 @@ class SduiFormField {
   }
 }
 
-/// Schema returned by `extension.getConnectionForm`.
+/// Schema of the connection form. Historical name note (#2308): the ТЗ
+/// called the source `extension.getConnectionForm`, but no client ever
+/// called it — the host reads the form from the manifest's
+/// `connectionFormSchema` file; this type is that file's shape.
 class SduiFormSchema {
   const SduiFormSchema({
     this.title,

@@ -104,10 +104,13 @@ template does).
   SHA-256 must equal the index's, the archive is unpacked with path-traversal and
   zip-bomb limits, and the sandbox policy must accept the manifest.
 
-The app picks it at startup (`lib/core/market/marketplace_selection.dart`), with
-the running version as `hostVersion`, so the Extensions → Marketplace tab lists
-what the registry publishes. While the registry is empty the tab says so; when
-the registry cannot be reached it shows the reason and a *Retry* button.
+**Supply-chain decision (зафиксировано, review M6):** https + SHA-256 + a
+GitHub-release host allowlist — WITHOUT code signatures. The archive is
+verified byte-for-byte against the checksum the registry published, and the URL
+shape (`https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>`)
+pins the origin; a signature would add a key-distribution problem without
+adding trust the checksum does not already carry. Revisit when the registry
+grows a second publisher or a signing key story.
 
 Two build-time switches, for people working on the app or on a registry:
 
@@ -116,20 +119,44 @@ Two build-time switches, for people working on the app or on a registry:
 | `QUERYA_MARKETPLACE_INDEX=<url>` | read another `index.json` (a fork, a test registry); `http://localhost` is accepted in debug builds |
 | `QUERYA_MARKETPLACE_MOCK=true` | the built-in demo catalog, for working on the Marketplace page; for debug and profile builds only |
 
-`compat.json` lists, per extension and per Querya version in the registry's
-`hosts.json`, `pass`, `fail` or `untested`. The app does not read it yet.
+`compat.json` lists, per extension and per Querya version, `pass`, `fail` or
+`untested` — the registry's release hooks re-test every extension against every
+host and refresh it. The app reads it (#2306): the marketplace card shows
+«Tested on X» / «— failed» / «Untested» for the running host version, with a
+TTL cache; when the file cannot be fetched the badge simply hides.
 
-## Tauri port (as of 2026-12-10)
+## Tauri port (as of 2026-12-11)
 
 Everything above describes the **Flutter** client. The Tauri port
-(`apps/tauri`) today carries only the process host (start/ping/stop over
-NDJSON RPC) and the hello-panel sample: no discovery (the catalog is one
-sidecar and `manifest.json` is read by nobody), no installer (the Preferences
-buttons are stubs) and no Marketplace/Updates tab. The asymmetry is tracked
-as children of epic #2110: discovery #2317, installer #2318, Marketplace/
-Updates UI #2319 — plus the extensions-review follow-ups #2305 (update path)
-and #2306 (compat.json records). Until those land, treat the Marketplace tab
-as Flutter-only.
+(`apps/tauri`) carries the same protocol on its own stack:
+
+- **Process host** — `extensions/host.rs`: spawn/handshake/ping/stop over
+  NDJSON JSON-RPC (hand-rolled, `rpc.rs`, mirroring the Dart client's limits),
+  a per-session **watchdog** (crash detection, bounded auto-restart, group
+  kill via `bwrap`/setsid so grandchildren die too), and the `ExitStatus`
+  read-back that makes stop outcomes honest (#2134/#2299).
+- **Sandbox** — `extensions/sandbox.rs`: `bwrap` on Linux, `sandbox-exec`
+  (seatbelt) on macOS, direct launch elsewhere; the child never inherits the
+  parent environment, only a per-session scratch directory it owns.
+- **Manifest** — `extensions/manifest.rs`: `manifest.json` IS read and
+  validated (#2300/#2304): format version, `engines.querya_desktop` against
+  `CARGO_PKG_VERSION`, the `ext.`-prefix command rule and the capability
+  vocabulary (`databaseDriver`/`sduiForms`/`sduiPanels`) — with a CI schema
+  gate over the hello-panel sample.
+- **SDUI vocabulary** — the panel wire language is
+  `panel` / `text` / `stack` / `button` / `divider` (`apps/tauri/src/sdui/`);
+  the parser degrades liberal (#2303): a broken node is skipped with a JSON
+  path diagnostic, never takes the descriptor down.
+- **Wire methods** — the same 16-method canon as the Flutter host
+  (`tz-block-c-rpc-bridge.md` §2.1); the Tauri host currently drives
+  `system.handshake` / `system.ping` / `system.shutdown`, `echo.*` (sample)
+  and `panel.get` (hello-panel).
+
+Still Flutter-only: discovery beyond the one catalog sidecar, the installer,
+and the Marketplace/Updates tab (epic #2110 children #2317–#2319). The
+install path on every platform, Windows included, is
+`~/.querya/extensions/<id>/` (portable-root aware — the same rule the Flutter
+client uses).
 
 ## Following Querya's releases
 
