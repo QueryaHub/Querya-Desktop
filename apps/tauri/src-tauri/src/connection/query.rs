@@ -128,11 +128,17 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// bytes_to_hex built a temp String per blob (and `write!` per byte inside
 /// it). A table lookup beats both.
 pub(crate) fn write_hex0x(out: &mut String, bytes: &[u8]) {
+    // #2292 review: the OLD blob path wrapped bytes_to_hex in
+    // write_json_str — the wire form is a QUOTED "0x…" string. Bare hex
+    // digits would not even parse as JSON (`0x48` is not a token), so the
+    // quotes belong to the helper every blob call site shares.
+    out.push('"');
     out.push_str("0x");
     for b in bytes {
         out.push(HEX_DIGITS[(b >> 4) as usize] as char);
         out.push(HEX_DIGITS[(b & 0xf) as usize] as char);
     }
+    out.push('"');
 }
 
 /// Writes `value` verbatim — for cells that already decoded into a
@@ -207,5 +213,17 @@ mod tests {
             };
             assert_eq!(mine, serde_json::to_string(&old).unwrap());
         }
+    }
+
+    /// #2292 review: byte parity against the old quoted bytes_to_hex
+    /// wire form — blob cells are JSON STRINGS, not bare tokens.
+    #[test]
+    fn write_hex0x_matches_the_quoted_wire_form() {
+        let mut out = String::new();
+        write_hex0x(&mut out, &[0x48, 0x00, 0xff]);
+        assert_eq!(out, "\"0x4800ff\"");
+        let mut empty = String::new();
+        write_hex0x(&mut empty, &[]);
+        assert_eq!(empty, "\"0x\"");
     }
 }
