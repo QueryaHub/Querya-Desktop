@@ -26,6 +26,14 @@ fn main() {
     // `--ignore-shutdown`: answer system.shutdown but stay alive — stop()
     // must kill the child and report `Killed` (#2134).
     let ignore_shutdown = args.iter().any(|a| a == "--ignore-shutdown");
+    // `--flood-stdout-bytes N`: non-handshake responses carry an N-byte
+    // result string — one NDJSON line of N bytes, exercising the host's
+    // line cap and off-task decode path (#2295).
+    let flood_stdout_bytes: Option<usize> = args
+        .iter()
+        .position(|a| a == "--flood-stdout-bytes")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse().ok());
 
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
@@ -61,7 +69,10 @@ fn main() {
                 }
             }
             "system.ping" => ok(id, json!("pong")),
-            "echo.echo" => ok(id, params.unwrap_or(Value::Null)),
+            "echo.echo" => match flood_stdout_bytes {
+                Some(n) => ok(id, json!("x".repeat(n))),
+                None => ok(id, params.unwrap_or(Value::Null)),
+            },
             "system.shutdown" => {
                 let line = ok(id, json!({ "ok": true }));
                 let _ = writeln!(stdout, "{line}");
