@@ -95,10 +95,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  position: fixed;
-  inset: 0;
   z-index: 2200;
-  display: grid;
   place-items: center;
   padding: 24px;
 }

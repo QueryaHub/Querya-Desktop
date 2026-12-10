@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import QueryaButton from "../QueryaButton.vue";
 import type { SduiActionEvent, SduiNode } from "../../sdui";
 import SduiNodeList from "./SduiNodeList.vue";
 
-defineProps<{
+const props = defineProps<{
   nodes: SduiNode[];
 }>();
 
@@ -14,10 +15,27 @@ const emit = defineEmits<{
 function onButton(nodeId: string, action: string | undefined) {
   emit("action", { nodeId, action: action ?? nodeId });
 }
+
+/** Stable keys (#2310 U9): the node's id when it has one (button/panel),
+ * otherwise type+position. A descriptor that repeats an id among
+ * siblings still gets unique keys — the repeats get an occurrence
+ * suffix, so Vue never sees a key collision (#2310 review). */
+const keys = computed(() => {
+  const seen = new Map<string, number>();
+  return props.nodes.map((node, i) => {
+    const base =
+      "id" in node && node.id != null
+        ? node.id
+        : `${node.type}:${i}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return n === 0 ? base : `${base}#${n}`;
+  });
+});
 </script>
 
 <template>
-  <template v-for="(node, i) in nodes" :key="i">
+  <template v-for="(node, i) in nodes" :key="keys[i]">
     <p
       v-if="node.type === 'text'"
       class="sdui-text"
