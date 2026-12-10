@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import {
   extHostCall,
@@ -12,6 +12,7 @@ import { formatConnectionError } from "../../api/connection";
 import { useShellStatusStore } from "../../stores/shellStatus";
 import {
   type SduiActionEvent,
+  type SduiDiagnostic,
   type SduiPanelNode,
 } from "../../sdui";
 import QueryaButton from "../QueryaButton.vue";
@@ -25,6 +26,17 @@ const emit = defineEmits<{ close: [] }>();
 
 const loading = ref(false);
 const error = ref<string | null>(null);
+/** #2303: the descriptor's degradation trail (skipped nodes, enum
+ * fallbacks) — rendered as a compact parser warning. */
+const diagnostics = ref<SduiDiagnostic[]>([]);
+const diagnosticsSummary = computed(() => {
+  const parts = diagnostics.value
+    .slice(0, 3)
+    .map((d) => `${d.path}: ${d.message}`);
+  const rest = diagnostics.value.length - parts.length;
+  const tail = rest > 0 ? ` +${rest} more` : "";
+  return `Parser: ${parts.join(" · ")}${tail}`;
+});
 /** #2301: the child's recent stderr lines, rendered under the error. */
 const stderrTail = ref<string[]>([]);
 const descriptor = ref<SduiPanelNode | null>(null);
@@ -74,6 +86,7 @@ async function boot() {
   loading.value = true;
   error.value = null;
   stderrTail.value = [];
+  diagnostics.value = [];
   lastAction.value = null;
   try {
     const mounted = await mountHelloPanel(`hello-panel-g${generation}`);
@@ -86,6 +99,7 @@ async function boot() {
     }
     sessionId.value = mounted.sessionId;
     descriptor.value = mounted.descriptor;
+    diagnostics.value = mounted.diagnostics ?? [];
   } catch (err) {
     if (unmounted || generation !== bootGeneration) return;
     error.value = formatConnectionError(err);
@@ -192,6 +206,14 @@ onUnmounted(() => {
         @action="onAction"
       />
       <p
+        v-if="diagnostics.length"
+        class="diag"
+        role="status"
+        data-testid="hello-panel-diagnostics"
+      >
+        {{ diagnosticsSummary }}
+      </p>
+      <p
         v-if="lastAction"
         class="trace"
         role="status"
@@ -268,6 +290,14 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.diag {
+  margin: 0;
+  font-size: 11px;
+  font-family: var(--q-font-mono);
+  color: var(--q-muted-foreground);
+  overflow-wrap: anywhere;
 }
 
 .trace {

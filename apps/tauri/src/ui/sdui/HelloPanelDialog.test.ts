@@ -23,6 +23,7 @@ vi.mock("../../api/extensions", () => ({
 const MOUNTED = {
   sessionId: "hello-1",
   descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+  diagnostics: [] as { path: string; message: string }[],
 };
 
 /** Mount closed, like App.vue does; `open()` flips the prop on. */
@@ -182,6 +183,30 @@ describe("HelloPanelDialog", () => {
     expect(extHostStop).toHaveBeenCalledWith(MOUNTED.sessionId);
   });
 
+  it("renders the parser diagnostics as a warning (#2303)", async () => {
+    vi.mocked(mountHelloPanel).mockResolvedValue({
+      ...MOUNTED,
+      diagnostics: [
+        {
+          path: "$.children[1].type",
+          message: 'unknown "grid" — node skipped',
+        },
+        {
+          path: "$.children[2].variant",
+          message: 'unknown "primarry" — falling back to "secondary"',
+        },
+        { path: "$.children[3].gap", message: 'unknown "huge" — falling back to "md"' },
+        { path: "$.children[4].text", message: "required string — node skipped" },
+      ],
+    });
+    const wrapper = dialog();
+    await open(wrapper);
+    const diag = wrapper.get("[data-testid='hello-panel-diagnostics']");
+    expect(diag.text()).toContain('unknown "grid"');
+    expect(diag.text()).toContain("+1 more");
+    expect(diag.attributes("role")).toBe("status");
+  });
+
   it("round-trips the ping action and traces the reply", async () => {
     const wrapper = dialog();
     await open(wrapper);
@@ -253,10 +278,12 @@ describe("HelloPanelDialog", () => {
     gates[0]?.({
       sessionId: "boot-a",
       descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+      diagnostics: [],
     });
     gates[1]?.({
       sessionId: "boot-b",
       descriptor: SAMPLE_HELLO_PANEL_DESCRIPTOR,
+      diagnostics: [],
     });
     await flushPromises();
     expect(
