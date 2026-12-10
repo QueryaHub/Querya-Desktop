@@ -226,6 +226,11 @@ fn spawn_extension(
 /// group primitive here — single-pid kill_on_drop stays the fallback.
 #[cfg(unix)]
 fn kill_group(pid: u32) {
+    if pid == 0 {
+        // The unseeded sentinel: kill(0) would mean the CALLER's whole
+        // process group — not the intent anywhere here.
+        return;
+    }
     unsafe {
         libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
     }
@@ -526,8 +531,15 @@ impl ExtensionHost {
             })?;
         }
 
+        // One generation per start — the watchdog's swap key AND the
+        // scratch directory's uniqueness (#2299/#2300 review rounds).
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         // Per-session scratch: the child's cwd and read-write zone (#2300).
-        let scratch = sandbox::create_scratch(&session_id).map_err(|e| {
+        // The generation rides the directory name — a restart under the
+        // same session id gets a FRESH scratch, so the collect path below
+        // can never remove the directory the new child is using.
+        let scratch_key = format!("{session_id}_g{generation}");
+        let scratch = sandbox::create_scratch(&scratch_key).map_err(|e| {
             ExtHostError::Spawn {
                 message: format!("create sandbox scratch: {e}"),
             }
@@ -615,8 +627,6 @@ impl ExtensionHost {
         // the registry below) — respawn writes its drain into the SAME tail.
         let stderr_tail_wd = Arc::clone(&stderr_tail);
         let session_id_wd = session_id.clone();
-        // One generation per start — the watchdog's swap key (#2299 review).
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let scratch_for_session = spec.scratch.clone();
         let mut guard = self.sessions.lock().await;
         // insert() overwrites a dead entry from a previous crash cycle —
