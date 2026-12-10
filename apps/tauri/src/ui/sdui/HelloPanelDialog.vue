@@ -6,6 +6,8 @@ import {
   extHostStop,
   mountHelloPanel,
 } from "../../api/extensions";
+/** #2301: a mount failure may carry the child's stderr tail. */
+type MountFailure = Error & { stderrTail?: string[] };
 import { formatConnectionError } from "../../api/connection";
 import { useShellStatusStore } from "../../stores/shellStatus";
 import {
@@ -23,6 +25,8 @@ const emit = defineEmits<{ close: [] }>();
 
 const loading = ref(false);
 const error = ref<string | null>(null);
+/** #2301: the child's recent stderr lines, rendered under the error. */
+const stderrTail = ref<string[]>([]);
 const descriptor = ref<SduiPanelNode | null>(null);
 const sessionId = ref<string | null>(null);
 const lastAction = ref<string | null>(null);
@@ -46,6 +50,7 @@ async function teardown() {
 async function boot() {
   loading.value = true;
   error.value = null;
+  stderrTail.value = [];
   lastAction.value = null;
   try {
     const mounted = await mountHelloPanel();
@@ -53,6 +58,9 @@ async function boot() {
     descriptor.value = mounted.descriptor;
   } catch (err) {
     error.value = formatConnectionError(err);
+    // #2301: the diagnostics the mount captured — render them with the
+    // error, not after teardown swallowed the session.
+    stderrTail.value = (err as MountFailure).stderrTail ?? [];
     await teardown();
   } finally {
     loading.value = false;
@@ -123,9 +131,20 @@ onUnmounted(() => {
     >
       <p class="eyebrow">Extension · querya.hello-panel</p>
       <p v-if="loading" class="status">Starting extension…</p>
-      <p v-else-if="error" class="status status--error" data-testid="hello-panel-error">
-        {{ error }}
-      </p>
+      <template v-else-if="error">
+        <p
+          class="status status--error"
+          data-testid="hello-panel-error"
+        >
+          {{ error }}
+        </p>
+        <pre
+          v-if="stderrTail.length"
+          class="stderr"
+          data-testid="hello-panel-stderr"
+          >{{ stderrTail.join("\n") }}</pre
+        >
+      </template>
       <SduiPanelRenderer
         v-else-if="descriptor"
         :descriptor="descriptor"
@@ -179,6 +198,22 @@ onUnmounted(() => {
 
 .status--error {
   color: var(--q-danger, #e35d6a);
+}
+
+.stderr {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--q-border) 70%, transparent);
+  background: var(--q-sidebar-bg);
+  font-family: var(--q-font-mono);
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .trace {
