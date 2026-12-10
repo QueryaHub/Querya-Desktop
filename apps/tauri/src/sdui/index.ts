@@ -10,5 +10,12 @@ export type {
   SduiTextNode,
   SduiTextRole,
 } from "./types";
-export { parseSduiNode, parseSduiPanel, SduiParseError } from "./parse";
+export {
+  parseSduiNode,
+  parseSduiPanel,
+  parseSduiPanelWithDiagnostics,
+  SduiParseError,
+  type ParsedPanel,
+  type SduiDiagnostic,
+} from "./parse";
 export { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "./sampleHelloPanel";
