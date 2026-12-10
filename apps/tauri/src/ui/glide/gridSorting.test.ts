@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortRowsWithIndices } from "./gridSorting";
+import { parseSortKey, sortRowsWithIndices } from "./gridSorting";
 
 function texts(rows: unknown[][], col = 0): string[] {
   return rows.map((r) => String(r[col]));
@@ -81,5 +81,22 @@ describe("sortRowsWithIndices", () => {
     const bad = sortRowsWithIndices(rows, -1, "ascending");
     expect(bad.rows).toEqual(rows);
     expect(bad.indices).toEqual([0, 1]);
+  });
+});
+describe("parseSortKey cache (#2283)", () => {
+  it("returns the identical key object for repeated text (cache hit)", () => {
+    // Identity, not equality: the cache must hand back the SAME object —
+    // a re-parse would allocate a new one.
+    expect(parseSortKey("42")).toBe(parseSortKey("42"));
+    expect(parseSortKey("2026-12-10T00:00:00Z")).toBe(
+      parseSortKey("2026-12-10T00:00:00Z"),
+    );
+    expect(parseSortKey("hello")).toBe(parseSortKey("hello"));
+  });
+
+  it("keeps distinct texts distinct", () => {
+    expect(parseSortKey("42")).not.toBe(parseSortKey("43"));
+    expect(parseSortKey("42").type).toBe("numeric");
+    expect(parseSortKey("").type).toBe("nullOrEmpty");
   });
 });

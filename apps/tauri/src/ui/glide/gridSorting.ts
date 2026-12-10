@@ -34,7 +34,24 @@ function cellText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function parseSortKey(val: string): SortKey {
+// #2283: a re-sort re-parsed every cell (NUMERIC_RE + Date.parse each) —
+// the same text recurs across rows (statuses, categories) and across
+// re-sorts of the same buffer. The key is a pure function of the text, so
+// cache it by raw text with a hard cap; overflow clears rather than
+// evicts (a >5k-distinct-value sort column re-parses once per session).
+const SORT_KEY_CACHE_MAX = 5_000;
+const sortKeyCache = new Map<string, SortKey>();
+
+export function parseSortKey(val: string): SortKey {
+  const cached = sortKeyCache.get(val);
+  if (cached !== undefined) return cached;
+  const key = computeSortKey(val);
+  if (sortKeyCache.size >= SORT_KEY_CACHE_MAX) sortKeyCache.clear();
+  sortKeyCache.set(val, key);
+  return key;
+}
+
+function computeSortKey(val: string): SortKey {
   if (val === "NULL" || val === "") {
     return { type: "nullOrEmpty", strRaw: val };
   }
