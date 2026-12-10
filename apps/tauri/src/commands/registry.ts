@@ -96,7 +96,10 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       run: h.openSduiSample,
     },
     {
-      id: "hello-panel",
+      // The id mirrors the hello-panel manifest's contribution
+      // (extensions/hello-panel/manifest.json) — #2304 keeps the palette
+      // command and the manifest contract in step.
+      id: "ext.helloPanel.open",
       title: "Open Hello Panel Extension",
       keywords: ["extension", "sdui", "hello", "panel", "rpc"],
       run: h.openHelloPanel,
