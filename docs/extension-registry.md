@@ -119,6 +119,18 @@ Two build-time switches, for people working on the app or on a registry:
 `compat.json` lists, per extension and per Querya version in the registry's
 `hosts.json`, `pass`, `fail` or `untested`. The app does not read it yet.
 
+## Tauri port (as of 2026-12-10)
+
+Everything above describes the **Flutter** client. The Tauri port
+(`apps/tauri`) today carries only the process host (start/ping/stop over
+NDJSON RPC) and the hello-panel sample: no discovery (the catalog is one
+sidecar and `manifest.json` is read by nobody), no installer (the Preferences
+buttons are stubs) and no Marketplace/Updates tab. The asymmetry is tracked
+as children of epic #2110: discovery #2317, installer #2318, Marketplace/
+Updates UI #2319 — plus the extensions-review follow-ups #2305 (update path)
+and #2306 (compat.json records). Until those land, treat the Marketplace tab
+as Flutter-only.
+
 ## Following Querya's releases
 
 The [Release hooks](../.github/workflows/release-hooks.yml) workflow runs after a
