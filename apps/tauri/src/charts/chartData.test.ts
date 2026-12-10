@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildChartSeries,
+  CHART_SAMPLE_ROWS,
   defaultAggregation,
   numericColumns,
   parseNumber,
+  sampleChartRows,
 } from "./chartData";
 
 describe("chartData", () => {
@@ -58,5 +60,35 @@ describe("chartData", () => {
     });
     expect(series.points).toHaveLength(50);
     expect(series.droppedRows).toBe(10);
+  });
+});
+
+describe("sampleChartRows (#2285 G3)", () => {
+  it("passes short matrices through by reference", () => {
+    const rows = [
+      [1],
+      [2],
+      [3],
+    ];
+    expect(sampleChartRows(rows)).toBe(rows);
+  });
+
+  it("caps a long matrix with head and tail coverage", () => {
+    const rows = Array.from({ length: 50_000 }, (_, i) => [i]);
+    const sampled = sampleChartRows(rows);
+    expect(sampled.length).toBe(CHART_SAMPLE_ROWS);
+    expect(sampled[0]).toBe(rows[0]);
+    expect(sampled[CHART_SAMPLE_ROWS - 1]).toBe(rows[49_999]);
+  });
+
+  it("spaces the sample evenly (monotonic, bounded stride)", () => {
+    const rows = Array.from({ length: 10_003 }, (_, i) => [i]);
+    const sampled = sampleChartRows(rows);
+    const maxStride = Math.ceil(10_003 / CHART_SAMPLE_ROWS) + 1;
+    for (let i = 1; i < sampled.length; i++) {
+      const step = (sampled[i]![0] as number) - (sampled[i - 1]![0] as number);
+      expect(step).toBeGreaterThanOrEqual(0);
+      expect(step).toBeLessThanOrEqual(maxStride);
+    }
   });
 });
