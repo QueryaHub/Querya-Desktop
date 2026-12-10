@@ -115,6 +115,11 @@ type SessionArc = Arc<dyn ConnectionSession>;
 /// In-memory registry used by Tauri commands.
 pub struct ConnectionRegistry {
     sessions: Mutex<HashMap<ConnectionId, SessionArc>>,
+    /// #2281 R7: the object tree is the hottest IPC path — one provider per
+    /// connection instead of a fresh clone_handle + Arc per call. Evicted on
+    /// disconnect; connect() rejects an existing id, so an entry can never
+    /// outlive its session.
+    object_trees: Mutex<HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
     opener: Option<Arc<dyn Fn(ConnectionConfig) -> ConnectionResult<SessionArc> + Send + Sync>>,
 }
 
@@ -240,6 +245,7 @@ impl ConnectionRegistry {
     {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            object_trees: Mutex::new(HashMap::new()),
             opener: Some(Arc::new(opener)),
         }
     }
@@ -250,6 +256,16 @@ impl ConnectionRegistry {
         self.sessions
             .lock()
             .map_err(|_| ConnectionError::io("connection registry lock poisoned"))
+    }
+
+    fn tree_lock(
+        &self,
+    ) -> ConnectionResult<
+        std::sync::MutexGuard<'_, HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
+    > {
+        self.object_trees
+            .lock()
+            .map_err(|_| ConnectionError::io("object tree cache lock poisoned"))
     }
 
     /// Clone a session Arc under a brief map lock.
@@ -407,8 +423,14 @@ impl ConnectionRegistry {
         &self,
         id: &ConnectionId,
     ) -> ConnectionResult<Arc<dyn super::object_tree::ObjectTreeProvider>> {
+        // #2281 R7: cached per connection — a repeat tree load (the grid
+        // refresh path) allocates nothing.
+        if let Some(tree) = self.tree_lock()?.get(id) {
+            return Ok(Arc::clone(tree));
+        }
         let session = self.session_arc(id)?;
-        match session.driver() {
+        let tree: ConnectionResult<Arc<dyn super::object_tree::ObjectTreeProvider>> =
+            match session.driver() {
             DriverKind::Sqlite => {
                 let sqlite = session
                     .as_any()
@@ -448,7 +470,12 @@ impl ConnectionRegistry {
             DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
                 driver: DriverKind::Mongo,
             }),
-        }
+        };
+        let tree = tree?;
+        // insert's old value is always None here (the cache miss above);
+        // a racing second builder would simply overwrite with an equivalent.
+        self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
+        Ok(tree)
     }
 
     /// Live sessions currently open in the registry (id + driver).
@@ -535,6 +562,13 @@ impl ConnectionManager for ConnectionRegistry {
         let session = map
             .remove(id)
             .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+        // #2281 R7: the cached provider holds a clone of this session's
+        // handle — evict it with the session or the next open of the same
+        // id would hand back a tree pinned to a closed handle. Propagate
+        // the poison like the sibling locks: a silent swallow here would
+        // leave a stale tree for a re-opened id.
+        let mut trees = self.tree_lock()?;
+        trees.remove(id);
         drop(map);
         session.disconnect()
     }

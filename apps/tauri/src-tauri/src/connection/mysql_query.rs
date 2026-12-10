@@ -10,7 +10,7 @@ use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
 use serde_json::value::RawValue;
 use sqlx::mysql::{MySqlRow, MySqlTypeInfo, MySqlValueRef};
-use sqlx::{Column, Decode, Executor, Row, TypeInfo, ValueRef};
+use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::time::Instant;
 
 const DEFAULT_BATCH: usize = 256;
@@ -39,12 +39,14 @@ pub fn execute_streaming(
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
-        let desc = conn
-            .describe(sql)
+        // #2281 R8: the cached statement's metadata replaces the describe
+        // round-trip — a repeated SELECT no longer re-parses.
+        let stmt = conn
+            .prepare(sql)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
-        let columns = desc.columns();
+        let columns = stmt.columns();
         if columns.is_empty() {
             let result = sqlx::query(sql)
                 .execute(&mut *conn)
