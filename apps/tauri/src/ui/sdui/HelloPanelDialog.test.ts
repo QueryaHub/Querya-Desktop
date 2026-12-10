@@ -92,6 +92,79 @@ describe("HelloPanelDialog", () => {
     );
   });
 
+  it("keys the session per boot generation (#2302)", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    expect(mountHelloPanel).toHaveBeenCalledWith("hello-panel-g1");
+  });
+
+  it("open→close→open shows no stale error (#2302)", async () => {
+    // The first boot rejects only AFTER the second boot took over — the
+    // U2 race: the stale failure must not surface over the live panel.
+    let rejectFirst: (e: Error) => void = () => {};
+    const first = new Promise<{ sessionId: string; descriptor: unknown }>(
+      (_, reject) => {
+        rejectFirst = reject;
+      },
+    );
+    vi.mocked(mountHelloPanel)
+      .mockReturnValueOnce(first as never)
+      .mockResolvedValueOnce(MOUNTED);
+    const wrapper = dialog();
+    await wrapper.setProps({ open: true });
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    rejectFirst(new Error("stale boom"));
+    await flushPromises();
+    expect(
+      wrapper.find("[data-testid='hello-panel-error']").exists(),
+    ).toBe(false);
+    expect(wrapper.find("[data-panel-id='querya.hello-panel']").exists()).toBe(
+      true,
+    );
+    // The second boot keyed its own session (#2302 per-mount session).
+    expect(mountHelloPanel).toHaveBeenLastCalledWith("hello-panel-g2");
+  });
+
+  it("announces async state and heads the dialog (#2302)", async () => {
+    const wrapper = dialog();
+    await open(wrapper);
+    // The heading semantics survive the p→h2 swap.
+    expect(wrapper.find("h2.eyebrow").exists()).toBe(true);
+
+    // The error state is an assertive alert — close and re-open so the
+    // failing boot actually runs.
+    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("boom"));
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    expect(
+      wrapper.get("[data-testid='hello-panel-error']").attributes("role"),
+    ).toBe("alert");
+
+    // The loading status is polite; the action trace announces too.
+    const wrapper2 = dialog();
+    vi.mocked(mountHelloPanel).mockReset();
+    let resolveMount: (v: typeof MOUNTED) => void = () => {};
+    vi.mocked(mountHelloPanel).mockReturnValue(
+      new Promise((resolve) => {
+        resolveMount = resolve;
+      }),
+    );
+    await wrapper2.setProps({ open: true });
+    const loading = wrapper2.get("[data-testid='hello-panel-loading']");
+    expect(loading.attributes("role")).toBe("status");
+    expect(loading.attributes("aria-live")).toBe("polite");
+    resolveMount(MOUNTED);
+    await flushPromises();
+    await wrapper2.get("[data-sdui-button='hello.ping']").trigger("click");
+    await flushPromises();
+    const trace = wrapper2.get("[data-testid='hello-panel-last-action']");
+    expect(trace.attributes("role")).toBe("status");
+    expect(trace.attributes("aria-live")).toBe("polite");
+  });
+
   it("round-trips the ping action and traces the reply", async () => {
     const wrapper = dialog();
     await open(wrapper);
