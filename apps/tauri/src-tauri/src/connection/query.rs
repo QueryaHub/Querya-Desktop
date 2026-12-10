@@ -102,15 +102,46 @@ pub(crate) fn write_u64_json(out: &mut String, v: u64) {
 /// (NaN/±inf) — pg/mysql behaviour.
 pub(crate) fn write_f64_json(out: &mut String, v: f64) {
     match serde_json::Number::from_f64(v) {
-        Some(n) => out.push_str(&serde_json::to_string(&n).unwrap_or_else(|_| "null".into())),
+        // #2292 R12: Number's Display writes through the formatter — the
+        // per-cell temp String is gone (bytes identical to to_string).
+        Some(n) => {
+            use std::fmt::Write;
+            let _ = write!(out, "{n}");
+        }
         None => out.push_str("null"),
+    }
+}
+
+/// #2292 R12: write a Display value into the JSON string slot directly —
+/// no temp String per cell. The callers' values (decimals, non-finite
+/// floats) render JSON-safe: digits, '.', '-' and NaN/inf words only.
+pub(crate) fn write_display_json(out: &mut String, v: &impl std::fmt::Display) {
+    use std::fmt::Write;
+    out.push('"');
+    let _ = write!(out, "{v}");
+    out.push('"');
+}
+
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// #2292 R12: blob cells go straight into the buffer as 0x-hex — the old
+/// bytes_to_hex built a temp String per blob (and `write!` per byte inside
+/// it). A table lookup beats both.
+pub(crate) fn write_hex0x(out: &mut String, bytes: &[u8]) {
+    out.push_str("0x");
+    for b in bytes {
+        out.push(HEX_DIGITS[(b >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(b & 0xf) as usize] as char);
     }
 }
 
 /// Writes `value` verbatim — for cells that already decoded into a
 /// `serde_json::Value` (jsonb columns).
 pub(crate) fn write_value_json(out: &mut String, value: &serde_json::Value) {
-    out.push_str(&serde_json::to_string(value).unwrap_or_else(|_| "null".into()));
+    // #2292 R12: Value's Display is the compact serializer — same bytes,
+    // no temp String per jsonb cell.
+    use std::fmt::Write;
+    let _ = write!(out, "{value}");
 }
 
 /// `[a,b,c]` with a per-item writer.

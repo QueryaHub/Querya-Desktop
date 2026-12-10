@@ -24,11 +24,20 @@ const MCP_CELL_TRUNCATION_MARK: &str = "…(truncated)";
 /// Cut oversized string cells in place; returns whether anything was cut
 /// (#2027). Truncation lands on a character boundary so multi-byte text
 /// stays valid.
-fn cap_cell_bytes(rows: &mut [Vec<serde_json::Value>]) -> bool {
+fn cap_cell_bytes(rows: &mut [Vec<Box<serde_json::value::RawValue>>]) -> bool {
     let mut truncated = false;
     for row in rows.iter_mut() {
         for cell in row.iter_mut() {
-            if let serde_json::Value::String(s) = cell {
+            // #2292 R11: the cells arrive as raw JSON (the batch already
+            // was serialized once) — the cheap length gate means only
+            // cells that can exceed the cap pay for a parse.
+            if cell.get().len() <= MCP_MAX_CELL_BYTES {
+                continue;
+            }
+            let Ok(mut v) = serde_json::from_str::<serde_json::Value>(cell.get()) else {
+                continue;
+            };
+            if let serde_json::Value::String(s) = &mut v {
                 if s.len() > MCP_MAX_CELL_BYTES {
                     let keep = MCP_MAX_CELL_BYTES - MCP_CELL_TRUNCATION_MARK.len();
                     let mut end = keep;
@@ -37,6 +46,10 @@ fn cap_cell_bytes(rows: &mut [Vec<serde_json::Value>]) -> bool {
                     }
                     *s = format!("{}{MCP_CELL_TRUNCATION_MARK}", &s[..end]);
                     truncated = true;
+                    *cell = serde_json::value::RawValue::from_string(
+                        serde_json::to_string(&v).expect("capped cell is valid JSON"),
+                    )
+                    .expect("capped cell is valid JSON");
                 }
             }
         }
@@ -80,7 +93,10 @@ struct McpConnectionInfo {
 #[derive(Debug, Serialize)]
 struct McpQueryResult {
     columns: Vec<String>,
-    rows: Vec<Vec<serde_json::Value>>,
+    /// #2292 R11: each cell stays raw JSON — the batch arrives
+    /// pre-serialized (#2043) and the tool result serializes verbatim
+    /// instead of through a Value tree.
+    rows: Vec<Vec<Box<serde_json::value::RawValue>>>,
     row_count: u64,
     truncated: bool,
     /// A cell exceeded [`MCP_MAX_CELL_BYTES`] and was cut (#2027).
@@ -157,9 +173,10 @@ impl QueryaMcpServer {
                         rows: chunk,
                         offset: _,
                     } => {
-                        // The stream ships pre-serialized batches (#2043);
-                        // the MCP result is built as a Value tree anyway.
-                        let parsed: Vec<Vec<serde_json::Value>> =
+                        // #2292 R11: parse into raw cells, not a Value
+                        // tree — the batch was serialized once at the
+                        // stream and the tool result ships it as-is.
+                        let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
                             serde_json::from_str(chunk.get())
                                 .map_err(|e| ConnectionError::io(e.to_string()))?;
                         rows.extend(parsed);
@@ -404,22 +421,27 @@ mod tests {
     #[test]
     fn cap_cell_bytes_truncates_oversized_strings() {
         let big = "я".repeat(MCP_MAX_CELL_BYTES); // 2-byte chars: the cut must land on a boundary
+        let raw = |v: serde_json::Value| -> Box<serde_json::value::RawValue> {
+            serde_json::value::RawValue::from_string(serde_json::to_string(&v).unwrap())
+                .expect("valid JSON")
+        };
         let mut rows = vec![
-            vec![serde_json::Value::String(big)],
+            vec![raw(serde_json::Value::String(big))],
             vec![
-                serde_json::Value::String("short".into()),
-                serde_json::Value::Number(5.into()),
-                serde_json::Value::Null,
+                raw(serde_json::Value::String("short".into())),
+                raw(serde_json::Value::Number(5.into())),
+                raw(serde_json::Value::Null),
             ],
         ];
         let truncated = cap_cell_bytes(&mut rows);
         assert!(truncated);
-        let cut = rows[0][0].as_str().unwrap();
+        let cut_v: serde_json::Value = serde_json::from_str(rows[0][0].get()).unwrap();
+        let cut = cut_v.as_str().unwrap();
         assert!(cut.len() <= MCP_MAX_CELL_BYTES);
         assert!(cut.ends_with(MCP_CELL_TRUNCATION_MARK));
-        assert_eq!(rows[1][0], serde_json::Value::String("short".into()));
-        assert_eq!(rows[1][1], serde_json::Value::Number(5.into()));
-        assert_eq!(rows[1][2], serde_json::Value::Null);
+        assert_eq!(rows[1][0].get(), "\"short\"");
+        assert_eq!(rows[1][1].get(), "5");
+        assert_eq!(rows[1][2].get(), "null");
     }
 
     fn test_dir(name: &str) -> std::path::PathBuf {

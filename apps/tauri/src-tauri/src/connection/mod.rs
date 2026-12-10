@@ -72,7 +72,7 @@ pub use sql_guard::assert_read_only;
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
-pub use object_tree::{ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
+pub use object_tree::{schema_id, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
 pub use postgres_object_detail::PostgresObjectDetail;
 pub use query::QueryEvent;
 pub use mongo::MongoFindResult;

@@ -137,6 +137,8 @@ struct RunningHost {
     endpoint_path: PathBuf,
     session_count: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
+    /// #2292 R14: wakes the accept loop on stop — no idle polling.
+    stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
 }
 
@@ -227,8 +229,11 @@ impl McpController {
             .map_err(|e| McpError::Io { message: format!("write MCP endpoint: {e}") })?;
 
         let stop = Arc::new(AtomicBool::new(false));
+        // #2292 R14: event-driven stop — see ssh_tunnel.rs.
+        let stop_notify = Arc::new(tokio::sync::Notify::new());
         let session_count = Arc::new(AtomicUsize::new(0));
         let stop_flag = Arc::clone(&stop);
+        let accept_notify = Arc::clone(&stop_notify);
         let sessions = Arc::clone(&session_count);
         let accept_token = token.clone();
         let registry = Arc::clone(&self.registry);
@@ -238,30 +243,31 @@ impl McpController {
                 if stop_flag.load(Ordering::SeqCst) {
                     break;
                 }
-                let accept =
-                    tokio::time::timeout(Duration::from_millis(400), listener.accept()).await;
-                match accept {
-                    Ok(Ok((socket, _))) => {
-                        let token = accept_token.clone();
-                        let sessions = Arc::clone(&sessions);
-                        let stop_flag = Arc::clone(&stop_flag);
-                        let registry = Arc::clone(&registry);
-                        tokio::spawn(async move {
-                            if let Err(e) = handle_connection(
-                                socket,
-                                token,
-                                sessions,
-                                stop_flag,
-                                registry,
-                            )
-                            .await
-                            {
-                                eprintln!("mcp session error: {e}");
-                            }
-                        });
-                    }
-                    Ok(Err(_)) => break,
-                    Err(_) => continue,
+                tokio::select! {
+                    biased;
+                    _ = accept_notify.notified() => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((socket, _)) => {
+                            let token = accept_token.clone();
+                            let sessions = Arc::clone(&sessions);
+                            let stop_flag = Arc::clone(&stop_flag);
+                            let registry = Arc::clone(&registry);
+                            tokio::spawn(async move {
+                                if let Err(e) = handle_connection(
+                                    socket,
+                                    token,
+                                    sessions,
+                                    stop_flag,
+                                    registry,
+                                )
+                                .await
+                                {
+                                    eprintln!("mcp session error: {e}");
+                                }
+                            });
+                        }
+                        Err(_) => break,
+                    },
                 }
             }
         });
@@ -275,6 +281,7 @@ impl McpController {
             endpoint_path: endpoint_path.clone(),
             session_count,
             stop,
+            stop_notify,
             accept_task,
         });
         drop(guard);
@@ -295,6 +302,7 @@ impl McpController {
         };
         if let Some(h) = running {
             h.stop.store(true, Ordering::SeqCst);
+            h.stop_notify.notify_waiters();
             h.accept_task.abort();
             let _ = McpEndpoint::clear(&h.endpoint_path);
         }
