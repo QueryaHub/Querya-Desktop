@@ -35,7 +35,8 @@ const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
 /// (`json_rpc_stdio_client.dart`). Independent of the per-request timeout so
 /// a child parked on a full stdout pipe cannot eat the caller's whole
 /// response budget. Assumes a draining child: a momentarily busy child
-/// fails the write and the caller retries — bounded, never corrupting.
+/// fails the write; the write path re-arms the same line once (below),
+/// and a second timeout fails the request — bounded, never corrupting.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Bound on waiting for the stdin lock. The previous writer's hold is capped
 /// at [WRITE_TIMEOUT], so this covers the common queue; a caller that loses
@@ -140,44 +141,22 @@ impl JsonRpcStdioClient {
         // stdout pipe never reads stdin, and an ungated write_all would
         // park the caller forever. Every exit below drops the pending
         // entry — a failed write must not leak it.
-        // The lock acquisition lives inside the deadline: a caller that
-        // loses the race for stdin fails fast instead of queueing past its
-        // budget. The bound is WRITE_TIMEOUT (Flutter's flush parity), not
-        // the request timeout. A timed-out write leaves a partial line in
-        // the pipe — the newline sentinel terminates it so the next
-        // request's line parses cleanly (children skip unparseable lines).
-        let write = {
-            let guard = match tokio::time::timeout(STDIN_LOCK_TIMEOUT, self.stdin.lock()).await {
-                Ok(guard) => guard,
-                Err(_) => {
-                    let mut pending_guard = self.pending.lock().await;
-                    pending_guard.remove(&id);
-                    return Err(RpcError::new(format!(
-                        "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
-                    )));
-                }
-            };
-            let line = format!("{payload}\n");
-            tokio::time::timeout(
-                WRITE_TIMEOUT,
-                async move {
-                    let mut guard = guard;
-                    guard.write_all(line.as_bytes()).await?;
-                    guard.flush().await
-                },
-            )
-            .await
-        };
+        // The whole write phase — lock, first attempt, terminator, re-arm —
+        // runs under one deadline derived from the caller's request budget,
+        // so a parked child cannot push caller-visible latency past the
+        // nominal timeout no matter how the inner bounds stack.
+        let write = tokio::time::timeout(
+            timeout,
+            write_phase(&self.stdin, &format!("{payload}\n"), method),
+        )
+        .await;
         let write_failure = match write {
             Ok(Ok(())) => None,
-            Ok(Err(io_err)) => Some(format!("write RPC request: {io_err}")),
+            Ok(Err(err)) => Some(err.message),
             Err(_) => {
-                // Best-effort terminator for the partial line, bounded by
-                // 1 s including the lock re-acquire. The guarantee is
-                // best-effort, not exact: a queued writer may win the lock
-                // first and merge with the fragment — that request then
-                // times out (bounded) and the stream never corrupts, since
-                // children skip unparseable lines.
+                // The outer deadline cancelled the phase mid-write: close
+                // the partial line so the next writer's line parses
+                // cleanly, bounded by the same 1 s as the inner sentinels.
                 let _ = tokio::time::timeout(
                     Duration::from_secs(1),
                     async {
@@ -187,7 +166,7 @@ impl JsonRpcStdioClient {
                 )
                 .await;
                 Some(format!(
-                    "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
+                    "write RPC request \"{method}\" exceeded the {timeout:?} request budget"
                 ))
             }
         };
@@ -369,6 +348,89 @@ fn payload_too_large(received: usize) -> String {
         "JSON-RPC line is {received} bytes (max {MAX_LINE_BYTES}). \
          Reduce result size or pass a smaller `limit`."
     )
+}
+
+/// One bounded attempt at the request line: lock + write, then — if the
+/// child did not drain in time — a best-effort newline terminator for the
+/// partial line and a single re-arm of the same line. Each inner stage is
+/// bounded; the caller wraps the whole phase in its request budget.
+async fn write_phase(
+    stdin: &Arc<Mutex<ChildStdin>>,
+    line: &str,
+    method: &str,
+) -> Result<(), RpcError> {
+    let guard = tokio::time::timeout(STDIN_LOCK_TIMEOUT, stdin.lock())
+        .await
+        .map_err(|_| {
+            RpcError::new(format!(
+                "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
+            ))
+        })?;
+    match tokio::time::timeout(
+        WRITE_TIMEOUT,
+        async move {
+            let mut guard = guard;
+            guard.write_all(line.as_bytes()).await?;
+            guard.flush().await
+        },
+    )
+    .await
+    {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err(io_err)) => {
+            return Err(RpcError::new(format!("write RPC request: {io_err}")))
+        }
+        Err(_) => {}
+    }
+    // (The guard died with the cancelled write future.)
+    // Best-effort terminator for the partial line, bounded by 1 s including
+    // the lock re-acquire: the guarantee is best-effort, not exact — a
+    // queued writer may win the lock and merge with the fragment, and that
+    // request then times out (bounded); children skip unparseable lines.
+    let _ = tokio::time::timeout(
+        Duration::from_secs(1),
+        async {
+            let mut stdin = stdin.lock().await;
+            stdin.write_all(b"\n").await
+        },
+    )
+    .await;
+    // One re-arm of the same line under a fresh lock hold, keeping the
+    // pending id: a momentarily busy child may have drained by now.
+    let guard = tokio::time::timeout(STDIN_LOCK_TIMEOUT, stdin.lock())
+        .await
+        .map_err(|_| {
+            RpcError::new(format!(
+                "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
+            ))
+        })?;
+    match tokio::time::timeout(
+        WRITE_TIMEOUT,
+        async move {
+            let mut guard = guard;
+            guard.write_all(line.as_bytes()).await?;
+            guard.flush().await
+        },
+    )
+    .await
+    {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(io_err)) => Err(RpcError::new(format!("write RPC request: {io_err}"))),
+        Err(_) => {
+            // Close the re-arm's partial line too before returning.
+            let _ = tokio::time::timeout(
+                Duration::from_secs(1),
+                async {
+                    let mut stdin = stdin.lock().await;
+                    stdin.write_all(b"\n").await
+                },
+            )
+            .await;
+            Err(RpcError::new(format!(
+                "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
+            )))
+        }
+    }
 }
 
 async fn fail_all(pending: &Arc<Mutex<PendingMap>>, err: RpcError) {
