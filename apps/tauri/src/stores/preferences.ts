@@ -104,6 +104,16 @@ export const usePreferencesStore = defineStore("preferences", () => {
     { deep: true, immediate: true },
   );
 
+  /* #2293 review: the debounced write dies with the tab — flush on
+     pagehide so a flip inside the 150 ms window is not lost. */
+  window.addEventListener("pagehide", () => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+  });
+
   function resetAppearance() {
     state.uiScale = defaults.uiScale;
     state.animateThemeChanges = defaults.animateThemeChanges;
