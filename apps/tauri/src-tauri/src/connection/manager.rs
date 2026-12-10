@@ -474,11 +474,17 @@ impl ConnectionRegistry {
         let tree = tree?;
         // #2281 review: validate liveness at insert — disconnect() may
         // have run between the cache miss and here, which would orphan
-        // the entry under a dead session. Sessions→trees lock order
-        // matches disconnect() (map first, then trees), so no inversion.
+        // the entry under a dead session. Identity, not presence: a
+        // disconnect+reconnect-same-id window would otherwise validate
+        // against the NEW session while the tree was built from the old
+        // one. Sessions→trees lock order matches disconnect() (map
+        // first, then trees), so no inversion.
         {
             let sessions = self.lock()?;
-            if sessions.contains_key(id) {
+            let live = sessions
+                .get(id)
+                .is_some_and(|s| Arc::ptr_eq(s, &session));
+            if live {
                 self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
             }
         }
