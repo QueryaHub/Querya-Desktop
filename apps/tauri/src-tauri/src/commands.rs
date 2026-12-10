@@ -1495,6 +1495,40 @@ pub async fn ext_install_marketplace(
     .await
 }
 
+/// The marketplace catalog for the UI (#2319): every non-yanked entry
+/// with a platform build for this machine. A network or parse failure is
+/// an error — the UI shows it instead of an empty catalog (M3/M4).
+#[tauri::command]
+pub async fn ext_marketplace_list(
+    index_url: Option<String>,
+) -> Result<Vec<crate::extensions::marketplace::MarketplaceEntry>, String> {
+    let client = reqwest::Client::new();
+    let url = index_url.unwrap_or_else(|| {
+        crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned()
+    });
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("registry index: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("registry index: HTTP {}", response.status()));
+    }
+    let doc: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("registry index is not JSON: {e}"))?;
+    let entries =
+        crate::extensions::marketplace::parse_index(&doc, crate::extensions::marketplace::platform_key());
+    if entries.is_empty() && doc.get("schema").and_then(serde_json::Value::as_i64) != Some(1) {
+        return Err(format!(
+            "the registry uses index format {:?}; this Querya reads format 1",
+            doc.get("schema")
+        ));
+    }
+    Ok(entries)
+}
+
 /// Remove one installed extension: the directory and its manifest go
 /// together (#2318). A missing directory is not an error.
 #[tauri::command]
