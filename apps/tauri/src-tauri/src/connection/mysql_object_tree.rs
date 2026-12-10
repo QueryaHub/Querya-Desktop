@@ -182,7 +182,7 @@ impl MysqlObjectTree {
             .into_iter()
             .map(|name| {
                 SqlObjectNode::new(
-                    column_id(DRIVER, schema, table, &name),
+                    column_id(DRIVER, kind, schema, table, &name),
                     name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),

@@ -377,7 +377,7 @@ impl PostgresObjectTree {
             .into_iter()
             .map(|name| {
                 SqlObjectNode::new(
-                    column_id(DriverKind::Postgres, schema, table, &name),
+                    column_id(DriverKind::Postgres, kind, schema, table, &name),
                     name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),
