@@ -325,15 +325,40 @@ impl PostgresObjectTree {
         schema: &str,
         table: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let desc = self.describe_relation(schema, table)?;
+        // #2282 R9: the tree only shows column names — the full
+        // describe_relation (per-column PK correlated subquery +
+        // pg_get_expr defaults + format_type) stays for the detail view.
+        let schema_owned = schema.to_owned();
+        let table_owned = table.to_owned();
         let parent = relation_id(DriverKind::Postgres, kind, schema, table);
-        Ok(desc
-            .columns
+        let names = self.session.with_pool(|pool| {
+            runtime::block_on(async {
+                let rows = sqlx::query(
+                    "SELECT a.attname
+                     FROM pg_attribute a
+                     JOIN pg_class c ON c.oid = a.attrelid
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = $1
+                       AND c.relname = $2
+                       AND a.attnum > 0
+                       AND NOT a.attisdropped
+                     ORDER BY a.attnum",
+                )
+                .bind(&schema_owned)
+                .bind(&table_owned)
+                .fetch_all(pool)
+                .await
+                .map_err(postgres_err)?;
+                let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+                Ok(names)
+            })
+        })?;
+        Ok(names
             .into_iter()
-            .map(|c| {
+            .map(|name| {
                 SqlObjectNode::new(
-                    column_id(DriverKind::Postgres, schema, table, &c.name),
-                    c.name,
+                    column_id(DriverKind::Postgres, schema, table, &name),
+                    name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),
                     Some(parent.clone()),

@@ -130,17 +130,38 @@ impl MysqlObjectTree {
         table: &str,
         parent_id: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let desc = self.describe_relation(schema, table)?;
-        Ok(desc
-            .columns
+        // #2282 R9: the tree only shows column names — the six-column
+        // information_schema.COLUMNS read (COLUMN_TYPE + defaults + key)
+        // stays for the detail view.
+        let schema_owned = schema.to_owned();
+        let table_owned = table.to_owned();
+        let parent_owned = parent_id.to_owned();
+        let names = self.session.with_pool(|pool| {
+            runtime::block_on(async {
+                let rows = sqlx::query(
+                    "SELECT COLUMN_NAME
+                     FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                     ORDER BY ORDINAL_POSITION",
+                )
+                .bind(&schema_owned)
+                .bind(&table_owned)
+                .fetch_all(pool)
+                .await
+                .map_err(mysql_err)?;
+                let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+                Ok(names)
+            })
+        })?;
+        Ok(names
             .into_iter()
-            .map(|c| {
+            .map(|name| {
                 SqlObjectNode::new(
-                    column_id(DRIVER, schema, table, &c.name),
-                    c.name,
+                    column_id(DRIVER, schema, table, &name),
+                    name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),
-                    Some(parent_id.to_owned()),
+                    Some(parent_owned.clone()),
                 )
             })
             .collect())
