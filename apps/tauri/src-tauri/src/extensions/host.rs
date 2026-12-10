@@ -97,7 +97,11 @@ pub enum ExtHostError {
     /// A JSON-RPC call round-tripped an error. `code` is the JSON-RPC
     /// error code (-32601 for "method not found", application codes for
     /// the extension's own errors) — #2310 H9 lets the UI branch on it.
-    Rpc { message: String, code: Option<i64> },
+    Rpc {
+        message: String,
+        code: Option<i64>,
+        data: Option<Value>,
+    },
     /// The child is gone — a crash, not a "method not found" (#2299): the
     /// question could never be answered by this process.
     Crashed { message: String },
@@ -731,6 +735,7 @@ impl ExtensionHost {
                     ExtHostError::Rpc {
                         message: e.message,
                         code: e.code,
+                        data: e.data,
                     }
                 }
             })
