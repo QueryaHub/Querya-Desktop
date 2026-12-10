@@ -28,17 +28,36 @@ pub struct StagingApplyRequest {
     pub schema: Option<String>,
     pub columns: Vec<String>,
     pub primary_keys: Vec<String>,
-    pub original_rows: Vec<Vec<String>>,
+    /// Row count of the untouched baseline. The wire form is a delta
+    /// (#2277): only the rows the plan reads — edited and deleted — carry
+    /// values; a 5000-row table with three edits sends three rows.
+    pub original_row_count: usize,
+    pub original_rows_delta: Vec<OriginalRowDelta>,
     pub modified_cells: Vec<StagedCellEdit>,
     pub inserted_rows: Vec<Vec<String>>,
     pub deleted_row_indices: Vec<usize>,
 }
 
+/// One baseline row the apply plan reads (edited or deleted).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginalRowDelta {
+    pub row: usize,
+    pub values: Vec<String>,
+}
+
 impl StagingApplyRequest {
     pub fn into_buffer(self) -> StagingBuffer {
+        let mut original_rows: Vec<Vec<String>> =
+            vec![Vec::new(); self.original_row_count];
+        for delta in self.original_rows_delta {
+            if delta.row < original_rows.len() {
+                original_rows[delta.row] = delta.values;
+            }
+        }
         let mut buf = StagingBuffer::new(
             self.columns,
-            self.original_rows,
+            original_rows,
             self.primary_keys,
         );
         for edit in self.modified_cells {
@@ -101,4 +120,97 @@ pub fn apply_staging_request(
 
 fn map_apply_error(err: ApplyError) -> ConnectionError {
     ConnectionError::io(err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::staging::dml::generate_plan;
+    use crate::staging::dml::GeneratePlanInput;
+    use crate::staging::dml::SqlDialect;
+    use crate::staging::dml::TableMutationPlan;
+
+    fn edits() -> Vec<OriginalRowDelta> {
+        // The rows the plan reads: the edited row (1) and the deleted row (2).
+        vec![
+            OriginalRowDelta {
+                row: 1,
+                values: vec!["2".to_string(), "bob".to_string()],
+            },
+            OriginalRowDelta {
+                row: 2,
+                values: vec!["3".to_string(), "carol".to_string()],
+            },
+        ]
+    }
+
+    fn request(
+        original: Vec<Vec<String>>,
+        delta: Vec<OriginalRowDelta>,
+    ) -> StagingApplyRequest {
+        StagingApplyRequest {
+            connection_id: ConnectionId::new(),
+            table_name: "users".into(),
+            schema: None,
+            columns: vec!["id".into(), "name".into()],
+            primary_keys: vec!["id".into()],
+            original_row_count: original.len(),
+            original_rows_delta: delta,
+            modified_cells: vec![StagedCellEdit {
+                row: 1,
+                col: 1,
+                value: "renamed".into(),
+            }],
+            inserted_rows: vec![],
+            deleted_row_indices: vec![2],
+        }
+    }
+
+    fn plan(buffer: &StagingBuffer) -> TableMutationPlan {
+        generate_plan(GeneratePlanInput {
+            dialect: SqlDialect::Sqlite,
+            table_name: "users",
+            schema: None,
+            columns: buffer.columns(),
+            primary_keys: buffer.primary_keys(),
+            original_rows: buffer.original_rows(),
+            modified_cells: buffer.modified_cells(),
+            inserted_rows: buffer.inserted_rows(),
+            deleted_row_indices: buffer.deleted_row_indices(),
+            column_data_types: None,
+            column_meta: None,
+        })
+    }
+
+    /// #2277: a sparse delta and the full baseline produce the same plan —
+    /// the wire only carries the rows the plan reads.
+    #[test]
+    fn sparse_delta_plan_matches_full_baseline() {
+        let original = vec![
+            vec!["1".to_string(), "alice".to_string()],
+            vec!["2".to_string(), "bob".to_string()],
+            vec!["3".to_string(), "carol".to_string()],
+            vec!["4".to_string(), "dave".to_string()],
+        ];
+        let full_rows: Vec<OriginalRowDelta> = original
+            .iter()
+            .enumerate()
+            .map(|(row, values)| OriginalRowDelta {
+                row,
+                values: values.clone(),
+            })
+            .collect();
+        let sparse = plan(&request(original.clone(), edits()).into_buffer());
+        let full = plan(&request(original.clone(), full_rows).into_buffer());
+        assert_eq!(sparse, full);
+
+        // Untouched rows are empty on the sparse buffer; read rows survive.
+        let buffer = request(original, edits()).into_buffer();
+        assert_eq!(buffer.original_rows()[0], Vec::<String>::new());
+        assert_eq!(buffer.original_rows()[3], Vec::<String>::new());
+        assert_eq!(
+            buffer.original_rows()[1],
+            vec!["2".to_string(), "bob".to_string()]
+        );
+    }
 }
