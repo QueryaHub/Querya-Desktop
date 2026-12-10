@@ -218,7 +218,14 @@ export function parseSduiPanelWithDiagnostics(raw: unknown): ParsedPanel {
   const ctx: Ctx = { diagnostics: [], depth: 0 };
   const node = parseNode(raw, "$", ctx);
   if (!node || node.type !== "panel") {
-    const got = node ? `"${node.type}"` : describe(raw);
+    // Fold the recorded diagnostics into the throw — a bare describe()
+    // loses the WHY (review round).
+    const first = ctx.diagnostics[0];
+    const got = node
+      ? `"${node.type}"`
+      : first
+        ? `${describe(raw)} — ${first.message}`
+        : describe(raw);
     throw new SduiParseError(`$: root must be type "panel", got ${got}`);
   }
   return { panel: node, diagnostics: ctx.diagnostics };
