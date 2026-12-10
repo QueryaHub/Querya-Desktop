@@ -627,11 +627,15 @@ impl ExtensionHost {
             }
             // The status is UNKNOWN (wedged waitpid): report a crash —
             // fabricating Exited(0) would let a killed-by-signal corpse
-            // read as a clean goodbye (review round).
-            Ok(Some(None)) => ExtensionStopOutcome::Crashed {
-                code: None,
-                signal: None,
-            },
+            // read as a clean goodbye (review round). The group sweep
+            // still runs: the grandchildren may be holding the pipes.
+            Ok(Some(None)) => {
+                kill_group(pid.load(Ordering::SeqCst) as u32);
+                ExtensionStopOutcome::Crashed {
+                    code: None,
+                    signal: None,
+                }
+            }
             // No report coming (the watcher died or never reaped): kill
             // the group and report what stop() knows.
             Ok(None) | Err(_) => {
