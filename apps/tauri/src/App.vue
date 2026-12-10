@@ -10,7 +10,6 @@ import { useShellNavStore } from "./stores/shellNav";
 import { usePreferencesStore } from "./stores/preferences";
 import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
-import { initTheme } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
 import { buildCoreCommands, type AppCommand } from "./commands/registry";
 import TitleBar from "./ui/TitleBar.vue";
@@ -313,7 +312,8 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
-  initTheme();
+  // #2293 H13: main.ts already ran initTheme() before the app mounts —
+  // the second call re-read storage and re-applied the same theme.
   window.addEventListener("keydown", onKeydown);
   try {
     const info = await invoke<{

@@ -57,8 +57,19 @@ function getRunnableSql(): string {
   return view.state.doc.toString();
 }
 
+/** #2293 G8/S8: the last text this editor emitted — the v-model echo
+ * arrives back as a prop with the same string, and without the marker
+ * the prop watch pays a SECOND full doc.toString() per keystroke to
+ * discover the equality. */
+let lastEmitted: string | null = null;
+
+function emitDocText(text: string) {
+  lastEmitted = text;
+  emit("update:modelValue", text);
+}
+
 function run() {
-  emit("update:modelValue", view?.state.doc.toString() ?? props.modelValue);
+  emitDocText(view?.state.doc.toString() ?? props.modelValue);
   emit("run");
 }
 
@@ -93,7 +104,7 @@ onMounted(() => {
           ...historyKeymap,
         ]),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) emit("update:modelValue", u.state.doc.toString());
+          if (u.docChanged) emitDocText(u.state.doc.toString());
         }),
       ],
     }),
@@ -104,12 +115,16 @@ watch(
   () => props.modelValue,
   (next) => {
     if (!view) return;
+    // #2293 G8: the editor's own emit echoed back — no second toString.
+    if (next === lastEmitted) return;
     const cur = view.state.doc.toString();
     if (next !== cur) {
       view.dispatch({
         changes: { from: 0, to: cur.length, insert: next },
       });
     }
+    // An external change lands: the next echo compares against real text.
+    lastEmitted = null;
   },
 );
 

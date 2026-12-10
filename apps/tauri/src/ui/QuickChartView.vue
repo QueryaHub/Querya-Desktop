@@ -120,7 +120,10 @@ const chartSummary = computed(() => {
     ? ` — sampled ${CHART_SAMPLE_ROWS} of ${props.rows.length} rows`
     : "";
   if (pts.length === 0) return `${chartType.value} chart — no data${sampled}`;
-  const max = Math.max(...pts.map((p) => p.value));
+  // #2293 G13: a spread of 50k args (topN=all) blew the argument stack —
+  // a plain fold over the points.
+  let max = Number.NEGATIVE_INFINITY;
+  for (const p of pts) if (p.value > max) max = p.value;
   return `${chartType.value} chart, ${pts.length} points, max ${max}${sampled}`;
 });
 

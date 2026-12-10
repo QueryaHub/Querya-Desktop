@@ -92,7 +92,12 @@ const activeDescendant = computed(() => {
 });
 
 // Keep the highlighted row visible inside the 320px list (#2141).
+// #2293 H12: keyboard selection only — hover moves the highlight, the
+// querySelector+scrollIntoView pair stays off the mouse path.
+let scrollActive = false;
 watch(selected, async () => {
+  if (!scrollActive) return;
+  scrollActive = false;
   await nextTick();
   overlayRef.value
     ?.querySelector(`[data-idx="${selected.value}"]`)
@@ -121,9 +126,11 @@ function onKey(e: KeyboardEvent) {
     emit("close");
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
+    scrollActive = true;
     selected.value = Math.min(selected.value + 1, hits.value.length - 1);
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
+    scrollActive = true;
     selected.value = Math.max(selected.value - 1, 0);
   } else if (e.key === "Enter") {
     e.preventDefault();

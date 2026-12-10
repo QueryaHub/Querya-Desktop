@@ -29,8 +29,13 @@ const activeDescendant = computed(() => {
 });
 
 // Keep the highlighted row visible: 50 hits inside a 320px max-height list
-// scroll away from the selection otherwise (#2141).
+// scroll away from the selection otherwise (#2141). #2293 H12: only the
+// KEYBOARD selection needs the scroll — hovering a hit fires this watch
+// per row, and the querySelector+scrollIntoView pair was per mouse move.
+let scrollActive = false;
 watch(selected, async () => {
+  if (!scrollActive) return;
+  scrollActive = false;
   await nextTick();
   overlayRef.value
     ?.querySelector(`[data-idx="${selected.value}"]`)
@@ -66,9 +71,11 @@ function onKey(e: KeyboardEvent) {
     emit("close");
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
+    scrollActive = true;
     selected.value = Math.min(selected.value + 1, hits.value.length - 1);
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
+    scrollActive = true;
     selected.value = Math.max(selected.value - 1, 0);
   } else if (e.key === "Enter") {
     e.preventDefault();
