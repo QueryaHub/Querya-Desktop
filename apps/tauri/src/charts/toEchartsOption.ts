@@ -7,12 +7,24 @@ const CHART_FALLBACK = ["#2662d9", "#2eb88a", "#e88c30", "#af57db", "#e23670"];
 
 /** The semantic chart palette, read from the live CSS tokens so a theme
  * override wins; the hexes are identical in both themes (#2069). */
+// #2287 G7: the ERD renders one chartPalette() read per NODE setup (and
+// toEchartsOption per render) — memoize per applied theme. The key covers
+// both the explicit data-theme and the system preference; a theme switch
+// (data-theme flip or media change) misses and re-reads once.
+let paletteCache: { key: string; palette: string[] } | null = null;
+
 export function chartPalette(): string[] {
   if (typeof getComputedStyle === "undefined") return CHART_FALLBACK;
+  const key = `${document.documentElement.dataset.theme ?? ""}|${
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+  }`;
+  if (paletteCache && paletteCache.key === key) return paletteCache.palette;
   const styles = getComputedStyle(document.documentElement);
   const read = (name: string, i: number) =>
     styles.getPropertyValue(name).trim() || CHART_FALLBACK[i]!;
-  return [1, 2, 3, 4, 5].map((n) => read(`--q-chart-${n}`, n - 1));
+  const palette = [1, 2, 3, 4, 5].map((n) => read(`--q-chart-${n}`, n - 1));
+  paletteCache = { key, palette };
+  return palette;
 }
 
 export function toEchartsOption(opts: {

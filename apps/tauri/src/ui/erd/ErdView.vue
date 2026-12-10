@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, watch, shallowRef } from "vue";
 import {
   dbErdSchema,
   formatConnectionError,
@@ -18,7 +18,10 @@ const props = defineProps<{
   schema?: string | null;
 }>();
 
-const catalog = ref<ErdSchema | null>(null);
+// #2287 G6: the catalog is replaced wholesale, never mutated in place —
+// a deep ref would proxy the whole schema (every column read through the
+// proxy trap) before ErdCanvas even sees it.
+const catalog = shallowRef<ErdSchema | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
