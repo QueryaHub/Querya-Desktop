@@ -9,7 +9,9 @@ import 'package:querya_desktop/core/extensions/local_extension_installer.dart';
 import 'package:querya_desktop/core/extensions/local_extension_registry.dart';
 import 'package:querya_desktop/core/extensions/models/extension_manifest.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
+import 'package:querya_desktop/core/market/compat_records.dart';
 import 'package:querya_desktop/core/market/marketplace_repository.dart';
+import 'package:querya_desktop/core/market/marketplace_selection.dart';
 import 'package:querya_desktop/core/motion/querya_cross_fade_stack.dart';
 import 'package:querya_desktop/features/extensions/presentation/widgets/extension_card.dart';
 import 'package:querya_desktop/features/extensions/presentation/widgets/extension_sideload_dialog.dart';
@@ -51,6 +53,9 @@ class _ExtensionManagerContentState
   /// #2305: the index fan-out — distinguishes «empty registry» from
   /// «nothing compatible» in the marketplace empty state.
   IndexParseStats? _marketplaceStats;
+
+  /// #2306: the compat.json test records — the «Tested on X» badge.
+  CompatRecords? _compat;
 
   /// Why the catalog could not be loaded (offline, registry down); null when it
   /// loaded, even if it is empty.
@@ -94,6 +99,9 @@ class _ExtensionManagerContentState
           : 'Could not load the Marketplace.';
     }
     final stats = MarketplaceRepository.instance.lastParseStats;
+    // #2306: the test records — metadata, never a dependency: a failed
+    // load leaves the badge hidden.
+    final compat = await CompatRepository.instance.load();
     if (mounted) {
       setState(() {
         _installed = installed;
@@ -101,9 +109,21 @@ class _ExtensionManagerContentState
         _marketplace = market;
         _marketplaceError = error;
         _marketplaceStats = stats;
+        _compat = compat;
         _loading = false;
       });
     }
+  }
+
+  /// #2306: the card badge for one extension × this host — null hides it.
+  ({CompatVerdict verdict, String label})? _compatFor(
+    ExtensionManifest manifest,
+  ) {
+    final records = _compat;
+    final host = MarketplaceHostVersion.value;
+    final verdict = records?.verdictOf(manifest.id, host);
+    if (verdict == null) return null;
+    return (verdict: verdict, label: compatLabel(verdict, host));
   }
 
   void _onSearchChanged(String query) {
@@ -381,6 +401,7 @@ class _ExtensionManagerContentState
                       onUpdate: hasUpdate && inRegistry != null
                           ? () => _installExtension(inRegistry)
                           : null,
+                      compat: _compatFor(manifest),
                     );
                   },
                 ),
@@ -504,6 +525,7 @@ class _ExtensionManagerContentState
                       onUpdate: hasUpdate
                           ? () => _installExtension(manifest)
                           : null,
+                      compat: _compatFor(manifest),
                     );
                   },
                 ),
