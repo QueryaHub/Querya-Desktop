@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex};
@@ -144,7 +144,9 @@ impl JsonRpcStdioClient {
         // The whole write phase — lock, first attempt, terminator, re-arm —
         // runs under one deadline derived from the caller's request budget,
         // so a parked child cannot push caller-visible latency past the
-        // nominal timeout no matter how the inner bounds stack.
+        // nominal timeout no matter how the inner bounds stack. The outer
+        // Err arm's sentinel below spends only what the budget leaves.
+        let write_started = Instant::now();
         let write = tokio::time::timeout(
             timeout,
             write_phase(&self.stdin, &format!("{payload}\n"), method),
@@ -156,15 +158,21 @@ impl JsonRpcStdioClient {
             Err(_) => {
                 // The outer deadline cancelled the phase mid-write: close
                 // the partial line so the next writer's line parses
-                // cleanly, bounded by the same 1 s as the inner sentinels.
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(1),
-                    async {
-                        let mut stdin = self.stdin.lock().await;
-                        stdin.write_all(b"\n").await
-                    },
-                )
-                .await;
+                // cleanly — under what the budget leaves, so the
+                // one-deadline invariant holds. A fully spent budget skips
+                // the sentinel; the partial line then merges with the next
+                // writer's (documented best-effort).
+                let remaining = timeout.saturating_sub(write_started.elapsed());
+                if !remaining.is_zero() {
+                    let _ = tokio::time::timeout(
+                        remaining,
+                        async {
+                            let mut stdin = self.stdin.lock().await;
+                            stdin.write_all(b"\n").await
+                        },
+                    )
+                    .await;
+                }
                 Some(format!(
                     "write RPC request \"{method}\" exceeded the {timeout:?} request budget"
                 ))
