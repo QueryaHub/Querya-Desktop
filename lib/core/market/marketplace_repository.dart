@@ -23,11 +23,32 @@ class MarketplaceException implements Exception {
 /// Abstract repository contract for Marketplace operations (Block B).
 ///
 /// See [docs/market-tech.md] and Block B specification.
+/// Why a catalog can be EMPTY (#2305): how many entries the index held
+/// and how many survived the compatibility filters. The dialog uses it
+/// to tell «the registry returned nothing» from «nothing is compatible»
+/// — both used to render the same message.
+final class IndexParseStats {
+  const IndexParseStats({required this.total, required this.kept});
+
+  /// Entries the index listed.
+  final int total;
+
+  /// Entries that survived every filter (yanked, platform, checksum,
+  /// engines range, release URL).
+  final int kept;
+
+  int get dropped => total - kept;
+}
+
 abstract class MarketplaceRepository {
   static MarketplaceRepository instance = MockMarketplaceRepository();
 
   /// Returns trending and recommended marketplace extensions.
   Future<List<ExtensionManifest>> getTrending({ExtensionType? type});
+
+  /// Fan-out stats of the last index parse (#2305) — null for repositories
+  /// that do not parse an index (the default).
+  IndexParseStats? get lastParseStats => null;
 
   /// Searches the marketplace catalog by query string and optional type filter.
   Future<List<ExtensionManifest>> search(String query, {ExtensionType? type});
