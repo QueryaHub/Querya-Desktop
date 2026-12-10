@@ -52,16 +52,23 @@ impl MongoSession {
         &self,
         f: impl FnOnce(&Client) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let guard = self
-            .client
-            .lock()
-            .map_err(|_| ConnectionError::io("mongo client lock poisoned"))?;
-        let client = guard
-            .as_ref()
-            .ok_or_else(|| ConnectionError::Disconnected {
-                id: self.id.clone(),
-            })?;
-        f(client)
+        // Clone the handle out from under the guard and drop the lock
+        // before the stream runs: the mongodb Client is Arc-backed, so the
+        // guard only covers the hand-off. A guard held across `block_on`
+        // serialized every concurrent call through one lock slot (R2).
+        let client = {
+            let guard = self
+                .client
+                .lock()
+                .map_err(|_| ConnectionError::io("mongo client lock poisoned"))?;
+            guard
+                .as_ref()
+                .ok_or_else(|| ConnectionError::Disconnected {
+                    id: self.id.clone(),
+                })?
+                .clone()
+        };
+        f(&client)
     }
 
     pub fn ping(&self) -> ConnectionResult<String> {
