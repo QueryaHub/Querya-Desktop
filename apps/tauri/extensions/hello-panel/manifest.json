@@ -16,7 +16,7 @@
   "contributions": {
     "commands": [
       {
-        "id": "helloPanel.open",
+        "id": "ext.helloPanel.open",
         "title": "Open Hello Panel",
         "category": "Extensions",
         "aliases": ["sdui", "hello"]
