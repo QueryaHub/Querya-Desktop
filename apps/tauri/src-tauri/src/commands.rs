@@ -348,9 +348,10 @@ pub async fn redis_key_metas(
 pub async fn redis_read_key(
     id: ConnectionId,
     key: String,
+    key_type: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<RedisKeyView, ConnectionError> {
-    registry.with_redis(&id, |s| s.read_key(&key))
+    registry.with_redis(&id, |s| s.read_key(&key, key_type.as_deref()))
 }
 
 #[tauri::command]
