@@ -2,16 +2,35 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 
+/// Timeout for one request. Flutter uses 30 s for the same call
+/// (lib/core/extensions/rpc/json_rpc_stdio_client.dart); the Tauri host
+/// keeps 10 s and longer calls pass `send_request_timeout` explicitly —
+/// the divergence is documented in docs/tz-block-c-rpc-bridge.md §5.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// One NDJSON line, counted in bytes **before** decode — parity with
+/// Flutter's `kDefaultJsonRpcMaxLineBytes` and Block C §5. The cap bounds
+/// the *input*: a decoded Value can outrun its line bytes (structural
+/// amplification on many-small-string payloads), but one reader task per
+/// child process keeps exactly one decode in flight per session, and the
+/// result is moved out of the parsed message rather than cloned — the
+/// decoded tree never coexists with a second copy of itself. Flutter's
+/// isolate decode has the same shape.
+const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
+/// Reader chunk: the only fixed buffer the stream read pins. A hostile line
+/// can pin at most [MAX_LINE_BYTES] of line bytes on top of it.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
+/// Lines above this byte length decode on the blocking pool instead of the
+/// reader task — the Rust counterpart of Flutter's
+/// `kJsonRpcOffIsolateDecodeThresholdBytes` (Block C §5).
+const OFF_ISOLATE_DECODE_THRESHOLD_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub struct RpcError {
@@ -52,47 +71,7 @@ impl JsonRpcStdioClient {
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let closed_reader = Arc::clone(&closed);
 
-        let reader_task = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if closed_reader.load(Ordering::SeqCst) {
-                    break;
-                }
-                if line.len() > MAX_LINE_BYTES {
-                    fail_all(
-                        &pending_reader,
-                        RpcError::new("JSON-RPC response line exceeds max size"),
-                    )
-                    .await;
-                    break;
-                }
-                let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let Some(id) = msg.get("id").and_then(Value::as_i64) else {
-                    continue;
-                };
-                let result = if let Some(err) = msg.get("error") {
-                    Err(RpcError::new(
-                        err.get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("JSON-RPC error")
-                            .to_owned(),
-                    ))
-                } else {
-                    Ok(msg.get("result").cloned().unwrap_or(Value::Null))
-                };
-                let mut guard = pending_reader.lock().await;
-                if let Some(tx) = guard.remove(&id) {
-                    let _ = tx.send(result);
-                }
-            }
-            fail_all(
-                &pending_reader,
-                RpcError::new("extension process stdout closed"),
-            )
-            .await;
-        });
+        let reader_task = tokio::spawn(read_lines(stdout, pending_reader, closed_reader));
 
         Self {
             stdin: Arc::new(Mutex::new(stdin)),
@@ -175,9 +154,219 @@ impl JsonRpcStdioClient {
     }
 }
 
+/// Streaming NDJSON reader (Block C §5 parity).
+///
+/// The old `BufReader::lines()` buffered a whole line before the cap could
+/// fire — one gigabyte line from a misbehaving child OOMed the host first.
+/// This loop reads fixed chunks, splits lines inside a chunk and counts
+/// bytes against [MAX_LINE_BYTES] **before** any decode: overflow fails
+/// closed (every pending RPC errors, like Flutter's
+/// `JsonRpcPayloadTooLargeException`). Backpressure is inherent — the child
+/// sees a full pipe between chunks and each line is decoded and dispatched
+/// before the next read; Flutter's explicit 256-line / 16 MiB pause exists
+/// because Dart buffers its own stream.
+async fn read_lines<R>(
+    stdout: R,
+    pending: Arc<Mutex<PendingMap>>,
+    closed: Arc<AtomicBool>,
+) where
+    R: AsyncRead + Unpin,
+{
+    let mut reader = stdout;
+    let mut chunk = vec![0u8; READ_CHUNK_BYTES];
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let n = match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut consumed = 0;
+        let mut end_stream = false;
+        while consumed < n {
+            let Some(nl) = chunk[consumed..n].iter().position(|b| *b == b'\n') else {
+                break;
+            };
+            let end = consumed + nl;
+            line.extend_from_slice(&chunk[consumed..end]);
+            consumed = end + 1;
+            // Cap complete lines too, not just the unterminated remainder —
+            // a terminated oversized line must fail closed before decode.
+            if line.len() > MAX_LINE_BYTES {
+                let received = line.len();
+                // Reader-terminal: later sends must fail fast, not queue
+                // into a dead reader until their per-request timeout.
+                closed.store(true, Ordering::SeqCst);
+                fail_all(&pending, RpcError::new(payload_too_large(received))).await;
+                return;
+            }
+            if dispatch_line(std::mem::take(&mut line), &pending, &closed).await {
+                end_stream = true;
+                break;
+            }
+        }
+        if end_stream {
+            break;
+        }
+        line.extend_from_slice(&chunk[consumed..n]);
+        if line.len() > MAX_LINE_BYTES {
+            let received = line.len();
+            closed.store(true, Ordering::SeqCst);
+            fail_all(&pending, RpcError::new(payload_too_large(received))).await;
+            break;
+        }
+    }
+    // Reader-terminal (EOF, read error, end-stream): mark the client closed
+    // so `send_request` fails fast instead of queueing into a dead reader.
+    closed.store(true, Ordering::SeqCst);
+    fail_all(
+        &pending,
+        RpcError::new("extension process stdout closed"),
+    )
+    .await;
+}
+
+/// Decode one complete NDJSON line and resolve its pending request.
+/// `true` = end the stream (client closed mid-line, or a non-UTF-8 line —
+/// the old `lines()` behavior); `false` = keep reading.
+async fn dispatch_line(
+    line: Vec<u8>,
+    pending: &Arc<Mutex<PendingMap>>,
+    closed: &Arc<AtomicBool>,
+) -> bool {
+    if closed.load(Ordering::SeqCst) {
+        return true;
+    }
+    let Ok(text) = String::from_utf8(line) else {
+        return true;
+    };
+    let parsed = if text.len() > OFF_ISOLATE_DECODE_THRESHOLD_BYTES {
+        // Block C §5: big lines decode off the reader task (the spawn_blocking
+        // counterpart of Flutter's isolate).
+        match tokio::task::spawn_blocking(move || serde_json::from_str::<Value>(&text)).await {
+            Ok(parsed) => parsed,
+            // A panicking decode task must not take the reader with it.
+            Err(_) => return false,
+        }
+    } else {
+        serde_json::from_str(&text)
+    };
+    let Ok(msg) = parsed else {
+        return false;
+    };
+    // Destructure so the result can be *moved* out of the map below —
+    // `get(...).cloned()` would keep source and clone alive at once.
+    let Value::Object(mut map) = msg else {
+        return false;
+    };
+    let Some(id) = map.get("id").and_then(Value::as_i64) else {
+        return false;
+    };
+    let result = if let Some(err) = map.get("error") {
+        Err(RpcError::new(
+            err.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("JSON-RPC error")
+                .to_owned(),
+        ))
+    } else {
+        Ok(map.remove("result").unwrap_or(Value::Null))
+    };
+    let mut guard = pending.lock().await;
+    if let Some(tx) = guard.remove(&id) {
+        let _ = tx.send(result);
+    }
+    false
+}
+
+/// Fail-closed message, byte-for-byte in the shape Flutter's
+/// `JsonRpcPayloadTooLargeException.toString()` produces.
+fn payload_too_large(received: usize) -> String {
+    format!(
+        "JSON-RPC line is {received} bytes (max {MAX_LINE_BYTES}). \
+         Reduce result size or pass a smaller `limit`."
+    )
+}
+
 async fn fail_all(pending: &Arc<Mutex<PendingMap>>, err: RpcError) {
     let mut guard = pending.lock().await;
     for (_, tx) in guard.drain() {
         let _ = tx.send(Err(RpcError::new(err.message.clone())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::duplex;
+
+    /// Wire a pending request to a reader task fed by a duplex pipe.
+    async fn harness(id: i64) -> (
+        tokio::io::DuplexStream,
+        Arc<Mutex<PendingMap>>,
+        oneshot::Receiver<Result<Value, RpcError>>,
+        JoinHandle<()>,
+    ) {
+        let (writer, reader) = duplex(READ_CHUNK_BYTES);
+        let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = oneshot::channel();
+        let closed = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(read_lines(
+            reader,
+            Arc::clone(&pending),
+            Arc::clone(&closed),
+        ));
+        pending.lock().await.insert(id, tx);
+        (writer, pending, rx, task)
+    }
+
+    /// #2295: one 32 MiB + 1 byte line — over the cap — fails closed with
+    /// the byte-count message without the host ever buffering the line.
+    #[tokio::test]
+    async fn oversize_line_fails_closed_before_decoding() {
+        let (mut writer, pending, rx, task) = harness(7).await;
+        let feeder = tokio::spawn(async move {
+            writer
+                .write_all(&vec![b'x'; MAX_LINE_BYTES + 1])
+                .await
+                .unwrap();
+            let _ = writer.write_all(b"\n").await;
+        });
+        let err = rx.await.expect("pending failed").unwrap_err();
+        assert!(
+            err.message.contains(&format!("max {MAX_LINE_BYTES}")),
+            "unexpected error: {}",
+            err.message
+        );
+        task.await.unwrap();
+        feeder.await.unwrap();
+        assert!(pending.lock().await.is_empty());
+    }
+
+    /// #2295: a 128 KiB line — above the 64 KiB off-task decode threshold,
+    /// under the cap — resolves intact through the blocking-pool decode.
+    #[tokio::test]
+    async fn large_line_decodes_and_resolves() {
+        let payload = "y".repeat(OFF_ISOLATE_DECODE_THRESHOLD_BYTES * 2);
+        let line = format!(r#"{{"jsonrpc":"2.0","id":3,"result":"{payload}"}}"#);
+        let (mut writer, pending, rx, task) = harness(3).await;
+        let feeder = tokio::spawn(async move {
+            writer.write_all(line.as_bytes()).await.unwrap();
+            writer.write_all(b"\n").await.unwrap();
+        });
+        let value = rx.await.unwrap().unwrap();
+        assert_eq!(value, json!(payload));
+        task.await.unwrap();
+        feeder.await.unwrap();
+        assert!(pending.lock().await.is_empty());
+    }
+
+    /// EOF with a pending request fails it as a closed stdout (old behavior).
+    #[tokio::test]
+    async fn eof_fails_pending_with_closed() {
+        let (writer, _pending, rx, task) = harness(9).await;
+        drop(writer);
+        let err = rx.await.unwrap().unwrap_err();
+        assert!(err.message.contains("stdout closed"), "{err}");
+        task.await.unwrap();
     }
 }
