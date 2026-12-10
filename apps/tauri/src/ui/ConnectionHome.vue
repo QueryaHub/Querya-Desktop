@@ -31,7 +31,9 @@ const MongoBrowserView = defineAsyncComponent(
   () => import("./MongoBrowserView.vue"),
 );
 import { QueryaIcon } from "./icons";
-import ErdView from "./erd/ErdView.vue";
+// vue-flow + dagre load only when the ERD tab opens (#2273 — the #2048
+// pattern; TableObjectView.vue already asyncs the same component).
+const ErdView = defineAsyncComponent(() => import("./erd/ErdView.vue"));
 
 const connections = useConnectionsStore();
 const nav = useShellNavStore();
