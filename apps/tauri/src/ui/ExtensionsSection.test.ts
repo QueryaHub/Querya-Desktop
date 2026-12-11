@@ -1,0 +1,142 @@
+//! #2319: the marketplace/updates UI — cards, install/uninstall with
+//! progress, the updates comparison and the error states the empty
+//! catalog used to hide (M3/M4).
+import { createPinia, setActivePinia } from "pinia";
+import { flushPromises, mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  extInstallMarketplace,
+  extMarketplaceList,
+  extRegistryScan,
+  extUninstall,
+  type InstalledExtension,
+  type MarketplaceEntry,
+} from "../api/extensions";
+import ExtensionsSection from "./ExtensionsSection.vue";
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+}));
+
+vi.mock("../api/extensions", () => ({
+  extRegistryScan: vi.fn(),
+  extMarketplaceList: vi.fn(),
+  extInstallMarketplace: vi.fn(),
+  extUninstall: vi.fn(),
+}));
+
+const INSTALLED: InstalledExtension = {
+  id: "querya.old-ext",
+  name: "Old Extension",
+  version: "1.0.0",
+  path: "/home/u/.querya/extensions/querya.old-ext",
+  executable: "/home/u/.querya/extensions/querya.old-ext/bin",
+  sduiPanels: false,
+  commands: [],
+  source: "install",
+};
+
+const CATALOG: MarketplaceEntry[] = [
+  {
+    id: "querya.old-ext",
+    name: "Old Extension",
+    description: "An extension with an update.",
+    publisher: "QueryaHub",
+    version: "1.1.0",
+    downloadUrl: "https://example.com/old-1.1.0.zip",
+    sha256: "abc",
+  },
+  {
+    id: "querya.fresh",
+    name: "Fresh Extension",
+    version: "0.2.0",
+    downloadUrl: "https://example.com/fresh.zip",
+    sha256: "def",
+  },
+];
+
+function section() {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  return mount(ExtensionsSection, { global: { plugins: [pinia] } });
+}
+
+describe("ExtensionsSection (#2319)", () => {
+  beforeEach(() => {
+    vi.mocked(extRegistryScan).mockReset().mockResolvedValue({
+      installed: [INSTALLED],
+      skipped: [
+        { dir: "broken", reason: "manifest.json: expected `,` or `}`", source: "install" },
+      ],
+    });
+    vi.mocked(extMarketplaceList).mockReset().mockResolvedValue(CATALOG);
+    vi.mocked(extInstallMarketplace).mockReset().mockResolvedValue(INSTALLED);
+    vi.mocked(extUninstall).mockReset().mockResolvedValue(undefined);
+  });
+
+  it("lists installed extensions WITH the skipped reasons (M5)", async () => {
+    const wrapper = section();
+    await flushPromises();
+    expect(wrapper.get("[data-testid='ext-card-querya.old-ext']").text()).toContain(
+      "Old Extension",
+    );
+    expect(wrapper.get("[data-testid='ext-skipped']").text()).toContain(
+      "manifest.json",
+    );
+  });
+
+  it("the marketplace tab installs one click, then rescans", async () => {
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    const installBtn = wrapper.get("[data-testid='ext-install-querya.fresh']");
+    await installBtn.trigger("click");
+    await flushPromises();
+    expect(extInstallMarketplace).toHaveBeenCalledWith("querya.fresh");
+    // The result is visible and the installed list was re-read.
+    expect(wrapper.get("[data-testid='ext-section'] .msg").text()).toContain(
+      "Installed querya.fresh",
+    );
+    expect(extRegistryScan).toHaveBeenCalledTimes(2);
+  });
+
+  it("the updates tab offers the newer catalog version", async () => {
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-updates']").trigger("click");
+    // querya.old-ext 1.0.0 installed vs 1.1.0 catalog → an update;
+    // querya.fresh (never installed) → not.
+    expect(wrapper.find("[data-testid='ext-update-querya.old-ext']").exists()).toBe(
+      true,
+    );
+    expect(wrapper.find("[data-testid='ext-update-querya.fresh']").exists()).toBe(
+      false,
+    );
+    await wrapper
+      .get("[data-testid='ext-update-btn-querya.old-ext']")
+      .trigger("click");
+    await flushPromises();
+    expect(extInstallMarketplace).toHaveBeenCalledWith("querya.old-ext");
+  });
+
+  it("a catalog failure shows the error, not an empty tab (M3)", async () => {
+    vi.mocked(extMarketplaceList).mockRejectedValue(new Error("HTTP 503"));
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    const alert = wrapper.get("[data-testid='ext-marketplace'] .msg--bad");
+    expect(alert.text()).toContain("HTTP 503");
+  });
+
+  it("uninstall removes and rescans", async () => {
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-uninstall']").trigger("click");
+    await flushPromises();
+    expect(extUninstall).toHaveBeenCalledWith("querya.old-ext");
+    expect(extRegistryScan).toHaveBeenCalledTimes(2);
+    expect(wrapper.get("[data-testid='ext-section'] .msg").text()).toContain(
+      "Removed querya.old-ext",
+    );
+  });
+});
