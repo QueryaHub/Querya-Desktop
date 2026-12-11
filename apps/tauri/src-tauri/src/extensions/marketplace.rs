@@ -28,9 +28,15 @@ pub const SUPPORTED_SCHEMA: i64 = 1;
 const DOWNLOAD_ATTEMPTS: usize = 2;
 
 /// One installable marketplace entry — the platform build resolved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The card fields (#2319) ride along: the UI shows name/description/
+/// publisher without a second round-trip.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
     pub id: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
     pub version: Option<String>,
     pub download_url: String,
     pub sha256: String,
@@ -92,6 +98,18 @@ pub fn parse_index(doc: &Value, platform: &str) -> Vec<MarketplaceEntry> {
         };
         out.push(MarketplaceEntry {
             id: id.to_owned(),
+            name: entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            description: entry
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            publisher: entry
+                .get("publisher")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             version: entry.get("version").and_then(Value::as_str).map(str::to_owned),
             download_url: download_url.to_owned(),
             sha256,
