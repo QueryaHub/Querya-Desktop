@@ -101,6 +101,35 @@ jobs:
           docker logs mysql-live
           exit 1
 
+      - name: Start PostgreSQL for the live tests
+        # Same idea as the MySQL step: the PG live tests (streaming,
+        # statement timeout, staging apply) used to skip without a server,
+        # so CI proved nothing about the PG path. The dev-stack init SQL
+        # seeds shop.* and types_showcase.* — the entrypoint runs it on
+        # first start. The wait is a host-side TCP probe plus a seeded-table
+        # check: the entrypoint's temporary server answers on a socket
+        # before the seed finishes, and the tests connect over TCP.
+        timeout-minutes: 5
+        run: |
+          docker run -d --name pg-live -p 5432:5432 \
+            -e POSTGRES_USER=querya \
+            -e POSTGRES_PASSWORD=querya \
+            -e POSTGRES_DB=querya \
+            -v "$GITHUB_WORKSPACE/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
+            postgres:16-alpine
+          for _ in $(seq 1 60); do
+            if (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; then
+              if docker exec pg-live psql -U querya -d querya \
+                   -tc "SELECT 1 FROM shop.customers LIMIT 1" >/dev/null 2>&1; then
+                echo "PostgreSQL is up and seeded"
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          docker logs pg-live
+          exit 1
+
       - name: cargo check
         working-directory: apps/tauri/src-tauri
         run: cargo check --locked
