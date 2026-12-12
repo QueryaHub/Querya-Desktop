@@ -2,7 +2,8 @@ use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
-    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView,
+    ErdSchema, MongoFindResult, MysqlObjectDetail, PostgresObjectDetail, RedisKeyMeta,
+    RedisKeyView,
     RedisScanPage, RedisScanPageWithMetas,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
@@ -1125,6 +1126,16 @@ pub async fn db_postgres_object_detail(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<PostgresObjectDetail, ConnectionError> {
     registry.postgres_object_detail(&id, &object_id)
+}
+
+/// MySQL function / procedure detail (#2109).
+#[tauri::command]
+pub async fn db_mysql_object_detail(
+    id: ConnectionId,
+    object_id: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MysqlObjectDetail, ConnectionError> {
+    registry.mysql_object_detail(&id, &object_id)
 }
 
 /// Shim: schema names via object tree roots.

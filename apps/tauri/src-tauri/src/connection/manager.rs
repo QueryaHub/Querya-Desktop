@@ -421,6 +421,18 @@ impl ConnectionRegistry {
         })
     }
 
+    /// MySQL function / procedure detail (#2109 — Flutter MysqlRoutineView
+    /// parity).
+    pub fn mysql_object_detail(
+        &self,
+        id: &ConnectionId,
+        object_id: &str,
+    ) -> ConnectionResult<super::mysql_object_detail::MysqlObjectDetail> {
+        self.with_mysql(id, |s| {
+            super::mysql_object_detail::fetch_detail(s, object_id)
+        })
+    }
+
     /// Driver-agnostic object tree for a live connection (SQLite first).
     pub fn object_tree(
         &self,
