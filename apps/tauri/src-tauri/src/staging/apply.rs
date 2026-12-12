@@ -393,6 +393,17 @@ fn fetch_mysql_column_types(
                 .map_err(|e| ApplyError::Metadata {
                     message: e.to_string(),
                 })?;
+            // #2268 review: the lossy fallback can collapse two distinct
+            // byte names onto one decoded key — fail loudly instead of
+            // silently typing one column with another's metadata (#2025).
+            if out.contains_key(&name) {
+                return Err(ApplyError::Metadata {
+                    message: format!(
+                        "column {name:?} decoded twice in {table_name} — \
+                         distinct VARBINARY names collapsed onto one key"
+                    ),
+                });
+            }
             out.insert(name, dt);
         }
         require_found(out, &table_name)
