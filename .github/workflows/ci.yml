@@ -217,7 +217,10 @@ jobs:
           cd apps/tauri/src-tauri
           cargo build --release --bin querya-ext-hello-panel
           cp target/release/querya-ext-hello-panel ../extensions/hello-panel/
-          cd ../..
+          # Back to the repo root — src-tauri is THREE levels down, and
+          # `$GITHUB_WORKSPACE` beats counting (`cd ../..` landed in apps/
+          # and the tester script "did not exist", #2361 dogfood run).
+          cd "$GITHUB_WORKSPACE"
           # The repo's tester build — `dart compile exe` refuses the app's
           # build-hook graph, so the script builds from a throwaway package
           # (#2307 review).
