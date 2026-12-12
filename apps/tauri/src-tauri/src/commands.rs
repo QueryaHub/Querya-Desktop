@@ -2,8 +2,8 @@ use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
-    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView,
-    RedisScanPage, RedisScanPageWithMetas,
+    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisDbKeyspace, RedisKeyMeta,
+    RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
@@ -211,6 +211,8 @@ pub fn db_connect_redis(
     port: u16,
     password: Option<String>,
     username: Option<String>,
+    // The connection's own db — the profile layer validates 0..255; the
+    // per-command override is the wider u16 (#2270 review).
     db: Option<u8>,
     id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -300,9 +302,22 @@ pub async fn redis_ping(
     registry.with_redis(&id, |s| s.ping())
 }
 
+/// #2270: the server's database list with per-db counts — the sidebar's
+/// `Databases (N)` rows (Flutter connections_panel_redis parity).
+#[tauri::command]
+pub async fn redis_keyspace(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Vec<RedisDbKeyspace>, ConnectionError> {
+    registry.with_redis(&id, |s| s.keyspace())
+}
+
+/// The redis commands take an optional db (#2270): the sidebar picks it,
+/// `None` keeps the connection's own db (the profile's index).
 #[tauri::command]
 pub async fn redis_scan(
     id: ConnectionId,
+    db: Option<u16>,
     cursor: Option<u64>,
     pattern: Option<String>,
     count: Option<u32>,
@@ -310,6 +325,7 @@ pub async fn redis_scan(
 ) -> Result<RedisScanPage, ConnectionError> {
     registry.with_redis(&id, |s| {
         s.scan(
+            db,
             cursor.unwrap_or(0),
             pattern.as_deref(),
             count.map(|n| n as usize),
@@ -322,6 +338,7 @@ pub async fn redis_scan(
 #[tauri::command]
 pub async fn redis_scan_page(
     id: ConnectionId,
+    db: Option<u16>,
     cursor: Option<u64>,
     pattern: Option<String>,
     count: Option<u32>,
@@ -329,6 +346,7 @@ pub async fn redis_scan_page(
 ) -> Result<RedisScanPageWithMetas, ConnectionError> {
     registry.with_redis(&id, |s| {
         let page = s.scan(
+            db,
             cursor.unwrap_or(0),
             pattern.as_deref(),
             count.map(|n| n as usize),
@@ -336,7 +354,7 @@ pub async fn redis_scan_page(
         let metas = if page.keys.is_empty() {
             Vec::new()
         } else {
-            s.types_and_ttls(&page.keys)?
+            s.types_and_ttls(db, &page.keys)?
         };
         Ok(RedisScanPageWithMetas {
             next_cursor: page.next_cursor,
@@ -349,39 +367,43 @@ pub async fn redis_scan_page(
 #[tauri::command]
 pub async fn redis_get(
     id: ConnectionId,
+    db: Option<u16>,
     key: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Option<String>, ConnectionError> {
-    registry.with_redis(&id, |s| s.get(&key))
+    registry.with_redis(&id, |s| s.get(db, &key))
 }
 
 #[tauri::command]
 pub async fn redis_set(
     id: ConnectionId,
+    db: Option<u16>,
     key: String,
     value: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<(), ConnectionError> {
-    registry.with_redis(&id, |s| s.set(&key, &value))
+    registry.with_redis(&id, |s| s.set(db, &key, &value))
 }
 
 #[tauri::command]
 pub async fn redis_key_metas(
     id: ConnectionId,
+    db: Option<u16>,
     keys: Vec<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Vec<RedisKeyMeta>, ConnectionError> {
-    registry.with_redis(&id, |s| s.types_and_ttls(&keys))
+    registry.with_redis(&id, |s| s.types_and_ttls(db, &keys))
 }
 
 #[tauri::command]
 pub async fn redis_read_key(
     id: ConnectionId,
+    db: Option<u16>,
     key: String,
     key_type: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<RedisKeyView, ConnectionError> {
-    registry.with_redis(&id, |s| s.read_key(&key, key_type.as_deref()))
+    registry.with_redis(&id, |s| s.read_key(db, &key, key_type.as_deref()))
 }
 
 #[tauri::command]

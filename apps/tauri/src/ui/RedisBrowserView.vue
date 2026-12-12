@@ -12,11 +12,26 @@ import {
 } from "../api/redis";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
+import { useRedisDbStore } from "../stores/redisDb";
 import { QueryaIcon } from "./icons";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
+const redisDb = useRedisDbStore();
 const { selectedConnectionId } = storeToRefs(nav);
+
+/** The db this pane targets (#2270): the sidebar's pick when there is
+ * one, the connection profile's own db otherwise — Flutter's
+ * selectedRedisDb with the profile as its initial value. */
+const activeDb = computed(() => {
+  const id = selectedConnectionId.value;
+  if (!id) return 0;
+  const conn = connections.byId.get(id);
+  // The sqlite variant carries a path, no database (#2270).
+  const fallback =
+    conn && conn.driver !== "sqlite" ? Number(conn.database) || 0 : 0;
+  return redisDb.selectedDb(id, fallback);
+});
 
 const pattern = ref("*");
 const metas = ref<RedisKeyMeta[]>([]);
@@ -105,7 +120,9 @@ async function loadKeys(reset: boolean) {
       metas.value = [];
     }
     // #2291 S11: one IPC per page — scan + typed metas together.
+    // #2270: the db the sidebar picked (the profile's when unpicked).
     const page = await redisScanPage(id, {
+      db: activeDb.value,
       cursor: cursor.value,
       pattern: pattern.value.trim() || "*",
       count: 80,
@@ -227,7 +244,7 @@ async function selectKey(key: string) {
   const gen = ++keyGen;
   try {
     const knownType = metas.value.find((m) => m.key === key)?.keyType ?? null;
-    const payload = await redisReadKey(id, key, knownType);
+    const payload = await redisReadKey(id, key, knownType, activeDb.value);
     if (gen !== keyGen) return;
     view.value = payload;
     stringEdit.value = payload.keyType === "string" ? (payload.value ?? "") : "";
@@ -248,7 +265,7 @@ async function saveValue() {
   saving.value = true;
   keyError.value = null;
   try {
-    await redisSet(id, key, stringEdit.value);
+    await redisSet(id, key, stringEdit.value, activeDb.value);
     valueDirty.value = false;
     if (view.value?.keyType === "string") {
       view.value = { ...view.value, value: stringEdit.value };
@@ -261,6 +278,17 @@ async function saveValue() {
 }
 
 watch(selectedConnectionId, () => {
+  selectedKey.value = null;
+  view.value = null;
+  stringEdit.value = "";
+  void loadKeys(true);
+});
+
+/* The sidebar's db pick re-targets the pane (#2270) — the same reset a
+ * connection switch pays: selection cleared, list rescanned from the
+ * fresh cursor. loadGen/keyGen drop the stale pages if this races a
+ * load, so a fast db switch cannot paint the old db's keys. */
+watch(activeDb, () => {
   selectedKey.value = null;
   view.value = null;
   stringEdit.value = "";

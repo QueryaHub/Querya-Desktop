@@ -6,7 +6,9 @@
  * both copies. This component is the single copy; the panel renders it
  * inside each list.
  */
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
+import { formatConnectionError } from "../api/connection";
+import { redisKeyspace, type RedisDbKeyspace } from "../api/redis";
 import {
   connTargetText,
   useConnectionsStore,
@@ -17,6 +19,7 @@ import {
   useShellNavStore,
 } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import { useRedisDbStore } from "../stores/redisDb";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
 import TreeSearchInput from "./TreeSearchInput.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
@@ -32,9 +35,55 @@ const emit = defineEmits<{
 const connections = useConnectionsStore();
 const nav = useShellNavStore();
 const tree = useObjectTreeStore();
+const redisDb = useRedisDbStore();
 
 const active = computed(() => props.conn.id === nav.selectedConnectionId);
 const expanded = computed(() => nav.isExpanded(props.conn.id));
+
+/* #2270: the sidebar's redis branch is the db picker — Flutter's
+ * connections_panel_redis tile parity (Databases (N) + per-db key
+ * counts). Loaded lazily on first expand; a denied CONFIG falls back
+ * server-side (16), so the only failure worth showing is a dead server. */
+const redisKeyspaces = ref<RedisDbKeyspace[] | null>(null);
+const redisKeyspacesLoading = ref(false);
+const redisKeyspacesError = ref<string | null>(null);
+
+async function loadRedisKeyspaces() {
+  if (redisKeyspaces.value || redisKeyspacesLoading.value) return;
+  redisKeyspacesLoading.value = true;
+  redisKeyspacesError.value = null;
+  try {
+    redisKeyspaces.value = await redisKeyspace(props.conn.id);
+  } catch (err) {
+    redisKeyspacesError.value = formatConnectionError(err);
+  } finally {
+    redisKeyspacesLoading.value = false;
+  }
+}
+
+watch(
+  expanded,
+  (v) => {
+    if (v && props.conn.driver === "redis") void loadRedisKeyspaces();
+  },
+  { immediate: true },
+);
+
+/** The profile's own db — the fallback highlight target (#2270). The
+ * sqlite variant carries a path, no database; only the redis branch of
+ * the tree calls this. */
+function profileDb(conn: LiveConnection): number {
+  return conn.driver === "sqlite" ? 0 : Number(conn.database) || 0;
+}
+
+function isRedisDbSelected(db: number): boolean {
+  return redisDb.selectedDb(props.conn.id, profileDb(props.conn)) === db;
+}
+
+function onRedisDbClick(db: number) {
+  redisDb.select(props.conn.id, db);
+  connections.select(props.conn.id);
+}
 
 /* Flutter connection-tile meta (connections_panel_sidebar.dart:223-232).
  * Hostless rows render nothing, so the Tauri-only "demo" marker for mock
@@ -128,10 +177,40 @@ function treeState(connId: string) {
       data-testid="redis-db-tree"
     >
       <div class="tree-header">
-        <span class="tree-label">DATABASE</span>
+        <span class="tree-label"
+          >DATABASES{{
+            redisKeyspaces ? ` (${redisKeyspaces.length})` : ""
+          }}</span
+        >
       </div>
-      <ul class="nodes">
-        <li class="redis-db">db{{ conn.database ?? "0" }}</li>
+      <p v-if="redisKeyspacesLoading" class="hint">Loading…</p>
+      <p v-else-if="redisKeyspacesError" class="hint err">
+        {{ redisKeyspacesError }}
+      </p>
+      <ul
+        v-else-if="redisKeyspaces"
+        class="nodes"
+        role="tree"
+        :aria-label="`Redis databases for ${conn.name}`"
+      >
+        <li
+          v-for="db in redisKeyspaces"
+          :key="db.db"
+          class="redis-db"
+          :class="{ 'db-selected': isRedisDbSelected(db.db) }"
+        >
+          <button
+            type="button"
+            class="db-btn"
+            :aria-current="isRedisDbSelected(db.db) ? 'true' : undefined"
+            @click="onRedisDbClick(db.db)"
+          >
+            db{{ db.db }}
+            <span class="db-count"
+              >{{ db.keys }} {{ db.keys === 1 ? "key" : "keys" }}</span
+            >
+          </button>
+        </li>
       </ul>
     </div>
     <div
@@ -355,5 +434,41 @@ function treeState(connId: string) {
 
 .nodes {
   margin: 4px 0 0;
+}
+
+/* #2270: the redis db rows — tree-row chrome with the count badge
+ * trailing (Flutter _RedisDatabaseNode's trailing badge parity). The
+ * selected row carries the tree pill; the mongo branch's bare `li` has
+ * no button and is untouched by these selectors. */
+.redis-db .db-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-foreground);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: var(--q-tree-pill-radius);
+  cursor: pointer;
+}
+
+.redis-db .db-btn:hover {
+  background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
+}
+
+.redis-db .db-count {
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.redis-db.db-selected .db-btn {
+  background: var(--q-tree-pill-fill);
+  box-shadow: inset 0 0 0 1px var(--q-tree-pill-border);
 }
 </style>
