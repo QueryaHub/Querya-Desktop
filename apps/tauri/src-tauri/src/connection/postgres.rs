@@ -78,7 +78,8 @@ impl PostgresSession {
         &self,
         sql: &str,
         limit: Option<usize>,
-        emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()>,
+        // #2267: the bound comes from the query-side hand-off future.
+        emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         self.with_pool(|pool| {
             super::postgres_query::execute_streaming(pool, sql, limit, None, emit)
