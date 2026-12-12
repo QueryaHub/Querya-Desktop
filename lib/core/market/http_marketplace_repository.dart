@@ -299,9 +299,9 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
     }
   }
 
-  /// The per-URL archive cache (#2306): `<extensions>/../archive_cache/
-  /// <basename>`. Best-effort — a filesystem hiccup degrades to
-  /// download-every-time, never a failed install.
+  /// The per-URL archive cache (#2306): `<extensions>/../archive_cache/`
+  /// holding the `<basename>` of the URL. Best-effort — a filesystem
+  /// hiccup degrades to download-every-time, never a failed install.
   Future<File?> _archiveCacheFile(String url) async {
     try {
       final extensionsDir = await ExtensionPaths.extensionsDirectory();
