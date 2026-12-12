@@ -211,6 +211,8 @@ pub fn db_connect_redis(
     port: u16,
     password: Option<String>,
     username: Option<String>,
+    // The connection's own db — the profile layer validates 0..255; the
+    // per-command override is the wider u16 (#2270 review).
     db: Option<u8>,
     id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -315,7 +317,7 @@ pub async fn redis_keyspace(
 #[tauri::command]
 pub async fn redis_scan(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     cursor: Option<u64>,
     pattern: Option<String>,
     count: Option<u32>,
@@ -336,7 +338,7 @@ pub async fn redis_scan(
 #[tauri::command]
 pub async fn redis_scan_page(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     cursor: Option<u64>,
     pattern: Option<String>,
     count: Option<u32>,
@@ -365,7 +367,7 @@ pub async fn redis_scan_page(
 #[tauri::command]
 pub async fn redis_get(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     key: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Option<String>, ConnectionError> {
@@ -375,7 +377,7 @@ pub async fn redis_get(
 #[tauri::command]
 pub async fn redis_set(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     key: String,
     value: String,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -386,7 +388,7 @@ pub async fn redis_set(
 #[tauri::command]
 pub async fn redis_key_metas(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     keys: Vec<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<Vec<RedisKeyMeta>, ConnectionError> {
@@ -396,7 +398,7 @@ pub async fn redis_key_metas(
 #[tauri::command]
 pub async fn redis_read_key(
     id: ConnectionId,
-    db: Option<u8>,
+    db: Option<u16>,
     key: String,
     key_type: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
