@@ -73,7 +73,8 @@ impl MongoSession {
 
     pub fn ping(&self) -> ConnectionResult<String> {
         self.with_client(|client| {
-            runtime::block_on(async {
+            let client = client.clone();
+            runtime::block_on_handed_off(async move {
                 client
                     .database("admin")
                     .run_command(doc! { "ping": 1 })
@@ -86,7 +87,8 @@ impl MongoSession {
 
     pub fn list_databases(&self) -> ConnectionResult<Vec<String>> {
         self.with_client(|client| {
-            runtime::block_on(async {
+            let client = client.clone();
+            runtime::block_on_handed_off(async move {
                 client
                     .list_database_names()
                     .await
@@ -101,9 +103,13 @@ impl MongoSession {
             return Err(ConnectionError::invalid_config("mongo database is empty"));
         }
         self.with_client(|client| {
-            runtime::block_on(async {
+            let client = client.clone();
+            // #2267: the hand-off future must be Send + 'static — the
+            // database name is owned for the call.
+            let db = db.to_owned();
+            runtime::block_on_handed_off(async move {
                 client
-                    .database(db)
+                    .database(&db)
                     .list_collection_names()
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
@@ -142,11 +148,16 @@ impl MongoSession {
         };
 
         self.with_client(|client| {
-            runtime::block_on(async {
+            let client = client.clone();
+            // #2267: the hand-off future must be Send + 'static — the
+            // database and collection names are owned for the call.
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
                 let options = FindOptions::builder().limit(limit).build();
                 let mut cursor = client
-                    .database(db)
-                    .collection::<Document>(coll)
+                    .database(&db)
+                    .collection::<Document>(&coll)
                     .find(filter)
                     .with_options(options)
                     .await
