@@ -83,9 +83,9 @@ jobs:
         # information_schema strings arrive as VARBINARY there, and without
         # a server the live tests skip and CI proves nothing. The container
         # mirrors ci.yml's live-MySQL step (querya/querya/querya) and keeps
-        # MySQL 8's default caching_sha2_password: sqlx does the RSA
-        # full-auth exchange over plaintext, the same route the dev-stack
-        # 8.4 container takes.
+        # MySQL 8's default caching_sha2_password: sqlx completes the full
+        # auth with the password over the container's auto-generated TLS —
+        # the same route the dev-stack 8.4 container takes.
         timeout-minutes: 5
         run: |
           docker run -d --name mysql-live -p 3306:3306 \
