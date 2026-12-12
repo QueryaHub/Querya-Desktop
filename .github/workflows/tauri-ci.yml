@@ -78,6 +78,29 @@ jobs:
         with:
           workspaces: apps/tauri/src-tauri -> target
 
+      - name: Start MySQL for the live introspection tests
+        # #2268: the tree decode is only proven against a real MySQL 8 —
+        # information_schema strings arrive as VARBINARY there, and without
+        # a server the live tests skip and CI proves nothing. The container
+        # mirrors ci.yml's live-MySQL step (querya/querya/querya).
+        timeout-minutes: 5
+        run: |
+          docker run -d --name mysql-live -p 3306:3306 \
+            -e MYSQL_ROOT_PASSWORD=root \
+            -e MYSQL_DATABASE=querya \
+            -e MYSQL_USER=querya \
+            -e MYSQL_PASSWORD=querya \
+            mysql:8.0 --default-authentication-plugin=mysql_native_password
+          for _ in $(seq 1 60); do
+            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+              echo "MySQL is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs mysql-live
+          exit 1
+
       - name: cargo check
         working-directory: apps/tauri/src-tauri
         run: cargo check --locked
