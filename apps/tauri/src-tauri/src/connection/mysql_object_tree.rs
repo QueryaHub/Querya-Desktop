@@ -3,13 +3,12 @@
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
-use super::mysql::MysqlSession;
+use super::mysql::{decode_opt_text, decode_text, MysqlSession};
 use super::object_tree::{
     column_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider, ParsedObjectId,
     SqlObjectKind, SqlObjectNode,
 };
 use super::runtime;
-use sqlx::Row;
 
 const DRIVER: DriverKind = DriverKind::Mysql;
 
@@ -159,6 +158,11 @@ impl MysqlObjectTree {
         // information_schema.COLUMNS read (COLUMN_TYPE + defaults + key)
         // stays for the detail view. #2282 review: the TABLE_TYPE filter
         // keeps a same-named table/view pair from merging.
+        //
+        // #2268 review: COLUMNS has no TABLE_TYPE column — the filter
+        // referenced a column that does not exist, and the query never ran
+        // against a live MySQL (the tree aborted on the VARBINARY decode
+        // before reaching it). Join TABLES so the #2282 separation is real.
         let schema_owned = schema.to_owned();
         let table_owned = table.to_owned();
         let parent_owned = parent_id.to_owned();
@@ -166,11 +170,14 @@ impl MysqlObjectTree {
         let names = self.session.with_pool(|pool| {
             runtime::block_on(async {
                 let rows = sqlx::query(
-                    "SELECT COLUMN_NAME
-                     FROM information_schema.COLUMNS
-                     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-                       AND FIND_IN_SET(TABLE_TYPE, ?)
-                     ORDER BY ORDINAL_POSITION",
+                    "SELECT C.COLUMN_NAME
+                     FROM information_schema.COLUMNS C
+                     JOIN information_schema.TABLES T
+                       ON T.TABLE_SCHEMA = C.TABLE_SCHEMA
+                      AND T.TABLE_NAME = C.TABLE_NAME
+                     WHERE C.TABLE_SCHEMA = ? AND C.TABLE_NAME = ?
+                       AND FIND_IN_SET(T.TABLE_TYPE, ?)
+                     ORDER BY C.ORDINAL_POSITION",
                 )
                 .bind(&schema_owned)
                 .bind(&table_owned)
@@ -211,17 +218,23 @@ impl MysqlObjectTree {
         let types = table_types(kind).join(",");
         self.session.with_pool(|pool| {
             runtime::block_on(async {
+                // #2268 review: the COLUMNS↔TABLES join makes #2282's
+                // TABLE_TYPE filter real here too (COLUMNS has no such
+                // column — see list_columns).
                 let rows = sqlx::query(
-                    "SELECT COLUMN_NAME,
-                            COLUMN_TYPE,
-                            IS_NULLABLE,
-                            COLUMN_KEY,
-                            COLUMN_DEFAULT,
-                            ORDINAL_POSITION
-                     FROM information_schema.COLUMNS
-                     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-                       AND FIND_IN_SET(TABLE_TYPE, ?)
-                     ORDER BY ORDINAL_POSITION",
+                    "SELECT C.COLUMN_NAME,
+                            C.COLUMN_TYPE,
+                            C.IS_NULLABLE,
+                            C.COLUMN_KEY,
+                            C.COLUMN_DEFAULT,
+                            C.ORDINAL_POSITION
+                     FROM information_schema.COLUMNS C
+                     JOIN information_schema.TABLES T
+                       ON T.TABLE_SCHEMA = C.TABLE_SCHEMA
+                      AND T.TABLE_NAME = C.TABLE_NAME
+                     WHERE C.TABLE_SCHEMA = ? AND C.TABLE_NAME = ?
+                       AND FIND_IN_SET(T.TABLE_TYPE, ?)
+                     ORDER BY C.ORDINAL_POSITION",
                 )
                 .bind(&schema)
                 .bind(&table)
@@ -273,38 +286,17 @@ fn mysql_err(e: impl ToString) -> ConnectionError {
     ConnectionError::driver(DriverKind::Mysql, e.to_string())
 }
 
-/// MySQL 8 reports information_schema string columns as `VARBINARY` on the
-/// wire, and `Row::get::<String>` panics on that mismatch (#2268) — fatal
-/// under `panic = "abort"`, which turns one bad row into a dead app instead
-/// of a failed command. Decode through `String`, then raw bytes, so a
-/// genuine decode failure still reaches the caller as a driver error (the
-/// tree renders an error row) instead of killing the process.
-///
-/// The byte fallback is lossy on purpose (#2268 review): two VARBINARY
-/// names differing only in invalid-UTF-8 bytes collapse onto one tree id.
-/// That is tolerable for metadata identity — ids also carry driver, kind,
-/// schema and parent, and a collision can only merge two rows of the same
-/// listing, never mis-parent a node.
+/// [`decode_text`](super::mysql::decode_text) mapped into the tree's error
+/// taxonomy — a genuine decode failure reaches the caller as a driver error
+/// (the tree renders an error row) instead of a panic (#2268).
 fn text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<String> {
-    row.try_get::<String, _>(index)
-        .or_else(|e| {
-            row.try_get::<Vec<u8>, _>(index)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .map_err(|_| e)
-        })
-        .map_err(mysql_err)
+    decode_text(row, index).map_err(mysql_err)
 }
 
-/// [`text`] for a nullable column (COLUMN_DEFAULT): SQL NULL stays `None`,
-/// the VARBINARY fallback applies to a present value only.
+/// [`decode_text`](super::mysql::decode_text) for a nullable column
+/// (COLUMN_DEFAULT): SQL NULL stays `None`.
 fn opt_text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<Option<String>> {
-    row.try_get::<Option<String>, _>(index)
-        .or_else(|e| {
-            row.try_get::<Option<Vec<u8>>, _>(index)
-                .map(|o| o.map(|b| String::from_utf8_lossy(&b).into_owned()))
-                .map_err(|_| e)
-        })
-        .map_err(mysql_err)
+    decode_opt_text(row, index).map_err(mysql_err)
 }
 
 #[cfg(test)]
