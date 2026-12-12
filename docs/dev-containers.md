@@ -251,22 +251,28 @@ scripts/ci/test_sections.sh check                        # every test is in a se
 ### The live MySQL test
 
 `test/core/database/stream_take_drain_test.dart` talks to a real MySQL on
-`127.0.0.1` and **skips** when there is none or when it cannot log in. It reads
-`MYSQL_PORT` (default 3306), `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE`
-(defaults `querya`) and connects **without TLS**: the stack's MySQL 8.4
-(`caching_sha2_password`) refuses the plaintext auth and the client escalates
-to TLS on its own (#2269). The `live-tests` compose profile starts the server
-CI uses — MySQL 8.0, the same caching_sha2 default — on its own port:
+`127.0.0.1` and **skips** when there is none or when it cannot log in (CI
+sets `MYSQL_REQUIRE_LIVE=1` for the gated runs — a silently skipped live
+test would make the gate vacuous). It reads `MYSQL_PORT` (default 3306),
+`MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE` (defaults `querya`) and
+connects **without TLS**: the stack's MySQL 8.4 (`caching_sha2_password`)
+refuses the plaintext auth and the client escalates to TLS on its own
+(#2269). The `live-tests` compose profile starts the pair CI proves —
+MySQL 8.0 on own ports: 3307 `mysql-live` with the caching_sha2 default
+(the escalation path), 3308 `mysql-live-plain` with `mysql_native_password`
+(the plaintext counterpart, what the pre-#2269 container proved):
 
 ```bash
 cd docker
-docker compose --profile live-tests up -d --wait mysql-live     # host port 3307, MYSQL_LIVE_PORT to change
+docker compose --profile live-tests up -d --wait mysql-live mysql-live-plain
 cd ..
-MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
+MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart  # escalation
+MYSQL_PORT=3308 flutter test test/core/database/stream_take_drain_test.dart  # plaintext
 ```
 
-Inside the dev container the start script forwards `localhost:3307` to it when
-the service is running (re-run the script after starting the profile).
+Inside the dev container the start script forwards `localhost:3307` and
+`localhost:3308` when the services are running (re-run the script after
+starting the profile).
 
 ### Testing an extension
 
