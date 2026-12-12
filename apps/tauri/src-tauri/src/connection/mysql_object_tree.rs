@@ -84,19 +84,18 @@ impl MysqlObjectTree {
                 .await
                 .map_err(mysql_err)?;
 
-                Ok(rows
-                    .into_iter()
+                rows.into_iter()
                     .map(|r| {
-                        let name: String = r.get(0);
-                        SqlObjectNode::new(
+                        let name = text(&r, 0)?;
+                        Ok(SqlObjectNode::new(
                             schema_id(DRIVER, &name),
                             name.clone(),
                             SqlObjectKind::Schema,
                             Some(name),
                             None,
-                        )
+                        ))
                     })
-                    .collect())
+                    .collect::<ConnectionResult<Vec<_>>>()
             })
         })
     }
@@ -121,11 +120,16 @@ impl MysqlObjectTree {
                 .await
                 .map_err(mysql_err)?;
 
-                Ok(rows
+                // Decode first, filter second: the decode can fail (#2268)
+                // and `filter_map` has no error channel.
+                let decoded: Vec<(String, String)> = rows
                     .into_iter()
-                    .filter_map(|r| {
-                        let name: String = r.get(0);
-                        let table_type: String = r.get(1);
+                    .map(|r| Ok((text(&r, 0)?, text(&r, 1)?)))
+                    .collect::<ConnectionResult<_>>()?;
+
+                Ok(decoded
+                    .into_iter()
+                    .filter_map(|(name, table_type)| {
                         let kind = match table_type.as_str() {
                             "VIEW" | "SYSTEM VIEW" => SqlObjectKind::View,
                             "BASE TABLE" => SqlObjectKind::Table,
@@ -174,7 +178,10 @@ impl MysqlObjectTree {
                 .fetch_all(pool)
                 .await
                 .map_err(mysql_err)?;
-                let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+                let names: Vec<String> = rows
+                    .iter()
+                    .map(|r| text(r, 0))
+                    .collect::<ConnectionResult<_>>()?;
                 Ok(names)
             })
         })?;
@@ -231,11 +238,11 @@ impl MysqlObjectTree {
                 let mut primary_keys = Vec::new();
                 let mut pk_pos = 0i32;
                 for r in rows {
-                    let name: String = r.get(0);
-                    let data_type: String = r.get(1);
-                    let nullable: String = r.get(2);
-                    let key: String = r.get(3);
-                    let default_value: Option<String> = r.get(4);
+                    let name = text(&r, 0)?;
+                    let data_type = text(&r, 1)?;
+                    let nullable = text(&r, 2)?;
+                    let key = text(&r, 3)?;
+                    let default_value = opt_text(&r, 4)?;
                     let is_primary_key = key == "PRI";
                     if is_primary_key {
                         pk_pos += 1;
@@ -264,4 +271,150 @@ impl MysqlObjectTree {
 
 fn mysql_err(e: impl ToString) -> ConnectionError {
     ConnectionError::driver(DriverKind::Mysql, e.to_string())
+}
+
+/// MySQL 8 reports information_schema string columns as `VARBINARY` on the
+/// wire, and `Row::get::<String>` panics on that mismatch (#2268) — fatal
+/// under `panic = "abort"`, which turns one bad row into a dead app instead
+/// of a failed command. Decode through `String`, then raw bytes, so a
+/// genuine decode failure still reaches the caller as a driver error (the
+/// tree renders an error row) instead of killing the process.
+fn text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<String> {
+    row.try_get::<String, _>(index)
+        .or_else(|e| {
+            row.try_get::<Vec<u8>, _>(index)
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .map_err(|_| e)
+        })
+        .map_err(mysql_err)
+}
+
+/// [`text`] for a nullable column (COLUMN_DEFAULT): SQL NULL stays `None`,
+/// the VARBINARY fallback applies to a present value only.
+fn opt_text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<Option<String>> {
+    row.try_get::<Option<String>, _>(index)
+        .or_else(|e| {
+            row.try_get::<Option<Vec<u8>>, _>(index)
+                .map(|o| o.map(|b| String::from_utf8_lossy(&b).into_owned()))
+                .map_err(|_| e)
+        })
+        .map_err(mysql_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::mysql::{open_mysql, MysqlConnectParams};
+
+    /// MySQL 8 reports information_schema strings as VARBINARY (#2268):
+    /// every `Row::get::<String>` in the tree used to panic, and the
+    /// release profile's panic=abort took the whole app down. Gated on a
+    /// live MySQL like the other live tests.
+    fn live_params() -> Option<MysqlConnectParams> {
+        if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
+            return None;
+        }
+        let host = std::env::var("QUERYA_MYSQL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_MYSQL_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(3306);
+        let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
+        let password =
+            std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        Some(MysqlConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
+            id: None,
+            ssl_mode: None,
+        })
+    }
+
+    /// Seeds a probe table so all four decode paths run against real
+    /// information_schema rows, then walks schemas → relations → columns →
+    /// describe. Every step used to be a panic site.
+    #[test]
+    fn live_mysql_tree_survives_varbinary_metadata() {
+        let Some(params) = live_params() else {
+            eprintln!("skip mysql tree live test (QUERYA_SKIP_MYSQL)");
+            return;
+        };
+        let session = match open_mysql(params) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip mysql tree live test: {e}");
+                return;
+            }
+        };
+        let tree = MysqlObjectTree::new(session.clone_handle());
+
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::query(
+                        "CREATE TABLE IF NOT EXISTS querya_tree_probe (
+                            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                            label VARCHAR(64) NOT NULL,
+                            note VARCHAR(64) NULL DEFAULT 'n'
+                        )",
+                    )
+                    .execute(pool)
+                    .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("seed probe table");
+
+        // #2268's panic site: SCHEMA_NAME arrives as VARBINARY.
+        let schemas = tree.list_children(None).expect("schemas decode");
+        assert!(!schemas.is_empty(), "expected a non-system schema");
+
+        let probe_schema = schemas
+            .iter()
+            .find(|s| s.name == session.database())
+            .or_else(|| schemas.first())
+            .expect("probe schema");
+        let relations = tree
+            .list_children(Some(&probe_schema.id))
+            .expect("relations decode");
+        let probe = relations
+            .iter()
+            .find(|r| r.name == "querya_tree_probe")
+            .expect("probe table listed");
+        assert!(matches!(probe.kind, SqlObjectKind::Table));
+
+        let columns = tree
+            .list_children(Some(&probe.id))
+            .expect("columns decode");
+        let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["id", "label", "note"]);
+
+        let described = tree.describe(&probe.id).expect("describe decodes");
+        assert_eq!(described.columns.len(), 3);
+        let note = described
+            .columns
+            .iter()
+            .find(|c| c.name == "note")
+            .expect("note column");
+        assert!(note.is_nullable);
+        assert_eq!(note.default_value.as_deref(), Some("n"));
+        assert_eq!(described.primary_keys, vec!["id".to_string()]);
+
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::query("DROP TABLE IF EXISTS querya_tree_probe")
+                        .execute(pool)
+                        .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("drop probe table");
+    }
 }
