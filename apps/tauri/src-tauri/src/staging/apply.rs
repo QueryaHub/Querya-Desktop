@@ -10,7 +10,7 @@ use super::dml::{
     TableMutationPlan,
 };
 use super::StagingBuffer;
-use crate::connection::mysql::MySqlPool;
+use crate::connection::mysql::{decode_text, MySqlPool};
 use crate::connection::postgres::PgPool;
 use crate::connection::runtime;
 use rusqlite::Connection;
@@ -364,8 +364,17 @@ fn fetch_mysql_column_types(
         })?;
         let mut out = ColumnTypes::new();
         for r in rows {
-            let name: String = r.get("name");
-            let dt: String = r.get("dt");
+            // #2268: information_schema strings arrive as VARBINARY/BLOB —
+            // the shared tolerant decode, mapped into ApplyError like the
+            // driver errors above.
+            let name = decode_text(&r, 0)
+                .map_err(|e| ApplyError::Metadata {
+                    message: e.to_string(),
+                })?;
+            let dt = decode_text(&r, 1)
+                .map_err(|e| ApplyError::Metadata {
+                    message: e.to_string(),
+                })?;
             out.insert(name, dt);
         }
         require_found(out, table_name)
