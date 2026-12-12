@@ -397,7 +397,14 @@ mod timeout_tests {
 
     /// `SET SESSION max_execution_time` from #2022 must cancel a heavy
     /// SELECT server-side. Gated on a live MySQL like the other live tests.
-    const HEAVY_CTE: &str = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 3000000) SELECT count(*) FROM cnt";
+    ///
+    /// A 1000-row recursive CTE cross-joined four times (10^12 combinations)
+    /// — slower than any budget, and the recursion stays under MySQL's
+    /// default `cte_max_recursion_depth` (1000). The 3M-deep version aborted
+    /// at 1001 iterations (error 3636) before the 1 s budget could fire —
+    /// PG has no default depth cap, which is why its copy stays deep
+    /// (#2362 CI: the first live-MySQL run caught this).
+    const HEAVY_CTE: &str = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1000) SELECT count(*) FROM cnt a, cnt b, cnt c, cnt d";
 
     fn live_params() -> Option<MysqlConnectParams> {
         if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
