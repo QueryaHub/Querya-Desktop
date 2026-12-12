@@ -80,9 +80,11 @@ jobs:
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
             mysql:8.0 --default-authentication-plugin=mysql_native_password
+          # -h 127.0.0.1: the probe proves the TCP path the live test
+          # connects through, not just the in-container socket (#2365 review).
           for _ in $(seq 1 60); do
-            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null &&
-               docker exec mysql-plain mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+            if docker exec mysql-live mysqladmin -h 127.0.0.1 -uquerya -pquerya --silent ping 2>/dev/null &&
+               docker exec mysql-plain mysqladmin -h 127.0.0.1 -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
               exit 0
             fi
@@ -109,14 +111,17 @@ jobs:
             --concurrency="${{ runner.environment == 'self-hosted' && '2' || '4' }}" \
             "${paths[@]}"
 
-      # The plaintext profile path (#2269 review): the section run above hit
-      # the caching_sha2 server (escalation); this second run hits the
-      # native-password server, pinning that a plain connect still works
-      # without the escalation firing.
-      - name: Run the live database test against the plaintext server
+      # The live-test gate (#2365 review): the section run above may skip
+      # when no server answers; this step runs the live test against BOTH
+      # auth servers with MYSQL_REQUIRE_LIVE=1, so a dead container fails
+      # the job instead of silently no-opping. 3306 = caching_sha2 (the
+      # escalation path), 3307 = native (the plaintext path the pre-#2269
+      # container proved — the escalation must not swallow a plain connect).
+      - name: Run the live database test against both auth servers
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
         run: |
-          MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
+          MYSQL_PORT=3306 MYSQL_REQUIRE_LIVE=1 flutter test test/core/database/stream_take_drain_test.dart
+          MYSQL_PORT=3307 MYSQL_REQUIRE_LIVE=1 flutter test test/core/database/stream_take_drain_test.dart
 
   # Single required check for the whole suite: passes only when every section did.
   # The dogfood job joins the gate (#2307 review): an action step that
