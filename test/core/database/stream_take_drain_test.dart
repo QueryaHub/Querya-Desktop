@@ -88,6 +88,10 @@ void main() {
       () async {
         final port =
             int.tryParse(Platform.environment['MYSQL_PORT'] ?? '') ?? 3306;
+        // CI sets this when the live server is part of the job (#2365
+        // review): a silently skipped live test would make the gate
+        // vacuous — the failure has to surface instead.
+        final requireLive = Platform.environment['MYSQL_REQUIRE_LIVE'] == '1';
         try {
           final probe = await Socket.connect(
             '127.0.0.1',
@@ -96,6 +100,12 @@ void main() {
           );
           await probe.close();
         } catch (_) {
+          if (requireLive) {
+            fail(
+              'MySQL is not listening on 127.0.0.1:$port '
+              '(MYSQL_REQUIRE_LIVE=1)',
+            );
+          }
           markTestSkipped('MySQL is not listening on 127.0.0.1:$port');
           return;
         }
@@ -113,6 +123,12 @@ void main() {
         try {
           await conn.connect(connectTimeoutMs: 3000);
         } catch (e) {
+          if (requireLive) {
+            fail(
+              'MySQL on 127.0.0.1:$port failed to connect with test '
+              'credentials (MYSQL_REQUIRE_LIVE=1): $e',
+            );
+          }
           markTestSkipped(
             'MySQL on 127.0.0.1:$port failed to connect with test credentials: $e',
           );

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show SecurityContext;
 
 import 'package:flutter/foundation.dart';
+import 'package:mysql_client/exception.dart';
 import 'package:mysql_client/mysql_client.dart';
 import 'package:querya_desktop/core/database/statement_queue.dart';
 import 'package:querya_desktop/core/database/database_error_mapper.dart';
@@ -261,36 +263,38 @@ class MysqlConnection with SshTunnelHost {
         final securityContext = buildSecurityContext(sslPaths);
         final effectiveHost = sshTunnelHandle?.localHost ?? parsed.host;
         final effectivePort = sshTunnelHandle?.localPort ?? parsed.port;
-        opened = await MySQLConnection.createConnection(
+        opened = await _createAndConnect(
           host: effectiveHost,
           port: effectivePort,
           userName: parsed.userName,
           password: parsed.password,
-          secure: sslMode.secure,
           databaseName: parsed.databaseName,
+          secure: sslMode.secure,
           securityContext: securityContext,
           sslVerifyCertificates: sslMode.verifyCertificates,
-          sslServerName: sslMode.verifyIdentity && parsed.host is String ? parsed.host : null,
+          sslServerName: sslMode.verifyIdentity && parsed.host is String
+              ? parsed.host
+              : null,
+          timeoutMs: connectTimeoutMs,
         );
         _conn = opened;
-        await opened.connect(timeoutMs: connectTimeoutMs);
       } else {
         final sslPaths =
             extractSslCertificatePathsFromString(effectiveConnectionString);
         final securityContext = buildSecurityContext(sslPaths);
         final effectiveHost = sshTunnelHandle?.localHost ?? host;
         final effectivePort = sshTunnelHandle?.localPort ?? port;
-        opened = await MySQLConnection.createConnection(
+        opened = await _createAndConnect(
           host: effectiveHost,
           port: effectivePort,
           userName: user,
           password: pass,
-          secure: useSSL || sslPaths.hasAny,
           databaseName: database,
+          secure: useSSL || sslPaths.hasAny,
           securityContext: securityContext,
+          timeoutMs: connectTimeoutMs,
         );
         _conn = opened;
-        await opened.connect(timeoutMs: connectTimeoutMs);
       }
       if (generation != _generation) throw _ConnectSuperseded();
       _isConnected = true;
@@ -325,6 +329,71 @@ class MysqlConnection with SshTunnelHost {
       rethrowMappedDatabaseError(e, st, driver: DatabaseDriver.mysql);
     }
   }
+
+  /// Create + connect with the #2269 auth escalation.
+  ///
+  /// The vendored mysql_client has no RSA public-key exchange —
+  /// caching_sha2_password full auth throws "supported only with secure
+  /// connections" before even inspecting the fast-auth status, while
+  /// Tauri's sqlx does the RSA exchange over plaintext. When the profile
+  /// has TLS off and the server insists on caching_sha2, reopen once with
+  /// `secure: true` (the dev-stack MySQL 8.4 container advertises SSL).
+  /// Plaintext stays the first attempt: profiles that work today —
+  /// TLS-less hosts, other auth plugins — keep working untouched, and an
+  /// explicit `ssl-mode=disable` is overridden only because this driver's
+  /// auth demands a secure channel; a server without SSL surfaces its own
+  /// error on the retry instead of silently changing the connection.
+  Future<MySQLConnection> _createAndConnect({
+    required dynamic host,
+    required int port,
+    required String userName,
+    required String password,
+    String? databaseName,
+    required bool secure,
+    SecurityContext? securityContext,
+    bool sslVerifyCertificates = false,
+    String? sslServerName,
+    required int timeoutMs,
+  }) async {
+    var escalated = false;
+    // One escalation at most: with `secure: true` the only outcomes are a
+    // live connection or the server's own error.
+    while (true) {
+      final opened = await MySQLConnection.createConnection(
+        host: host,
+        port: port,
+        userName: userName,
+        password: password,
+        secure: escalated || secure,
+        databaseName: databaseName,
+        securityContext: securityContext,
+        sslVerifyCertificates: sslVerifyCertificates,
+        sslServerName: sslServerName,
+      );
+      try {
+        await opened.connect(timeoutMs: timeoutMs);
+        return opened;
+      } on MySQLClientException catch (e) {
+        // Whatever the decision below, this attempt's half-shaken socket
+        // does not linger until GC.
+        try {
+          await opened.close();
+        } catch (closeError) {
+          logIgnored('mysql_connection', closeError);
+        }
+        if (escalated || secure || !isCachingSha2SecureRequired(e)) rethrow;
+        escalated = true;
+      }
+    }
+  }
+
+  /// The vendored driver's wording for the caching_sha2 full-auth refusal
+  /// (#2269). The package carries no error codes, so the message IS the
+  /// contract — pinned by a test.
+  @visibleForTesting
+  static bool isCachingSha2SecureRequired(MySQLClientException e) =>
+      e.message.contains(
+          'caching_sha2_password is supported only with secure connections');
 
   /// Parsed URI fields for `mysql://` / `mariadb://`.
   static ({
@@ -523,7 +592,8 @@ class MysqlConnection with SshTunnelHost {
         final pending = seam != null
             ? seam(sql, params, iterable, timeout)
             : c!.execute(sql, params, iterable);
-        final rs = timeout == null ? await pending : await pending.timeout(timeout);
+        final rs =
+            timeout == null ? await pending : await pending.timeout(timeout);
         _noteTransactionSql(sql);
         return rs;
       } on TimeoutException {

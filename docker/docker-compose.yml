@@ -17,7 +17,11 @@
 # ClickHouse  HTTP 8123 / native 9000    db querya  user querya  password querya
 #              tables: customers, products, orders, order_lines, events
 # MySQL 8.0  port 3307 (profile live-tests: docker compose --profile live-tests up -d)
-#              mysql_native_password, no TLS: for test/core/database/stream_take_drain_test.dart
+#              caching_sha2_password: for test/core/database/stream_take_drain_test.dart —
+#              the client escalates to TLS on its own (#2269)
+# MySQL 8.0  port 3308 (profile live-tests)
+#              mysql_native_password: the plaintext counterpart, what the
+#              pre-#2269 container proved (#2365 review)
 # SQLite      local file ./sqlite/data/querya.db
 #              tables: users, products, orders
 # ─────────────────────────────────────────────────────────────────────────
@@ -82,9 +86,10 @@ services:
       start_period: 30s
 
   # MySQL for the live database tests (profile `live-tests`, not started by a
-  # plain `docker compose up`): 8.0 with mysql_native_password, because the
-  # client in those tests connects without TLS and 8.4's default
-  # caching_sha2_password needs a secure connection. Same server CI starts.
+  # plain `docker compose up`): 8.0 with MySQL 8's default
+  # caching_sha2_password — the test client connects without TLS, so the
+  # plaintext auth is refused and the client escalates to TLS on its own
+  # (#2269). Same server CI starts.
   #   docker compose --profile live-tests up -d --wait mysql-live
   #   MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
   mysql-live:
@@ -99,6 +104,40 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-querya}
     ports:
       - "${MYSQL_LIVE_PORT:-3307}:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "127.0.0.1",
+          "-u${MYSQL_USER:-querya}",
+          "-p${MYSQL_PASSWORD:-querya}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # The plaintext counterpart (#2365 review): CI proves the plain connect
+  # against a native-password server (mysql-plain in ci.yml); this mirrors
+  # it locally so both auth paths run from the dev stack.
+  mysql-live-plain:
+    profiles: ["live-tests"]
+    image: mysql:8.0
+    container_name: querya-mysql-live-plain
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-querya}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-querya}
+      MYSQL_USER: ${MYSQL_USER:-querya}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-querya}
+    ports:
+      - "${MYSQL_LIVE_PLAIN_PORT:-3308}:3306"
     command:
       - --default-authentication-plugin=mysql_native_password
       - --character-set-server=utf8mb4
