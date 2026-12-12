@@ -798,7 +798,13 @@ mod timeout_tests {
 
     /// `statement_timeout` from #2022 must cancel a heavy query server-side.
     /// Gated on a live Postgres like the other live tests.
-    const HEAVY_CTE: &str = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 3000000) SELECT count(*) FROM cnt";
+    // A 1000-row recursive CTE cross-joined four times (10^12 combinations)
+    // — slower than any budget, and the recursion stays under MySQL's
+    // default `cte_max_recursion_depth` (1000) should this twin ever run
+    // against MySQL. The 3M-deep version was borderline: a fast runner could
+    // finish it inside the 1 s budget and the test would assert a timeout
+    // that never fired (#2362 review — the same fix the MySQL twin got).
+    const HEAVY_CTE: &str = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1000) SELECT count(*) FROM cnt a, cnt b, cnt c, cnt d";
 
     fn live_params() -> Option<PostgresConnectParams> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
