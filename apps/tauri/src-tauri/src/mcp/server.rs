@@ -155,20 +155,29 @@ impl QueryaMcpServer {
         // the destructive guard alone let INSERT/UPDATE…WHERE/DDL through.
         assert_read_only(&args.sql, driver).map_err(|e| e.to_string())?;
 
-        let mut columns = Vec::new();
-        let mut rows = Vec::new();
-        let mut truncated = false;
-        let mut row_count = 0u64;
-        let mut error: Option<String> = None;
+        // #2267: execute_query may hand the stream to the querya runtime,
+        // so the closure is owned + Send — the accumulator lives behind a
+        // mutex and the closure holds an Arc clone of it.
+        #[derive(Default)]
+        struct RunQueryOut {
+            columns: Vec<String>,
+            rows: Vec<Vec<Box<serde_json::value::RawValue>>>,
+            row_count: u64,
+            truncated: bool,
+            error: Option<String>,
+        }
+        let out = std::sync::Arc::new(std::sync::Mutex::new(RunQueryOut::default()));
+        let sink = std::sync::Arc::clone(&out);
 
         // read_only: the SQLite stream handle opens without write access,
         // so the database itself is the second gate under assert_read_only
         // (#2026; SQLite-file only — pg/mysql keep the SQL gate, see
         // ConnectionRegistry::execute_query).
         self.registry
-            .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, true, |ev| {
+            .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, true, move |ev| {
+                let mut out = sink.lock().expect("run_query output mutex");
                 match ev {
-                    QueryEvent::Columns { names } => columns = names,
+                    QueryEvent::Columns { names } => out.columns = names,
                     QueryEvent::Rows {
                         rows: chunk,
                         offset: _,
@@ -179,21 +188,35 @@ impl QueryaMcpServer {
                         let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
                             serde_json::from_str(chunk.get())
                                 .map_err(|e| ConnectionError::io(e.to_string()))?;
-                        rows.extend(parsed);
+                        out.rows.extend(parsed);
                     }
                     QueryEvent::Done {
                         row_count: n,
                         truncated: t,
                         ..
                     } => {
-                        row_count = n;
-                        truncated = t;
+                        out.row_count = n;
+                        out.truncated = t;
                     }
-                    QueryEvent::Error { error: err } => error = Some(err.to_string()),
+                    QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
                 }
                 Ok(())
             })
             .map_err(|e| e.to_string())?;
+
+        // The closure is consumed by the call above — the Arc has a single
+        // strong ref left, so the accumulator comes back by value.
+        let out_mutex = std::sync::Arc::into_inner(out)
+            .expect("run_query output Arc was not uniquely owned");
+        let RunQueryOut {
+            columns,
+            mut rows,
+            row_count,
+            truncated,
+            error,
+        } = out_mutex
+            .into_inner()
+            .expect("run_query output mutex");
 
         if let Some(message) = error {
             return Err(message);

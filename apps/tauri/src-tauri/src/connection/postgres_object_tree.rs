@@ -75,7 +75,8 @@ impl ObjectTreeProvider for PostgresObjectTree {
 impl PostgresObjectTree {
     fn list_schemas(&self) -> ConnectionResult<Vec<SqlObjectNode>> {
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT nspname
                      FROM pg_namespace
@@ -84,7 +85,7 @@ impl PostgresObjectTree {
                        AND nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'
                      ORDER BY nspname",
                 )
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
 
@@ -226,10 +227,11 @@ impl PostgresObjectTree {
             }
         };
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(sql)
                     .bind(&schema_owned)
-                    .fetch_all(pool)
+                    .fetch_all(&pool)
                     .await
                     .map_err(postgres_err)?;
 
@@ -265,11 +267,15 @@ impl PostgresObjectTree {
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         let schema_owned = schema.to_owned();
+        // #2267: the hand-off future must be Send + 'static — the SQL text
+        // is owned for the read, not borrowed from the parameter.
+        let sql = sql.to_owned();
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
-                let rows = sqlx::query(sql)
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
+                let rows = sqlx::query(&sql)
                     .bind(&schema_owned)
-                    .fetch_all(pool)
+                    .fetch_all(&pool)
                     .await
                     .map_err(postgres_err)?;
 
@@ -299,11 +305,15 @@ impl PostgresObjectTree {
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         let schema_owned = schema.to_owned();
+        // #2267: the hand-off future must be Send + 'static — the SQL text
+        // is owned for the read, not borrowed from the parameter.
+        let sql = sql.to_owned();
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
-                let rows = sqlx::query(sql)
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
+                let rows = sqlx::query(&sql)
                     .bind(&schema_owned)
-                    .fetch_all(pool)
+                    .fetch_all(&pool)
                     .await
                     .map_err(postgres_err)?;
 
@@ -350,7 +360,8 @@ impl PostgresObjectTree {
         let kinds = relation_kinds(kind);
         let parent = relation_id(DriverKind::Postgres, kind, schema, table);
         let names = self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT a.attname
                      FROM pg_attribute a
@@ -366,7 +377,7 @@ impl PostgresObjectTree {
                 .bind(&schema_owned)
                 .bind(&table_owned)
                 .bind(&kinds)
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
                 let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
@@ -399,7 +410,8 @@ impl PostgresObjectTree {
         // same-named table/view pair must not merge into one detail.
         let kinds = relation_kinds(kind);
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT a.attname,
                             pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -429,7 +441,7 @@ impl PostgresObjectTree {
                 .bind(&schema)
                 .bind(&table)
                 .bind(&kinds)
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
 
