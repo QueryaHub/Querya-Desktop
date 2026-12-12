@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
-use sqlx::{MySql, Pool};
+use sqlx::{MySql, Pool, Row};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -226,6 +226,38 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
         user: user.to_owned(),
         pool: Arc::new(Mutex::new(Some(pool))),
     })
+}
+
+/// MySQL 8 reports information_schema strings as `VARBINARY`/`BLOB` on the
+/// wire, and `Row::get::<String>` panics on that mismatch (#2268) — fatal
+/// under `panic = "abort"`, which turns one bad metadata row into a dead
+/// app instead of a failed command. Decode through `String`, then raw
+/// bytes. The lossy fallback is tolerable for metadata identity: ids also
+/// carry driver/kind/schema/parent, so a collision merges two rows of one
+/// listing, never mis-parents a node. Callers map the error into their own
+/// taxonomy; the object tree and the staging introspection share this
+/// because the whole MySQL family decodes metadata this way.
+pub fn decode_text(row: &sqlx::mysql::MySqlRow, index: usize) -> Result<String, sqlx::Error> {
+    row.try_get::<String, _>(index)
+        .or_else(|e| {
+            row.try_get::<Vec<u8>, _>(index)
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .map_err(|_| e)
+        })
+}
+
+/// [`decode_text`] for a nullable column (COLUMN_DEFAULT): SQL NULL stays
+/// `None`, the byte fallback applies to a present value only.
+pub fn decode_opt_text(
+    row: &sqlx::mysql::MySqlRow,
+    index: usize,
+) -> Result<Option<String>, sqlx::Error> {
+    row.try_get::<Option<String>, _>(index)
+        .or_else(|e| {
+            row.try_get::<Option<Vec<u8>>, _>(index)
+                .map(|o| o.map(|b| String::from_utf8_lossy(&b).into_owned()))
+                .map_err(|_| e)
+        })
 }
 
 #[cfg(test)]
