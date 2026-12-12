@@ -68,7 +68,7 @@ impl RedisSession {
     /// inside the session lock so a concurrent IPC cannot slip its own
     /// SELECT between this one and the command (the #1569 race, one
     /// socket later). `None` keeps the connection's own db.
-    fn select_db(c: &mut Connection, db: Option<u8>) -> ConnectionResult<()> {
+    fn select_db(c: &mut Connection, db: Option<u16>) -> ConnectionResult<()> {
         if let Some(db) = db {
             let _: () = redis::cmd("SELECT")
                 .arg(db)
@@ -111,7 +111,7 @@ impl RedisSession {
     /// SCAN subset — returns next cursor + key page (Flutter `scan` parity).
     pub fn scan(
         &self,
-        db: Option<u8>,
+        db: Option<u16>,
         cursor: u64,
         pattern: Option<&str>,
         count: Option<usize>,
@@ -137,7 +137,7 @@ impl RedisSession {
         })
     }
 
-    pub fn get(&self, db: Option<u8>, key: &str) -> ConnectionResult<Option<String>> {
+    pub fn get(&self, db: Option<u16>, key: &str) -> ConnectionResult<Option<String>> {
         self.with_connection(|c| {
             Self::select_db(c, db)?;
             c.get(key)
@@ -145,7 +145,7 @@ impl RedisSession {
         })
     }
 
-    pub fn set(&self, db: Option<u8>, key: &str, value: &str) -> ConnectionResult<()> {
+    pub fn set(&self, db: Option<u16>, key: &str, value: &str) -> ConnectionResult<()> {
         self.with_connection(|c| {
             Self::select_db(c, db)?;
             c.set::<_, _, ()>(key, value)
@@ -153,7 +153,7 @@ impl RedisSession {
         })
     }
 
-    pub fn key_type(&self, db: Option<u8>, key: &str) -> ConnectionResult<String> {
+    pub fn key_type(&self, db: Option<u16>, key: &str) -> ConnectionResult<String> {
         self.with_connection(|c| {
             Self::select_db(c, db)?;
             redis::cmd("TYPE")
@@ -163,7 +163,7 @@ impl RedisSession {
         })
     }
 
-    pub fn ttl(&self, db: Option<u8>, key: &str) -> ConnectionResult<i64> {
+    pub fn ttl(&self, db: Option<u16>, key: &str) -> ConnectionResult<i64> {
         self.with_connection(|c| {
             Self::select_db(c, db)?;
             redis::cmd("TTL")
@@ -179,7 +179,7 @@ impl RedisSession {
     /// single write + single read regardless of key count.
     pub fn types_and_ttls(
         &self,
-        db: Option<u8>,
+        db: Option<u16>,
         keys: &[String],
     ) -> ConnectionResult<Vec<RedisKeyMeta>> {
         if keys.is_empty() {
@@ -217,7 +217,7 @@ impl RedisSession {
     /// and flag truncation at the bound.
     pub fn read_key(
         &self,
-        db: Option<u8>,
+        db: Option<u16>,
         key: &str,
         known_type: Option<&str>,
     ) -> ConnectionResult<RedisKeyView> {
@@ -475,6 +475,9 @@ pub struct RedisConnectParams {
     pub port: u16,
     pub password: Option<String>,
     pub username: Option<String>,
+    /// The connection's OWN db — the profile layer validates 0..255
+    /// ("redis database index must be 0..255"); the per-command override
+    /// is wider (u16, the `CONFIG databases` width — #2270 review).
     pub db: Option<u8>,
     pub id: Option<ConnectionId>,
 }
