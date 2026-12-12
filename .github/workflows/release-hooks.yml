@@ -17,7 +17,7 @@ name: Release hooks
 # events made by that token do not start other workflows. A repository_dispatch
 # into another repository needs a token that can write there, so this needs the
 # secret QUERYA_DISPATCH_TOKEN (see docs/extension-registry.md); without it the
-# job only says so.
+# job fails loudly — a green job used to hide the contour stopping (#2307 E10).
 on:
   workflow_run:
     workflows: [Release]
@@ -66,8 +66,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::QUERYA_DISPATCH_TOKEN is not set, so the registry and the template were not told about $VERSION"
-            exit 0
+            # #2307 E10: the skip is loud — a green job used to hide the
+            # whole registry-notification contour silently stopping.
+            echo "::error::QUERYA_DISPATCH_TOKEN is not set, so the registry and the template were NOT told about $VERSION — set the secret or the contour stays dark"
+            exit 1
           fi
           for repo in QueryaHub/extensions QueryaHub/extension-template; do
             gh api "repos/${repo}/dispatches" -X POST \

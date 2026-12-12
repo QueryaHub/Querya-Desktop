@@ -236,7 +236,9 @@ class _ExtensionManagerContentState
       if (mounted) setState(() => _sideloadError = e.message);
     } catch (e, st) {
       if (mounted) {
-        setState(() => _sideloadError = failureMessage('Failed to install extension', e, where: 'ExtensionManagerDialog', stack: st));
+        setState(() => _sideloadError = failureMessage(
+            'Failed to install extension', e,
+            where: 'ExtensionManagerDialog', stack: st));
       }
     } finally {
       if (mounted) setState(() => _sideloading = false);
@@ -398,8 +400,12 @@ class _ExtensionManagerContentState
                       isInstalling: isInstalling,
                       installProgress: progress,
                       onUninstall: () => _uninstallExtension(manifest),
-                      onUpdate: hasUpdate && inRegistry != null
-                          ? () => _installExtension(inRegistry)
+                      // hasUpdate is only true when inRegistry != null
+                      // (line above) — the analyzer promotes it, so the
+                      // extra check was a dead always-true warning; the
+                      // closure still needs `!` (no promotion inside).
+                      onUpdate: hasUpdate
+                          ? () => _installExtension(inRegistry!)
                           : null,
                       compat: _compatFor(manifest),
                     );
@@ -464,71 +470,71 @@ class _ExtensionManagerContentState
                   retry: true,
                 )
               : _marketplace.isEmpty
-              ? (_query.isEmpty
-                  ? _buildMarketplaceMessage(
-                      // #2305: a fully-incompatible registry is NOT an
-                      // empty one — say which it is.
-                      (_marketplaceStats != null &&
-                              _marketplaceStats!.total > 0 &&
-                              _marketplaceStats!.kept == 0)
-                          ? 'Nothing compatible here yet'
-                          : 'No extensions in the registry yet',
-                      (_marketplaceStats != null &&
-                              _marketplaceStats!.total > 0 &&
-                              _marketplaceStats!.kept == 0)
-                          ? '${_marketplaceStats!.total} extensions are in '
-                              'the registry, but none matches this host or '
-                              'platform.'
-                          : 'Authors publish by adding a record to the '
-                              'extension registry. You can still install an '
-                              'extension from a file.',
-                    )
-                  : const material.Center(
-                      child: material.Padding(
-                        padding: material.EdgeInsets.all(32.0),
-                        child:
-                            Text('No extensions found matching your search.'),
-                      ),
-                    ))
-              : material.ListView.separated(
-                  padding: const material.EdgeInsets.all(24),
-                  itemCount: _marketplace.length,
-                  separatorBuilder: (_, __) =>
-                      const material.SizedBox(height: 16),
-                  itemBuilder: (ctx, i) {
-                    final manifest = _marketplace[i];
-                    ExtensionManifest? installed;
-                    for (final candidate in _installed) {
-                      if (candidate.id == manifest.id) {
-                        installed = candidate;
-                        break;
-                      }
-                    }
-                    final isInstalling =
-                        _installingProgress.containsKey(manifest.id);
-                    final progress = _installingProgress[manifest.id];
-                    // #2305: a DIFFERENT installed version means an
-                    // update — Update re-installs the new version over
-                    // the old one (the button was dead before).
-                    final hasUpdate = installed != null &&
-                        installed.version != manifest.version;
-                    return ExtensionCard(
-                      manifest: manifest,
-                      isInstalled: installed != null,
-                      hasUpdate: hasUpdate,
-                      isInstalling: isInstalling,
-                      installProgress: progress,
-                      onInstall: () => _installExtension(manifest),
-                      onUninstall: installed != null
-                          ? () => _uninstallExtension(installed)
-                          : null,
-                      onUpdate: hasUpdate
-                          ? () => _installExtension(manifest)
-                          : null,
-                      compat: _compatFor(manifest),
-                    );
-                  },
-                ),
+                  ? (_query.isEmpty
+                      ? _buildMarketplaceMessage(
+                          // #2305: a fully-incompatible registry is NOT an
+                          // empty one — say which it is.
+                          (_marketplaceStats != null &&
+                                  _marketplaceStats!.total > 0 &&
+                                  _marketplaceStats!.kept == 0)
+                              ? 'Nothing compatible here yet'
+                              : 'No extensions in the registry yet',
+                          (_marketplaceStats != null &&
+                                  _marketplaceStats!.total > 0 &&
+                                  _marketplaceStats!.kept == 0)
+                              ? '${_marketplaceStats!.total} extensions are in '
+                                  'the registry, but none matches this host or '
+                                  'platform.'
+                              : 'Authors publish by adding a record to the '
+                                  'extension registry. You can still install an '
+                                  'extension from a file.',
+                        )
+                      : const material.Center(
+                          child: material.Padding(
+                            padding: material.EdgeInsets.all(32.0),
+                            child: Text(
+                                'No extensions found matching your search.'),
+                          ),
+                        ))
+                  : material.ListView.separated(
+                      padding: const material.EdgeInsets.all(24),
+                      itemCount: _marketplace.length,
+                      separatorBuilder: (_, __) =>
+                          const material.SizedBox(height: 16),
+                      itemBuilder: (ctx, i) {
+                        final manifest = _marketplace[i];
+                        ExtensionManifest? installed;
+                        for (final candidate in _installed) {
+                          if (candidate.id == manifest.id) {
+                            installed = candidate;
+                            break;
+                          }
+                        }
+                        final isInstalling =
+                            _installingProgress.containsKey(manifest.id);
+                        final progress = _installingProgress[manifest.id];
+                        // #2305: a DIFFERENT installed version means an
+                        // update — Update re-installs the new version over
+                        // the old one (the button was dead before).
+                        final hasUpdate = installed != null &&
+                            installed.version != manifest.version;
+                        return ExtensionCard(
+                          manifest: manifest,
+                          isInstalled: installed != null,
+                          hasUpdate: hasUpdate,
+                          isInstalling: isInstalling,
+                          installProgress: progress,
+                          onInstall: () => _installExtension(manifest),
+                          onUninstall: installed != null
+                              ? () => _uninstallExtension(installed!)
+                              : null,
+                          onUpdate: hasUpdate
+                              ? () => _installExtension(manifest)
+                              : null,
+                          compat: _compatFor(manifest),
+                        );
+                      },
+                    ),
         ),
       ],
     );

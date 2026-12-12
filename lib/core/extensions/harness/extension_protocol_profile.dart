@@ -6,8 +6,8 @@ final class HostVersion implements Comparable<HostVersion> {
   /// Parses `x.y.z`, optionally prefixed with `v` and followed by `+build` or
   /// `-pre`. Throws [FormatException] otherwise.
   factory HostVersion.parse(String input) {
-    final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)(?:[+-].*)?$')
-        .firstMatch(input.trim());
+    final match =
+        RegExp(r'^v?(\d+)\.(\d+)\.(\d+)(?:[+-].*)?$').firstMatch(input.trim());
     if (match == null) {
       throw FormatException('Not a version (expected x.y.z)', input);
     }
@@ -86,8 +86,8 @@ final class ExtensionProtocolProfile {
         'system.shutdown', minSupported, HarnessMethodLevel.required),
     HarnessProtocolMethod(
         'system.ping', minSupported, HarnessMethodLevel.recommended),
-    HarnessProtocolMethod(
-        'system.injectCredentials', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('system.injectCredentials', minSupported,
+        HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
         'db.connect', minSupported, HarnessMethodLevel.required),
     HarnessProtocolMethod(
@@ -100,10 +100,21 @@ final class ExtensionProtocolProfile {
         'db.getCapabilities', minSupported, HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
         'db.getServerStats', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('db.getTableSchema', HostVersion(0, 4, 14),
+        HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('commands.execute', HostVersion(0, 4, 16),
+        HarnessMethodLevel.recommended),
+    // The four driver-session methods (#2307 D2): the app sends them from
+    // ExtensionDriverSession, the Mutation Standard of Block D rides
+    // db.mutate — the tester covers all sixteen wire methods now.
     HarnessProtocolMethod(
-        'db.getTableSchema', HostVersion(0, 4, 14), HarnessMethodLevel.recommended),
+        'db.mutate', minSupported, HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
-        'commands.execute', HostVersion(0, 4, 16), HarnessMethodLevel.recommended),
+        'db.cancelQuery', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod(
+        'db.expandTreeNode', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod(
+        'db.getObjectMetadata', minSupported, HarnessMethodLevel.recommended),
   ];
 
   /// `manifest.json` formats and the first Querya Desktop release that reads

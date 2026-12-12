@@ -221,6 +221,9 @@ void main() {
 
     test('registers contributes.commands on load and drops them on uninstall',
         () async {
+      // The fixture declares engines ^0.5.0 — give the host that range
+      // (the D7 baseline is 0.0.0, which would hide it, #2307 ride-along).
+      MarketplaceHostVersion.value = '0.5.0';
       final extDir = Directory(p.join(tempDir.path, 'clickhouse'));
       await extDir.create();
       await File(p.join(extDir.path, 'manifest.json')).writeAsString(jsonEncode({
