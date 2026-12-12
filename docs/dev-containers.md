@@ -253,10 +253,10 @@ scripts/ci/test_sections.sh check                        # every test is in a se
 `test/core/database/stream_take_drain_test.dart` talks to a real MySQL on
 `127.0.0.1` and **skips** when there is none or when it cannot log in. It reads
 `MYSQL_PORT` (default 3306), `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE`
-(defaults `querya`) and connects **without TLS**, so the stack's MySQL 8.4
-(`caching_sha2_password`) does not work for it. The `live-tests` compose profile
-starts the server CI uses, MySQL 8.0 with `mysql_native_password`, on its own
-port:
+(defaults `querya`) and connects **without TLS**: the stack's MySQL 8.4
+(`caching_sha2_password`) refuses the plaintext auth and the client escalates
+to TLS on its own (#2269). The `live-tests` compose profile starts the server
+CI uses — MySQL 8.0, the same caching_sha2 default — on its own port:
 
 ```bash
 cd docker

@@ -60,7 +60,10 @@ jobs:
       # server keeps MySQL 8's default caching_sha2_password, so the live
       # path exercises #2269's escalation: a plaintext profile is refused by
       # the vendored client and reopened with secure:true (the container
-      # advertises its auto-generated SSL).
+      # advertises its auto-generated SSL). A second native-password server
+      # on 3307 keeps the plaintext path covered end to end — it is what the
+      # pre-#2269 container proved, and the extra live-test run below pins
+      # that the escalation does not swallow a plain connect.
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
         timeout-minutes: 5
@@ -71,14 +74,22 @@ jobs:
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
             mysql:8.0
+          docker run -d --name mysql-plain -p 3307:3306 \
+            -e MYSQL_ROOT_PASSWORD=root \
+            -e MYSQL_DATABASE=querya \
+            -e MYSQL_USER=querya \
+            -e MYSQL_PASSWORD=querya \
+            mysql:8.0 --default-authentication-plugin=mysql_native_password
           for _ in $(seq 1 60); do
-            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null &&
+               docker exec mysql-plain mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
               exit 0
             fi
             sleep 2
           done
           docker logs mysql-live
+          docker logs mysql-plain
           exit 1
 
       - name: Get dependencies
@@ -97,6 +108,15 @@ jobs:
           flutter test --exclude-tags=golden \
             --concurrency="${{ runner.environment == 'self-hosted' && '2' || '4' }}" \
             "${paths[@]}"
+
+      # The plaintext profile path (#2269 review): the section run above hit
+      # the caching_sha2 server (escalation); this second run hits the
+      # native-password server, pinning that a plain connect still works
+      # without the escalation firing.
+      - name: Run the live database test against the plaintext server
+        if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
+        run: |
+          MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
 
   # Single required check for the whole suite: passes only when every section did.
   # The dogfood job joins the gate (#2307 review): an action step that
