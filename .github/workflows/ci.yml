@@ -57,8 +57,10 @@ jobs:
 
       # The live MySQL test in core-data reads 127.0.0.1:3306 with the querya
       # user from the environment defaults; without a server it skips. The
-      # client has no TLS here, so the server uses mysql_native_password: MySQL
-      # 8's default caching_sha2_password needs a secure connection.
+      # server keeps MySQL 8's default caching_sha2_password, so the live
+      # path exercises #2269's escalation: a plaintext profile is refused by
+      # the vendored client and reopened with secure:true (the container
+      # advertises its auto-generated SSL).
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
         timeout-minutes: 5
@@ -68,7 +70,7 @@ jobs:
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0 --default-authentication-plugin=mysql_native_password
+            mysql:8.0
           for _ in $(seq 1 60); do
             if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"

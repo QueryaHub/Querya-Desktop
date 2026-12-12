@@ -82,7 +82,10 @@ jobs:
         # #2268: the tree decode is only proven against a real MySQL 8 —
         # information_schema strings arrive as VARBINARY there, and without
         # a server the live tests skip and CI proves nothing. The container
-        # mirrors ci.yml's live-MySQL step (querya/querya/querya).
+        # mirrors ci.yml's live-MySQL step (querya/querya/querya) and keeps
+        # MySQL 8's default caching_sha2_password: sqlx does the RSA
+        # full-auth exchange over plaintext, the same route the dev-stack
+        # 8.4 container takes.
         timeout-minutes: 5
         run: |
           docker run -d --name mysql-live -p 3306:3306 \
@@ -90,7 +93,7 @@ jobs:
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0 --default-authentication-plugin=mysql_native_password
+            mysql:8.0
           for _ in $(seq 1 60); do
             if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
