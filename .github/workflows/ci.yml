@@ -52,7 +52,12 @@ jobs:
           # (#2364 dogfood run) — a flaky third-party list must not fail
           # the gate; the packages below come from the Ubuntu archives, and
           # a genuinely missing list fails the install anyway.
-          sudo apt-get $APT update || echo "::warning::apt-get update had failures (third-party list?)"
+          # Retry once for the genuinely transient; the second failure is
+          # still tolerated — the install step below is the real gate.
+          sudo apt-get $APT update || {
+            echo "::warning::apt-get update failed once; retrying"
+            sudo apt-get $APT update || true
+          }
           # bubblewrap runs the extension sandbox tests; without it they skip.
           sudo apt-get $APT install -y libsecret-1-dev bubblewrap
           # Ubuntu 24.04 blocks unprivileged user namespaces for bwrap ("setting
@@ -196,7 +201,12 @@ jobs:
           # (#2364 dogfood run) — a flaky third-party list must not fail
           # the gate; the packages below come from the Ubuntu archives, and
           # a genuinely missing list fails the install anyway.
-          sudo apt-get $APT update || echo "::warning::apt-get update had failures (third-party list?)"
+          # Retry once for the genuinely transient; the second failure is
+          # still tolerated — the install step below is the real gate.
+          sudo apt-get $APT update || {
+            echo "::warning::apt-get update failed once; retrying"
+            sudo apt-get $APT update || true
+          }
           sudo apt-get $APT install -y \
             build-essential curl wget file libxdo-dev libssl-dev \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
