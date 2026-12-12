@@ -7,6 +7,18 @@ export type RedisScanPage = {
   keys: string[];
 };
 
+/** One row of the server's database list (#2270 — the sidebar's
+ * `Databases (N)` rows): the db index and its INFO keyspace counts. */
+export type RedisDbKeyspace = {
+  db: number;
+  keys: number;
+  expires: number;
+};
+
+export async function redisKeyspace(id: string): Promise<RedisDbKeyspace[]> {
+  return invoke<RedisDbKeyspace[]>("redis_keyspace", { id });
+}
+
 /** TTL without the -1/-2 magic numbers (#2115). */
 export type Ttl =
   | { kind: "noExpiry" }
@@ -101,10 +113,17 @@ export async function profilesConnectRedis(opts: {
 
 export async function redisScan(
   id: string,
-  opts?: { cursor?: number; pattern?: string | null; count?: number },
+  opts?: {
+    cursor?: number;
+    pattern?: string | null;
+    count?: number;
+    /** The db the sidebar picked (#2270); null keeps the profile's. */
+    db?: number | null;
+  },
 ): Promise<RedisScanPage> {
   return invoke<RedisScanPage>("redis_scan", {
     id,
+    db: opts?.db ?? null,
     cursor: opts?.cursor ?? 0,
     pattern: opts?.pattern ?? null,
     count: opts?.count ?? 100,
@@ -120,10 +139,17 @@ export type RedisScanPageWithMetas = {
 
 export async function redisScanPage(
   id: string,
-  opts?: { cursor?: number; pattern?: string | null; count?: number },
+  opts?: {
+    cursor?: number;
+    pattern?: string | null;
+    count?: number;
+    /** The db the sidebar picked (#2270); null keeps the profile's. */
+    db?: number | null;
+  },
 ): Promise<RedisScanPageWithMetas> {
   return invoke<RedisScanPageWithMetas>("redis_scan_page", {
     id,
+    db: opts?.db ?? null,
     cursor: opts?.cursor ?? 0,
     pattern: opts?.pattern ?? null,
     count: opts?.count ?? 100,
@@ -134,15 +160,23 @@ export async function redisSet(
   id: string,
   key: string,
   value: string,
+  /** The db the sidebar picked (#2270); null keeps the profile's. */
+  db?: number | null,
 ): Promise<void> {
-  await invoke("redis_set", { id, key, value });
+  await invoke("redis_set", { id, db: db ?? null, key, value });
 }
 
 export async function redisKeyMetas(
   id: string,
   keys: string[],
+  /** The db the sidebar picked (#2270); null keeps the profile's. */
+  db?: number | null,
 ): Promise<RedisKeyMeta[]> {
-  return invoke<RedisKeyMeta[]>("redis_key_metas", { id, keys });
+  return invoke<RedisKeyMeta[]>("redis_key_metas", {
+    id,
+    db: db ?? null,
+    keys,
+  });
 }
 
 export async function redisReadKey(
@@ -151,6 +185,13 @@ export async function redisReadKey(
   /** The key's type from the meta page — lets Rust pack TTL + content in
    * one round-trip (#2278). Null resolves the type first. */
   keyType?: string | null,
+  /** The db the sidebar picked (#2270); null keeps the profile's. */
+  db?: number | null,
 ): Promise<RedisKeyView> {
-  return invoke<RedisKeyView>("redis_read_key", { id, key, keyType });
+  return invoke<RedisKeyView>("redis_read_key", {
+    id,
+    db: db ?? null,
+    key,
+    keyType,
+  });
 }
