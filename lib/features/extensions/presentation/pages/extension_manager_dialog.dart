@@ -400,7 +400,11 @@ class _ExtensionManagerContentState
                       isInstalling: isInstalling,
                       installProgress: progress,
                       onUninstall: () => _uninstallExtension(manifest),
-                      onUpdate: hasUpdate && inRegistry != null
+                      // hasUpdate is only true when inRegistry != null
+                      // (line above) — the analyzer promotes it, so the
+                      // extra check was a dead always-true warning; the
+                      // closure still needs `!` (no promotion inside).
+                      onUpdate: hasUpdate
                           ? () => _installExtension(inRegistry!)
                           : null,
                       compat: _compatFor(manifest),
