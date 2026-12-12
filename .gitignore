@@ -55,3 +55,4 @@ Querya-Desktop-*.zip
 .playwright-mcp/
 /audit-*.png
 /parity-*.png
+apps/tauri/extensions/hello-panel/querya-ext-hello-panel

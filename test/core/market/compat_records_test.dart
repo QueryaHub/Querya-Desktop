@@ -17,14 +17,14 @@ final _compatJson = jsonEncode({
 void main() {
   group('CompatRecords', () {
     test('parses verdicts and answers verdictOf', () {
-      final records =
-          CompatRecords.fromJson(jsonDecode(_compatJson) as Map<String, dynamic>);
+      final records = CompatRecords.fromJson(
+          jsonDecode(_compatJson) as Map<String, dynamic>);
       expect(records.hosts, ['0.4.19', '0.5.0']);
       expect(records.schema, 1);
       expect(records.verdictOf('queryahub.clickhouse-driver', '0.5.0'),
           CompatVerdict.pass);
-      expect(records.verdictOf('querya.hello-panel', '0.5.0'),
-          CompatVerdict.fail);
+      expect(
+          records.verdictOf('querya.hello-panel', '0.5.0'), CompatVerdict.fail);
       expect(records.verdictOf('querya.hello-panel', '0.4.19'),
           CompatVerdict.untested);
       // Unknown extension / unknown host: no record — the badge hides.
@@ -33,7 +33,8 @@ void main() {
     });
 
     test('a malformed document degrades to empty, never throws', () {
-      final records = CompatRecords.fromJson({'schema': 'one', 'extensions': 42});
+      final records =
+          CompatRecords.fromJson({'schema': 'one', 'extensions': 42});
       expect(records.schema, -1);
       expect(records.byExtension, isEmpty);
     });
@@ -50,7 +51,7 @@ void main() {
       );
       final first = await repo.load();
       final second = await repo.load();
-      expect(calls, 1, 'the TTL cache served the second load');
+      expect(calls, 1, reason: 'the TTL cache served the second load');
       expect(first, same(second));
       expect(first?.verdictOf('queryahub.clickhouse-driver', '0.5.0'),
           CompatVerdict.pass);
@@ -70,12 +71,13 @@ void main() {
       expect(await repo.load(), isNotNull);
       fail = true;
       final second = await repo.load();
-      expect(second, isNotNull, 'the last good copy survived the 500');
+      expect(second, isNotNull, reason: 'the last good copy survived the 500');
     });
 
     test('offline from the start yields null, not a throw', () async {
       final repo = CompatRepository(
-        client: MockClient((request) async => throw http.ClientException('down')),
+        client:
+            MockClient((request) async => throw http.ClientException('down')),
       );
       expect(await repo.load(), isNull);
     });

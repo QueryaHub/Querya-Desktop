@@ -24,6 +24,11 @@ import 'marketplace_repository.dart';
 /// Implements secure downloading with SHA256 checksum verification and safe
 /// archive extraction preventing Path Traversal and Zip Bomb vulnerabilities (Issue #242).
 class HttpMarketplaceRepository implements MarketplaceRepository {
+  // The HTTP catalog parses no index — the fan-out stats stay null
+  // (#2305's default, made explicit: `implements` does not inherit bodies).
+  @override
+  IndexParseStats? get lastParseStats => null;
+
   HttpMarketplaceRepository({
     this.baseUrl = 'http://localhost:8000/api/v1',
     http.Client? client,
@@ -70,17 +75,23 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
     final uri = Uri.parse('$baseUrl/extensions/trending').replace(
       queryParameters: type != null ? {'type': type.value} : null,
     );
-    final response = await _client.get(uri).timeout(const Duration(seconds: 15));
+    final response =
+        await _client.get(uri).timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
-      throw MarketplaceException('Failed to load trending extensions (HTTP ${response.statusCode})');
+      throw MarketplaceException(
+          'Failed to load trending extensions (HTTP ${response.statusCode})');
     }
     final body = response.body;
-    final List<dynamic> data = await Isolate.run(() => jsonDecode(body)) as List<dynamic>;
-    return data.map((json) => ExtensionManifest.fromJson(json as Map<String, dynamic>)).toList();
+    final List<dynamic> data =
+        await Isolate.run(() => jsonDecode(body)) as List<dynamic>;
+    return data
+        .map((json) => ExtensionManifest.fromJson(json as Map<String, dynamic>))
+        .toList();
   }
 
   @override
-  Future<List<ExtensionManifest>> search(String query, {ExtensionType? type}) async {
+  Future<List<ExtensionManifest>> search(String query,
+      {ExtensionType? type}) async {
     _validateApiBaseUrl();
     final uri = Uri.parse('$baseUrl/extensions/search').replace(
       queryParameters: {
@@ -88,13 +99,17 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
         if (type != null) 'type': type.value,
       },
     );
-    final response = await _client.get(uri).timeout(const Duration(seconds: 15));
+    final response =
+        await _client.get(uri).timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
       throw MarketplaceException('Search failed (HTTP ${response.statusCode})');
     }
     final body = response.body;
-    final List<dynamic> data = await Isolate.run(() => jsonDecode(body)) as List<dynamic>;
-    return data.map((json) => ExtensionManifest.fromJson(json as Map<String, dynamic>)).toList();
+    final List<dynamic> data =
+        await Isolate.run(() => jsonDecode(body)) as List<dynamic>;
+    return data
+        .map((json) => ExtensionManifest.fromJson(json as Map<String, dynamic>))
+        .toList();
   }
 
   @override
@@ -133,16 +148,19 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
     void Function(double)? onProgress,
   }) async {
     final request = http.Request('GET', uri);
-    final response = await _client.send(request).timeout(const Duration(seconds: 30));
+    final response =
+        await _client.send(request).timeout(const Duration(seconds: 30));
     if (response.statusCode != 200) {
-      throw MarketplaceException('Download failed with HTTP status ${response.statusCode}');
+      throw MarketplaceException(
+          'Download failed with HTTP status ${response.statusCode}');
     }
 
     final contentLength = response.contentLength ?? 0;
     int received = 0;
 
     final tmpDir = Directory.systemTemp;
-    final file = File(p.join(tmpDir.path, 'querya_ext_${DateTime.now().millisecondsSinceEpoch}.zip'));
+    final file = File(p.join(tmpDir.path,
+        'querya_ext_${DateTime.now().millisecondsSinceEpoch}.zip'));
     final sink = file.openWrite();
 
     try {
@@ -192,20 +210,26 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
     // Step 1: Archive — CACHE FIRST (#2306): reinstalling the same
     // version works offline; the download itself retries on a blip.
     final cacheFile = await _archiveCacheFile(downloadUrl);
-    final hasCached =
-        cacheFile != null && await cacheFile.exists() && await cacheFile.length() > 0;
-    final File archiveFile;
+    final hasCached = cacheFile != null &&
+        await cacheFile.exists() &&
+        await cacheFile.length() > 0;
+    File archiveFile;
     File? tempDownload;
+    Future<File> fetch() async {
+      final file = await download(
+        downloadUrl,
+        onProgress: (p) => onProgress?.call(p * 0.8),
+      );
+      tempDownload = file;
+      return file;
+    }
+
     if (hasCached) {
       archiveFile = cacheFile;
       // No download phase — jump to verification.
       onProgress?.call(0.8);
     } else {
-      tempDownload = await download(
-        downloadUrl,
-        onProgress: (p) => onProgress?.call(p * 0.8),
-      );
-      archiveFile = tempDownload;
+      archiveFile = await fetch();
     }
 
     try {
@@ -224,14 +248,17 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
         throw MarketplaceException(error.message);
       }
 
-      final actualSha256 = (await sha256HexOfFile(archiveFile)).toLowerCase();
+      var actualSha256 = (await sha256HexOfFile(archiveFile)).toLowerCase();
+      if (actualSha256 != expectedSha256 && identical(archiveFile, cacheFile)) {
+        // A stale cache entry lied about this URL — drop it and
+        // re-download ONCE; the mismatch was the cache's, not the URL's.
+        // A fresh download that mismatches is a real failure (#2306).
+        final stale = cacheFile!;
+        if (await stale.exists()) await stale.delete();
+        archiveFile = await fetch();
+        actualSha256 = (await sha256HexOfFile(archiveFile)).toLowerCase();
+      }
       if (actualSha256 != expectedSha256) {
-        // A stale cache entry lied about this URL — drop it so the next
-        // install re-downloads (#2306).
-        if (identical(archiveFile, cacheFile)) {
-          final stale = cacheFile!;
-          if (await stale.exists()) await stale.delete();
-        }
         throw MarketplaceException(
           'SHA256 checksum mismatch for "${manifest.id}". '
           'Expected: $expectedSha256, Actual: $actualSha256. Installation aborted.',
@@ -240,8 +267,9 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
 
       // Promote the VERIFIED archive into the cache (#2306): the next
       // install of this version needs no network.
-      if (tempDownload != null && cacheFile != null) {
-        await tempDownload.copy(cacheFile.path);
+      final promoted = tempDownload;
+      if (promoted != null && cacheFile != null) {
+        await promoted.copy(cacheFile.path);
       }
 
       onProgress?.call(0.85);
@@ -264,15 +292,16 @@ class HttpMarketplaceRepository implements MarketplaceRepository {
       );
     } finally {
       // The cache copy SURVIVES (#2306) — only the temp download goes.
-      if (tempDownload != null && await tempDownload.exists()) {
-        await tempDownload.delete();
+      final leftover = tempDownload;
+      if (leftover != null && await leftover.exists()) {
+        await leftover.delete();
       }
     }
   }
 
-  /// The per-URL archive cache (#2306): `<extensions>/../archive_cache/
-  /// <basename>`. Best-effort — a filesystem hiccup degrades to
-  /// download-every-time, never a failed install.
+  /// The per-URL archive cache (#2306): `<extensions>/../archive_cache/`
+  /// holding the `<basename>` of the URL. Best-effort — a filesystem
+  /// hiccup degrades to download-every-time, never a failed install.
   Future<File?> _archiveCacheFile(String url) async {
     try {
       final extensionsDir = await ExtensionPaths.extensionsDirectory();
