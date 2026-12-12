@@ -85,11 +85,15 @@ impl RedisSession {
     /// A db absent from INFO carries zero: an empty db is a valid row.
     pub fn keyspace(&self) -> ConnectionResult<Vec<RedisDbKeyspace>> {
         self.with_connection(|c| {
+            // A denied CONFIG (renamed or disabled on managed servers)
+            // lands on the Flutter parity fallback, not an error row —
+            // the INFO round-trip below is the one that must answer
+            // (#2270 review).
             let config: Vec<(String, String)> = redis::cmd("CONFIG")
                 .arg("GET")
                 .arg("databases")
                 .query(c)
-                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+                .unwrap_or_default();
             let count = databases_from_config(&config);
             let info: String = redis::cmd("INFO")
                 .query(c)
