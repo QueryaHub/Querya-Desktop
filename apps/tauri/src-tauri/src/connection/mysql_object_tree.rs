@@ -279,6 +279,12 @@ fn mysql_err(e: impl ToString) -> ConnectionError {
 /// of a failed command. Decode through `String`, then raw bytes, so a
 /// genuine decode failure still reaches the caller as a driver error (the
 /// tree renders an error row) instead of killing the process.
+///
+/// The byte fallback is lossy on purpose (#2268 review): two VARBINARY
+/// names differing only in invalid-UTF-8 bytes collapse onto one tree id.
+/// That is tolerable for metadata identity — ids also carry driver, kind,
+/// schema and parent, and a collision can only merge two rows of the same
+/// listing, never mis-parent a node.
 fn text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<String> {
     row.try_get::<String, _>(index)
         .or_else(|e| {
