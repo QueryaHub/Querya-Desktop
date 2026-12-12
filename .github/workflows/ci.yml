@@ -181,6 +181,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The sidecar is a bin of the src-tauri package, so cargo builds the
+      # whole Tauri dep graph — glib-sys and friends need the same system
+      # libs tauri-ci installs (the first dogfood run died on glib-sys).
+      - name: Install Linux dependencies (Tauri graph)
+        timeout-minutes: 8
+        run: |
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          sudo apt-get $APT update
+          sudo apt-get $APT install -y \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
       - uses: dtolnay/rust-toolchain@stable
 
       # The repo's caching convention (tauri-ci parity): a cold build of
