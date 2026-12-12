@@ -17,12 +17,16 @@ const DEFAULT_BATCH: usize = 256;
 const DEFAULT_LIMIT: usize = 5_000;
 
 /// Run SQL and emit column / row-batch / done events.
+/// Run SQL and emit column / row-batch / done events.
+///
+/// `emit` is `Send + 'static` because the stream is handed to the querya
+/// runtime (#2267) — see the postgres_query twin for the full rationale.
 pub fn execute_streaming(
     pool: &MySqlPool,
     sql: &str,
     limit: Option<usize>,
     batch_size: Option<usize>,
-    mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
+    mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
 ) -> ConnectionResult<()> {
     let sql = sql.trim();
     if sql.is_empty() {
@@ -33,7 +37,9 @@ pub fn execute_streaming(
     let batch_size = batch_size.unwrap_or(DEFAULT_BATCH).max(1);
     let started = Instant::now();
 
-    runtime::block_on(async {
+    let sql = sql.to_owned();
+    let pool = pool.clone();
+    runtime::block_on_handed_off(async move {
         let mut conn = pool
             .acquire()
             .await
@@ -46,13 +52,13 @@ pub fn execute_streaming(
         // query text keeps the cached metadata until the connection
         // recycles — same behaviour as before.
         let stmt = conn
-            .prepare(sql)
+            .prepare(&sql)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
         let columns = stmt.columns();
         if columns.is_empty() {
-            let result = sqlx::query(sql)
+            let result = sqlx::query(&sql)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
@@ -72,7 +78,7 @@ pub fn execute_streaming(
         let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
         emit(QueryEvent::Columns { names })?;
 
-        let mut stream = sqlx::query(sql).fetch(&mut *conn);
+        let mut stream = sqlx::query(&sql).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
         let mut buf = String::with_capacity(batch_size * 64);
@@ -340,13 +346,17 @@ mod tests {
             }
         };
 
-        let mut events = Vec::new();
+        // #2267: the stream is handed to the querya runtime, so the
+        // closure is owned + Send — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
         session
-            .execute_streaming("SELECT 1 AS n, 'ok' AS label", Some(10), |ev| {
-                events.push(ev);
+            .execute_streaming("SELECT 1 AS n, 'ok' AS label", Some(10), move |ev| {
+                sink.lock().expect("events mutex").push(ev);
                 Ok(())
             })
             .expect("stream");
+        let events = events.lock().expect("events mutex");
 
         assert!(
             events

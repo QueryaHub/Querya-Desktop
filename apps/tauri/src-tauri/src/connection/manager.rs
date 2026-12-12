@@ -383,7 +383,10 @@ impl ConnectionRegistry {
         limit: Option<usize>,
         confirmed: bool,
         read_only: bool,
-        emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
+        // #2267: the pg/mysql branches hand the stream to the querya
+        // runtime, whose future must be Send + 'static — the bound rides
+        // through here. The sqlite branch stays plain sync.
+        emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         let driver = self
             .driver_of(id)
