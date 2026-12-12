@@ -2,6 +2,8 @@
 /// (#2306): `compat.json`, published by the extensions-repo release hooks,
 /// lists per extension × per Querya host version whether the test harness
 /// passed it. The app never read it; the marketplace now shows the verdict.
+library;
+
 import 'dart:convert';
 import 'dart:async';
 
@@ -85,7 +87,8 @@ final class CompatRepository {
         _client = client ?? http.Client(),
         _now = now ?? DateTime.now;
 
-  static const defaultUrl = 'https://queryahub.github.io/extensions/compat.json';
+  static const defaultUrl =
+      'https://queryahub.github.io/extensions/compat.json';
 
   static CompatRepository? _instance;
 
