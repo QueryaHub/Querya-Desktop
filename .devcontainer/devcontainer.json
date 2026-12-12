@@ -9,7 +9,7 @@
   },
   "postCreateCommand": "flutter config --enable-linux-desktop && flutter pub get",
   "postStartCommand": "bash scripts/dev/devcontainer_start.sh",
-  "forwardPorts": [5432, 3306, 6379, 27017, 8123, 9000, 3307],
+  "forwardPorts": [5432, 3306, 6379, 27017, 8123, 9000, 3307, 3308],
   "portsAttributes": {
     "5432": { "label": "PostgreSQL" },
     "3306": { "label": "MySQL" },
@@ -17,7 +17,8 @@
     "27017": { "label": "MongoDB" },
     "8123": { "label": "ClickHouse HTTP" },
     "9000": { "label": "ClickHouse native" },
-    "3307": { "label": "MySQL 8.0 (profile live-tests)" }
+    "3307": { "label": "MySQL 8.0 caching_sha2 (profile live-tests)" },
+    "3308": { "label": "MySQL 8.0 native-password (profile live-tests)" }
   },
   "customizations": {
     "vscode": {
