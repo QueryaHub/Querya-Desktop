@@ -196,8 +196,15 @@ pub fn dec_segment(s: &str) -> String {
                 continue;
             }
         }
-        out.push(bytes[i] as char);
-        i += 1;
+        // Push the whole char, not one byte: `enc_segment` lets non-ASCII
+        // through as raw UTF-8, and a byte-wise `bytes[i] as char` mojibake
+        // it back (every byte becoming a separate U+00xx char, so a
+        // non-ASCII table name never matched its own rows again — #2268
+        // review). '%' and ':' — the only escaped bytes — are ASCII, so
+        // every non-escape position starts a char boundary.
+        let ch = s[i..].chars().next().expect("i < len leaves a non-empty slice");
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -430,6 +437,34 @@ mod tests {
             ParsedObjectId::Relation { name, schema, .. } => {
                 assert_eq!(schema, "main");
                 assert_eq!(name, "a:b");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// #2268 review: `enc_segment` passes non-ASCII through as raw UTF-8,
+    /// so the codec has to round-trip what it encodes — a byte-wise
+    /// `dec_segment` mojibake it back and non-ASCII names stopped matching
+    /// their own rows.
+    #[test]
+    fn segment_codec_round_trips_non_ascii_names() {
+        for name in [
+            "таблица",
+            "таблица́",
+            "表",
+            "tblÜnicode",
+            "a:b%c",
+            "%3A",
+            ":",
+            "100% done",
+        ] {
+            assert_eq!(dec_segment(&enc_segment(name)), name, "round-trip {name:?}");
+        }
+        let id = relation_id(DriverKind::Mysql, SqlObjectKind::Table, "shop", "таблица");
+        match parse_object_id(&id).unwrap() {
+            ParsedObjectId::Relation { name, schema, .. } => {
+                assert_eq!(name, "таблица");
+                assert_eq!(schema, "shop");
             }
             other => panic!("unexpected {other:?}"),
         }
