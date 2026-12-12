@@ -5,8 +5,10 @@ import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import {
+  dbMysqlObjectDetail,
   dbPostgresObjectDetail,
   formatConnectionError,
+  type MysqlObjectDetail,
   type PostgresObjectDetail,
 } from "../api/connection";
 
@@ -17,7 +19,9 @@ const { selectedObject } = storeToRefs(nav);
 
 const loading = ref(false);
 const error = ref<string | null>(null);
-const detail = ref<PostgresObjectDetail | null>(null);
+/* The PG detail surface carries MySQL routine details too (#2109 —
+   Flutter routes MysqlRoutineView through the same workspace pane). */
+const detail = ref<PostgresObjectDetail | MysqlObjectDetail | null>(null);
 
 const conn = computed(() => {
   const id = selectedObject.value?.connectionId;
@@ -28,7 +32,12 @@ const title = computed(() => {
   const d = detail.value;
   const obj = selectedObject.value;
   if (!d) return obj?.name ?? "Object";
-  if (d.kind === "function" || d.kind === "sequence" || d.kind === "type") {
+  if (
+    d.kind === "function" ||
+    d.kind === "sequence" ||
+    d.kind === "type" ||
+    d.kind === "routine"
+  ) {
     return `${d.schema}.${d.name}`;
   }
   if (d.kind === "index" || d.kind === "trigger") {
@@ -53,7 +62,14 @@ async function load() {
   const obj = selectedObject.value;
   const c = conn.value;
   const gen = ++loadGen;
-  if (!obj?.objectId || !c || c.mock || c.driver !== "postgres") {
+  // #2109: MySQL routine details ride this surface (function/procedure
+  // kinds) — the driver decides which detail command answers.
+  if (
+    !obj?.objectId ||
+    !c ||
+    c.mock ||
+    (c.driver !== "postgres" && c.driver !== "mysql")
+  ) {
     if (gen === loadGen) {
       detail.value = null;
       // A superseded run's finally was skipped by its own token — clear
@@ -67,7 +83,10 @@ async function load() {
   error.value = null;
   status.setBusy(`Loading ${obj.name}…`);
   try {
-    const detailRes = await dbPostgresObjectDetail(c.id, obj.objectId);
+    const detailRes =
+      c.driver === "mysql"
+        ? await dbMysqlObjectDetail(c.id, obj.objectId)
+        : await dbPostgresObjectDetail(c.id, obj.objectId);
     if (gen !== loadGen) return;
     detail.value = detailRes;
     status.setDone(title.value);
@@ -151,6 +170,16 @@ function formatBytes(b: number): string {
 
       <div v-else-if="detail.kind === 'type'" class="stack">
         <p class="meta-line">Kind: <strong>{{ detail.type_kind }}</strong></p>
+      </div>
+
+      <!-- #2109: MySQL routine — Flutter MysqlRoutineView parity,
+           read-only code view with the ROUTINES type as the pill. -->
+      <div v-else-if="detail.kind === 'routine'" class="stack">
+        <p class="meta-line">
+          <span class="pill">{{ detail.routine_type }}</span>
+          {{ detail.schema }}.{{ detail.name }}
+        </p>
+        <pre class="ddl">{{ detail.definition }}</pre>
       </div>
 
       <div v-else-if="detail.kind === 'schema_indexes'" class="list">

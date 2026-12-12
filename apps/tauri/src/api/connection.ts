@@ -326,6 +326,25 @@ export async function dbPostgresObjectDetail(
   });
 }
 
+/** Mirrors Rust `MysqlObjectDetail` (#2109 — routine SHOW CREATE). */
+export type MysqlObjectDetail = {
+  kind: "routine";
+  schema: string;
+  name: string;
+  routine_type: string;
+  definition: string;
+};
+
+export async function dbMysqlObjectDetail(
+  id: string,
+  objectId: string,
+): Promise<MysqlObjectDetail> {
+  return invoke<MysqlObjectDetail>("db_mysql_object_detail", {
+    id,
+    objectId,
+  });
+}
+
 export async function dbListColumns(
   id: string,
   table: string,

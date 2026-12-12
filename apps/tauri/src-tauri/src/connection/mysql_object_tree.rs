@@ -5,8 +5,8 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::mysql::{decode_opt_text, decode_text, MysqlSession};
 use super::object_tree::{
-    column_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider, ParsedObjectId,
-    SqlObjectKind, SqlObjectNode,
+    column_id, named_object_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider,
+    ParsedObjectId, SqlObjectKind, SqlObjectNode,
 };
 use super::runtime;
 
@@ -128,7 +128,7 @@ impl MysqlObjectTree {
                     .map(|r| Ok((text(&r, 0)?, text(&r, 1)?)))
                     .collect::<ConnectionResult<_>>()?;
 
-                Ok(decoded
+                let relations: Vec<SqlObjectNode> = decoded
                     .into_iter()
                     .filter_map(|(name, table_type)| {
                         let kind = match table_type.as_str() {
@@ -144,7 +144,48 @@ impl MysqlObjectTree {
                             Some(parent_id.clone()),
                         ))
                     })
-                    .collect())
+                    .collect();
+
+                // #2109: routines join the same child list — Flutter's
+                // _MysqlDatabaseNode renders Procedures and Functions
+                // groups (connections_panel_mysql.dart:546-566); the
+                // Tauri MySQL tree is flat chrome, so they land after the
+                // tables. Both columns decode like the rest (#2268).
+                let routine_rows = sqlx::query(
+                    "SELECT ROUTINE_NAME, ROUTINE_TYPE
+                     FROM information_schema.ROUTINES
+                     WHERE ROUTINE_SCHEMA = ?
+                     ORDER BY ROUTINE_TYPE, ROUTINE_NAME",
+                )
+                .bind(&schema)
+                .fetch_all(&pool)
+                .await
+                .map_err(mysql_err)?;
+                let routines: Vec<(String, String)> = routine_rows
+                    .into_iter()
+                    .map(|r| Ok((text(&r, 0)?, text(&r, 1)?)))
+                    .collect::<ConnectionResult<_>>()?;
+
+                let mut all = relations;
+                all.extend(
+                    routines
+                        .into_iter()
+                        .filter_map(|(name, routine_type)| {
+                            let kind = match routine_type.as_str() {
+                                "PROCEDURE" => SqlObjectKind::Procedure,
+                                "FUNCTION" => SqlObjectKind::Function,
+                                _ => return None,
+                            };
+                            Some(SqlObjectNode::new(
+                                named_object_id(DRIVER, kind, &schema, &name),
+                                name,
+                                kind,
+                                Some(schema.clone()),
+                                Some(parent_id.clone()),
+                            ))
+                        }),
+                );
+                Ok(all)
             })
         })
     }
@@ -336,9 +377,10 @@ mod tests {
         })
     }
 
-    /// Seeds a probe table so all four decode paths run against real
-    /// information_schema rows, then walks schemas → relations → columns →
-    /// describe. Every step used to be a panic site.
+    /// Seeds a probe table AND a procedure/function so all four decode
+    /// paths run against real information_schema rows, then walks
+    /// schemas → relations → columns → describe and the routine detail.
+    /// Every step used to be a panic site; the routines are #2109.
     #[test]
     fn live_mysql_tree_survives_varbinary_metadata() {
         let Some(params) = live_params() else {
@@ -366,6 +408,26 @@ mod tests {
                     )
                     .execute(pool)
                     .await?;
+                    // #2109: a procedure and a function — the ROUTINES
+                    // decode path and the detail fetch need real rows.
+                    // DETERMINISTIC keeps the function legal on a
+                    // binlogged server (error 1418).
+                    sqlx::query(
+                        "CREATE PROCEDURE IF NOT EXISTS querya_tree_probe_proc()
+                         BEGIN
+                           SELECT 1;
+                         END",
+                    )
+                    .execute(pool)
+                    .await?;
+                    sqlx::query(
+                        "CREATE FUNCTION IF NOT EXISTS querya_tree_probe_fn()
+                         RETURNS INT
+                         DETERMINISTIC
+                         RETURN 1",
+                    )
+                    .execute(pool)
+                    .await?;
                     Ok::<(), sqlx::Error>(())
                 })
                 .map_err(mysql_err)
@@ -390,6 +452,18 @@ mod tests {
             .expect("probe table listed");
         assert!(matches!(probe.kind, SqlObjectKind::Table));
 
+        // #2109: the routines surface next to the tables.
+        let routine_proc = relations
+            .iter()
+            .find(|r| r.name == "querya_tree_probe_proc")
+            .expect("probe procedure listed");
+        assert!(matches!(routine_proc.kind, SqlObjectKind::Procedure));
+        let routine_fn = relations
+            .iter()
+            .find(|r| r.name == "querya_tree_probe_fn")
+            .expect("probe function listed");
+        assert!(matches!(routine_fn.kind, SqlObjectKind::Function));
+
         let columns = tree
             .list_children(Some(&probe.id))
             .expect("columns decode");
@@ -407,9 +481,33 @@ mod tests {
         assert_eq!(note.default_value.as_deref(), Some("n"));
         assert_eq!(described.primary_keys, vec!["id".to_string()]);
 
+        // #2109: the routine detail resolves the SHOW CREATE definition.
+        let detail =
+            crate::connection::mysql_object_detail::fetch_detail(&session, &routine_proc.id)
+                .expect("procedure detail");
+        match detail {
+            crate::connection::mysql_object_detail::MysqlObjectDetail::Routine {
+                routine_type,
+                definition,
+                ..
+            } => {
+                assert_eq!(routine_type, "procedure");
+                assert!(
+                    definition.to_uppercase().contains("PROCEDURE"),
+                    "definition lacks the CREATE keyword: {definition}",
+                );
+            },
+        }
+
         session
             .with_pool(|pool| {
                 runtime::block_on(async {
+                    sqlx::query("DROP PROCEDURE IF EXISTS querya_tree_probe_proc")
+                        .execute(pool)
+                        .await?;
+                    sqlx::query("DROP FUNCTION IF EXISTS querya_tree_probe_fn")
+                        .execute(pool)
+                        .await?;
                     sqlx::query("DROP TABLE IF EXISTS querya_tree_probe")
                         .execute(pool)
                         .await?;
