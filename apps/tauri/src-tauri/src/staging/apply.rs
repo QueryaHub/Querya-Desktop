@@ -156,7 +156,11 @@ pub fn apply_plan_postgres(
         return Err(ApplyError::EmptyPlan);
     }
 
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // (an Arc clone) and the plan are owned for the transaction's lifetime.
+    let pool = pool.clone();
+    let plan = plan.clone();
+    runtime::block_on_handed_off(async move {
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
@@ -212,7 +216,11 @@ pub fn apply_plan_mysql(
         return Err(ApplyError::EmptyPlan);
     }
 
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // (an Arc clone) and the plan are owned for the transaction's lifetime.
+    let pool = pool.clone();
+    let plan = plan.clone();
+    runtime::block_on_handed_off(async move {
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
@@ -314,7 +322,12 @@ fn fetch_pg_column_types(
     table_name: &str,
     schema: Option<&str>,
 ) -> Result<ColumnTypes, ApplyError> {
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // (an Arc clone) and the query parameters are owned for the read.
+    let pool = pool.clone();
+    let table_name = table_name.to_owned();
+    let schema = schema.map(str::to_owned);
+    runtime::block_on_handed_off(async move {
         let rows = sqlx::query(
             "SELECT a.attname AS name, \
                     format_type(a.atttypid, a.atttypmod) AS dt \
@@ -326,9 +339,9 @@ fn fetch_pg_column_types(
                AND a.attnum > 0 AND NOT a.attisdropped \
              ORDER BY a.attnum",
         )
-        .bind(table_name)
+        .bind(&table_name)
         .bind(schema)
-        .fetch_all(pool)
+        .fetch_all(&pool)
         .await
         .map_err(|e| ApplyError::Metadata {
             message: e.to_string(),
@@ -339,7 +352,7 @@ fn fetch_pg_column_types(
             let dt: String = r.get("dt");
             out.insert(name, dt);
         }
-        require_found(out, table_name)
+        require_found(out, &table_name)
     })
 }
 
@@ -348,16 +361,21 @@ fn fetch_mysql_column_types(
     table_name: &str,
     schema: Option<&str>,
 ) -> Result<ColumnTypes, ApplyError> {
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // (an Arc clone) and the query parameters are owned for the read.
+    let pool = pool.clone();
+    let table_name = table_name.to_owned();
+    let schema = schema.map(str::to_owned);
+    runtime::block_on_handed_off(async move {
         let rows = sqlx::query(
             "SELECT COLUMN_NAME AS name, DATA_TYPE AS dt \
              FROM information_schema.COLUMNS \
              WHERE TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE()) \
              ORDER BY ORDINAL_POSITION",
         )
-        .bind(table_name)
+        .bind(&table_name)
         .bind(schema)
-        .fetch_all(pool)
+        .fetch_all(&pool)
         .await
         .map_err(|e| ApplyError::Metadata {
             message: e.to_string(),
@@ -377,7 +395,7 @@ fn fetch_mysql_column_types(
                 })?;
             out.insert(name, dt);
         }
-        require_found(out, table_name)
+        require_found(out, &table_name)
     })
 }
 

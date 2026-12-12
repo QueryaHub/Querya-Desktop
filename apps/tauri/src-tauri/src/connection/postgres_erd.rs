@@ -48,9 +48,12 @@ pub fn load_schema(
             .cloned()
             .collect();
         if !missing.is_empty() {
-            let current: String = runtime::block_on(async {
+            // #2267: the hand-off future must be Send + 'static — the pool
+            // handle (an Arc clone) is owned for each read.
+            let pool_schema = pool.clone();
+            let current: String = runtime::block_on_handed_off(async move {
                 sqlx::query_scalar("SELECT current_schema()")
-                    .fetch_one(pool)
+                    .fetch_one(&pool_schema)
                     .await
                     .map_err(pg_err)
             })?;
@@ -61,7 +64,10 @@ pub fn load_schema(
                     None => (current.clone(), n.clone()),
                 })
                 .collect();
-            tables.extend(runtime::block_on(load_tables_batch(pool, &keys))?);
+            let pool_batch = pool.clone();
+            tables.extend(runtime::block_on_handed_off(async move {
+                load_tables_batch(&pool_batch, &keys).await
+            })?);
         }
         let mut schema = ErdSchema {
             tables,
@@ -98,7 +104,11 @@ fn filter_relations_to_tables(
 }
 
 fn load_tables(pool: &PgPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdTable>> {
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // (an Arc clone) and the schema name are owned for the read.
+    let pool = pool.clone();
+    let schema = schema.map(str::to_owned);
+    runtime::block_on_handed_off(async move {
         // No schema → every user schema (public/shop/…); search_path alone
         // left multi-schema DBs looking empty on the connection ER tab.
         let rows = if let Some(schema) = schema {
@@ -115,7 +125,7 @@ fn load_tables(pool: &PgPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdT
                  ORDER BY c.relkind, table_name",
             )
             .bind(schema)
-            .fetch_all(pool)
+            .fetch_all(&pool)
             .await
         } else {
             sqlx::query(
@@ -132,7 +142,7 @@ fn load_tables(pool: &PgPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdT
                    AND c.relkind IN ('r', 'p', 'v', 'm')
                  ORDER BY ns.nspname, c.relkind, c.relname",
             )
-            .fetch_all(pool)
+            .fetch_all(&pool)
             .await
         }
         .map_err(pg_err)?;
@@ -148,7 +158,7 @@ fn load_tables(pool: &PgPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdT
                 (schema_name, bare)
             })
             .collect();
-        load_tables_batch(pool, &keys).await
+        load_tables_batch(&pool, &keys).await
     })
 }
 
@@ -279,7 +289,10 @@ async fn load_tables_batch(
 }
 
 fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
-    runtime::block_on(async {
+    // #2267: the hand-off future must be Send + 'static — the pool handle
+    // is an Arc clone owned for the read.
+    let pool = pool.clone();
+    runtime::block_on_handed_off(async move {
         let rows = sqlx::query(
             "SELECT CASE WHEN ns.nspname = current_schema() THEN src.relname
                     ELSE ns.nspname || '.' || src.relname END AS table_name,
@@ -302,7 +315,7 @@ fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
                AND ns.nspname NOT LIKE 'pg_toast%'
                AND rn.nspname NOT IN ('pg_catalog', 'information_schema')",
         )
-        .fetch_all(pool)
+        .fetch_all(&pool)
         .await
         .map_err(pg_err)?;
 

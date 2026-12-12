@@ -1242,7 +1242,9 @@ pub async fn db_execute_query(
     let confirmed = confirmed.unwrap_or(false);
     // The UI stream handle keeps write access — DML runs here too
     // (#2026; MCP passes read_only=true from its own call site).
-    registry.execute_query(&id, &sql, limit, confirmed, false, |ev| {
+    // #2267: the closure is owned + Send — the hand-off future outlives
+    // this frame, so the channel moves in instead of being borrowed.
+    registry.execute_query(&id, &sql, limit, confirmed, false, move |ev| {
         on_event
             .send(ev)
             .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))

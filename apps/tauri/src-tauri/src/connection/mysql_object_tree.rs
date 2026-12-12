@@ -72,14 +72,15 @@ impl ObjectTreeProvider for MysqlObjectTree {
 impl MysqlObjectTree {
     fn list_schemas(&self) -> ConnectionResult<Vec<SqlObjectNode>> {
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT SCHEMA_NAME
                      FROM information_schema.SCHEMATA
                      WHERE SCHEMA_NAME NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
                      ORDER BY SCHEMA_NAME",
                 )
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
 
@@ -107,7 +108,8 @@ impl MysqlObjectTree {
         let schema = schema.to_owned();
         let parent_id = parent_id.to_owned();
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT TABLE_NAME, TABLE_TYPE
                      FROM information_schema.TABLES
@@ -115,7 +117,7 @@ impl MysqlObjectTree {
                      ORDER BY TABLE_TYPE, TABLE_NAME",
                 )
                 .bind(&schema)
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
 
@@ -168,7 +170,8 @@ impl MysqlObjectTree {
         let parent_owned = parent_id.to_owned();
         let types = table_types(kind).join(",");
         let names = self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
                     "SELECT C.COLUMN_NAME
                      FROM information_schema.COLUMNS C
@@ -182,7 +185,7 @@ impl MysqlObjectTree {
                 .bind(&schema_owned)
                 .bind(&table_owned)
                 .bind(&types)
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
                 let names: Vec<String> = rows
@@ -217,7 +220,8 @@ impl MysqlObjectTree {
         // #2282 review: same TABLE_TYPE constraint as the light query.
         let types = table_types(kind).join(",");
         self.session.with_pool(|pool| {
-            runtime::block_on(async {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
                 // #2268 review: the COLUMNS↔TABLES join makes #2282's
                 // TABLE_TYPE filter real here too (COLUMNS has no such
                 // column — see list_columns).
@@ -239,7 +243,7 @@ impl MysqlObjectTree {
                 .bind(&schema)
                 .bind(&table)
                 .bind(&types)
-                .fetch_all(pool)
+                .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
 

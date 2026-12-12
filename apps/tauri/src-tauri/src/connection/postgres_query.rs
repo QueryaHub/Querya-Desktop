@@ -21,12 +21,19 @@ const DEFAULT_BATCH: usize = 256;
 const DEFAULT_LIMIT: usize = 5_000;
 
 /// Run SQL and emit column / row-batch / done events. Does not buffer the full grid.
+///
+/// `emit` is `Send + 'static` because the stream is handed to the querya
+/// runtime (#2267): an async command's worker thread already has an entered
+/// tokio context, and `Runtime::block_on` panics in `enter_runtime` there —
+/// the grid hung on `Loading…` forever. The hand-off moves the future
+/// (pools are Arc clones, the SQL text and the caller's closure are owned),
+/// so every capture must outlive the call.
 pub fn execute_streaming(
     pool: &PgPool,
     sql: &str,
     limit: Option<usize>,
     batch_size: Option<usize>,
-    mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
+    mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
 ) -> ConnectionResult<()> {
     let sql = sql.trim();
     if sql.is_empty() {
@@ -37,7 +44,9 @@ pub fn execute_streaming(
     let batch_size = batch_size.unwrap_or(DEFAULT_BATCH).max(1);
     let started = Instant::now();
 
-    runtime::block_on(async {
+    let sql = sql.to_owned();
+    let pool = pool.clone();
+    runtime::block_on_handed_off(async move {
         let mut conn = pool
             .acquire()
             .await
@@ -52,13 +61,13 @@ pub fn execute_streaming(
         // identical query text keeps the cached metadata until the
         // connection recycles — same behaviour as before, minus the probe.
         let stmt = conn
-            .prepare(sql)
+            .prepare(&sql)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
         let columns = stmt.columns();
         if columns.is_empty() {
-            let result = sqlx::query(sql)
+            let result = sqlx::query(&sql)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
@@ -79,7 +88,7 @@ pub fn execute_streaming(
         let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
         emit(QueryEvent::Columns { names })?;
 
-        let mut stream = sqlx::query(sql).fetch(&mut *conn);
+        let mut stream = sqlx::query(&sql).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
         let mut buf = String::with_capacity(batch_size * 64);
@@ -536,17 +545,21 @@ mod tests {
             }
         };
 
-        let mut events = Vec::new();
+        // #2267: the stream is handed to the querya runtime, so the
+        // closure is owned + Send — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
         session
             .execute_streaming(
                 "SELECT id, name FROM shop.customers ORDER BY id LIMIT 5",
                 Some(5),
-                |ev| {
-                    events.push(ev);
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 },
             )
             .expect("stream");
+        let events = events.lock().expect("events mutex");
 
         assert!(matches!(events.first(), Some(QueryEvent::Columns { .. })));
         assert!(matches!(
@@ -587,17 +600,20 @@ mod tests {
             Ok(s) => s,
             Err(_) => return,
         };
-        let mut events = Vec::new();
+        // #2267: owned + Send closure — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
         session
             .execute_streaming(
                 "SELECT id, total, discount FROM shop.orders ORDER BY id LIMIT 3",
                 Some(3),
-                |ev| {
-                    events.push(ev);
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 },
             )
             .expect("stream");
+        let events = events.lock().expect("events mutex");
         let row = events.iter().find_map(|e| match e {
             QueryEvent::Rows { .. } => rows_of(e).first().cloned(),
             _ => None,
@@ -625,17 +641,20 @@ mod tests {
             Ok(s) => s,
             Err(_) => return,
         };
-        let mut events = Vec::new();
+        // #2267: owned + Send closure — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
         session
             .execute_streaming(
                 "SELECT tags FROM shop.products WHERE tags IS NOT NULL LIMIT 1",
                 Some(1),
-                |ev| {
-                    events.push(ev);
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 },
             )
             .expect("stream");
+        let events = events.lock().expect("events mutex");
         let cell = events.iter().find_map(|e| match e {
             QueryEvent::Rows { .. } => rows_of(e).first().and_then(|r| r.first()).cloned(),
             _ => None,
@@ -673,16 +692,19 @@ mod tests {
         let mut placeholders = Vec::new();
         for table in tables {
             let sql = format!("SELECT * FROM types_showcase.{table} LIMIT 1");
-            let mut events = Vec::new();
+            // #2267: owned + Send closure — the events travel through the mutex.
+            let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = std::sync::Arc::clone(&events);
             if session
-                .execute_streaming(&sql, Some(1), |ev| {
-                    events.push(ev);
+                .execute_streaming(&sql, Some(1), move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 })
                 .is_err()
             {
                 continue;
             }
+            let events = events.lock().expect("events mutex");
             let cols = events.iter().find_map(|e| match e {
                 QueryEvent::Columns { names } => Some(names.clone()),
                 _ => None,
@@ -729,17 +751,20 @@ mod tests {
             Ok(s) => s,
             Err(_) => return,
         };
-        let mut events = Vec::new();
+        // #2267: owned + Send closure — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
         session
             .execute_streaming(
                 "UPDATE shop.customers SET name = name WHERE id = -1",
                 None,
-                |ev| {
-                    events.push(ev);
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 },
             )
             .expect("dml");
+        let events = events.lock().expect("events mutex");
         assert!(matches!(
             events.last(),
             Some(QueryEvent::Done {
