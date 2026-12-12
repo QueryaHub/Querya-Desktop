@@ -16,6 +16,7 @@ import {
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import { useObjectTreeStore } from "../stores/objectTree";
+import { useRedisDbStore } from "../stores/redisDb";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
 // CodeMirror / driver panes load on demand — the home surface must not
@@ -38,6 +39,7 @@ const ErdView = defineAsyncComponent(() => import("./erd/ErdView.vue"));
 const connections = useConnectionsStore();
 const nav = useShellNavStore();
 const tree = useObjectTreeStore();
+const redisDb = useRedisDbStore();
 const workspace = useWorkspaceStore();
 const { homeTab, selectedConnectionId } = storeToRefs(nav);
 
@@ -163,7 +165,14 @@ const endpointLabel = computed(() => {
         : c.driver === "mongo"
           ? 27017
           : 5432);
-  return `${c.host ?? "localhost"}:${port}/${c.database ?? (c.driver === "redis" ? "0" : "")}`;
+  // #2270: for redis the database part is the db the browser targets —
+  // the sidebar's pick when there is one, the profile's own db otherwise
+  // (the head must not keep showing the profile's db after a pick).
+  const database =
+    c.driver === "redis"
+      ? String(redisDb.selectedDb(c.id, Number(c.database) || 0))
+      : c.database;
+  return `${c.host ?? "localhost"}:${port}/${database}`;
 });
 
 watch(

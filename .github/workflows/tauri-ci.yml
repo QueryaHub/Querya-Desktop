@@ -101,6 +101,23 @@ jobs:
           docker logs mysql-live
           exit 1
 
+      - name: Start Redis for the live database tests
+        # #2270: the keyspace/db-targeting live tests need a server; without
+        # one they skip and CI proves nothing (the MySQL step gates the same
+        # way). No seed: the tests write and delete their own keys.
+        timeout-minutes: 3
+        run: |
+          docker run -d --name redis-live -p 6379:6379 redis:7-alpine
+          for _ in $(seq 1 30); do
+            if docker exec redis-live redis-cli ping 2>/dev/null | grep -q PONG; then
+              echo "Redis is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs redis-live
+          exit 1
+
       - name: cargo check
         working-directory: apps/tauri/src-tauri
         run: cargo check --locked

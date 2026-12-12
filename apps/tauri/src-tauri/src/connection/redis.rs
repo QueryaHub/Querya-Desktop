@@ -63,14 +63,57 @@ impl RedisSession {
         })
     }
 
+    /// Target a database on the shared connection (#2270). RESP has no
+    /// per-command db argument — SELECT is the only lever, and it runs
+    /// inside the session lock so a concurrent IPC cannot slip its own
+    /// SELECT between this one and the command (the #1569 race, one
+    /// socket later). `None` keeps the connection's own db.
+    fn select_db(c: &mut Connection, db: Option<u8>) -> ConnectionResult<()> {
+        if let Some(db) = db {
+            let _: () = redis::cmd("SELECT")
+                .arg(db)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Flutter `Databases (N)` parity (#2270): the server's database
+    /// indices — `CONFIG GET databases`, falling back to 16 when the
+    /// command is denied (RedisDatabasesView.getMaxDatabases' fallback) —
+    /// with the per-db key/expiry counts from `INFO`'s keyspace section.
+    /// A db absent from INFO carries zero: an empty db is a valid row.
+    pub fn keyspace(&self) -> ConnectionResult<Vec<RedisDbKeyspace>> {
+        self.with_connection(|c| {
+            let config: Vec<(String, String)> = redis::cmd("CONFIG")
+                .arg("GET")
+                .arg("databases")
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let count = databases_from_config(&config);
+            let info: String = redis::cmd("INFO")
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let counts = parse_keyspace_info(&info);
+            Ok((0..count)
+                .map(|db| {
+                    let (keys, expires) = counts.get(&db).copied().unwrap_or((0, 0));
+                    RedisDbKeyspace { db, keys, expires }
+                })
+                .collect())
+        })
+    }
+
     /// SCAN subset — returns next cursor + key page (Flutter `scan` parity).
     pub fn scan(
         &self,
+        db: Option<u8>,
         cursor: u64,
         pattern: Option<&str>,
         count: Option<usize>,
     ) -> ConnectionResult<RedisScanPage> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             let mut cmd = redis::cmd("SCAN");
             cmd.arg(cursor);
             if let Some(pat) = pattern {
@@ -90,22 +133,25 @@ impl RedisSession {
         })
     }
 
-    pub fn get(&self, key: &str) -> ConnectionResult<Option<String>> {
+    pub fn get(&self, db: Option<u8>, key: &str) -> ConnectionResult<Option<String>> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             c.get(key)
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))
         })
     }
 
-    pub fn set(&self, key: &str, value: &str) -> ConnectionResult<()> {
+    pub fn set(&self, db: Option<u8>, key: &str, value: &str) -> ConnectionResult<()> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             c.set::<_, _, ()>(key, value)
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))
         })
     }
 
-    pub fn key_type(&self, key: &str) -> ConnectionResult<String> {
+    pub fn key_type(&self, db: Option<u8>, key: &str) -> ConnectionResult<String> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             redis::cmd("TYPE")
                 .arg(key)
                 .query::<String>(c)
@@ -113,8 +159,9 @@ impl RedisSession {
         })
     }
 
-    pub fn ttl(&self, key: &str) -> ConnectionResult<i64> {
+    pub fn ttl(&self, db: Option<u8>, key: &str) -> ConnectionResult<i64> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             redis::cmd("TTL")
                 .arg(key)
                 .query::<i64>(c)
@@ -126,11 +173,16 @@ impl RedisSession {
     /// One pipeline for the whole page: TYPE+TTL were separate round-trips
     /// per key — an 80-key page cost 160 RTTs (#2049). The pipeline is a
     /// single write + single read regardless of key count.
-    pub fn types_and_ttls(&self, keys: &[String]) -> ConnectionResult<Vec<RedisKeyMeta>> {
+    pub fn types_and_ttls(
+        &self,
+        db: Option<u8>,
+        keys: &[String],
+    ) -> ConnectionResult<Vec<RedisKeyMeta>> {
         if keys.is_empty() {
             return Ok(vec![]);
         }
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             let mut pipe = redis::pipe();
             for key in keys {
                 pipe.cmd("TYPE").arg(key);
@@ -161,10 +213,12 @@ impl RedisSession {
     /// and flag truncation at the bound.
     pub fn read_key(
         &self,
+        db: Option<u8>,
         key: &str,
         known_type: Option<&str>,
     ) -> ConnectionResult<RedisKeyView> {
         self.with_connection(|c| {
+            Self::select_db(c, db)?;
             if let Some(t) = known_type.filter(|t| CONTENT_TYPES.contains(t)) {
                 let packed = {
                     let mut pipe = redis::pipe();
@@ -438,6 +492,17 @@ pub struct RedisScanPageWithMetas {
     pub metas: Vec<RedisKeyMeta>,
 }
 
+/// One row of the server's database list (#2270 — Flutter's
+/// `Databases (N)` tile): the db index and the per-db counts from
+/// `INFO`'s keyspace section. A db absent from INFO carries zeros.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisDbKeyspace {
+    pub db: u16,
+    pub keys: i64,
+    pub expires: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedisKeyMeta {
@@ -611,6 +676,54 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
     })
 }
 
+/// The db count used when `CONFIG GET databases` is denied or missing —
+/// RedisDatabasesView.getMaxDatabases' fallback (Flutter parity, #2270).
+const DEFAULT_REDIS_DATABASES: u16 = 16;
+
+/// `CONFIG GET databases` reply ("databases" pair) → the count, with the
+/// fallback for a denied or malformed reply.
+fn databases_from_config(config: &[(String, String)]) -> u16 {
+    config
+        .iter()
+        .find(|(name, _)| name == "databases")
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(DEFAULT_REDIS_DATABASES)
+}
+
+/// The `INFO` keyspace section — `db<N>:keys=<k>,expires=<e>,avg_ttl=<a>`
+/// lines — as db → (keys, expires). Flutter's redis_info.dart parser,
+/// the fields the sidebar badges need (#2270). No other INFO line starts
+/// with `db<N>:`, so a whole-INFO scan is safe.
+fn parse_keyspace_info(info: &str) -> std::collections::HashMap<u16, (i64, i64)> {
+    let mut out = std::collections::HashMap::new();
+    for line in info.lines() {
+        let line = line.trim_end_matches('\r');
+        let Some(rest) = line.strip_prefix("db") else {
+            continue;
+        };
+        let Some((index, fields)) = rest.split_once(':') else {
+            continue;
+        };
+        let Ok(db) = index.trim().parse::<u16>() else {
+            continue;
+        };
+        let mut keys = 0;
+        let mut expires = 0;
+        for pair in fields.split(',') {
+            let Some((name, value)) = pair.split_once('=') else {
+                continue;
+            };
+            match name {
+                "keys" => keys = value.parse().unwrap_or(0),
+                "expires" => expires = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        out.insert(db, (keys, expires));
+    }
+    out
+}
+
 fn urlencoding_user(s: &str) -> String {
     // Minimal encode for password special chars in redis URL.
     let mut out = String::with_capacity(s.len());
@@ -666,6 +779,111 @@ mod tests {
     }
 
     #[test]
+    fn keyspace_info_parse_covers_the_badge_fields() {
+        // The INFO keyspace section verbatim (#2270): the fields the
+        // sidebar badges need; other sections' lines carry no db<N>: form.
+        let info = "# Server\nredis_version:7.2.0\r\n# Keyspace\r\ndb0:keys=17,expires=2,avg_ttl=100\r\ndb3:keys=0,expires=0,avg_ttl=0\r\n";
+        let counts = parse_keyspace_info(info);
+        assert_eq!(counts.get(&0), Some(&(17, 2)));
+        assert_eq!(counts.get(&3), Some(&(0, 0)));
+        assert_eq!(counts.get(&7), None);
+    }
+
+    #[test]
+    fn databases_config_falls_back_when_denied() {
+        let config = vec![("databases".to_owned(), "5".to_owned())];
+        assert_eq!(databases_from_config(&config), 5);
+        // A denied CONFIG (empty reply) and a malformed value both land on
+        // the Flutter parity fallback — an error row would strand the tree.
+        assert_eq!(databases_from_config(&[]), DEFAULT_REDIS_DATABASES);
+        let junk = vec![("databases".to_owned(), "many".to_owned())];
+        assert_eq!(databases_from_config(&junk), DEFAULT_REDIS_DATABASES);
+    }
+
+    /// #2270: the keyspace rows and the db-targeted scan — the sidebar's
+    /// db list and the browser's db pick, against a real server.
+    #[test]
+    fn live_keyspace_and_db_targeting() {
+        if skip_live() {
+            return;
+        }
+        let session = match open_redis(live_params()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip redis live test (connect failed: {e})");
+                return;
+            }
+        };
+        let rows = session.keyspace().unwrap();
+        assert!(rows.len() >= 2, "keyspace rows: {rows:?}");
+        assert_eq!(rows[0].db, 0);
+
+        // A uniquely-named key in db 7: the dev-stack seed lives in db 0,
+        // so db 0's scan must NOT see it and db 7's must.
+        let key = format!("querya:2270:{}", uuid::Uuid::new_v4());
+        session.set(Some(7), &key, "scoped").unwrap();
+
+        let mut seen_in_7 = false;
+        let mut cursor = 0u64;
+        for _ in 0..32 {
+            let page = session
+                .scan(Some(7), cursor, Some("querya:2270:*"), Some(100))
+                .unwrap();
+            if page.keys.iter().any(|k| k == &key) {
+                seen_in_7 = true;
+                break;
+            }
+            if page.next_cursor == 0 {
+                break;
+            }
+            cursor = page.next_cursor;
+        }
+        assert!(seen_in_7, "SCAN db 7 did not return {key}");
+
+        let mut seen_in_0 = false;
+        let mut cursor = 0u64;
+        for _ in 0..32 {
+            let page = session
+                .scan(Some(0), cursor, Some("querya:2270:*"), Some(100))
+                .unwrap();
+            if page.keys.iter().any(|k| k == &key) {
+                seen_in_0 = true;
+                break;
+            }
+            if page.next_cursor == 0 {
+                break;
+            }
+            cursor = page.next_cursor;
+        }
+        assert!(!seen_in_0, "SCAN db 0 saw db 7's {key}");
+
+        // The row for db 7 counts the key just written.
+        let rows = session.keyspace().unwrap();
+        let db7 = rows.iter().find(|r| r.db == 7).expect("db 7 row");
+        assert!(db7.keys >= 1, "db 7 keys: {}", db7.keys);
+
+        // The targeted read returns the scoped value.
+        match session.read_key(Some(7), &key, Some("string")).unwrap() {
+            RedisKeyView::String { value, .. } => {
+                assert_eq!(value.as_deref(), Some("scoped"));
+            }
+            other => panic!("expected a string view, got {other:?}"),
+        }
+
+        let _ = session.with_connection(|c| {
+            let _: () = redis::cmd("SELECT")
+                .arg(7u8)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let _: () = redis::cmd("DEL")
+                .arg(&key)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(())
+        });
+    }
+
+    #[test]
     fn live_ping_set_get_scan() {
         if skip_live() {
             return;
@@ -680,14 +898,14 @@ mod tests {
         assert_eq!(session.ping().unwrap().to_uppercase(), "PONG");
 
         let key = format!("querya:test:{}", uuid::Uuid::new_v4());
-        session.set(&key, "hello").unwrap();
-        assert_eq!(session.get(&key).unwrap().as_deref(), Some("hello"));
+        session.set(None, &key, "hello").unwrap();
+        assert_eq!(session.get(None, &key).unwrap().as_deref(), Some("hello"));
 
         let mut cursor = 0u64;
         let mut found = false;
         for _ in 0..32 {
             let page = session
-                .scan(cursor, Some("querya:test:*"), Some(50))
+                .scan(None, cursor, Some("querya:test:*"), Some(50))
                 .unwrap();
             if page.keys.iter().any(|k| k == &key) {
                 found = true;
@@ -723,7 +941,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let view = session.read_key(&hash_key, None).unwrap();
+        let view = session.read_key(None, &hash_key, None).unwrap();
         match view {
             RedisKeyView::Hash { fields, .. } => {
                 assert!(fields.iter().any(|f| f.field == "name" && f.value == "Ada"));
@@ -756,7 +974,7 @@ mod tests {
             }
         };
         let str_key = format!("querya:pt:{}", uuid::Uuid::new_v4());
-        session.set(&str_key, "v").unwrap();
+        session.set(None, &str_key, "v").unwrap();
         session
             .with_connection(|c| {
                 let _: () = redis::cmd("EXPIRE")
@@ -780,7 +998,7 @@ mod tests {
             })
             .unwrap();
 
-        let metas = session.types_and_ttls(&[str_key.clone(), hash_key.clone()]).unwrap();
+        let metas = session.types_and_ttls(None, &[str_key.clone(), hash_key.clone()]).unwrap();
         assert_eq!(metas.len(), 2, "one meta per requested key");
         assert_eq!(metas[0].key, str_key, "results keep request order");
         assert_eq!(metas[0].key_type, "string");
@@ -794,7 +1012,7 @@ mod tests {
         assert!(matches!(metas[1].ttl, Ttl::NoExpiry));
 
         // An empty page short-circuits without touching the connection.
-        assert!(session.types_and_ttls(&[]).unwrap().is_empty());
+        assert!(session.types_and_ttls(None, &[]).unwrap().is_empty());
 
         for k in [&str_key, &hash_key] {
             let _ = session.with_connection(|c| {
@@ -840,8 +1058,8 @@ mod tests {
         });
         setup.unwrap();
 
-        let fast = session.read_key(key, Some("hash")).unwrap();
-        let resolved = session.read_key(key, None).unwrap();
+        let fast = session.read_key(None, key, Some("hash")).unwrap();
+        let resolved = session.read_key(None, key, None).unwrap();
         match (&fast, &resolved) {
             (
                 RedisKeyView::Hash {
@@ -866,9 +1084,9 @@ mod tests {
             _ => panic!("expected hash views, got {fast:?} / {resolved:?}"),
         }
 
-        session.set("querya:2278:str", "hello").unwrap();
+        session.set(None, "querya:2278:str", "hello").unwrap();
         let string_view = session
-            .read_key("querya:2278:str", Some("string"))
+            .read_key(None, "querya:2278:str", Some("string"))
             .unwrap();
         match string_view {
             RedisKeyView::String { value, .. } => {
