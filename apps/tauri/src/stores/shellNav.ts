@@ -14,8 +14,12 @@ export type ObjectStripTab = "data" | "relations";
 
 export type RelationKind = "table" | "view" | "materialized_view";
 
+/** Detail-surface kinds. "function"/"procedure" cover the MySQL routine
+ * rows too — the surface is shared with Postgres (#2109), the name is
+ * historical. */
 export type PgDetailKind =
   | "function"
+  | "procedure"
   | "sequence"
   | "index"
   | "trigger"
@@ -34,6 +38,7 @@ export type SelectedObject = {
 const RELATION_KINDS = new Set<string>(["table", "view", "materialized_view"]);
 const PG_DETAIL_KINDS = new Set<string>([
   "function",
+  "procedure",
   "sequence",
   "index",
   "trigger",
@@ -53,6 +58,7 @@ export function isPgDetailObjectKind(kind: string): kind is PgDetailKind {
 /** Detail kinds a tree row can select (audit C50: one set, four callers). */
 const SELECTABLE_DETAIL_KINDS = new Set<string>([
   "function",
+  "procedure",
   "sequence",
   "index",
   "trigger",

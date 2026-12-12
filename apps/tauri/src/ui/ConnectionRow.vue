@@ -73,6 +73,7 @@ function onRelationClick(node: TreeUiNode) {
       | "view"
       | "materialized_view"
       | "function"
+      | "procedure"
       | "sequence"
       | "index"
       | "trigger"
