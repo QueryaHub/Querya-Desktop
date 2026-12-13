@@ -476,6 +476,26 @@ pub enum ParsedObjectId {
     },
 }
 
+impl ParsedObjectId {
+    /// #2109: the database segment the id carries — `Some` for every
+    /// PG db-scoped shape, `None` for flat sqlite/mysql ids. Data paths
+    /// (query streams, staging, ERD) route through this instead of
+    /// dropping the segment.
+    pub fn database(&self) -> Option<&str> {
+        match self {
+            Self::Database { database, .. }
+            | Self::DbTool { database, .. }
+            | Self::SchemasFolder { database, .. } => Some(database),
+            Self::Schema { database, .. }
+            | Self::Folder { database, .. }
+            | Self::Relation { database, .. }
+            | Self::Column { database, .. }
+            | Self::Named { database, .. }
+            | Self::RelationChild { database, .. } => database.as_deref(),
+        }
+    }
+}
+
 fn bad_id(msg: impl Into<String>) -> ConnectionError {
     ConnectionError::invalid_config(msg)
 }
@@ -618,6 +638,18 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
     // mysql/sqlite ids that exist today stay flat. When a PG id has no
     // db-scoped shape, retry FLAT so the pre-#2109 ids (postgres:schema:
     // public, postgres:table:shop:customers) still resolve (#2109 review).
+    //
+    // The one shape db-scoped-first SHADOWS (pinned by
+    // `legacy_kind_bearing_column_id_reads_as_relation`): a 5-segment
+    // kind-bearing column id — `postgres:table:shop:customers:id`, the
+    // pre-#2109 COLUMN form — reads as Relation{db: "shop", schema:
+    // "customers", name: "id"} instead of the flat Column reading. That
+    // is deliberate: every PG id today's producers emit carries the
+    // database segment, and nothing persists object ids across sessions
+    // (the shellNav `objectId` is an in-memory ref), so a fresh
+    // 6-segment column id always wins the same prefix over a replayed
+    // legacy one — the flat retry only rescues ids the db-scoped parse
+    // cannot place at all.
     let parsed = if driver == DriverKind::Postgres {
         parse_shape(Some(parts[2]), &parts[3..])
     } else {
@@ -818,6 +850,66 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    /// #2109 review: pin the parser differential at the db-scoped-first
+    /// block — the pre-#2109 kind-bearing column id
+    /// (`postgres:table:shop:customers:id`) reads as a db-scoped RELATION
+    /// (the flat Column reading is shadowed, deliberately — see the
+    /// comment in `parse_object_id`), while today's 6-segment column ids
+    /// still round-trip to Column with their database.
+    #[test]
+    fn legacy_kind_bearing_column_id_reads_as_relation() {
+        // (a) the shadowed legacy shape: 5 segments parse db-scoped.
+        match parse_object_id("postgres:table:shop:customers:id").unwrap() {
+            ParsedObjectId::Relation {
+                database,
+                kind,
+                schema,
+                name,
+                ..
+            } => {
+                assert_eq!(database.as_deref(), Some("shop"));
+                assert_eq!(kind, SqlObjectKind::Table);
+                assert_eq!(schema, "customers");
+                assert_eq!(name, "id");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // (b) the current 6-segment column id round-trips to Column.
+        let cid = column_id(
+            DriverKind::Postgres,
+            Some("querya"),
+            SqlObjectKind::Table,
+            "shop",
+            "customers",
+            "id",
+        );
+        assert_eq!(cid, "postgres:table:querya:shop:customers:id");
+        match parse_object_id(&cid).unwrap() {
+            ParsedObjectId::Column {
+                database,
+                kind,
+                schema,
+                table,
+                column,
+                ..
+            } => {
+                assert_eq!(database.as_deref(), Some("querya"));
+                assert_eq!(kind, SqlObjectKind::Table);
+                assert_eq!(schema, "shop");
+                assert_eq!(table, "customers");
+                assert_eq!(column, "id");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // Flat ids report no database whatever the segment count.
+        assert_eq!(
+            parse_object_id("mysql:table:shop:customers:id")
+                .unwrap()
+                .database(),
+            None
+        );
     }
 
     /// #2109: every db-scoped PG shape round-trips with its database.

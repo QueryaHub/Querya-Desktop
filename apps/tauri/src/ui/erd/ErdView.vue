@@ -16,6 +16,10 @@ const props = defineProps<{
   /** Offline demo connection — no IPC. */
   mock?: boolean;
   schema?: string | null;
+  /** #2109: the focused object's tree id — routes the catalog load to
+   * that object's PG database. Absent (ConnectionHome's workspace ERD) →
+   * the connection's own database. */
+  objectId?: string | null;
 }>();
 
 // #2287 G6: the catalog is replaced wholesale, never mutated in place —
@@ -40,6 +44,7 @@ async function load() {
       schema: props.schema ?? null,
       focus: props.focus ?? null,
       depth: props.focus ? (props.depth ?? 1) : null,
+      objectId: props.objectId ?? null,
     });
   } catch (err) {
     catalog.value = null;
@@ -57,6 +62,7 @@ watch(
       props.depth,
       props.mock,
       props.schema,
+      props.objectId,
     ] as const,
   () => {
     void load();

@@ -515,6 +515,10 @@ export async function dbErdSchema(
     schema?: string | null;
     focus?: string | null;
     depth?: number | null;
+    /** #2109: the focused object's tree id — loads that object's PG
+     * database catalog. Absent → the connection's own database
+     * (workspace-scoped ERD parity). */
+    objectId?: string | null;
   },
 ): Promise<ErdSchema> {
   return invoke<ErdSchema>("db_erd_schema", {
@@ -522,6 +526,7 @@ export async function dbErdSchema(
     schema: opts?.schema ?? null,
     focus: opts?.focus ?? null,
     depth: opts?.depth ?? null,
+    objectId: opts?.objectId ?? null,
   });
 }
 

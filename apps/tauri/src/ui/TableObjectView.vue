@@ -74,6 +74,9 @@ async function loadTableData() {
       connectionId: c.id,
       tableName: obj.name,
       schema: obj.schema ?? null,
+      // #2109: the demo catalog has no tree id — the mock apply path
+      // keeps the connection's main pool.
+      objectId: null,
       primaryKeys: pks,
     });
     query.setSnapshot({
@@ -93,6 +96,9 @@ async function loadTableData() {
       connectionId: c.id,
       tableName: obj.name,
       schema: obj.schema ?? null,
+      // #2109: apply routes through the object's database (a sibling PG
+      // database's table must not stage against the main pool).
+      objectId: obj.objectId ?? null,
       primaryKeys: pks,
     });
     const ident = (s: string) => sqlIdent(c.driver, s);
@@ -100,7 +106,12 @@ async function loadTableData() {
       (c.driver === "postgres" || c.driver === "mysql") && obj.schema
         ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
         : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
-    await dbExecuteQuery(c.id, sql, query.guardFeed(gen));
+    // #2109: the object id routes the preview to the selected database's
+    // pool — without it a sibling-database table would query the
+    // connection's own database and fail.
+    await dbExecuteQuery(c.id, sql, query.guardFeed(gen), {
+      objectId: obj.objectId ?? null,
+    });
     if (query.generation !== gen) return; // stale stream finished late (#2033)
     status.setDone(
       `${query.rowCount} rows · ${query.columns.length} cols`,
@@ -198,6 +209,7 @@ watch(
         :depth="1"
         :mock="!!conn.mock"
         :schema="selectedObject.schema"
+        :object-id="selectedObject.objectId ?? null"
       />
     </div>
   </div>
