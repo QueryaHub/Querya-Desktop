@@ -10,7 +10,7 @@ list of seeded data see the header of [`docker/docker-compose.yml`](../docker/do
 | File | What it does |
 |------|--------------|
 | [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json) | The dev container definition: build, features, post-create / post-start commands, forwarded ports, VS Code extensions, host requirements (4 CPUs, 8 GB). |
-| [`.devcontainer/Dockerfile`](../.devcontainer/Dockerfile) | Ubuntu 24.04 with Flutter pinned to the version CI uses (`ARG FLUTTER_VERSION`, checked against `ci.yml` by a guard test), the Linux desktop toolchain (clang, cmake, ninja, GTK 3, libsecret, SQLite headers, Xvfb), `bubblewrap` for the extension sandbox tests, `socat`, and the Docker CLI with the Compose plugin. `DISPLAY` is `:99`. |
+| [`.devcontainer/Dockerfile`](../.devcontainer/Dockerfile) | Ubuntu 24.04 with Flutter pinned to the version CI uses (`ARG FLUTTER_VERSION`, checked against `ci.yml` by a guard test), the Linux desktop toolchain (clang, cmake, ninja, GTK 3, libsecret, SQLite headers, Xvfb), `bubblewrap` for the extension sandbox tests, `socat`, and the Docker CLI with the Compose plugin. **Tauri track layer:** Node 22 + pnpm 10 (the `tauri-ci.yml` pins, checked by `devcontainer_tauri_version_test.dart`), rustup stable (the CI toolchain; the 1.85 floor lives in `apps/tauri/src-tauri/Cargo.toml`), the webkit2gtk-4.1/GTK apt set, and the headless-smoke runtime (xdotool, ImageMagick, sqlite3, fonts). `DISPLAY` is `:99`. |
 | [`scripts/dev/devcontainer_start.sh`](../scripts/dev/devcontainer_start.sh) | Runs on every start: brings the stack up, waits for the databases to be healthy, joins the stack's network and forwards `localhost:<port>` to the services. |
 | [`docker/docker-compose.yml`](../docker/docker-compose.yml) | The database stack (project `querya-dev`): PostgreSQL 16, MySQL 8.4, Redis 7, MongoDB 7, ClickHouse 24.8 and a seeded SQLite file. |
 
@@ -21,8 +21,9 @@ Dockerfile changes and weekly for security updates. `devcontainer.json` uses it 
 cache (`build.cacheFrom`), so the first build pulls the toolchain layers instead of compiling
 them; if the package is unreachable the build simply falls back to building from the Dockerfile.
 
-When the container is created it runs `flutter config --enable-linux-desktop`
-and `flutter pub get`; every time it starts it runs
+When the container is created it runs `flutter config --enable-linux-desktop`,
+`flutter pub get` and `pnpm install --frozen-lockfile` (apps/tauri); every time
+it starts it runs
 [`scripts/dev/devcontainer_start.sh`](../scripts/dev/devcontainer_start.sh): it brings the
 stack up, waits (up to `QUERYA_STACK_TIMEOUT`, 180 s) for PostgreSQL, MySQL, Redis, MongoDB
 and ClickHouse to be healthy, prints which are not, and does not fail the container start
@@ -222,6 +223,40 @@ The container has no display of its own. Two ways:
 For day-to-day UI work running Querya on the host is simpler; the container is
 best for builds, tests and the database stack.
 
+## The Tauri track (apps/tauri)
+
+The image carries the Tauri toolchain too: Node 22 + pnpm 10 (the
+`tauri-ci.yml` pins — a guard test fails when they drift), rustup stable (the
+CI toolchain) and the webkit2gtk-4.1/GTK libraries the app links against. The
+database stack serves both clients unchanged.
+
+```bash
+cd apps/tauri
+Xvfb :99 -screen 0 1280x800x24 &   # DISPLAY=:99 is already set
+pnpm tauri dev                     # vite serves the devUrl on 1420 (forwarded)
+```
+
+- Port **1420** is the vite dev server (`tauri.conf.json`'s devUrl); port
+  **1421** is the HMR websocket, only used with `TAURI_DEV_HOST`.
+- `WEBKIT_DISABLE_DMABUF_RENDERER=1` is set in `remoteEnv` — the webkit
+  blank-window fix under Xvfb (tauri#15936). A blank window anyway? Add
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1`, then `LIBGL_ALWAYS_SOFTWARE=1`, to the
+  same `remoteEnv`.
+- The secret store is the OS keyring (Secret Service): a container without
+  dbus cannot reach it — `QUERYA_SKIP_KEYRING=1` skips the keyring live test,
+  the way CI runs it.
+- Build scripts: `apps/tauri/pnpm-workspace.yaml` carries BOTH keys until the
+  pnpm 11 migration — `onlyBuiltDependencies` (pnpm 10, the CI pin this image
+  uses) and `allowBuilds` (pnpm 11). A dependency that needs a build script
+  goes into both; then `pnpm install` is silent and the approved set is
+  committed, not container-local.
+- Cargo writes to `apps/tauri/src-tauri/target` inside the workspace. For fast
+  rebuilds across container recreations, mount it as a named volume
+  (`"mounts": ["source=querya-tauri-target,target=/workspaces/Querya-Desktop/apps/tauri/src-tauri/target,type=volume"]`);
+  the same trick works for `CARGO_HOME` (`/opt/cargo`) and the pnpm store.
+- Seeing the tauri window on a Linux host works the same way as for Flutter
+  (X11 socket mount + `xhost +local:`, above).
+
 ## Run the tests
 
 CI is the source of truth; the same commands work in the container.
@@ -322,3 +357,6 @@ The whole path from the template to the Marketplace is in
 | Seeds missing or outdated | `docker compose down -v && docker compose up -d`. |
 | MySQL / MongoDB / ClickHouse show `starting` for a while | They have a start period of 30–40 s; wait for `healthy`. |
 | `flutter test` hangs or is slow in the container | Give Docker at least 4 CPUs and 8 GB, and run one section at a time. |
+| `pnpm tauri dev` shows a blank window in the container | `WEBKIT_DISABLE_DMABUF_RENDERER=1` is already in `remoteEnv`; add `WEBKIT_DISABLE_COMPOSITING_MODE=1`, then `LIBGL_ALWAYS_SOFTWARE=1`. |
+| `pnpm install` in apps/tauri warns about ignored build scripts | The workspace yaml must carry the dependency in BOTH keys — `onlyBuiltDependencies` (pnpm 10) and `allowBuilds` (pnpm 11); add it to both. |
+| The keyring live test fails without dbus | No Secret Service in the container: `QUERYA_SKIP_KEYRING=1` skips it (the CI pattern). |
