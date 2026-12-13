@@ -34,7 +34,10 @@ impl ObjectTreeProvider for SqliteObjectTree {
                 ParsedObjectId::Column { .. }
                 | ParsedObjectId::Folder { .. }
                 | ParsedObjectId::Named { .. }
-                | ParsedObjectId::RelationChild { .. } => Ok(vec![]),
+                | ParsedObjectId::RelationChild { .. }
+                | ParsedObjectId::Database { .. }
+                | ParsedObjectId::DbTool { .. }
+                | ParsedObjectId::SchemasFolder { .. } => Ok(vec![]),
             },
         }
     }
@@ -57,7 +60,7 @@ impl SqliteObjectTree {
             .into_iter()
             .map(|name| {
                 SqlObjectNode::new(
-                    schema_id(DRIVER, &name),
+                    schema_id(DRIVER, None, &name),
                     name.clone(),
                     SqlObjectKind::Schema,
                     Some(name),
@@ -87,7 +90,7 @@ impl SqliteObjectTree {
                 };
                 let schema_name = o.schema.unwrap_or_else(|| "main".into());
                 SqlObjectNode::new(
-                    relation_id(DRIVER, kind, &schema_name, &o.name),
+                    relation_id(DRIVER, None, kind, &schema_name, &o.name),
                     o.name,
                     kind,
                     Some(schema_name),
@@ -111,7 +114,7 @@ impl SqliteObjectTree {
             .into_iter()
             .map(|c| {
                 SqlObjectNode::new(
-                    column_id(DRIVER, kind, schema, table, &c.name),
+                    column_id(DRIVER, None, kind, schema, table, &c.name),
                     c.name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),

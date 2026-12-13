@@ -1157,7 +1157,8 @@ pub async fn db_mysql_overview(
     registry.mysql_overview(&id)
 }
 
-/// Shim: schema names via object tree roots.
+/// Shim: schema names via object tree roots. (#2109: the PG tree root is
+/// the database level now — for PG this shim answers database names.)
 #[tauri::command]
 pub fn db_list_schemas(
     id: ConnectionId,
@@ -1181,7 +1182,7 @@ pub fn db_list_tables(
     // list_children there. Other drivers keep the scan (their legacy
     // callers were sqlite anyway).
     let main_id = if registry.driver_of(&id) == Some(DriverKind::Sqlite) {
-        Some(crate::connection::schema_id(DriverKind::Sqlite, "main"))
+        Some(crate::connection::schema_id(DriverKind::Sqlite, None, "main"))
     } else {
         registry
             .list_children(&id, None)?

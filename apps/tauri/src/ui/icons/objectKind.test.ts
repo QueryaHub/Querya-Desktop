@@ -10,6 +10,15 @@ describe("iconForObjectNode", () => {
     expect(iconForObjectNode("schema")).toBe("schema");
   });
 
+  it("maps the PG database level and tool rows (#2109 pg_tree parity)", () => {
+    expect(iconForObjectNode("database")).toBe("database");
+    expect(iconForObjectNode("extension")).toBe("extension");
+    expect(iconForObjectNode("foreign_data")).toBe("network");
+    /* #2109 review — the "Schemas (N)" group row uses Flutter's
+     * schemasFolder glyph (querya_icons.dart:13, account_tree). */
+    expect(iconForObjectNode("schemas")).toBe("schemas");
+  });
+
   it("maps named schema folders to Flutter group icons", () => {
     expect(iconForObjectNode("folder", "Tables")).toBe("tableGroup");
     expect(iconForObjectNode("folder", "Materialized views")).toBe(

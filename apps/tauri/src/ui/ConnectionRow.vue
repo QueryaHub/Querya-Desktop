@@ -78,7 +78,9 @@ function onRelationClick(node: TreeUiNode) {
       | "index"
       | "trigger"
       | "type"
-      | "folder",
+      | "folder"
+      | "extension"
+      | "foreign_data",
     objectId: node.id,
     schema: node.schema,
   });

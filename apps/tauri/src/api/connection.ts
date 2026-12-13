@@ -13,7 +13,11 @@ export type SchemaObject = {
   schema?: string | null;
 };
 
+/* "database" / "extension" / "foreign_data" (#2109 — Flutter pg_tree
+ * parity: the PG tree grows a database level whose children include the
+ * Extensions / Foreign data tool rows). */
 export type SqlObjectKind =
+  | "database"
   | "schema"
   | "folder"
   | "table"
@@ -25,7 +29,10 @@ export type SqlObjectKind =
   | "function"
   | "procedure"
   | "sequence"
-  | "type";
+  | "type"
+  | "extension"
+  | "foreign_data"
+  | "schemas";
 
 /** Stable tree node from `db_list_children`. */
 export type SqlObjectNode = {
@@ -270,6 +277,24 @@ export type TypeListRow = {
   type_kind: string;
 };
 
+/** #2109 — one row of the per-database Extensions listing. */
+export type ExtensionRow = {
+  name: string;
+  version: string;
+};
+
+/** #2109 — one foreign-data wrapper; `handler` is null on legacy rows. */
+export type FdwRow = {
+  name: string;
+  handler: string | null;
+};
+
+/** #2109 — one foreign server mapped to a wrapper. */
+export type ForeignServerRow = {
+  server_name: string;
+  fdw_name: string;
+};
+
 /** Mirrors Rust `PostgresObjectDetail`. */
 export type PostgresObjectDetail =
   | {
@@ -314,7 +339,16 @@ export type PostgresObjectDetail =
     }
   | { kind: "schema_indexes"; schema: string; rows: IndexListRow[] }
   | { kind: "schema_triggers"; schema: string; rows: TriggerListRow[] }
-  | { kind: "schema_types"; schema: string; rows: TypeListRow[] };
+  | { kind: "schema_types"; schema: string; rows: TypeListRow[] }
+  /** #2109 — per-database tool rows (pg_tree parity: Extensions /
+   * Foreign data under the database node). */
+  | { kind: "extensions"; database: string; rows: ExtensionRow[] }
+  | {
+      kind: "foreign_data";
+      database: string;
+      fdws: FdwRow[];
+      servers: ForeignServerRow[];
+    };
 
 export async function dbPostgresObjectDetail(
   id: string,
@@ -430,6 +464,10 @@ export type MySqlOverview = {
   innodb_buffer_pool_size: number;
   datadir: string;
   character_set_server: string;
+  /** #2109 review — the Server card carries Flutter's Collation and Port
+   * rows too (mysql_stats_view.dart:552-573). */
+  collation_server: string;
+  port: string;
   schemas: MySqlSchemaStats[];
 };
 

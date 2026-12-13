@@ -7,11 +7,17 @@ use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Pool, Postgres};
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub type PgPool = Pool<Postgres>;
+
+/// #2109: sibling tree-read pools are small — they only serve the object
+/// tree and the per-database detail views, so two connections each; the
+/// main pool (queries, staging, ERD) keeps the full budget.
+const SIBLING_POOL_CONNECTIONS: u32 = 2;
 
 pub struct PostgresSession {
     id: ConnectionId,
@@ -20,6 +26,13 @@ pub struct PostgresSession {
     database: String,
     user: String,
     pool: Arc<Mutex<Option<PgPool>>>,
+    /// #2109: the options this session connected with — sibling pools for
+    /// the multi-database tree clone them with a different `database`.
+    opts: PgConnectOptions,
+    /// #2109: per-sibling-database pools, keyed by database name. Shared
+    /// with every `clone_handle` so the cached tree provider and the
+    /// registry session see the same pools (and `disconnect` closes them).
+    siblings: Arc<Mutex<HashMap<String, PgPool>>>,
 }
 
 impl PostgresSession {
@@ -47,6 +60,10 @@ impl PostgresSession {
             database: self.database.clone(),
             user: self.user.clone(),
             pool: Arc::clone(&self.pool),
+            // #2109: handles share the connect options and the sibling-pool
+            // cache — a cloned tree keeps seeing pools the session opened.
+            opts: self.opts.clone(),
+            siblings: Arc::clone(&self.siblings),
         }
     }
 
@@ -85,6 +102,67 @@ impl PostgresSession {
             super::postgres_query::execute_streaming(pool, sql, limit, None, emit)
         })
     }
+
+    /// #2109: the pool serving one tree database — the main pool when it IS
+    /// the connected database, otherwise a cached sibling pool connected
+    /// with the same options and a different `database` (tree reads only:
+    /// `SIBLING_POOL_CONNECTIONS` connections, the same 8s acquire budget
+    /// and #2022 statement_timeout hook).
+    ///
+    /// ASYNC by design: the tree/detail paths await it inside their
+    /// `block_on_handed_off` futures — a `block_on` here would nest an
+    /// entered runtime context (#2267 lesson).
+    pub async fn pool_for(&self, database: &str) -> ConnectionResult<PgPool> {
+        if database == self.database {
+            return self.with_pool(|pool| Ok(pool.clone()));
+        }
+        let cached = self
+            .siblings
+            .lock()
+            .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?
+            .get(database)
+            .cloned();
+        if let Some(pool) = cached {
+            return Ok(pool);
+        }
+        let opts = self.opts.clone().database(database);
+        let pool = pg_pool_options(SIBLING_POOL_CONNECTIONS)
+            .connect_with(opts)
+            .await
+            .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+        // #2109 review: two concurrent expansions of the same not-yet-cached
+        // sibling both miss the check above and both connect — the loser
+        // re-checks and returns the winner's pool instead of overwriting it
+        // (the extra pool closes when this one drops).
+        let mut guard = self
+            .siblings
+            .lock()
+            .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?;
+        if let Some(existing) = guard.get(database) {
+            return Ok(existing.clone());
+        }
+        guard.insert(database.to_owned(), pool.clone());
+        Ok(pool)
+    }
+}
+
+/// Pool options shared by the main and the sibling pools (#2109): the 8s
+/// acquire budget and the #2022 server-side cancellation hook, so a slow
+/// sibling-database tree read cannot hang the caller any longer than a
+/// main-pool query can.
+fn pg_pool_options(max_connections: u32) -> PgPoolOptions {
+    let timeout_ms = super::query_timeout().as_millis();
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(8))
+        .after_connect(move |conn, _meta| {
+            Box::pin(async move {
+                sqlx::query(&format!("SET statement_timeout = {timeout_ms}"))
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
 }
 
 impl ConnectionSession for PostgresSession {
@@ -104,8 +182,23 @@ impl ConnectionSession for PostgresSession {
                 .map_err(|_| ConnectionError::io("postgres pool lock poisoned"))?;
             guard.take()
         };
+        // #2109: the sibling tree-read pools die with the session — take
+        // the whole cache in one shot. #2109 review: a racing `pool_for`
+        // CAN still insert after this drain (the map is shared); that pool
+        // closes when the session handle drops, so nothing leaks
+        // permanently.
+        let siblings: Vec<PgPool> = {
+            let mut guard = self
+                .siblings
+                .lock()
+                .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?;
+            std::mem::take(&mut *guard).into_values().collect()
+        };
         if let Some(pool) = pool {
             runtime::block_on(pool.close());
+        }
+        for sibling in siblings {
+            runtime::block_on(sibling.close());
         }
         Ok(())
     }
@@ -191,24 +284,11 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         .filter(|i| !i.as_str().trim().is_empty())
         .unwrap_or_default();
 
-    // Server-side cancellation for slow statements (#2022): every pooled
-    // connection enforces the query budget, so a CROSS JOIN cannot hang the
-    // caller (or an MCP task) forever.
-    let timeout_ms = super::query_timeout().as_millis();
+    // The pool carries the #2022 server-side cancellation hook
+    // (`pg_pool_options`); the options are kept on the session so #2109's
+    // sibling pools clone them per database.
     let pool = runtime::block_on(async {
-        PgPoolOptions::new()
-            .max_connections(4)
-            .acquire_timeout(Duration::from_secs(8))
-            .after_connect(move |conn, _meta| {
-                Box::pin(async move {
-                    sqlx::query(&format!("SET statement_timeout = {timeout_ms}"))
-                        .execute(conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect_with(opts)
-            .await
+        pg_pool_options(4).connect_with(opts.clone()).await
     })
     .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
@@ -226,5 +306,7 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         database: database.to_owned(),
         user: user.to_owned(),
         pool: Arc::new(Mutex::new(Some(pool))),
+        opts,
+        siblings: Arc::new(Mutex::new(HashMap::new())),
     })
 }
