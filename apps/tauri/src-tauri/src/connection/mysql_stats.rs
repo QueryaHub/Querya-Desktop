@@ -160,7 +160,7 @@ mod tests {
         let session = match open_mysql(MysqlConnectParams {
             host,
             port,
-            database,
+            database: database.clone(),
             user,
             password: Some(password),
             id: None,
@@ -172,13 +172,53 @@ mod tests {
                 return;
             },
         };
+
+        // #2109 CI review: the schema list reads information_schema.TABLES
+        // — a database shows up only while it OWNS a table, and on a bare
+        // container the connected database owns none. The tree live test
+        // seeds a probe into the same database but drops it in its
+        // teardown, so the old `!schemas.is_empty()` assert raced that
+        // seed and failed whenever this test ran after it. Seed a probe
+        // of this test's own — the assertion is order-independent now.
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::query(
+                        "CREATE TABLE IF NOT EXISTS querya_overview_probe (
+                            id INT NOT NULL PRIMARY KEY
+                        )",
+                    )
+                    .execute(pool)
+                    .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("seed overview probe");
+
         let overview = fetch_overview(&session).expect("overview");
         assert!(!overview.version.is_empty(), "version empty");
-        assert!(!overview.schemas.is_empty(), "no schemas listed");
+        assert!(
+            overview.schemas.iter().any(|s| s.name == database),
+            "the connected database is missing from the schema list: {:?}",
+            overview.schemas.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
         assert!(
             overview.max_connections > 0,
             "max_connections: {}",
             overview.max_connections
         );
+
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::query("DROP TABLE IF EXISTS querya_overview_probe")
+                        .execute(pool)
+                        .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("drop overview probe");
     }
 }
