@@ -841,11 +841,22 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
   }
 
-  async function select(id: string) {
+  /** #2109 review (security round): select() has NO in-flight dedup —
+   * every click runs its own ensureConnected, and the tails
+   * (selectConnection / setConnection / setDone) could land in the OLDER
+   * click's order after a newer one, so a caller's own selectObject wrote
+   * on top of a stale tail. One store-level generation token: a newer
+   * select() supersedes the older run's tail, and the boolean return tells
+   * the caller whether its continuation still owns the workspace —
+   * false = superseded, or the connection vanished mid-connect. */
+  let selectGen = 0;
+
+  async function select(id: string): Promise<boolean> {
     const nav = useShellNavStore();
     const status = useShellStatusStore();
+    const gen = ++selectGen;
     let conn = byId.get(id);
-    if (!conn) return;
+    if (!conn) return false;
     touchRecency(id);
     if (!conn.mock && !conn.connected) {
       try {
@@ -856,6 +867,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         // other errors keep the status-bar path. The annotation from
         // openSshIfNeeded tells which credential rejected — the dialog
         // must retry THAT slot, not blindly the DB password.
+        if (gen !== selectGen) return false;
         nav.selectConnection(id);
         status.setConnection(conn.name, endpointLabel(conn));
         if (isAuthError(err)) {
@@ -866,9 +878,15 @@ export const useConnectionsStore = defineStore("connections", () => {
               : ("db" as const);
           reauthTarget.value = { conn, credential };
         }
-        return;
+        // true — this run's tail ran; the caller's continuation still
+        // wins (the object opens on a failed connect by design).
+        return true;
       }
     }
+    if (gen !== selectGen) return false;
+    // #2109 review: the connection can be deleted while ensureConnected
+    // ran — a selectObject aimed at a dead id renders nothing.
+    if (!byId.has(id)) return false;
     nav.selectConnection(id);
     status.setConnection(conn.name, endpointLabel(conn));
     status.setDone(
@@ -876,6 +894,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         ? "Demo catalog · UI core (no live DB)"
         : `Connected · ${conn.name}`,
     );
+    return true;
   }
 
   /**

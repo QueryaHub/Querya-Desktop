@@ -45,16 +45,7 @@ function connMetaText(c: LiveConnection): string | null {
   return c.mock ? `${target} · demo` : target;
 }
 
-/* #2109 review (security round): the click token orders rows whose
- * select() is still in flight — select() has NO dedup (each click runs
- * its own ensureConnected), so on a fast double-click the FIRST click's
- * await can resolve last and its selectObject would win the workspace.
- * Any newer click (row or connection header) takes the token; the
- * superseded run bails before writing. */
-let clickGen = 0;
-
 function onConnClick() {
-  clickGen++;
   connections.select(props.conn.id);
 }
 
@@ -73,18 +64,19 @@ function onNodeChevron(node: TreeUiNode, e: MouseEvent) {
 async function onRelationClick(node: TreeUiNode) {
   // C50: the shared predicate — no private copy of the kind set.
   if (!isSelectableTreeNode(node)) return;
-  const gen = ++clickGen;
   /* #2109 review: select() suspends on ensureConnected for a
    * DISCONNECTED connection, and its tail runs nav.selectConnection —
    * which CLEARS selectedObject. selectObject must land AFTER select()
    * settles, or the first tree click snapped the workspace back to
-   * ConnectionHome. select() never rejects (its ensureConnected catch
-   * selects the connection anyway, stores/connections.ts select), so
-   * no try/catch here — the click still opens the object on a failed
-   * connect. A newer click took the token while this one awaited —
-   * bail so the superseded row never wins the workspace. */
-  await connections.select(props.conn.id);
-  if (gen !== clickGen) return;
+   * ConnectionHome. The store-level generation token inside select()
+   * (#2109 review, security round) makes the verdict authoritative
+   * across components: a newer click supersedes this run, a connection
+   * deleted mid-connect resolves false — both bail before writing, and
+   * the token covers rows of DIFFERENT ConnectionRow instances too.
+   * select() itself never rejects (its ensureConnected catch selects
+   * the connection anyway) — the object opens on a failed connect. */
+  const settled = await connections.select(props.conn.id);
+  if (!settled) return;
   nav.selectObject({
     connectionId: props.conn.id,
     name: node.name,
