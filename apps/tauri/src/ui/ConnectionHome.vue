@@ -66,6 +66,32 @@ const views = computed(() =>
   ),
 );
 
+/* #2109 review: relationsOf spans every branch — on a multi-root server
+   (PG databases / MySQL schemas, #2109) same-named relations are
+   ambiguous, so the chips carry the qualifier: the node's database (PG)
+   or schema (mysql, whose database field is null). Single-root servers
+   render exactly as before. */
+const multiRoot = computed(() =>
+  selectedConnectionId.value
+    ? tree.hasMultipleRootBranches(selectedConnectionId.value)
+    : false,
+);
+function qualifier(o: {
+  database?: string | null;
+  schema?: string | null;
+}): string | null {
+  if (!multiRoot.value) return null;
+  return o.database ?? o.schema ?? null;
+}
+function chipTitle(o: {
+  name: string;
+  database?: string | null;
+  schema?: string | null;
+}): string {
+  const q = qualifier(o);
+  return `Open ${q ? `${q}.${o.name}` : o.name}`;
+}
+
 const overview = ref<SqliteOverview | null>(null);
 /* #2109: the PG/MySQL overview stats — the same generation token
    guards them as the SQLite overview. */
@@ -238,6 +264,10 @@ function openRelation(o: { id: string; name: string; kind: string; schema?: stri
     o.kind !== "materialized_view"
   )
     return;
+  /* #2109 review: no await needed here — the connection is ALREADY
+   * selected (this home renders for nav.selectedConnectionId, so
+   * connections.select ran and settled before the chips existed); the
+   * handler only sets selectedObject, which nothing clears afterwards. */
   nav.selectObject({
     connectionId: conn.value.id,
     name: o.name,
@@ -592,22 +622,28 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
             :key="o.id"
             type="button"
             class="table-chip"
-            :title="`Open ${o.name}`"
+            :title="chipTitle(o)"
             @click="openRelation(o)"
           >
             <QueryaIcon class="t-ico" name="table" :size="13" />
-            {{ o.name }}
+            <span class="t-name"
+              >{{ o.name
+              }}<span v-if="qualifier(o)" class="t-db"> · {{ qualifier(o) }}</span></span
+            >
           </button>
           <button
             v-for="o in views"
             :key="o.id"
             type="button"
             class="table-chip view"
-            :title="`Open ${o.name}`"
+            :title="chipTitle(o)"
             @click="openRelation(o)"
           >
             <QueryaIcon class="t-ico" name="view" :size="13" />
-            {{ o.name }}
+            <span class="t-name"
+              >{{ o.name
+              }}<span v-if="qualifier(o)" class="t-db"> · {{ qualifier(o) }}</span></span
+            >
           </button>
         </div>
       </section>
@@ -1018,6 +1054,12 @@ h1 {
   color: var(--q-primary);
   font-size: 12px;
   line-height: 1;
+}
+
+/* #2109 review: the database/schema qualifier on multi-root servers —
+ * muted, the row's own name stays foreground. */
+.t-db {
+  color: var(--q-muted-foreground);
 }
 
 .sql-park,

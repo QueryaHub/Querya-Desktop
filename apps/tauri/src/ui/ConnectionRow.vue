@@ -61,10 +61,18 @@ function onNodeChevron(node: TreeUiNode, e: MouseEvent) {
   void tree.toggleExpand(props.conn.id, node.id);
 }
 
-function onRelationClick(node: TreeUiNode) {
+async function onRelationClick(node: TreeUiNode) {
   // C50: the shared predicate — no private copy of the kind set.
   if (!isSelectableTreeNode(node)) return;
-  connections.select(props.conn.id);
+  /* #2109 review: select() suspends on ensureConnected for a
+   * DISCONNECTED connection, and its tail runs nav.selectConnection —
+   * which CLEARS selectedObject. selectObject must land AFTER select()
+   * settles, or the first tree click snapped the workspace back to
+   * ConnectionHome. select() never rejects (its ensureConnected catch
+   * selects the connection anyway, stores/connections.ts select), so
+   * no try/catch here — the click still opens the object on a failed
+   * connect. */
+  await connections.select(props.conn.id);
   nav.selectObject({
     connectionId: props.conn.id,
     name: node.name,
