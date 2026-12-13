@@ -616,4 +616,44 @@ describe("connections store — select ordering gates (#2109 review)", () => {
     expect(await run1).toBe(false);
     expect(nav.selectedConnectionId).toBe("pg2");
   });
+
+  it("a superseded run's tail un-marks the row its dbDisconnect emptied", async () => {
+    // #2109 review round 4: the registry keys by id, so the loser's
+    // dbDisconnect closes the id's CURRENT session — the row must read
+    // disconnected afterwards, or ensureConnected would short-circuit on
+    // a dead session and the documented reconnect-on-click never fires.
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    await run2; // the winner's tail completes first
+    first.resolve({ ...pgProfile });
+    expect(await run1).toBe(false);
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+  });
+
+  it("a remove() during the bastion-form await still trips the delete gate", async () => {
+    // #2109 review round 4: ensureConnected awaits the bastion-form
+    // reconstruction BEFORE the connect helper starts — the delete epoch
+    // must be captured before that await (initiatingEpoch), or a
+    // remove() during it resurfaces the deleted row via the tail's
+    // upsert.
+    const store = await deadPgConnection();
+    let resolveForm!: (value: unknown) => void;
+    const formGate = new Promise((resolve) => {
+      resolveForm = resolve;
+    });
+    vi.mocked(profilesBastionForm).mockReturnValueOnce(
+      formGate as ReturnType<typeof profilesBastionForm>,
+    );
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    const run = store.select("pg1"); // parks on the form gate
+    await store.removeConnection("pg1");
+    resolveForm(null);
+    expect(await run).toBe(false);
+    expect(store.byId.has("pg1")).toBe(false);
+  });
 });
