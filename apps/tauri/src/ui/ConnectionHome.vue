@@ -83,6 +83,14 @@ function humanDuration(secs: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+/* #2109 — postgres_stats_view.dart:636-642 _hitRatio parity:
+   blks_hit/(blks_hit+blks_read) as a percentage, '—' when the total is 0. */
+function hitRatio(reads: number, hits: number): string {
+  const total = hits + reads;
+  if (total === 0) return "—";
+  return `${((hits / total) * 100).toFixed(1)}%`;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -434,6 +442,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
                 <th>Rollbacks</th>
                 <th>Blocks r/h</th>
                 <th>Tuples r/f/i/u/d</th>
+                <th>Hit ratio</th>
               </tr>
             </thead>
             <tbody>
@@ -449,6 +458,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
                   {{ db.tup_inserted }} / {{ db.tup_updated }} /
                   {{ db.tup_deleted }}
                 </td>
+                <td class="num">{{ hitRatio(db.blks_read, db.blks_hit) }}</td>
               </tr>
             </tbody>
           </table>
@@ -484,6 +494,10 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
               <dd>{{ formatBytes(mysqlOverview.innodb_buffer_pool_size) }}</dd>
             </div>
             <div><dt>Character set</dt><dd>{{ mysqlOverview.character_set_server }}</dd></div>
+            <!-- #2109 — mysql_stats_view.dart:561-573: the Server card's
+                 Collation and Port rows. -->
+            <div><dt>Collation</dt><dd>{{ mysqlOverview.collation_server }}</dd></div>
+            <div><dt>Port</dt><dd>{{ mysqlOverview.port }}</dd></div>
             <div><dt>Datadir</dt><dd class="wrap">{{ mysqlOverview.datadir }}</dd></div>
           </dl>
           <h2 class="stats-h">Schemas</h2>
