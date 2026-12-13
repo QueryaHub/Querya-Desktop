@@ -1588,9 +1588,11 @@ pub fn ext_palette_commands() -> Vec<PaletteCommandEntry> {
     out
 }
 
-/// The live driver sessions of the owning extension (#2379) — the
-/// target resolution: none / one / many map to the flutter picker's
-/// none / ready / ambiguous (#892).
+/// The live driver sessions of one extension (#2379) — the target
+/// resolution surface. The flutter mapping lives in the app layer
+/// (resolveExtensionCommandTarget): none → the connect hint; the
+/// SELECTED connection among them → ready on it; exactly one → ready on
+/// it; several without the selection → the ambiguous picker (#892).
 #[tauri::command]
 pub async fn ext_command_targets(
     drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
@@ -1606,12 +1608,33 @@ pub async fn ext_command_targets(
 /// Execute one palette command on the chosen connection's driver
 /// session (#2379) — the flutter `_executeOn` parity: `commands.execute`
 /// with the command id and the connection id.
+///
+/// The SINK enforces the gates the sync surface applied (#2379 review):
+/// the `ext.` prefix rule (#2376) and the owning extension's identity —
+/// a connection owned by another extension does not run the command.
 #[tauri::command]
 pub async fn ext_command_execute(
     drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
     connection_id: String,
+    extension_id: String,
     command_id: String,
 ) -> Result<serde_json::Value, String> {
+    if !crate::extensions::manifest::allowed_extension_command_id(&command_id) {
+        return Err(format!(
+            "command {command_id:?} lacks the ext. prefix — the palette gate"
+        ));
+    }
+    let session = drivers
+        .sessions()
+        .into_iter()
+        .find(|s| s.connection_id == connection_id)
+        .ok_or_else(|| format!("no live driver session for connection {connection_id:?}"))?;
+    if session.extension_id != extension_id {
+        return Err(format!(
+            "connection {connection_id:?} is owned by {} — not {extension_id}",
+            session.extension_id
+        ));
+    }
     drivers
         .execute_command(&connection_id, &command_id, None, None)
         .await

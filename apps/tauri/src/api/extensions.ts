@@ -165,11 +165,18 @@ export async function extCommandTargets(
 }
 
 /// Execute one palette command on a connection's driver session (#2379).
+/// The owning extension rides along: the sink re-enforces the prefix
+/// gate and the ownership check the sync surface applied.
 export async function extCommandExecute(
   connectionId: string,
+  extensionId: string,
   commandId: string,
 ): Promise<unknown> {
-  return invoke("ext_command_execute", { connectionId, commandId });
+  return invoke("ext_command_execute", {
+    connectionId,
+    extensionId,
+    commandId,
+  });
 }
 
 /** Install one local archive (.zip/.qext) — sha256 fail-closed (#2318). */
