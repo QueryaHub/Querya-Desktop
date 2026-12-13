@@ -12,8 +12,7 @@ use sqlx::postgres::PgSslMode;
 
 /// The canonical vocabulary, single source (#2020 review): the persist-time
 /// gate and both driver mappers read from here so they cannot drift.
-const CANONICAL_SSL_MODES: &[&str] =
-    &["prefer", "require", "verify-ca", "verify-full", "disable"];
+const CANONICAL_SSL_MODES: &[&str] = &["prefer", "require", "verify-ca", "verify-full", "disable"];
 
 /// Validate (and normalize) a canonical mode token BEFORE it lands in the
 /// profile — the command layer persists before the driver maps, so an
@@ -69,20 +68,35 @@ mod tests {
         assert!(matches!(pg_ssl_mode("prefer"), Ok(PgSslMode::Prefer)));
         assert!(matches!(pg_ssl_mode("require"), Ok(PgSslMode::Require)));
         assert!(matches!(pg_ssl_mode("verify-ca"), Ok(PgSslMode::VerifyCa)));
-        assert!(matches!(pg_ssl_mode("verify-full"), Ok(PgSslMode::VerifyFull)));
+        assert!(matches!(
+            pg_ssl_mode("verify-full"),
+            Ok(PgSslMode::VerifyFull)
+        ));
         assert!(matches!(pg_ssl_mode("disable"), Ok(PgSslMode::Disable)));
         assert!(matches!(pg_ssl_mode(""), Ok(PgSslMode::Prefer))); // empty = default
         assert!(matches!(pg_ssl_mode(" Require "), Ok(PgSslMode::Require)));
 
-        assert!(matches!(mysql_ssl_mode("prefer"), Ok(MySqlSslMode::Preferred)));
-        assert!(matches!(mysql_ssl_mode("require"), Ok(MySqlSslMode::Required)));
-        assert!(matches!(mysql_ssl_mode("verify-ca"), Ok(MySqlSslMode::VerifyCa)));
+        assert!(matches!(
+            mysql_ssl_mode("prefer"),
+            Ok(MySqlSslMode::Preferred)
+        ));
+        assert!(matches!(
+            mysql_ssl_mode("require"),
+            Ok(MySqlSslMode::Required)
+        ));
+        assert!(matches!(
+            mysql_ssl_mode("verify-ca"),
+            Ok(MySqlSslMode::VerifyCa)
+        ));
         // MySQL's counterpart of verify-full is VerifyIdentity.
         assert!(matches!(
             mysql_ssl_mode("verify-full"),
             Ok(MySqlSslMode::VerifyIdentity)
         ));
-        assert!(matches!(mysql_ssl_mode("disable"), Ok(MySqlSslMode::Disabled)));
+        assert!(matches!(
+            mysql_ssl_mode("disable"),
+            Ok(MySqlSslMode::Disabled)
+        ));
         assert!(matches!(mysql_ssl_mode(""), Ok(MySqlSslMode::Preferred)));
     }
 

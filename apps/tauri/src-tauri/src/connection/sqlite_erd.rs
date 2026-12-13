@@ -60,11 +60,7 @@ fn load_tables(conn: &Connection) -> ConnectionResult<Vec<ErdTable>> {
     Ok(tables)
 }
 
-fn load_columns(
-    conn: &Connection,
-    table: &str,
-    is_view: bool,
-) -> ConnectionResult<Vec<ErdColumn>> {
+fn load_columns(conn: &Connection, table: &str, is_view: bool) -> ConnectionResult<Vec<ErdColumn>> {
     let sql = format!("PRAGMA table_info({})", quote_ident(table));
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| {
@@ -96,9 +92,7 @@ fn load_columns(
 
     for (name, data_type, notnull, dflt, pk) in collected {
         let is_pk = !is_view && pk > 0;
-        let is_identity = is_pk
-            && pk_count == 1
-            && data_type.eq_ignore_ascii_case("INTEGER");
+        let is_identity = is_pk && pk_count == 1 && data_type.eq_ignore_ascii_case("INTEGER");
         let is_unique = unique_cols.contains(&name);
         columns.push(ErdColumn {
             name,
@@ -219,12 +213,10 @@ mod tests {
             .iter()
             .find(|t| t.name == "orders")
             .expect("orders");
-        assert!(
-            orders
-                .columns
-                .iter()
-                .any(|c| c.name == "user_id" && c.is_foreign_key)
-        );
+        assert!(orders
+            .columns
+            .iter()
+            .any(|c| c.name == "user_id" && c.is_foreign_key));
         assert_eq!(schema.relations.len(), 1);
         assert_eq!(schema.relations[0].from_table, "orders");
         assert_eq!(schema.relations[0].to_table, "users");

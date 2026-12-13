@@ -6,7 +6,7 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::object_tree::{
     column_id, database_id, db_tool_id, folder_id, named_object_id, parse_object_id,
-    relation_child_id, relation_id, schemas_folder_id, schema_id, DbToolKind, ObjectTreeProvider,
+    relation_child_id, relation_id, schema_id, schemas_folder_id, DbToolKind, ObjectTreeProvider,
     ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
 };
 use super::postgres::PostgresSession;
@@ -49,7 +49,12 @@ fn relation_kinds(kind: SqlObjectKind) -> Vec<String> {
         SqlObjectKind::Table => vec!["r".to_string(), "p".to_string()],
         SqlObjectKind::View => vec!["v".to_string()],
         SqlObjectKind::MaterializedView => vec!["m".to_string()],
-        _ => vec!["r".to_string(), "p".to_string(), "v".to_string(), "m".to_string()],
+        _ => vec![
+            "r".to_string(),
+            "p".to_string(),
+            "v".to_string(),
+            "m".to_string(),
+        ],
     }
 }
 
@@ -73,16 +78,14 @@ impl ObjectTreeProvider for PostgresObjectTree {
         match parent_id {
             None => self.list_databases(),
             Some(pid) => match parse_object_id(pid)? {
-                ParsedObjectId::Database { database, .. } => {
-                    self.list_database_children(&database)
-                }
+                ParsedObjectId::Database { database, .. } => self.list_database_children(&database),
                 ParsedObjectId::DbTool { .. } => Ok(vec![]),
                 ParsedObjectId::SchemasFolder { database, .. } => {
                     self.list_schemas(Some(&database))
                 }
-                ParsedObjectId::Schema { database, schema, .. } => {
-                    self.list_schema_folders(database.as_deref(), &schema)
-                }
+                ParsedObjectId::Schema {
+                    database, schema, ..
+                } => self.list_schema_folders(database.as_deref(), &schema),
                 ParsedObjectId::Folder {
                     database,
                     schema,
@@ -649,11 +652,7 @@ impl PostgresObjectTree {
                     data_type,
                     is_nullable,
                     is_primary_key,
-                    primary_key_position: if is_primary_key {
-                        Some(pk_pos)
-                    } else {
-                        None
-                    },
+                    primary_key_position: if is_primary_key { Some(pk_pos) } else { None },
                     default_value,
                 });
             }
@@ -721,7 +720,7 @@ mod tests {
             Err(e) => {
                 eprintln!("skip postgres live test: {e}");
                 None
-            },
+            }
         }
     }
 
@@ -774,9 +773,18 @@ mod tests {
         // row that nests the database's schemas (#2109 review —
         // connections_panel_pg_tree.dart:313 _PgSchemasNode parity).
         let children = tree.list_children(Some(&querya.id)).expect("db children");
-        assert_eq!(children.first().map(|c| c.name.as_str()), Some("Extensions"));
-        assert_eq!(children.first().map(|c| c.kind), Some(SqlObjectKind::Extension));
-        assert_eq!(children.get(1).map(|c| c.name.as_str()), Some("Foreign data"));
+        assert_eq!(
+            children.first().map(|c| c.name.as_str()),
+            Some("Extensions")
+        );
+        assert_eq!(
+            children.first().map(|c| c.kind),
+            Some(SqlObjectKind::Extension)
+        );
+        assert_eq!(
+            children.get(1).map(|c| c.name.as_str()),
+            Some("Foreign data")
+        );
         assert_eq!(
             children.get(1).map(|c| c.kind),
             Some(SqlObjectKind::ForeignData)
@@ -839,7 +847,9 @@ mod tests {
                 .iter()
                 .find(|c| c.name == "metrics" && c.kind == SqlObjectKind::Schema)
             {
-                let metrics_folders = tree.list_children(Some(&metrics.id)).expect("metrics folders");
+                let metrics_folders = tree
+                    .list_children(Some(&metrics.id))
+                    .expect("metrics folders");
                 let metrics_tables_folder = metrics_folders
                     .iter()
                     .find(|f| f.name == "Tables")
@@ -851,7 +861,9 @@ mod tests {
                     .iter()
                     .find(|t| t.name == "daily_sales")
                     .expect("daily_sales table");
-                let metrics_desc = tree.describe(&daily_sales.id).expect("describe daily_sales");
+                let metrics_desc = tree
+                    .describe(&daily_sales.id)
+                    .expect("describe daily_sales");
                 assert!(
                     metrics_desc.primary_keys.iter().any(|k| k == "day"),
                     "daily_sales PK missing: {:?}",
@@ -870,11 +882,7 @@ mod tests {
         // database; the CI seed creates no FDWs, so an empty list is fine.
         let ext_detail = fetch_detail(&session, &children[0].id).expect("extension detail");
         match ext_detail {
-            PostgresObjectDetail::Extensions {
-                database,
-                rows,
-                ..
-            } => {
+            PostgresObjectDetail::Extensions { database, rows, .. } => {
                 assert_eq!(database, connected_db);
                 assert!(
                     rows.iter().any(|r| r.name == "plpgsql"),
@@ -886,7 +894,7 @@ mod tests {
         }
         let fdw_detail = fetch_detail(&session, &children[1].id).expect("fdw detail");
         match fdw_detail {
-            PostgresObjectDetail::ForeignData { .. } => {},
+            PostgresObjectDetail::ForeignData { .. } => {}
             other => panic!("expected ForeignData, got {other:?}"),
         }
 

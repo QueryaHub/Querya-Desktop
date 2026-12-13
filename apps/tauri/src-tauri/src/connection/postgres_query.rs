@@ -7,13 +7,13 @@ use super::query::{self, QueryEvent};
 use super::runtime;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use futures_util::TryStreamExt;
+use serde_json::value::RawValue;
 use sqlx::postgres::types::{
-    Oid, PgBox, PgCircle, PgInterval, PgLine, PgLSeg, PgMoney, PgPath, PgPoint, PgPolygon, PgRange,
+    Oid, PgBox, PgCircle, PgInterval, PgLSeg, PgLine, PgMoney, PgPath, PgPoint, PgPolygon, PgRange,
     PgTimeTz,
 };
-use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
 use sqlx::postgres::PgRow;
-use serde_json::value::RawValue;
+use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
 use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::time::Instant;
 
@@ -126,7 +126,8 @@ pub fn execute_streaming(
             if row_in_batch >= batch_size {
                 buf.push(']');
                 let ev = QueryEvent::Rows {
-                    rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+                    rows: RawValue::from_string(std::mem::take(&mut buf))
+                        .expect("batch buffer is valid JSON"),
                     offset,
                 };
                 offset += batch_size as u64;
@@ -139,7 +140,8 @@ pub fn execute_streaming(
         if row_in_batch > 0 {
             buf.push(']');
             emit(QueryEvent::Rows {
-                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+                rows: RawValue::from_string(std::mem::take(&mut buf))
+                    .expect("batch buffer is valid JSON"),
                 offset,
             })?;
         }
@@ -317,20 +319,19 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             query::write_display_json(out, &v.normalize());
             true
         }),
-        CellKind::Money => {
-            decode::<PgMoney>(raw).is_some_and(|v| {
-                query::write_display_json(out, &v.to_decimal(2).normalize());
-                true
-            })
-        }
+        CellKind::Money => decode::<PgMoney>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v.to_decimal(2).normalize());
+            true
+        }),
         CellKind::Text => written_str!(decode::<String>(raw)),
         CellKind::Json => decode::<serde_json::Value>(raw).is_some_and(|v| {
             query::write_value_json(out, &v);
             true
         }),
         CellKind::Timestamptz => written_str!(decode::<DateTime<Utc>>(raw).map(|v| v.to_rfc3339())),
-        CellKind::Timestamp => written_str!(decode::<NaiveDateTime>(raw)
-            .map(|v| v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())),
+        CellKind::Timestamp => written_str!(
+            decode::<NaiveDateTime>(raw).map(|v| v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
+        ),
         CellKind::Date => written_str!(decode::<NaiveDate>(raw).map(|v| v.to_string())),
         CellKind::Time => written_str!(decode::<NaiveTime>(raw).map(|v| v.to_string())),
         CellKind::Timetz => written_str!(decode::<PgTimeTz<NaiveTime, FixedOffset>>(raw)
@@ -356,11 +357,14 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             }
             s
         })),
-        CellKind::Point => written_str!(decode::<PgPoint>(raw).map(|v| format!("({},{})", v.x, v.y))),
-        CellKind::Line => written_str!(decode::<PgLine>(raw).map(|v| format!("{{{},{},{}}}", v.a, v.b, v.c))),
-        CellKind::Lseg => written_str!(decode::<PgLSeg>(raw).map(|v| {
-            format!("[({},{}),({},{})]", v.start_x, v.start_y, v.end_x, v.end_y)
-        })),
+        CellKind::Point => {
+            written_str!(decode::<PgPoint>(raw).map(|v| format!("({},{})", v.x, v.y)))
+        }
+        CellKind::Line => {
+            written_str!(decode::<PgLine>(raw).map(|v| format!("{{{},{},{}}}", v.a, v.b, v.c)))
+        }
+        CellKind::Lseg => written_str!(decode::<PgLSeg>(raw)
+            .map(|v| { format!("[({},{}),({},{})]", v.start_x, v.start_y, v.end_x, v.end_y) })),
         CellKind::Box => written_str!(decode::<PgBox>(raw).map(|v| {
             format!(
                 "({},{}),({},{})",
@@ -376,16 +380,27 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             }
         })),
         CellKind::Polygon => {
-            written_str!(decode::<PgPolygon>(raw).map(|v| format!("(({}))", format_points(&v.points))))
+            written_str!(
+                decode::<PgPolygon>(raw).map(|v| format!("(({}))", format_points(&v.points)))
+            )
         }
-        CellKind::Circle => written_str!(decode::<PgCircle>(raw)
-            .map(|v| format!("<({},{}),{}>", v.x, v.y, v.radius))),
+        CellKind::Circle => written_str!(
+            decode::<PgCircle>(raw).map(|v| format!("<({},{}),{}>", v.x, v.y, v.radius))
+        ),
         CellKind::Int4Range => written_str!(decode::<PgRange<i32>>(raw).map(|v| v.to_string())),
         CellKind::Int8Range => written_str!(decode::<PgRange<i64>>(raw).map(|v| v.to_string())),
-        CellKind::NumRange => written_str!(decode::<PgRange<rust_decimal::Decimal>>(raw).map(|v| v.to_string())),
-        CellKind::TsRange => written_str!(decode::<PgRange<NaiveDateTime>>(raw).map(|v| v.to_string())),
-        CellKind::TstzRange => written_str!(decode::<PgRange<DateTime<Utc>>>(raw).map(|v| v.to_string())),
-        CellKind::DateRange => written_str!(decode::<PgRange<NaiveDate>>(raw).map(|v| v.to_string())),
+        CellKind::NumRange => {
+            written_str!(decode::<PgRange<rust_decimal::Decimal>>(raw).map(|v| v.to_string()))
+        }
+        CellKind::TsRange => {
+            written_str!(decode::<PgRange<NaiveDateTime>>(raw).map(|v| v.to_string()))
+        }
+        CellKind::TstzRange => {
+            written_str!(decode::<PgRange<DateTime<Utc>>>(raw).map(|v| v.to_string()))
+        }
+        CellKind::DateRange => {
+            written_str!(decode::<PgRange<NaiveDate>>(raw).map(|v| v.to_string()))
+        }
         CellKind::Int4Array => decode::<Vec<i32>>(raw).is_some_and(|v| {
             query::write_json_array(out, &v, |out, n| query::write_i64_json(out, i64::from(*n)));
             true
@@ -399,9 +414,7 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             true
         }),
         CellKind::UuidArray => decode::<Vec<uuid::Uuid>>(raw).is_some_and(|v| {
-            query::write_json_array(out, &v, |out, u| {
-                query::write_json_str(out, &u.to_string())
-            });
+            query::write_json_array(out, &v, |out, u| query::write_json_str(out, &u.to_string()));
             true
         }),
         CellKind::BoolArray => decode::<Vec<bool>>(raw).is_some_and(|v| {
@@ -487,18 +500,16 @@ fn format_interval(v: &PgInterval) -> String {
     }
 }
 
-
-
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
 #[cfg(test)]
 mod tests {
+    use super::query;
     use crate::connection::manager::ConnectionSession;
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
     use crate::connection::query::QueryEvent;
-    use super::query;
 
     /// Parse a Rows batch back into the old Value shape for assertions.
     fn rows_of(e: &QueryEvent) -> Vec<Vec<serde_json::Value>> {
@@ -884,13 +895,11 @@ mod timeout_tests {
         // env knob must be set BEFORE opening (#2022); the guard keeps it
         // from racing the parallel timeout tests.
         let outcome: Option<Result<(), crate::connection::ConnectionError>> =
-            crate::connection::with_query_timeout_env("1", || {
-                match open_postgres(params) {
-                    Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
-                    Err(e) => {
-                        eprintln!("skip postgres timeout test: {e}");
-                        None
-                    }
+            crate::connection::with_query_timeout_env("1", || match open_postgres(params) {
+                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
+                Err(e) => {
+                    eprintln!("skip postgres timeout test: {e}");
+                    None
                 }
             });
         let Some(result) = outcome else { return };

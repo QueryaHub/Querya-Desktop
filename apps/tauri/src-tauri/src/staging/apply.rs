@@ -6,7 +6,7 @@
 //! Drivers: SQLite (`rusqlite`), Postgres / MySQL (`sqlx` via shared runtime).
 
 use super::dml::{
-    generate_plan, untyped_plan_columns, quote_identifier, GeneratePlanInput, SqlDialect,
+    generate_plan, quote_identifier, untyped_plan_columns, GeneratePlanInput, SqlDialect,
     TableMutationPlan,
 };
 use super::StagingBuffer;
@@ -104,12 +104,11 @@ pub fn apply_plan_sqlite(
         })?;
 
     for (i, stmt) in plan.statements.iter().enumerate() {
-        tx.execute(&stmt.sql, [])
-            .map_err(|e| ApplyError::Execute {
-                statement_index: i,
-                sql: stmt.sql.clone(),
-                message: e.to_string(),
-            })?;
+        tx.execute(&stmt.sql, []).map_err(|e| ApplyError::Execute {
+            statement_index: i,
+            sql: stmt.sql.clone(),
+            message: e.to_string(),
+        })?;
     }
 
     tx.commit().map_err(|e| ApplyError::Transaction {
@@ -264,15 +263,10 @@ pub fn apply_staging_mysql(
 /// An empty lookup means the table is not at the fetched location (renamed,
 /// dropped, or schema mismatch). Generating untyped then would silently
 /// resurrect the literal-"NULL" bug — fail loudly instead (#2025 review).
-fn require_found(
-    types: ColumnTypes,
-    table_name: &str,
-) -> Result<ColumnTypes, ApplyError> {
+fn require_found(types: ColumnTypes, table_name: &str) -> Result<ColumnTypes, ApplyError> {
     if types.is_empty() {
         return Err(ApplyError::Metadata {
-            message: format!(
-                "no column types for table {table_name:?} — gone or schema mismatch"
-            ),
+            message: format!("no column types for table {table_name:?} — gone or schema mismatch"),
         });
     }
     Ok(types)
@@ -385,14 +379,12 @@ fn fetch_mysql_column_types(
             // #2268: information_schema strings arrive as VARBINARY/BLOB —
             // the shared tolerant decode, mapped into ApplyError like the
             // driver errors above.
-            let name = decode_text(&r, 0)
-                .map_err(|e| ApplyError::Metadata {
-                    message: e.to_string(),
-                })?;
-            let dt = decode_text(&r, 1)
-                .map_err(|e| ApplyError::Metadata {
-                    message: e.to_string(),
-                })?;
+            let name = decode_text(&r, 0).map_err(|e| ApplyError::Metadata {
+                message: e.to_string(),
+            })?;
+            let dt = decode_text(&r, 1).map_err(|e| ApplyError::Metadata {
+                message: e.to_string(),
+            })?;
             // #2268 review: the lossy fallback can collapse two distinct
             // byte names onto one decoded key — fail loudly instead of
             // silently typing one column with another's metadata (#2025).
@@ -457,7 +449,7 @@ fn apply_staging_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::staging::{NULL_SENTINEL, StagedRowStatus, StagingBuffer};
+    use crate::staging::{StagedRowStatus, StagingBuffer, NULL_SENTINEL};
     use rusqlite::Connection;
 
     fn open_users_db() -> Connection {
@@ -693,11 +685,7 @@ mod tests {
              INSERT INTO t VALUES (1, 'a', 'zzz');",
         )
         .unwrap();
-        let rows = vec![vec![
-            "1".to_string(),
-            "a".to_string(),
-            "zzz".to_string(),
-        ]];
+        let rows = vec![vec!["1".to_string(), "a".to_string(), "zzz".to_string()]];
         let mut buf = StagingBuffer::new(["id", "note", "raw"], rows, ["id"]);
         buf.set_cell(0, 1, "b"); // note — typed TEXT; raw stays untouched
         let result = apply_staging_sqlite(&conn, &mut buf, "t", None).unwrap();

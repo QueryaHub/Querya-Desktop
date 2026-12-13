@@ -18,10 +18,7 @@ pub struct SqliteOverview {
     pub file_size_bytes: Option<u64>,
 }
 
-pub fn database_overview(
-    conn: &Connection,
-    path: &str,
-) -> ConnectionResult<SqliteOverview> {
+pub fn database_overview(conn: &Connection, path: &str) -> ConnectionResult<SqliteOverview> {
     let version: String = conn
         .query_row("SELECT sqlite_version()", [], |r| r.get(0))
         .unwrap_or_default();
@@ -67,26 +64,21 @@ pub fn list_schemas(_conn: &Connection) -> ConnectionResult<Vec<String>> {
 
 /// Tables and views from `sqlite_master` (excludes internal `sqlite_%`).
 pub fn list_tables(conn: &Connection) -> ConnectionResult<Vec<SchemaObject>> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT name, type FROM sqlite_master \
+    let mut stmt = conn.prepare(
+        "SELECT name, type FROM sqlite_master \
              WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
              ORDER BY type ASC, name ASC",
-        )
-        ?;
+    )?;
 
-    let rows = stmt
-        .query_map([], |row| {
-            let name: String = row.get(0)?;
-            let type_str: String = row.get(1)?;
-            Ok((name, type_str))
-        })
-        ?;
+    let rows = stmt.query_map([], |row| {
+        let name: String = row.get(0)?;
+        let type_str: String = row.get(1)?;
+        Ok((name, type_str))
+    })?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (name, type_str) =
-            row?;
+        let (name, type_str) = row?;
         let kind = match type_str.as_str() {
             "view" => SchemaObjectKind::View,
             _ => SchemaObjectKind::Table,
@@ -107,32 +99,25 @@ pub fn list_columns(conn: &Connection, table: &str) -> ConnectionResult<TableSch
         return Err(ConnectionError::invalid_config("table name is empty"));
     }
     if table.contains('\0') {
-        return Err(ConnectionError::invalid_config(
-            "table name contains NUL",
-        ));
+        return Err(ConnectionError::invalid_config("table name contains NUL"));
     }
 
     let sql = format!("PRAGMA table_info({})", quote_ident(table));
-    let mut stmt = conn
-        .prepare(&sql)
-        ?;
+    let mut stmt = conn.prepare(&sql)?;
 
-    let rows = stmt
-        .query_map([], |row| {
-            let name: String = row.get(1)?;
-            let data_type: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
-            let notnull: i32 = row.get(3)?;
-            let dflt: Option<String> = row.get(4)?;
-            let pk: i32 = row.get(5)?;
-            Ok((name, data_type, notnull, dflt, pk))
-        })
-        ?;
+    let rows = stmt.query_map([], |row| {
+        let name: String = row.get(1)?;
+        let data_type: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+        let notnull: i32 = row.get(3)?;
+        let dflt: Option<String> = row.get(4)?;
+        let pk: i32 = row.get(5)?;
+        Ok((name, data_type, notnull, dflt, pk))
+    })?;
 
     let mut columns = Vec::new();
     let mut primary_keys = Vec::new();
     for row in rows {
-        let (name, data_type, notnull, dflt, pk) =
-            row?;
+        let (name, data_type, notnull, dflt, pk) = row?;
         let is_pk = pk > 0;
         if is_pk {
             primary_keys.push(name.clone());

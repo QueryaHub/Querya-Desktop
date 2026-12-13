@@ -81,9 +81,7 @@ impl MysqlSession {
         // #2267: the bound comes from the query-side hand-off future.
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
-        self.with_pool(|pool| {
-            super::mysql_query::execute_streaming(pool, sql, limit, None, emit)
-        })
+        self.with_pool(|pool| super::mysql_query::execute_streaming(pool, sql, limit, None, emit))
     }
 }
 
@@ -148,17 +146,15 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
     // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
     // wins over the URI's own ssl params (the form is the source of truth).
     let ssl_from_form = match params.ssl_mode.as_deref() {
-        Some(raw) => Some(
-            super::ssl::mysql_ssl_mode(raw)
-                .map_err(ConnectionError::invalid_config)?,
-        ),
+        Some(raw) => {
+            Some(super::ssl::mysql_ssl_mode(raw).map_err(ConnectionError::invalid_config)?)
+        }
         None => None,
     };
 
     let opts = if host.contains("://") {
-        let mut opts = MySqlConnectOptions::from_str(host).map_err(|e| {
-            ConnectionError::invalid_config(format!("invalid mysql url: {e}"))
-        })?;
+        let mut opts = MySqlConnectOptions::from_str(host)
+            .map_err(|e| ConnectionError::invalid_config(format!("invalid mysql url: {e}")))?;
         // Persisted URLs are stripped of userinfo by the command layer and the
         // form fields are the source of truth (#2021) — re-apply them so a
         // stripped URL + resolved password/user still connects.
@@ -239,12 +235,11 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
 /// taxonomy; the object tree and the staging introspection share this
 /// because the whole MySQL family decodes metadata this way.
 pub fn decode_text(row: &sqlx::mysql::MySqlRow, index: usize) -> Result<String, sqlx::Error> {
-    row.try_get::<String, _>(index)
-        .or_else(|e| {
-            row.try_get::<Vec<u8>, _>(index)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .map_err(|_| e)
-        })
+    row.try_get::<String, _>(index).or_else(|e| {
+        row.try_get::<Vec<u8>, _>(index)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|_| e)
+    })
 }
 
 /// [`decode_text`] for a nullable column (COLUMN_DEFAULT): SQL NULL stays
@@ -253,12 +248,11 @@ pub fn decode_opt_text(
     row: &sqlx::mysql::MySqlRow,
     index: usize,
 ) -> Result<Option<String>, sqlx::Error> {
-    row.try_get::<Option<String>, _>(index)
-        .or_else(|e| {
-            row.try_get::<Option<Vec<u8>>, _>(index)
-                .map(|o| o.map(|b| String::from_utf8_lossy(&b).into_owned()))
-                .map_err(|_| e)
-        })
+    row.try_get::<Option<String>, _>(index).or_else(|e| {
+        row.try_get::<Option<Vec<u8>>, _>(index)
+            .map(|o| o.map(|b| String::from_utf8_lossy(&b).into_owned()))
+            .map_err(|_| e)
+    })
 }
 
 #[cfg(test)]

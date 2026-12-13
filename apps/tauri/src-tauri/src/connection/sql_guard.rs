@@ -12,10 +12,10 @@ use sqlparser::ast::{
     Expr, ObjectName, ObjectType, Query, Select, SetExpr, Statement, TableFactor, Visit, Visitor,
 };
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
-use std::collections::HashMap;
-use std::sync::Arc;
 use sqlparser::parser::Parser;
+use std::collections::HashMap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 /// Stable rule ids for typed IPC / future audit logs.
@@ -95,7 +95,7 @@ fn parse_err(e: impl std::fmt::Display) -> ConnectionError {
 /// cache — a pathological session re-parses once per 256 statements).
 const PARSE_CACHE_MAX: usize = 256;
 
-type ParseCache = std::sync::Mutex<HashMap<(String, &'static str), Arc<Statement>>>;
+type ParseCache = std::sync::Mutex<HashMap<(String, String), Arc<Statement>>>;
 
 static PARSE_CACHE: std::sync::LazyLock<ParseCache> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
@@ -104,7 +104,10 @@ fn parse_single_statement_cached(
     sql: &str,
     driver: DriverKind,
 ) -> ConnectionResult<Arc<Statement>> {
-    let key = (sql.trim().to_owned(), driver.as_str());
+    // The driver text is OWNED in the key: `driver.as_str()` borrows the
+    // value, and the parse below moves it (DriverKind lost Copy with
+    // Extension(String), #2375).
+    let key = (sql.trim().to_owned(), driver.as_str().to_owned());
     {
         let cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stmt) = cache.get(&key) {
@@ -317,9 +320,7 @@ fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Sta
         1 => Ok(statements.pop().expect("len checked")),
         n => Err(ConnectionError::sql_guard(
             SqlGuardRule::MultiStatement,
-            format!(
-                "Only one statement per call is allowed; got {n}. Send them separately."
-            ),
+            format!("Only one statement per call is allowed; got {n}. Send them separately."),
         )),
     }
 }
@@ -339,6 +340,11 @@ fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<State
                 driver: DriverKind::Mongo,
             });
         }
+        DriverKind::Extension(id) => {
+            return Err(ConnectionError::UnsupportedDriver {
+                driver: DriverKind::Extension(id),
+            });
+        }
     };
 
     match primary {
@@ -352,7 +358,9 @@ fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<State
 
 fn classify_dangerous(stmt: &Statement) -> Option<(DangerousSqlKind, String)> {
     match stmt {
-        Statement::Drop { object_type, names, .. } => {
+        Statement::Drop {
+            object_type, names, ..
+        } => {
             let target = names
                 .first()
                 .map(ToString::to_string)
@@ -378,18 +386,14 @@ fn classify_dangerous(stmt: &Statement) -> Option<(DangerousSqlKind, String)> {
             let target = delete_target_name(delete);
             Some((
                 DangerousSqlKind::UnconditionalDelete,
-                format!(
-                    "DELETE FROM \"{target}\" without WHERE requires confirmation."
-                ),
+                format!("DELETE FROM \"{target}\" without WHERE requires confirmation."),
             ))
         }
         Statement::Update(update) if update.selection.is_none() => {
             let target = update.table.relation.to_string();
             Some((
                 DangerousSqlKind::UnconditionalUpdate,
-                format!(
-                    "UPDATE \"{target}\" without WHERE requires confirmation."
-                ),
+                format!("UPDATE \"{target}\" without WHERE requires confirmation."),
             ))
         }
         _ => None,
@@ -418,13 +422,14 @@ mod tests {
     use super::*;
 
     fn allow(sql: &str, driver: DriverKind) {
-        assert_query_allowed(sql, driver, false).unwrap_or_else(|e| {
+        // The clone feeds the guard; the panic below still names driver.
+        assert_query_allowed(sql, driver.clone(), false).unwrap_or_else(|e| {
             panic!("expected allow for {sql:?} ({driver}): {e}");
         });
     }
 
     fn allow_confirmed(sql: &str, driver: DriverKind) {
-        assert_query_allowed(sql, driver, true).unwrap_or_else(|e| {
+        assert_query_allowed(sql, driver.clone(), true).unwrap_or_else(|e| {
             panic!("expected allow with confirm for {sql:?} ({driver}): {e}");
         });
     }
@@ -438,7 +443,7 @@ mod tests {
     }
 
     fn needs_confirm(sql: &str, driver: DriverKind, kind: DangerousSqlKind) {
-        let err = assert_query_allowed(sql, driver, false).expect_err("expected confirm");
+        let err = assert_query_allowed(sql, driver.clone(), false).expect_err("expected confirm");
         match err {
             ConnectionError::NeedsConfirmation { kind: k, .. } => assert_eq!(k, kind),
             other => panic!("expected NeedsConfirmation, got {other:?}"),
@@ -553,10 +558,7 @@ mod tests {
         read_only_block("SELECT nextval('s')", DriverKind::Postgres);
         read_only_block("SELECT pg_sleep(1)", DriverKind::Postgres);
         read_only_block("SELECT lo_import('/tmp/f')", DriverKind::Postgres);
-        read_only_block(
-            "SELECT pg_try_advisory_lock(1)",
-            DriverKind::Postgres,
-        );
+        read_only_block("SELECT pg_try_advisory_lock(1)", DriverKind::Postgres);
         // Quoted spelling is the same call.
         read_only_block(r#"SELECT "nextval"('s')"#, DriverKind::Postgres);
         // A denylisted name inside a CTE still blocks.
@@ -571,10 +573,7 @@ mod tests {
         // FROM-position table function outside the denylist.
         read_only("SELECT count(*) FROM t", DriverKind::Postgres);
         read_only("SELECT coalesce(max(age), 0) FROM t", DriverKind::Postgres);
-        read_only(
-            "SELECT * FROM generate_series(1, 5)",
-            DriverKind::Postgres,
-        );
+        read_only("SELECT * FROM generate_series(1, 5)", DriverKind::Postgres);
     }
 
     #[test]
@@ -593,10 +592,7 @@ mod tests {
 
     #[test]
     fn allows_with_select_and_values() {
-        allow(
-            "WITH x AS (SELECT 1) SELECT * FROM x",
-            DriverKind::Postgres,
-        );
+        allow("WITH x AS (SELECT 1) SELECT * FROM x", DriverKind::Postgres);
         allow("VALUES (1)", DriverKind::Postgres);
         allow("(SELECT 1)", DriverKind::Postgres);
     }
@@ -619,11 +615,7 @@ mod tests {
 
     #[test]
     fn requires_confirm_for_drop_truncate_unconditional() {
-        needs_confirm(
-            "DROP TABLE t",
-            DriverKind::Postgres,
-            DangerousSqlKind::Drop,
-        );
+        needs_confirm("DROP TABLE t", DriverKind::Postgres, DangerousSqlKind::Drop);
         needs_confirm(
             "TRUNCATE TABLE t",
             DriverKind::Postgres,
@@ -664,13 +656,21 @@ mod tests {
     fn rejects_empty_and_whitespace() {
         block_rule("", DriverKind::Sqlite, SqlGuardRule::Empty);
         block_rule("   \n\t  ", DriverKind::Postgres, SqlGuardRule::Empty);
-        block_rule("-- only a comment", DriverKind::Postgres, SqlGuardRule::Empty);
+        block_rule(
+            "-- only a comment",
+            DriverKind::Postgres,
+            SqlGuardRule::Empty,
+        );
         block_rule("/* block */", DriverKind::Sqlite, SqlGuardRule::Empty);
     }
 
     #[test]
     fn rejects_unparseable_sql() {
-        block_rule("SELECT FROM WHERE", DriverKind::Postgres, SqlGuardRule::Parse);
+        block_rule(
+            "SELECT FROM WHERE",
+            DriverKind::Postgres,
+            SqlGuardRule::Parse,
+        );
     }
 
     /// Parity with Flutter MCP security splitter vectors (`mcp_security_test` /
@@ -723,4 +723,3 @@ mod tests {
         assert_eq!(json["danger"], "drop");
     }
 }
-

@@ -1,6 +1,6 @@
 [package]
 name = "querya_desktop_tauri"
-version = "0.1.0"
+version = "0.4.0"
 description = "Querya Desktop (Tauri 2)"
 authors = ["QueryaHub"]
 edition = "2021"

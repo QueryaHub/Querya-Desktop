@@ -158,11 +158,7 @@ impl StagingBuffer {
         if self.deleted_row_indices.contains(&row) {
             return StagedRowStatus::Deleted;
         }
-        if self
-            .modified_cells
-            .get(&row)
-            .is_some_and(|m| !m.is_empty())
-        {
+        if self.modified_cells.get(&row).is_some_and(|m| !m.is_empty()) {
             return StagedRowStatus::Modified;
         }
         StagedRowStatus::Unchanged
@@ -349,12 +345,15 @@ fn unquote_ident(name: &str) -> &str {
     if t.len() >= 2 {
         let bytes = t.as_bytes();
         let q = bytes[0];
-        if (q == b'"' || q == b'`' || q == b'[') && bytes[t.len() - 1] == match q {
-            b'"' => b'"',
-            b'`' => b'`',
-            b'[' => b']',
-            _ => q,
-        } {
+        if (q == b'"' || q == b'`' || q == b'[')
+            && bytes[t.len() - 1]
+                == match q {
+                    b'"' => b'"',
+                    b'`' => b'`',
+                    b'[' => b']',
+                    _ => q,
+                }
+        {
             return &t[1..t.len() - 1];
         }
     }
@@ -453,7 +452,11 @@ mod tests {
         buf.set_cell(0, 1, "Alice Modified");
         buf.set_cell(0, 2, "modified@test.com");
         buf.toggle_delete_row(1);
-        buf.add_row(Some(vec!["4".into(), "Extra".into(), "extra@test.com".into()]));
+        buf.add_row(Some(vec![
+            "4".into(),
+            "Extra".into(),
+            "extra@test.com".into(),
+        ]));
         assert_eq!(buf.change_count(), 4);
 
         buf.revert_cell(0, 1);
