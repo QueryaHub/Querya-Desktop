@@ -208,6 +208,31 @@ mod tests {
             "max_connections: {}",
             overview.max_connections
         );
+        // #2109 review: field pins that survive a fresh container — the
+        // overview used to be asserted on 3 of its ~19 fields, so a decode
+        // regression in any other field went unnoticed. Every pin below is
+        // true of any running MySQL regardless of the seed.
+        assert!(
+            overview.threads_connected >= 1,
+            "threads_connected: {} (the session's own connection must count)",
+            overview.threads_connected
+        );
+        assert!(
+            overview.max_used_connections >= overview.threads_connected,
+            "max_used_connections {} < threads_connected {}",
+            overview.max_used_connections,
+            overview.threads_connected
+        );
+        assert!(
+            overview.innodb_buffer_pool_size > 0,
+            "innodb_buffer_pool_size: {}",
+            overview.innodb_buffer_pool_size
+        );
+        assert!(
+            !overview.character_set_server.is_empty(),
+            "character_set_server empty"
+        );
+        assert!(!overview.datadir.is_empty(), "datadir empty");
 
         session
             .with_pool(|pool| {

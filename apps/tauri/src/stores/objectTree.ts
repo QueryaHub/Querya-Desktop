@@ -140,6 +140,23 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     return useConnectionsStore().byId.get(id)?.driver === "mongo";
   }
 
+  /**
+   * #2109 review: does this connection's tree expose MORE THAN ONE root
+   * branch — PG databases (roots of kind "database") or MySQL schemas
+   * (roots of kind "schema")? relationsOf spans every branch, so on a
+   * multi-root server same-named relations are ambiguous — the
+   * ConnectionHome chips and the QuickSwitcher rows append the node's
+   * database/schema as a qualifier. Cheap: a roots-kind count, and a
+   * plain read (no stateOf write, #2286 S9).
+   */
+  function hasMultipleRootBranches(connId: string): boolean {
+    const st = byConnection[connId];
+    if (!st) return false;
+    return st.roots.filter(
+      (r) => r.kind === "database" || r.kind === "schema",
+    ).length > 1;
+  }
+
   function isNosqlBrowser(id: string): boolean {
     return isRedis(id) || isMongo(id);
   }
@@ -356,6 +373,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     filteredRootsFor,
     stateOf,
     peek,
+    hasMultipleRootBranches,
     ensureLoaded,
     loadFor,
     expandNode,

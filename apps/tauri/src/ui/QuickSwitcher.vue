@@ -29,6 +29,9 @@ type Hit = {
   /** Stable ids the tree's select path carries (#2229 / C116). */
   schema: string | null;
   objectId: string;
+  /** #2109 review: qualifier shown + keyed on multi-root servers —
+   * the node's PG database, or its schema for mysql (database null). */
+  database: string | null;
 };
 
 /** Shared empty reference — a fresh `[]` per evaluation would retrigger
@@ -42,6 +45,14 @@ const hits = computed(() => {
   if (!props.open) return NO_HITS;
   const q = query.value.trim().toLowerCase();
   const out: Hit[] = [];
+  /* #2109 review: relationsOf spans every branch — on a multi-root
+     server (PG databases / MySQL schemas) same-named relations need the
+     qualifier on the row AND in the key. Only the selected connection
+     has a loaded tree, and the demo rows are single-schema sqlite, so
+     one per-open evaluation is the whole cost. */
+  const multiRoot = tree.connectionId
+    ? tree.hasMultipleRootBranches(tree.connectionId)
+    : false;
   for (const c of connections.items) {
     const objs =
       c.mock
@@ -64,6 +75,10 @@ const hits = computed(() => {
         objectId: mock
           ? `sqlite:${o.kind}:main:${o.name}`
           : node.id,
+        database:
+          mock || !multiRoot
+            ? null
+            : (node.database ?? node.schema ?? null),
       });
     }
   }
@@ -182,7 +197,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </li>
         <li
           v-for="(hit, i) in hits"
-          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.kind}:${hit.name}:${i}`"
+          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
           :id="`switcher-opt-${i}`"
           :data-idx="i"
           role="option"
@@ -192,7 +207,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           @mouseenter="selected = i"
           @click="openHit()"
         >
-          <span class="name">{{ hit.name }}</span>
+          <span class="name"
+            >{{ hit.name
+            }}<span v-if="hit.database" class="db-suffix"> · {{ hit.database }}</span></span
+          >
           <span class="meta">{{ hit.kind }} · {{ hit.connectionName }}</span>
         </li>
       </ul>
@@ -258,6 +276,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 .name {
   font-weight: 500;
+}
+
+/* #2109 review: the muted database/schema qualifier on multi-root
+ * servers — the row's own name stays foreground weight. */
+.db-suffix {
+  color: var(--q-muted-foreground);
+  font-weight: 400;
 }
 
 .meta {

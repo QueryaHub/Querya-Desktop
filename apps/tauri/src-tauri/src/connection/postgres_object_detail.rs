@@ -652,20 +652,38 @@ mod tests {
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
     use crate::connection::postgres_object_tree::PostgresObjectTree;
 
+    /// #2109 review: mirrors the MySQL live tests' env handling —
+    /// QUERYA_PG_HOST/PORT/DB/USER/PASSWORD override the local-container
+    /// defaults, and every skip (QUERYA_SKIP_PG, failed connect) ECHOes
+    /// its reason instead of vanishing through a bare `.ok()`.
     fn live_session() -> Option<PostgresSession> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip postgres live test (QUERYA_SKIP_PG)");
             return None;
         }
-        open_postgres(PostgresConnectParams {
-            host: "127.0.0.1".into(),
-            port: 5432,
-            database: "querya".into(),
-            user: "querya".into(),
-            password: Some("querya".into()),
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+        match open_postgres(PostgresConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
             id: None,
             ssl_mode: None,
-        })
-        .ok()
+        }) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("skip postgres live test: {e}");
+                None
+            },
+        }
     }
 
     /// #2109: the folder ids are db-scoped — the detail must resolve them
