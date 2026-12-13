@@ -1,3 +1,5 @@
+import type { PaletteCommandEntry } from "../api/extensions";
+
 export type AppCommand = {
   id: string;
   title: string;
@@ -125,4 +127,46 @@ export function filterCommands(
       .toLowerCase();
     return hay.includes(q);
   });
+}
+
+/// One palette contribution's run contract (#2379): the palette calls it
+/// with the entry; the app owns target resolution (the flutter
+/// `ExtensionCommandSync._invoke` parity lives in App.vue).
+export type ExtensionCommandRun = (entry: PaletteCommandEntry) => void;
+
+/// Build the extension-sourced palette commands from the sync surface
+/// (#2379): id = the contribution id, subtitle = the category (the sync
+/// already fell back to the extension name), keywords = the aliases.
+export function buildExtensionCommands(
+  entries: PaletteCommandEntry[],
+  onRun: ExtensionCommandRun,
+): AppCommand[] {
+  return entries.map((entry) => ({
+    id: entry.commandId,
+    title: entry.title,
+    subtitle: entry.category,
+    keywords: entry.aliases,
+    run: () => onRun(entry),
+  }));
+}
+
+/// Merge core and extension commands — the flutter
+/// `QueryaCommandRegistry.register` collision rule (#2379): a CORE id is
+/// never clobbered by an extension; extension-vs-extension collisions
+/// are LAST-WINS in entry order (the scan's order: install → catalog,
+/// install shadowing catalog). Core commands keep their position.
+export function mergeCommands(
+  core: AppCommand[],
+  extension: AppCommand[],
+): AppCommand[] {
+  const coreIds = new Set(core.map((c) => c.id));
+  const byId = new Map<string, AppCommand>();
+  for (const command of extension) {
+    // Last write wins — a later extension shadows an earlier one.
+    byId.set(command.id, command);
+  }
+  const extensionCommands = [...byId.values()].filter(
+    (c) => !coreIds.has(c.id),
+  );
+  return [...core, ...extensionCommands];
 }

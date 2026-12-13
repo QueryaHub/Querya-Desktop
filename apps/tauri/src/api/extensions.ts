@@ -127,6 +127,51 @@ export async function extRegistryScan(): Promise<RegistryScan> {
   return invoke("ext_registry_scan");
 }
 
+/// One live driver session (#2375/#2379) — the palette target surface:
+/// the owning extension's id plus the connection it serves.
+export type DriverSession = {
+  connectionId: string;
+  sessionId: string;
+  wireId: number;
+  extensionId: string;
+  driverId: string;
+  serverVersion?: string;
+};
+
+/// One palette command contribution (#2379) — the flutter
+/// `ExtensionCommandSync` surface: the manifest's command with the
+/// sync's fallbacks already applied (title = the command id when the
+/// manifest omits it, category = the extension name).
+export type PaletteCommandEntry = {
+  extensionId: string;
+  extensionName: string;
+  commandId: string;
+  title: string;
+  category: string;
+  aliases: string[];
+};
+
+/// The palette contributions of every discovered extension (#2379).
+export async function extPaletteCommands(): Promise<PaletteCommandEntry[]> {
+  return invoke("ext_palette_commands");
+}
+
+/// The live driver sessions of one extension (#2379) — none / one / many
+/// map to the flutter picker's none / ready / ambiguous (#892).
+export async function extCommandTargets(
+  extensionId: string,
+): Promise<DriverSession[]> {
+  return invoke("ext_command_targets", { extensionId });
+}
+
+/// Execute one palette command on a connection's driver session (#2379).
+export async function extCommandExecute(
+  connectionId: string,
+  commandId: string,
+): Promise<unknown> {
+  return invoke("ext_command_execute", { connectionId, commandId });
+}
+
 /** Install one local archive (.zip/.qext) — sha256 fail-closed (#2318). */
 export async function extInstallArchive(
   path: string,
