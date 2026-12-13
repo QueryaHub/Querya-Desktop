@@ -466,3 +466,104 @@ describe("connections store — re-auth on select (#2133)", () => {
     expect(store.reauthTarget).toBeNull();
   });
 });
+/* #2109 review (security round): the select-ordering gates — a newer
+ * select() supersedes the older run's tail (boolean verdict), and a
+ * deletion issued mid-connect wins: the row is not resurrected and the
+ * session closes instead of orphaning. */
+describe("connections store — select ordering gates (#2109 review)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  async function deadPgConnection() {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.disconnect("pg1");
+    return store;
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  type PgProfile = ConnectionProfile;
+
+  const authFailure = new Error("postgres: password authentication failed");
+
+  it("a superseded select() resolves false — the newest click wins", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    first.resolve({ ...pgProfile });
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+  });
+
+  it("a delete during the connect wins — the row stays gone and the session closes", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run = store.select("pg1");
+    await store.removeConnection("pg1");
+    first.resolve({ ...pgProfile });
+    expect(await run).toBe(false);
+    expect(store.byId.has("pg1")).toBe(false);
+    expect(
+      store.items.some((c: LiveConnection) => c.id === "pg1"),
+    ).toBe(false);
+    // The session the late connect created closes instead of orphaning.
+    expect(dbDisconnect).toHaveBeenCalledWith("pg1");
+  });
+
+  it("a superseded auth failure still records the re-auth target", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    first.reject(authFailure);
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+    expect(store.reauthTarget?.conn.id).toBe("pg1");
+  });
+
+  it("a deleted connection does not target the re-auth dialog", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run = store.select("pg1");
+    await store.removeConnection("pg1");
+    first.reject(authFailure);
+    expect(await run).toBe(false);
+    expect(store.reauthTarget).toBeNull();
+  });
+});
