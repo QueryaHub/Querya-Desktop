@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,6 +60,18 @@ pub struct ConnectionProfile {
     #[serde(default)]
     pub read_only: bool,
     pub updated_at: String,
+    /// Extension driver (#2375): the manifest id of the contributing
+    /// extension — flutter `ConnectionRow.extensionId` parity. `None` on
+    /// built-in-driver connections; `driver` then holds the driver id the
+    /// manifest contributes (`DriverKind::Extension`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
+    /// The driver's options bag — the JSON text flutter
+    /// `ConnectionRow.driverOptions` carries (safeMode, driver-specific
+    /// knobs). The driver session lifts `safeMode`/`sslMode` out of it
+    /// before `db.connect` (#2375).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_options: Option<String>,
 }
 
 impl ConnectionProfile {
@@ -77,6 +89,8 @@ impl ConnectionProfile {
             folder_id: None,
             ssh_enabled: false,
             read_only: false,
+            extension_id: None,
+            driver_options: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -109,6 +123,8 @@ impl ConnectionProfile {
             folder_id: None,
             ssh_enabled: false,
             read_only: false,
+            extension_id: None,
+            driver_options: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -141,6 +157,8 @@ impl ConnectionProfile {
             folder_id: None,
             ssh_enabled: false,
             read_only: false,
+            extension_id: None,
+            driver_options: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -174,6 +192,8 @@ impl ConnectionProfile {
             folder_id: None,
             ssh_enabled: false,
             read_only: false,
+            extension_id: None,
+            driver_options: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -207,6 +227,8 @@ impl ConnectionProfile {
             folder_id: None,
             ssh_enabled: false,
             read_only: false,
+            extension_id: None,
+            driver_options: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -309,7 +331,7 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode, read_only
+                    ssl_mode, read_only, extension_id, driver_options
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -327,7 +349,7 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode, read_only
+                    ssl_mode, read_only, extension_id, driver_options
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -354,13 +376,13 @@ impl ProfileStore {
                 id, driver, name, path, host, port, username, database_name,
                 folder_id, sort_order, created_at, updated_at, ssh_enabled,
                 bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                ssl_mode, read_only,
+                ssl_mode, read_only, extension_id, driver_options,
                 password, connection_string
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18, ?19,
-                ?20,
+                ?20, ?21, ?22,
                 NULL, NULL
              )
              ON CONFLICT(id) DO UPDATE SET
@@ -385,6 +407,8 @@ impl ProfileStore {
                 bastion_key_path = COALESCE(excluded.bastion_key_path, connections.bastion_key_path),
                 ssl_mode = excluded.ssl_mode,
                 read_only = excluded.read_only,
+                extension_id = excluded.extension_id,
+                driver_options = excluded.driver_options,
                 password = NULL,
                 connection_string = NULL",
             params![
@@ -408,6 +432,8 @@ impl ProfileStore {
                 profile.bastion_key_path,
                 profile.ssl_mode,
                 profile.read_only,
+                profile.extension_id,
+                profile.driver_options,
             ],
         )?;
         Ok(())
@@ -420,11 +446,9 @@ impl ProfileStore {
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ProfileStoreError> {
-        self.conn
-            .lock()
-            .map_err(|_| ProfileStoreError::Io {
-                message: "profile store lock poisoned".into(),
-            })
+        self.conn.lock().map_err(|_| ProfileStoreError::Io {
+            message: "profile store lock poisoned".into(),
+        })
     }
 }
 
@@ -434,12 +458,11 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             version INTEGER PRIMARY KEY NOT NULL
          );",
     )?;
-    let current: i32 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |r| r.get(0),
-        )?;
+    let current: i32 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |r| r.get(0),
+    )?;
 
     if current < 1 {
         conn.execute_batch(
@@ -470,7 +493,11 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 -- Read-only SQLite sessions (audit C1); 0 = writable.
                 read_only INTEGER NOT NULL DEFAULT 0,
                 -- Canonical TLS mode (#2020): the connection::ssl vocabulary.
-                ssl_mode TEXT
+                ssl_mode TEXT,
+                -- Extension driver (#2375): contributing manifest id + the
+                -- driver options bag (flutter driverOptions parity).
+                extension_id TEXT,
+                driver_options TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
              ON connections (sort_order ASC, name ASC);",
@@ -483,12 +510,11 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
 
     // Re-read: a fresh database just ran v1 with SCHEMA_VERSION = 2 and
     // already has the column; the ALTER below is for pre-v2 databases only.
-    let current: i32 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |r| r.get(0),
-        )?;
+    let current: i32 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |r| r.get(0),
+    )?;
 
     if current < 2 {
         // Idempotent: a half-applied migration (column present, version row
@@ -547,9 +573,7 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             |r| r.get(0),
         )?;
         if !has_ssl_col {
-            conn.execute_batch(
-                "ALTER TABLE connections ADD COLUMN ssl_mode TEXT;",
-            )?;
+            conn.execute_batch("ALTER TABLE connections ADD COLUMN ssl_mode TEXT;")?;
         }
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
@@ -574,6 +598,28 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![5],
+        )?;
+    }
+
+    if current < 6 {
+        // #2375: extension-driver connections — the contributing manifest
+        // id and the driver options bag. Idempotent self-heal, same as
+        // the ssl_mode ALTER (#2020).
+        let has_ext_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'extension_id'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_ext_col {
+            conn.execute_batch(
+                "ALTER TABLE connections ADD COLUMN extension_id TEXT;
+                 ALTER TABLE connections ADD COLUMN driver_options TEXT;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![6],
         )?;
     }
     Ok(())
@@ -601,6 +647,8 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         bastion_key_path: row.get(17)?,
         ssl_mode: row.get(18)?,
         read_only: row.get(19)?,
+        extension_id: row.get(20)?,
+        driver_options: row.get(21)?,
     })
 }
 
@@ -737,13 +785,7 @@ mod tests {
     #[test]
     fn bastion_form_round_trip() {
         let (store, path) = temp_store();
-        let mut p = ConnectionProfile::new_postgres(
-            "prod",
-            "db.example.com",
-            5432,
-            "app",
-            "u",
-        );
+        let mut p = ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
         p.ssh_enabled = true;
         p.bastion_host = Some("bastion.example.com".into());
         p.bastion_port = Some(2222);
@@ -811,7 +853,10 @@ mod tests {
 
         let got = store.get(&p.id).unwrap().expect("present");
         assert_eq!(got.ssl_mode.as_deref(), Some("require"));
-        assert_eq!(store.list().unwrap()[0].ssl_mode.as_deref(), Some("require"));
+        assert_eq!(
+            store.list().unwrap()[0].ssl_mode.as_deref(),
+            Some("require")
+        );
 
         // The ON CONFLICT path keeps the mode — rename-style upserts must
         // not silently wipe it.
@@ -833,6 +878,45 @@ mod tests {
         p.name = "  ".into();
         let err = store.upsert(&p).unwrap_err();
         assert!(matches!(err, ProfileStoreError::Invalid { .. }));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2375: an extension-driver connection persists the driver id, the
+    /// contributing manifest id and the options bag — and comes back
+    /// byte-identical through list AND get (the migration-6 columns).
+    #[test]
+    fn extension_driver_profile_round_trips() {
+        let (store, path) = temp_store();
+        let mut p =
+            ConnectionProfile::new_postgres("analytics", "ch.example", 8123, "default", "default");
+        p.driver = DriverKind::Extension("clickhouse".into());
+        p.extension_id = Some("queryahub.clickhouse-driver".into());
+        p.driver_options = Some(r#"{"safeMode":true,"sslMode":"require"}"#.into());
+        store.upsert(&p).unwrap();
+
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        let got = &listed[0];
+        assert_eq!(got.driver, DriverKind::Extension("clickhouse".into()));
+        assert_eq!(
+            got.extension_id.as_deref(),
+            Some("queryahub.clickhouse-driver")
+        );
+        assert_eq!(
+            got.driver_options.as_deref(),
+            Some(r#"{"safeMode":true,"sslMode":"require"}"#)
+        );
+
+        let fetched = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(fetched.driver, got.driver);
+        assert_eq!(fetched.extension_id, got.extension_id);
+        assert_eq!(fetched.driver_options, got.driver_options);
+
+        // The serde wire form is the bare driver id — the TS payload for
+        // a saved connection stays one word (parity: ConnectionRow).
+        let json = serde_json::to_value(got).unwrap();
+        assert_eq!(json["driver"], serde_json::json!("clickhouse"));
+
         let _ = std::fs::remove_file(&path);
     }
 }

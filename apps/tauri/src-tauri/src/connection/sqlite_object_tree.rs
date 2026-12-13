@@ -170,10 +170,7 @@ mod tests {
         assert!(relations.iter().any(|n| n.id == "sqlite:table:main:users"));
         assert!(relations.iter().any(|n| n.id == "sqlite:view:main:v_users"));
 
-        let users = relations
-            .iter()
-            .find(|n| n.name == "users")
-            .expect("users");
+        let users = relations.iter().find(|n| n.name == "users").expect("users");
         let cols = reg.list_children(&id, Some(&users.id)).unwrap();
         assert_eq!(cols.len(), 2);
         assert_eq!(cols[0].id, "sqlite:table:main:users:id");

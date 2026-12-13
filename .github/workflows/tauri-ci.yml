@@ -150,6 +150,28 @@ jobs:
           docker logs redis-live
           exit 1
 
+      - name: Start ClickHouse for the live driver tests
+        # #2375: the driver-session live test speaks the full wire protocol
+        # (injectCredentials → db.connect → query/schema/stats/commands)
+        # against a real server; without one it skips and CI proves nothing
+        # about the db.* surface. The test's env defaults match this
+        # container (querya/querya on 8123) — no step-level env needed.
+        timeout-minutes: 4
+        run: |
+          docker run -d --name clickhouse-live -p 8123:8123 \
+            -e CLICKHOUSE_USER=querya \
+            -e CLICKHOUSE_PASSWORD=querya \
+            clickhouse/clickhouse-server:24.8
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8123/ping >/dev/null 2>&1; then
+              echo "ClickHouse is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs clickhouse-live
+          exit 1
+
       - name: cargo check
         working-directory: apps/tauri/src-tauri
         run: cargo check --locked

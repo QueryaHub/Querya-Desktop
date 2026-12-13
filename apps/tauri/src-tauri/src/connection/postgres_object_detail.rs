@@ -682,7 +682,7 @@ mod tests {
             Err(e) => {
                 eprintln!("skip postgres live test: {e}");
                 None
-            },
+            }
         }
     }
 
@@ -694,8 +694,12 @@ mod tests {
             return;
         };
         let funcs = PostgresObjectTree::new(session.clone_handle());
-        let folder =
-            folder_id(DriverKind::Postgres, Some("querya"), "shop", SchemaFolderKind::Functions);
+        let folder = folder_id(
+            DriverKind::Postgres,
+            Some("querya"),
+            "shop",
+            SchemaFolderKind::Functions,
+        );
         let children = funcs.list_children(Some(&folder)).expect("functions");
         let Some(first) = children.first() else {
             session.disconnect().ok();
@@ -710,8 +714,12 @@ mod tests {
             other => panic!("expected Function, got {other:?}"),
         }
 
-        let idx_folder =
-            folder_id(DriverKind::Postgres, Some("querya"), "shop", SchemaFolderKind::Indexes);
+        let idx_folder = folder_id(
+            DriverKind::Postgres,
+            Some("querya"),
+            "shop",
+            SchemaFolderKind::Indexes,
+        );
         let indexes = fetch_detail(&session, &idx_folder).expect("indexes");
         match indexes {
             PostgresObjectDetail::SchemaIndexes { rows, .. } => {

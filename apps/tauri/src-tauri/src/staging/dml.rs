@@ -247,17 +247,13 @@ pub fn untyped_plan_columns(input: &GeneratePlanInput<'_>) -> Vec<String> {
         .primary_keys
         .iter()
         .filter_map(|pk| {
-            input
-                .columns
-                .iter()
-                .position(|c| c == pk)
-                .or_else(|| {
-                    let norm = normalize_identifier(pk);
-                    input
-                        .columns
-                        .iter()
-                        .position(|c| normalize_identifier(c) == norm)
-                })
+            input.columns.iter().position(|c| c == pk).or_else(|| {
+                let norm = normalize_identifier(pk);
+                input
+                    .columns
+                    .iter()
+                    .position(|c| normalize_identifier(c) == norm)
+            })
         })
         .collect();
     if pk_positions.is_empty() {
@@ -408,19 +404,13 @@ impl<'a> PlanContext<'a> {
     /// through the per-plan normalized keys, borrowed instead of cloned.
     fn type_of(&self, idx: usize) -> Option<&'a str> {
         let key = self.norm.get(idx)?;
-        self.types
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| *v)
+        self.types.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
     }
 
     /// Data type for a raw column name (the PK fallback path).
     fn type_of_name(&self, col: &str) -> Option<&'a str> {
         let key = normalize_identifier(col);
-        self.types
-            .iter()
-            .find(|(k, _)| k == &key)
-            .map(|(_, v)| *v)
+        self.types.iter().find(|(k, _)| k == &key).map(|(_, v)| *v)
     }
 
     /// Column index whose normalized name matches a normalized PK — the
@@ -577,9 +567,12 @@ fn is_plain_number(s: &str) -> bool {
 
 fn is_text_type(dt: &str) -> bool {
     let lower = dt.to_ascii_lowercase();
-    ["char", "text", "varchar", "string", "uuid", "json", "xml", "clob", "enum", "citext", "name", "bpchar"]
-        .iter()
-        .any(|k| lower.contains(k))
+    [
+        "char", "text", "varchar", "string", "uuid", "json", "xml", "clob", "enum", "citext",
+        "name", "bpchar",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
 }
 
 fn is_bool_type(dt: &str) -> bool {
@@ -596,8 +589,18 @@ fn is_numeric_type(dt: &str) -> bool {
     // contain "int" yet are not numeric, so `1.5` must not inline bare into
     // them (#2025).
     const EXACT_NUMERIC: [&str; 12] = [
-        "integer", "double", "double precision", "decimal", "numeric", "real",
-        "number", "tinyint", "smallint", "bigint", "mediumint", "money",
+        "integer",
+        "double",
+        "double precision",
+        "decimal",
+        "numeric",
+        "real",
+        "number",
+        "tinyint",
+        "smallint",
+        "bigint",
+        "mediumint",
+        "money",
     ];
     if EXACT_NUMERIC.contains(&base) {
         return true;
@@ -658,8 +661,7 @@ fn has_matching_primary_key(ctx: &PlanContext<'_>) -> bool {
         return false;
     }
     ctx.primary_keys.iter().enumerate().all(|(i, pk)| {
-        ctx.columns.iter().any(|c| c == pk)
-            || ctx.norm.iter().any(|c| c == &ctx.pk_norm[i])
+        ctx.columns.iter().any(|c| c == pk) || ctx.norm.iter().any(|c| c == &ctx.pk_norm[i])
     })
 }
 
@@ -833,7 +835,9 @@ mod tests {
             plan.statements[0].sql,
             "UPDATE `mydb`.`users` SET `active` = TRUE WHERE `id` = 2"
         );
-        assert!(plan.to_transaction_sql().starts_with("START TRANSACTION;\n"));
+        assert!(plan
+            .to_transaction_sql()
+            .starts_with("START TRANSACTION;\n"));
     }
 
     #[test]
@@ -900,11 +904,7 @@ mod tests {
 
     #[test]
     fn buffer_generate_mutation_plan_skips_updates_on_deleted_rows() {
-        let mut buf = StagingBuffer::new(
-            ["id", "name"],
-            [["1", "a"], ["2", "b"]],
-            ["id"],
-        );
+        let mut buf = StagingBuffer::new(["id", "name"], [["1", "a"], ["2", "b"]], ["id"]);
         buf.set_cell(0, 1, "a2");
         buf.toggle_delete_row(0);
         buf.add_row(Some(vec!["3".into(), "c".into()]));

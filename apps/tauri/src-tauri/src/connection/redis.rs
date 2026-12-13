@@ -298,11 +298,7 @@ fn content_command(key_type: &str, key: &str) -> redis::Cmd {
     cmd
 }
 
-fn fetch_content(
-    c: &mut redis::Connection,
-    key: &str,
-    key_type: &str,
-) -> RedisResult<Value> {
+fn fetch_content(c: &mut redis::Connection, key: &str, key_type: &str) -> RedisResult<Value> {
     content_command(key_type, key).query(c)
 }
 
@@ -325,9 +321,7 @@ fn value_to_string_lossy(v: &Value) -> String {
 }
 
 /// HSCAN/SSCAN reply: [cursor, flat field/value (or member) array].
-fn scan_reply(
-    v: &Value,
-) -> Option<(String, Vec<String>)> {
+fn scan_reply(v: &Value) -> Option<(String, Vec<String>)> {
     let items = match v {
         Value::Array(items) if items.len() == 2 => items,
         _ => return None,
@@ -344,12 +338,7 @@ fn scan_reply(
     Some((cursor, flat))
 }
 
-fn build_view(
-    key: &str,
-    key_type: &str,
-    ttl: Ttl,
-    content: Value,
-) -> RedisKeyView {
+fn build_view(key: &str, key_type: &str, ttl: Ttl, content: Value) -> RedisKeyView {
     match key_type {
         "string" => RedisKeyView::String {
             key: key.to_owned(),
@@ -388,8 +377,7 @@ fn build_view(
                 _ => Vec::new(),
             };
             let truncated = items.len() == REDIS_PAGE_CAP;
-            let values: Vec<String> =
-                items.iter().map(|v| value_to_string_lossy(v)).collect();
+            let values: Vec<String> = items.iter().map(|v| value_to_string_lossy(v)).collect();
             RedisKeyView::List {
                 key: key.to_owned(),
                 ttl,
@@ -401,8 +389,7 @@ fn build_view(
             let (cursor, members) = scan_reply(&content).unwrap_or_default();
             let capped = members.len() > REDIS_SCAN_BATCH;
             let truncated = (!cursor.is_empty() && cursor != "0") || capped;
-            let mut members: Vec<String> =
-                members.into_iter().take(REDIS_SCAN_BATCH).collect();
+            let mut members: Vec<String> = members.into_iter().take(REDIS_SCAN_BATCH).collect();
             members.sort();
             RedisKeyView::Set {
                 key: key.to_owned(),
@@ -570,7 +557,10 @@ const CONTENT_TYPES: [&str; 5] = ["string", "hash", "list", "set", "zset"];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "keyType", rename_all = "lowercase")]
 pub enum RedisKeyView {
-    None { key: String, ttl: Ttl },
+    None {
+        key: String,
+        ttl: Ttl,
+    },
     /// `value` stays `None` only if the key expired between TYPE and GET.
     String {
         key: String,
@@ -758,9 +748,8 @@ mod tests {
     }
 
     fn live_params() -> RedisConnectParams {
-        let url = std::env::var("QUERYA_REDIS_URL").unwrap_or_else(|_| {
-            "redis://127.0.0.1:6379/15".into()
-        });
+        let url = std::env::var("QUERYA_REDIS_URL")
+            .unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
         // Parse host/port/db loosely from URL for open_redis host-url path.
         RedisConnectParams {
             host: url,
@@ -1005,7 +994,9 @@ mod tests {
             })
             .unwrap();
 
-        let metas = session.types_and_ttls(None, &[str_key.clone(), hash_key.clone()]).unwrap();
+        let metas = session
+            .types_and_ttls(None, &[str_key.clone(), hash_key.clone()])
+            .unwrap();
         assert_eq!(metas.len(), 2, "one meta per requested key");
         assert_eq!(metas[0].key, str_key, "results keep request order");
         assert_eq!(metas[0].key_type, "string");
@@ -1070,9 +1061,7 @@ mod tests {
         match (&fast, &resolved) {
             (
                 RedisKeyView::Hash {
-                    fields,
-                    truncated,
-                    ..
+                    fields, truncated, ..
                 },
                 RedisKeyView::Hash {
                     fields: other_fields,

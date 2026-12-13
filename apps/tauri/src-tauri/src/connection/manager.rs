@@ -145,17 +145,9 @@ impl ConnectionRegistry {
             } => {
                 let session = match id {
                     Some(id) if !id.trim().is_empty() => {
-                        super::sqlite::open_sqlite_with_id(
-                            path,
-                            ConnectionId::from(id),
-                            read_only,
-                        )
+                        super::sqlite::open_sqlite_with_id(path, ConnectionId::from(id), read_only)
                     }
-                    _ => super::sqlite::open_sqlite_with_id(
-                        path,
-                        ConnectionId::new(),
-                        read_only,
-                    ),
+                    _ => super::sqlite::open_sqlite_with_id(path, ConnectionId::new(), read_only),
                 }?;
                 Ok(Arc::new(session) as SessionArc)
             }
@@ -168,15 +160,16 @@ impl ConnectionRegistry {
                 id,
                 ssl_mode,
             } => {
-                let session = super::postgres::open_postgres(super::postgres::PostgresConnectParams {
-                    host,
-                    port,
-                    database,
-                    user,
-                    password,
-                    id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
-                    ssl_mode,
-                })?;
+                let session =
+                    super::postgres::open_postgres(super::postgres::PostgresConnectParams {
+                        host,
+                        port,
+                        database,
+                        user,
+                        password,
+                        id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
+                        ssl_mode,
+                    })?;
                 Ok(Arc::new(session) as SessionArc)
             }
             ConnectionConfig::Mysql {
@@ -262,7 +255,10 @@ impl ConnectionRegistry {
     fn tree_lock(
         &self,
     ) -> ConnectionResult<
-        std::sync::MutexGuard<'_, HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
+        std::sync::MutexGuard<
+            '_,
+            HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>,
+        >,
     > {
         self.object_trees
             .lock()
@@ -284,12 +280,11 @@ impl ConnectionRegistry {
         f: impl FnOnce(&SqliteSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
         let session = self.session_arc(id)?;
-        let sqlite = session
-            .as_any()
-            .downcast_ref::<SqliteSession>()
-            .ok_or(ConnectionError::UnsupportedDriver {
+        let sqlite = session.as_any().downcast_ref::<SqliteSession>().ok_or(
+            ConnectionError::UnsupportedDriver {
                 driver: session.driver(),
-            })?;
+            },
+        )?;
         f(sqlite)
     }
 
@@ -312,12 +307,11 @@ impl ConnectionRegistry {
         f: impl FnOnce(&PostgresSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
         let session = self.session_arc(id)?;
-        let pg = session
-            .as_any()
-            .downcast_ref::<PostgresSession>()
-            .ok_or(ConnectionError::UnsupportedDriver {
+        let pg = session.as_any().downcast_ref::<PostgresSession>().ok_or(
+            ConnectionError::UnsupportedDriver {
                 driver: session.driver(),
-            })?;
+            },
+        )?;
         f(pg)
     }
 
@@ -327,12 +321,11 @@ impl ConnectionRegistry {
         f: impl FnOnce(&MysqlSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
         let session = self.session_arc(id)?;
-        let mysql = session
-            .as_any()
-            .downcast_ref::<MysqlSession>()
-            .ok_or(ConnectionError::UnsupportedDriver {
+        let mysql = session.as_any().downcast_ref::<MysqlSession>().ok_or(
+            ConnectionError::UnsupportedDriver {
                 driver: session.driver(),
-            })?;
+            },
+        )?;
         f(mysql)
     }
 
@@ -342,12 +335,11 @@ impl ConnectionRegistry {
         f: impl FnOnce(&RedisSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
         let session = self.session_arc(id)?;
-        let redis = session
-            .as_any()
-            .downcast_ref::<RedisSession>()
-            .ok_or(ConnectionError::UnsupportedDriver {
+        let redis = session.as_any().downcast_ref::<RedisSession>().ok_or(
+            ConnectionError::UnsupportedDriver {
                 driver: session.driver(),
-            })?;
+            },
+        )?;
         f(redis)
     }
 
@@ -357,12 +349,11 @@ impl ConnectionRegistry {
         f: impl FnOnce(&MongoSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
         let session = self.session_arc(id)?;
-        let mongo = session
-            .as_any()
-            .downcast_ref::<MongoSession>()
-            .ok_or(ConnectionError::UnsupportedDriver {
+        let mongo = session.as_any().downcast_ref::<MongoSession>().ok_or(
+            ConnectionError::UnsupportedDriver {
                 driver: session.driver(),
-            })?;
+            },
+        )?;
         f(mongo)
     }
 
@@ -421,7 +412,10 @@ impl ConnectionRegistry {
         if matches!(driver, DriverKind::Redis | DriverKind::Mongo) {
             return Err(ConnectionError::UnsupportedDriver { driver });
         }
-        super::sql_guard::assert_query_allowed(sql, driver, confirmed)?;
+        // The clone feeds the SQL-guard parse cache; the match below owns
+        // `driver` from here on (DriverKind lost Copy with the
+        // Extension(String) variant, #2375).
+        super::sql_guard::assert_query_allowed(sql, driver.clone(), confirmed)?;
         match driver {
             DriverKind::Sqlite => self.execute_sqlite_query(id, sql, limit, read_only, emit),
             // Server drivers: `read_only` is intentionally not plumbed —
@@ -439,6 +433,10 @@ impl ConnectionRegistry {
             DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
+            // Extension drivers ride the driver-session runtime (#2375),
+            // not the built-in ConnectionManager — the streaming path has
+            // no session to run on yet.
+            DriverKind::Extension(_) => Err(ConnectionError::UnsupportedDriver { driver }),
         }
     }
 
@@ -494,46 +492,52 @@ impl ConnectionRegistry {
         let session = self.session_arc(id)?;
         let tree: ConnectionResult<Arc<dyn super::object_tree::ObjectTreeProvider>> =
             match session.driver() {
-            DriverKind::Sqlite => {
-                let sqlite = session
-                    .as_any()
-                    .downcast_ref::<SqliteSession>()
-                    .ok_or(ConnectionError::UnsupportedDriver {
-                        driver: DriverKind::Sqlite,
-                    })?;
-                Ok(Arc::new(super::sqlite_object_tree::SqliteObjectTree::new(
-                    sqlite.clone_handle(),
-                )))
-            }
-            DriverKind::Postgres => {
-                let pg = session
-                    .as_any()
-                    .downcast_ref::<PostgresSession>()
-                    .ok_or(ConnectionError::UnsupportedDriver {
-                        driver: DriverKind::Postgres,
-                    })?;
-                Ok(Arc::new(
-                    super::postgres_object_tree::PostgresObjectTree::new(pg.clone_handle()),
-                ))
-            }
-            DriverKind::Mysql => {
-                let mysql = session
-                    .as_any()
-                    .downcast_ref::<MysqlSession>()
-                    .ok_or(ConnectionError::UnsupportedDriver {
-                        driver: DriverKind::Mysql,
-                    })?;
-                Ok(Arc::new(super::mysql_object_tree::MysqlObjectTree::new(
-                    mysql.clone_handle(),
-                )))
-            }
-            DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Redis,
-            }),
-            DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Mongo,
-            }),
-        };
+                // Extension drivers have no object-tree provider yet — the
+                // tree wiring for driver connections is a filed follow-up
+                // (#2375 surface tail).
+                DriverKind::Sqlite => {
+                    let sqlite = session.as_any().downcast_ref::<SqliteSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
+                            driver: DriverKind::Sqlite,
+                        },
+                    )?;
+                    Ok(Arc::new(super::sqlite_object_tree::SqliteObjectTree::new(
+                        sqlite.clone_handle(),
+                    )))
+                }
+                DriverKind::Postgres => {
+                    let pg = session.as_any().downcast_ref::<PostgresSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
+                            driver: DriverKind::Postgres,
+                        },
+                    )?;
+                    Ok(Arc::new(
+                        super::postgres_object_tree::PostgresObjectTree::new(pg.clone_handle()),
+                    ))
+                }
+                DriverKind::Mysql => {
+                    let mysql = session.as_any().downcast_ref::<MysqlSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
+                            driver: DriverKind::Mysql,
+                        },
+                    )?;
+                    Ok(Arc::new(super::mysql_object_tree::MysqlObjectTree::new(
+                        mysql.clone_handle(),
+                    )))
+                }
+                DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
+                    driver: DriverKind::Redis,
+                }),
+                DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
+                    driver: DriverKind::Mongo,
+                }),
+                // Extension drivers have no object-tree provider yet — the
+                // tree wiring for driver connections is a filed follow-up
+                // (#2375 surface tail).
+                DriverKind::Extension(id) => Err(ConnectionError::UnsupportedDriver {
+                    driver: DriverKind::Extension(id),
+                }),
+            };
         let tree = tree?;
         // #2281 review: validate liveness at insert — disconnect() may
         // have run between the cache miss and here, which would orphan
@@ -544,9 +548,7 @@ impl ConnectionRegistry {
         // first, then trees), so no inversion.
         {
             let sessions = self.lock()?;
-            let live = sessions
-                .get(id)
-                .is_some_and(|s| Arc::ptr_eq(s, &session));
+            let live = sessions.get(id).is_some_and(|s| Arc::ptr_eq(s, &session));
             if live {
                 self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
             }
@@ -597,13 +599,12 @@ impl ConnectionRegistry {
         database: Option<&str>,
     ) -> ConnectionResult<super::erd::ErdSchema> {
         let depth = depth.unwrap_or(1) as usize;
-        match self.driver_of(id).ok_or_else(|| ConnectionError::NotFound {
-            id: id.clone(),
-        })? {
+        match self
+            .driver_of(id)
+            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?
+        {
             DriverKind::Sqlite => self.with_sqlite(id, |s| {
-                s.with_connection(|c| {
-                    super::sqlite_erd::load_schema(c, focus, depth)
-                })
+                s.with_connection(|c| super::sqlite_erd::load_schema(c, focus, depth))
             }),
             DriverKind::Postgres => self.with_postgres(id, |s| {
                 // #2267: the hand-off future must be Send + 'static — the
@@ -634,6 +635,9 @@ impl ConnectionRegistry {
             }),
             DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
                 driver: DriverKind::Mongo,
+            }),
+            DriverKind::Extension(id) => Err(ConnectionError::UnsupportedDriver {
+                driver: DriverKind::Extension(id),
             }),
         }
     }
@@ -702,7 +706,7 @@ mod tests {
             &self.id
         }
         fn driver(&self) -> DriverKind {
-            self.driver
+            self.driver.clone()
         }
         fn disconnect(&self) -> ConnectionResult<()> {
             Ok(())
@@ -741,9 +745,7 @@ mod tests {
     #[test]
     fn registry_connect_reuses_stable_id() {
         let reg = ConnectionRegistry::with_opener(|cfg| match cfg {
-            ConnectionConfig::Sqlite {
-                id: Some(id), ..
-            } => Ok(Arc::new(FakeSession {
+            ConnectionConfig::Sqlite { id: Some(id), .. } => Ok(Arc::new(FakeSession {
                 id: ConnectionId::from(id),
                 driver: DriverKind::Sqlite,
             }) as SessionArc),
@@ -813,7 +815,9 @@ mod tests {
             })
             .unwrap();
         let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, None, |_| Ok(()))
+            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, None, |_| {
+                Ok(())
+            })
             .unwrap_err();
         match err {
             ConnectionError::SqlGuard { rule, .. } => {
@@ -853,7 +857,10 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(events.first(), Some(QueryEvent::Columns { .. })));
-        assert!(matches!(events.last(), Some(QueryEvent::Done { row_count: 3, .. })));
+        assert!(matches!(
+            events.last(),
+            Some(QueryEvent::Done { row_count: 3, .. })
+        ));
         reg.disconnect(&id).unwrap();
         let _ = std::fs::remove_file(&path);
     }

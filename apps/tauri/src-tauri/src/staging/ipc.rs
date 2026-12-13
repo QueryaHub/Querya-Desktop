@@ -53,18 +53,13 @@ pub struct OriginalRowDelta {
 
 impl StagingApplyRequest {
     pub fn into_buffer(self) -> StagingBuffer {
-        let mut original_rows: Vec<Vec<String>> =
-            vec![Vec::new(); self.original_row_count];
+        let mut original_rows: Vec<Vec<String>> = vec![Vec::new(); self.original_row_count];
         for delta in self.original_rows_delta {
             if delta.row < original_rows.len() {
                 original_rows[delta.row] = delta.values;
             }
         }
-        let mut buf = StagingBuffer::new(
-            self.columns,
-            original_rows,
-            self.primary_keys,
-        );
+        let mut buf = StagingBuffer::new(self.columns, original_rows, self.primary_keys);
         for edit in self.modified_cells {
             buf.set_cell(edit.row, edit.col, edit.value);
         }
@@ -145,6 +140,11 @@ pub fn apply_staging_request(
         DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
             driver: DriverKind::Mongo,
         }),
+        // Staging applies ride the built-in dialects; the driver-session
+        // surface (db.mutate) serves extension drivers (#2375).
+        DriverKind::Extension(id) => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Extension(id),
+        }),
     }?;
 
     Ok(result)
@@ -176,10 +176,7 @@ mod tests {
         ]
     }
 
-    fn request(
-        original: Vec<Vec<String>>,
-        delta: Vec<OriginalRowDelta>,
-    ) -> StagingApplyRequest {
+    fn request(original: Vec<Vec<String>>, delta: Vec<OriginalRowDelta>) -> StagingApplyRequest {
         StagingApplyRequest {
             connection_id: ConnectionId::new(),
             table_name: "users".into(),

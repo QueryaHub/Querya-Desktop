@@ -64,7 +64,10 @@ async fn handshake_without_extension_id_fails() {
         )
         .await
         .expect_err("handshake without extensionId must fail");
-    assert!(err.to_string().contains("extensionId"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("extensionId"),
+        "unexpected error: {err}"
+    );
     assert!(host.list().await.is_empty());
 }
 
@@ -150,7 +153,10 @@ async fn oversize_stdout_line_fails_closed() {
     host.start(
         "flood-big".into(),
         echo_bin(),
-        vec!["--flood-stdout-bytes".into(), (33 * 1024 * 1024).to_string()],
+        vec![
+            "--flood-stdout-bytes".into(),
+            (33 * 1024 * 1024).to_string(),
+        ],
         json!({
             "queryaVersion": "0.1.0",
             "pluginId": "querya.echo",
@@ -174,7 +180,10 @@ async fn oversize_stdout_line_fails_closed() {
         .call("flood-big", "echo.echo", Some(json!({})))
         .await
         .unwrap_err();
-    assert!(err2.to_string().contains("closed"), "unexpected error: {err2}");
+    assert!(
+        err2.to_string().contains("closed"),
+        "unexpected error: {err2}"
+    );
 
     host.stop("flood-big").await.expect("stop");
 }
@@ -215,7 +224,12 @@ async fn crashed_child_is_evicted_and_still_reports() {
     host.start(
         "crash-1".into(),
         echo_bin(),
-        vec!["--exit-after".into(), "1".into(), "--exit-code".into(), "3".into()],
+        vec![
+            "--exit-after".into(),
+            "1".into(),
+            "--exit-code".into(),
+            "3".into(),
+        ],
         json!({ "extensionId": "echo" }),
     )
     .await
@@ -268,10 +282,7 @@ async fn stop_kills_the_grandchildren() {
     // child a PID namespace AND a new group (bwrap re-groups its plugin),
     // so the sleeper is found as a DESCENDANT of the child — not by a pid
     // the child wrote for itself, not by group membership.
-    let child = host
-        .child_pid("sleeper-1")
-        .await
-        .expect("child pid");
+    let child = host.child_pid("sleeper-1").await.expect("child pid");
     // A `sleep` binary is common on a desktop — the sleeper is the one
     // descending from the child. Under bwrap the group kill alone does not
     // carry the grandchildren (they live in bwrap's re-grouped tree); the
@@ -337,7 +348,7 @@ fn is_descendant_of(pid: u32, ancestor: u32) -> bool {
         };
         let mut fields = after.split_whitespace();
         fields.next(); // state
-        // Field order after comm: state, PPID, PGRP — PPID is next.
+                       // Field order after comm: state, PPID, PGRP — PPID is next.
         let ppid: u32 = match fields.next().and_then(|v| v.parse().ok()) {
             Some(v) => v,
             None => return false,
@@ -409,13 +420,15 @@ async fn handshake_carries_true_version_and_manifest_id() {
         .await
         .expect("lastHandshake");
     assert_eq!(
-        seen.get("queryaVersion").and_then(serde_json::Value::as_str),
+        seen.get("queryaVersion")
+            .and_then(serde_json::Value::as_str),
         Some(env!("CARGO_PKG_VERSION")),
         "the handshake must carry the true version"
     );
     // Caller params survive.
     assert_eq!(
-        seen.get("callerVersion").and_then(serde_json::Value::as_str),
+        seen.get("callerVersion")
+            .and_then(serde_json::Value::as_str),
         Some("stale")
     );
     let _ = host.stop("manifest-1").await;
@@ -681,7 +694,11 @@ async fn stderr_tail_ordering_and_lossy_cut() {
     .await
     .expect("start");
     let long = host.stderr_tail("tail-2").await;
-    assert!(long.len() >= 2, "one 10 KB line spans entries: {}", long.len());
+    assert!(
+        long.len() >= 2,
+        "one 10 KB line spans entries: {}",
+        long.len()
+    );
     for entry in &long {
         assert!(
             entry.len() <= 4096,

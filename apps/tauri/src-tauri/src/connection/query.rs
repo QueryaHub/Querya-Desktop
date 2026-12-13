@@ -183,8 +183,7 @@ mod tests {
         ] {
             let mut mine = String::new();
             write_json_str(&mut mine, input);
-            let theirs = serde_json::to_string(&serde_json::Value::String(input.into()))
-                .unwrap();
+            let theirs = serde_json::to_string(&serde_json::Value::String(input.into())).unwrap();
             assert_eq!(mine, theirs, "escaping diverged for {input:?}");
         }
     }

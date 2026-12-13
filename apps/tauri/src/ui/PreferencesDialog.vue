@@ -797,7 +797,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               <span class="about-mark" aria-hidden="true" />
               <div>
                 <h2 class="about-name">Querya Desktop</h2>
-                <p class="s">Version 0.1.0 (Desktop Build)</p>
+                <p class="s">Version 0.4.0 (Desktop Build)</p>
                 <p class="s">Fast, native multi-database management studio.</p>
               </div>
             </div>

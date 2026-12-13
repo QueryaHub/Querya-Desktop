@@ -1,14 +1,13 @@
 use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    DriverKind,
-    ErdSchema, MongoFindResult, MysqlObjectDetail, MySqlOverview, PostgresObjectDetail,
+    DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail,
     PostgresOverview, RedisDbKeyspace, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas,
-    SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
+    RedisScanPageWithMetas, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode,
+    SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
-use crate::secrets::{SharedSecretStore, bastion_account};
+use crate::secrets::{bastion_account, SharedSecretStore};
 use crate::staging::{apply_staging_request, ApplyResult, StagingApplyRequest};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -286,12 +285,7 @@ pub async fn mongo_find(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MongoFindResult, ConnectionError> {
     registry.with_mongo(&id, |s| {
-        s.find(
-            &database,
-            &collection,
-            filter_json.as_deref(),
-            limit,
-        )
+        s.find(&database, &collection, filter_json.as_deref(), limit)
     })
 }
 
@@ -430,9 +424,7 @@ pub fn profiles_upsert(
     // the connect commands got (#2020 review).
     if let Some(raw) = profile.ssl_mode.as_deref() {
         let canonical = crate::connection::ssl::check_canonical(raw)
-            .map_err(|m| ProfileStoreError::Invalid {
-                    message: m,
-                })?;
+            .map_err(|m| ProfileStoreError::Invalid { message: m })?;
         profile.ssl_mode = Some(canonical);
     }
     profile.touch();
@@ -473,7 +465,9 @@ pub fn profiles_bastion_form(
     let profile = store
         .get(&id)
         .map_err(|e| ConnectionError::io(e.to_string()))?;
-    let Some(profile) = profile else { return Ok(None) };
+    let Some(profile) = profile else {
+        return Ok(None);
+    };
     let Some(host) = profile.bastion_host.as_deref().filter(|h| !h.is_empty()) else {
         return Ok(None);
     };
@@ -583,9 +577,7 @@ pub fn profiles_connect_postgres(
     let creds = url_creds(&host);
     let stored_host = strip_userinfo(&host);
     let user = if user.trim().is_empty() {
-        creds.as_ref()
-            .and_then(|c| c.0.clone())
-            .unwrap_or(user)
+        creds.as_ref().and_then(|c| c.0.clone()).unwrap_or(user)
     } else {
         user
     };
@@ -726,9 +718,7 @@ pub fn profiles_connect_mysql(
     let creds = url_creds(&host);
     let stored_host = strip_userinfo(&host);
     let user = if user.trim().is_empty() {
-        creds.as_ref()
-            .and_then(|c| c.0.clone())
-            .unwrap_or(user)
+        creds.as_ref().and_then(|c| c.0.clone()).unwrap_or(user)
     } else {
         user
     };
@@ -919,8 +909,13 @@ pub fn profiles_connect_redis(
                 p
             }),
         None => {
-            let mut p =
-                ConnectionProfile::new_redis(display_name, stored_host.clone(), port, db, user.clone());
+            let mut p = ConnectionProfile::new_redis(
+                display_name,
+                stored_host.clone(),
+                port,
+                db,
+                user.clone(),
+            );
             p.folder_id = folder_id;
             p
         }
@@ -1109,7 +1104,10 @@ pub fn db_disconnect(
 }
 
 #[tauri::command]
-pub fn db_is_connected(id: ConnectionId, registry: State<'_, std::sync::Arc<ConnectionRegistry>>) -> bool {
+pub fn db_is_connected(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> bool {
     registry.is_connected(&id)
 }
 
@@ -1204,7 +1202,11 @@ pub fn db_list_tables(
     // list_children there. Other drivers keep the scan (their legacy
     // callers were sqlite anyway).
     let main_id = if registry.driver_of(&id) == Some(DriverKind::Sqlite) {
-        Some(crate::connection::schema_id(DriverKind::Sqlite, None, "main"))
+        Some(crate::connection::schema_id(
+            DriverKind::Sqlite,
+            None,
+            "main",
+        ))
     } else {
         registry
             .list_children(&id, None)?
@@ -1213,7 +1215,9 @@ pub fn db_list_tables(
             .map(|n| n.id)
     };
     let Some(main_id) = main_id else {
-        return Err(ConnectionError::invalid_config("sqlite schema main missing"));
+        return Err(ConnectionError::invalid_config(
+            "sqlite schema main missing",
+        ));
     };
     Ok(registry
         .list_children(&id, Some(&main_id))?
@@ -1316,11 +1320,19 @@ pub async fn db_execute_query(
     // (#2026; MCP passes read_only=true from its own call site).
     // #2267: the closure is owned + Send — the hand-off future outlives
     // this frame, so the channel moves in instead of being borrowed.
-    registry.execute_query(&id, &sql, limit, confirmed, false, database.as_deref(), move |ev| {
-        on_event
-            .send(ev)
-            .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))
-    })
+    registry.execute_query(
+        &id,
+        &sql,
+        limit,
+        confirmed,
+        false,
+        database.as_deref(),
+        move |ev| {
+            on_event
+                .send(ev)
+                .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))
+        },
+    )
 }
 
 /// Apply frontend staging edits in a single transaction (#1891).
@@ -1401,8 +1413,11 @@ pub fn mcp_shim_executable() -> Result<String, crate::mcp::McpError> {
 /// the whole disk.
 fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
     let scan = crate::extensions::registry::scan(env!("CARGO_PKG_VERSION"));
-    let mut catalog: Vec<std::path::PathBuf> =
-        scan.installed.iter().map(|e| e.executable.clone()).collect();
+    let mut catalog: Vec<std::path::PathBuf> = scan
+        .installed
+        .iter()
+        .map(|e| e.executable.clone())
+        .collect();
     match crate::extensions::paths::hello_panel_executable() {
         Ok(path) => catalog.push(path),
         // #2310 M12: a broken QUERYA_HELLO_PANEL_BIN used to swallow its
@@ -1452,9 +1467,7 @@ pub async fn ext_host_start(
     let path = std::path::PathBuf::from(executable);
     let catalog = match extension_catalog() {
         Ok(catalog) => catalog,
-        Err(message) => {
-            return Err(crate::extensions::ExtHostError::Catalog { message })
-        }
+        Err(message) => return Err(crate::extensions::ExtHostError::Catalog { message }),
     };
     if !executable_in_catalog(&path, &catalog) {
         return Err(crate::extensions::ExtHostError::NotInCatalog {
@@ -1518,6 +1531,88 @@ pub fn ext_extension_executable(id: String) -> Result<String, String> {
     crate::extensions::paths::sidecar_for_extension(&id)
         .map(|p| p.display().to_string())
         .map_err(|message| format!("extension {id}: {message}"))
+}
+
+/// #2375: the two inputs every driver-session command needs — the saved
+/// profile and the keyring password.
+fn driver_inputs(
+    store: &ProfileStore,
+    secrets: &SharedSecretStore,
+    connection_id: &str,
+) -> Result<(ConnectionProfile, Option<String>), String> {
+    let profile = store
+        .get(connection_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("unknown connection: {connection_id}"))?;
+    let password = secrets
+        .get_password(connection_id)
+        .map_err(|e| e.to_string())?;
+    Ok((profile, password))
+}
+
+/// Start (or reuse) the driver session of a connection — the Flutter
+/// `ensureConnected` parity: spawn → injectCredentials → db.connect.
+#[tauri::command]
+pub async fn ext_driver_start(
+    store: State<'_, ProfileStore>,
+    secrets: State<'_, SharedSecretStore>,
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<crate::extensions::DriverSession, String> {
+    let (profile, password) = driver_inputs(&store, &secrets, &connection_id)?;
+    drivers
+        .ensure_connected(&profile, password.as_deref())
+        .await
+}
+
+/// The ephemeral `testConnection` parity — spawn, connect, read
+/// `serverVersion`, tear down. The connection's own state is untouched.
+#[tauri::command]
+pub async fn ext_driver_test(
+    store: State<'_, ProfileStore>,
+    secrets: State<'_, SharedSecretStore>,
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<Option<String>, String> {
+    let (profile, password) = driver_inputs(&store, &secrets, &connection_id)?;
+    drivers.test_connection(&profile, password.as_deref()).await
+}
+
+/// One wire method on the connection's session — the escape hatch for
+/// methods the manager does not model (tester probes, an extension's own
+/// commands). The 16-method profile rides the typed manager methods.
+#[tauri::command]
+pub async fn ext_driver_call(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+    method: String,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    drivers
+        .call(
+            &connection_id,
+            &method,
+            params.unwrap_or_else(|| serde_json::json!({})),
+        )
+        .await
+}
+
+/// Stop the connection's driver session — db.disconnect, then shutdown.
+#[tauri::command]
+pub async fn ext_driver_stop(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<(), String> {
+    drivers.disconnect(&connection_id).await
+}
+
+/// The UI's view of one connection's driver state.
+#[tauri::command]
+pub async fn ext_driver_status(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<crate::extensions::DriverStatus, String> {
+    Ok(drivers.status(&connection_id))
 }
 
 /// The installed-extension catalog (#2317): manifest.json IS the
@@ -1601,8 +1696,8 @@ pub async fn ext_install_marketplace(
 ) -> Result<crate::extensions::InstalledExtension, String> {
     let root = extensions_root()?;
     let client = reqwest::Client::new();
-    let url = index_url
-        .unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
+    let url =
+        index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     stop_sessions_for(&host, id.as_str()).await;
     let app_handle = app.clone();
     crate::extensions::marketplace::install_from_marketplace(
@@ -1624,9 +1719,8 @@ pub async fn ext_marketplace_list(
     index_url: Option<String>,
 ) -> Result<Vec<crate::extensions::marketplace::MarketplaceEntry>, String> {
     let client = reqwest::Client::new();
-    let url = index_url.unwrap_or_else(|| {
-        crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned()
-    });
+    let url =
+        index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     let response = client
         .get(&url)
         .send()
@@ -1639,8 +1733,10 @@ pub async fn ext_marketplace_list(
         .json()
         .await
         .map_err(|e| format!("registry index is not JSON: {e}"))?;
-    let entries =
-        crate::extensions::marketplace::parse_index(&doc, crate::extensions::marketplace::platform_key());
+    let entries = crate::extensions::marketplace::parse_index(
+        &doc,
+        crate::extensions::marketplace::platform_key(),
+    );
     if entries.is_empty() && doc.get("schema").and_then(serde_json::Value::as_i64) != Some(1) {
         return Err(format!(
             "the registry uses index format {:?}; this Querya reads format 1",
@@ -1725,7 +1821,10 @@ mod tests {
         let sub = dir.join("sub");
         std::fs::create_dir(&sub).unwrap();
         let roundabout = sub.join("..").join("ext");
-        assert!(executable_in_catalog(&roundabout, std::slice::from_ref(&real)));
+        assert!(executable_in_catalog(
+            &roundabout,
+            std::slice::from_ref(&real)
+        ));
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir(&sub);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1825,10 +1924,7 @@ mod tests {
             .expect("echo answers system.ping");
         let outcome = host.stop("live-echo").await.expect("echo stops");
         assert!(
-            !matches!(
-                outcome,
-                crate::extensions::ExtensionStopOutcome::Killed
-            ),
+            !matches!(outcome, crate::extensions::ExtensionStopOutcome::Killed),
             "a clean extension shuts down on its own: {outcome:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
