@@ -47,12 +47,15 @@ async fn echo_extension_handshake_ping_roundtrip_shutdown() {
     assert!(host.list().await.is_empty());
 }
 
-/// #2134: a handshake answer without `extensionId` fails the session —
-/// an unrecognizable answer must not masquerade as a registered one.
+/// #2134 → #2375: a handshake answer without `extensionId` no longer
+/// fails the session — the HOST's pluginId stands in (the manifest is the
+/// identity source, M1; the clickhouse driver answers without one, and
+/// the flutter bridge keeps the RESULT, never the identity). The failure
+/// case is the answer without extensionId AND params without pluginId.
 #[tokio::test]
-async fn handshake_without_extension_id_fails() {
+async fn handshake_without_extension_id_falls_back_to_the_host_plugin_id() {
     let host = ExtensionHost::new();
-    let err = host
+    let info = host
         .start(
             "no-id-1".into(),
             echo_bin(),
@@ -63,12 +66,38 @@ async fn handshake_without_extension_id_fails() {
             }),
         )
         .await
-        .expect_err("handshake without extensionId must fail");
-    assert!(
-        err.to_string().contains("extensionId"),
-        "unexpected error: {err}"
-    );
-    assert!(host.list().await.is_empty());
+        .expect("the params pluginId stands in for the missing answer id");
+    assert_eq!(info.extension_id, "querya.echo");
+    let outcome = host.stop("no-id-1").await.expect("stop");
+    assert!(matches!(
+        outcome,
+        ExtensionStopOutcome::Exited { code: Some(0) }
+    ));
+}
+
+/// The last identity fallback: no manifest beside the executable, no
+/// answer id, no caller pluginId — the SESSION ID stands in (start's
+/// `spec.plugin_id`), so the registration is never anonymous.
+#[tokio::test]
+async fn handshake_identity_falls_back_to_the_session_id() {
+    let host = ExtensionHost::new();
+    let info = host
+        .start(
+            "no-manifest-1".into(),
+            echo_bin(),
+            vec!["--omit-extension-id".into()],
+            json!({
+                "queryaVersion": "0.1.0",
+            }),
+        )
+        .await
+        .expect("the session id stands in");
+    assert_eq!(info.extension_id, "no-manifest-1");
+    let outcome = host.stop("no-manifest-1").await.expect("stop");
+    assert!(matches!(
+        outcome,
+        ExtensionStopOutcome::Exited { code: Some(0) }
+    ));
 }
 
 /// #2134: an extension that answers `system.shutdown` but stays alive is
