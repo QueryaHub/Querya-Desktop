@@ -23,6 +23,11 @@ pub struct SandboxSpec {
     pub extension_root: Option<PathBuf>,
     /// Plugin id for `QUERYA_SANDBOX_PLUGIN_ID`.
     pub plugin_id: String,
+    /// Whether the sandbox shares the network namespace (#2376): the
+    /// manifest's `permissions.network.mode` decides — `none` gets no
+    /// sockets, everything else (including a missing block) keeps the
+    /// host's share-net default the DB drivers need.
+    pub network: bool,
 }
 
 /// Is bubblewrap usable here? Probe once per process — the Flutter runner
@@ -57,14 +62,20 @@ fn seatbelt_string(value: &str) -> String {
 
 /// Seatbelt profile allowing network + scratch RW only, denying the host
 /// home directory — the Flutter `buildMacOsSeatbeltProfile` port.
-pub fn seatbelt_profile(scratch: &str, extension_root: Option<&Path>) -> String {
+pub fn seatbelt_profile(scratch: &str, extension_root: Option<&Path>, network: bool) -> String {
     let mut buf = String::new();
     buf.push_str("(version 1)\n");
     buf.push_str("(deny default)\n");
     buf.push_str("(allow process*)\n");
     buf.push_str("(allow sysctl-read)\n");
     buf.push_str("(allow mach-lookup)\n");
-    buf.push_str("(allow network*)\n");
+    // The manifest's network mode decides (#2376): `none` denies every
+    // socket; anything else keeps the network the DB drivers need.
+    if network {
+        buf.push_str("(allow network*)\n");
+    } else {
+        buf.push_str("(deny network*)\n");
+    }
     buf.push_str("(allow file-read*)\n");
     buf.push_str("(deny file-read* (subpath \"/Users\"))\n");
     let scratch_lit = seatbelt_string(scratch);
@@ -123,9 +134,10 @@ pub fn build_launch(
     #[cfg(target_os = "linux")]
     if sandbox_available() {
         let mut argv: Vec<String> = vec![
-            // Isolate all namespaces except network (DB drivers need TCP/TLS).
+            // Isolate all namespaces except network (DB drivers need
+            // TCP/TLS) — unless the manifest's network mode says `none`
+            // (#2376): then the full unshare stands.
             "--unshare-all".into(),
-            "--share-net".into(),
             "--die-with-parent".into(),
             "--new-session".into(),
             // Root fs read-only; a fresh empty tmpfs over the user-state
@@ -137,6 +149,9 @@ pub fn build_launch(
             "/".into(),
             "/".into(),
         ];
+        if spec.network {
+            argv.push("--share-net".into());
+        }
         if mask != Path::new("/") {
             argv.extend(["--tmpfs".into(), mask.display().to_string()]);
         }
@@ -189,7 +204,7 @@ pub fn build_launch(
     }
     #[cfg(target_os = "macos")]
     {
-        let profile = seatbelt_profile(&scratch, spec.extension_root.as_deref());
+        let profile = seatbelt_profile(&scratch, spec.extension_root.as_deref(), spec.network);
         let mut argv = vec!["-p".into(), profile];
         argv.push(exe.display().to_string());
         argv.extend(args.iter().cloned());
@@ -240,8 +255,32 @@ pub fn create_scratch(session_id: &str) -> std::io::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// #2376: the manifest's network mode decides share-net — `none`
+    /// gets the full unshare, anything else shares (the DB-driver need).
+    #[test]
+    fn the_network_mode_decides_share_net() {
+        let mut with = spec();
+        with.network = true;
+        let (_, argv_with) = build_launch(Path::new("/bin/true"), &[], &with);
+        assert!(argv_with.contains(&"--share-net".to_owned()));
+        let mut without = spec();
+        without.network = false;
+        let (_, argv_without) = build_launch(Path::new("/bin/true"), &[], &without);
+        assert!(!argv_without.contains(&"--share-net".to_owned()));
+    }
+
+    #[test]
+    fn seatbelt_denies_network_when_the_manifest_says_none() {
+        let profile = seatbelt_profile("/tmp/q", None, true);
+        assert!(profile.contains("(allow network*)"));
+        let profile = seatbelt_profile("/tmp/q", None, false);
+        assert!(profile.contains("(deny network*)"));
+        assert!(!profile.contains("(allow network*)"));
+    }
+
     fn spec() -> SandboxSpec {
         SandboxSpec {
+            network: true,
             scratch: PathBuf::from("/tmp/querya_sandbox/test_1"),
             extension_root: Some(PathBuf::from("/opt/ext-root")),
             plugin_id: "querya.test".into(),
@@ -297,7 +336,7 @@ mod tests {
 
     #[test]
     fn seatbelt_profile_denies_home_allows_scratch() {
-        let profile = seatbelt_profile("/tmp/q s", Some(Path::new("/opt/ext")));
+        let profile = seatbelt_profile("/tmp/q s", Some(Path::new("/opt/ext")), true);
         assert!(profile.starts_with("(version 1)"));
         assert!(profile.contains("(deny default)"));
         assert!(profile.contains("(deny file-read* (subpath \"/Users\"))"));

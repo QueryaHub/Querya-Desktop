@@ -21,7 +21,9 @@ fn main() {
         let _ = stderr.flush();
     }
     // `--omit-extension-id`: the handshake answer skips the id — the host
-    // must fail the session instead of registering "unknown" (#2134).
+    // used to fail the session here (#2134); since #2375 the identity
+    // falls back to the params pluginId (the manifest, M1), and with none
+    // declared, to the session id. The registration is never anonymous.
     let omit_id = args.iter().any(|a| a == "--omit-extension-id");
     // `--ignore-shutdown`: answer system.shutdown but stay alive — stop()
     // must kill the child and report `Killed` (#2134).
