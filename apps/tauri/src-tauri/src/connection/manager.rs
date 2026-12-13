@@ -433,6 +433,22 @@ impl ConnectionRegistry {
         })
     }
 
+    /// Postgres overview stats (#2109 — Flutter PostgresStatsView parity).
+    pub fn postgres_overview(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<super::postgres_stats::PostgresOverview> {
+        self.with_postgres(id, super::postgres_stats::fetch_overview)
+    }
+
+    /// MySQL overview stats (#2109 — Flutter MysqlStatsView parity).
+    pub fn mysql_overview(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<super::mysql_stats::MySqlOverview> {
+        self.with_mysql(id, super::mysql_stats::fetch_overview)
+    }
+
     /// Driver-agnostic object tree for a live connection (SQLite first).
     pub fn object_tree(
         &self,
