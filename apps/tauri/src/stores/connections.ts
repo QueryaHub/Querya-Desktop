@@ -316,27 +316,42 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   /** #2109 review: the delete + supersede epochs captured when a connect
    * starts — the tails compare against these. A fresh id (opts.id null)
-   * can never have been deleted mid-flight: both epochs stay 0. */
-  function connectEntryGates(id: string | null | undefined) {
-    return { epoch: deleteEpoch.get(id ?? "") ?? 0, gen: selectGen };
+   * can never have been deleted mid-flight: both epochs stay 0.
+   * `initiatingGen` is the generation of the select() run that initiated
+   * the connect — ensureConnected awaits (the bastion-form reconstruction)
+   * BEFORE the helper starts, and a newer select() during that await
+   * would otherwise make the stale run capture the WINNER's generation
+   * and pass its own tail gate. Direct UI connects (the new-connection
+   * dialog) have no initiating run: the live selectGen is the fallback. */
+  function connectEntryGates(
+    id: string | null | undefined,
+    initiatingGen?: number,
+  ) {
+    return {
+      epoch: deleteEpoch.get(id ?? "") ?? 0,
+      gen: initiatingGen ?? selectGen,
+    };
   }
 
   /** #2109 review: the connect tails' shared gate. A deletion issued
-   * during the connect WINS — close the session instead of resurrecting
-   * the row (and its tunnel). A newer select() owns the workspace — the
-   * row still goes live via the caller's upsert, the selection/status
-   * writes do not. */
+   * during the connect WINS, and so does a newer select() — the loser
+   * closes its own session + tunnel instead of letting its row (stale
+   * tunnel id, connected flag) clobber the winner's. Same-id double
+   * connects: the registry keys by id, so the loser's dbDisconnect
+   * closes the id's CURRENT session — the winner's row can read
+   * connected until the next click reconnects; the store cannot track
+   * session ownership, and that is the accepted cost. */
   async function connectTailGate(
     conn: LiveConnection,
     tunnelId: string | null,
     entry: { epoch: number; gen: number },
   ): Promise<"deleted" | "superseded" | "ok"> {
-    if ((deleteEpoch.get(conn.id) ?? 0) !== entry.epoch) {
-      if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
-      await dbDisconnect(conn.id).catch(() => undefined);
-      return "deleted";
-    }
-    return entry.gen !== selectGen ? "superseded" : "ok";
+    const deleted = (deleteEpoch.get(conn.id) ?? 0) !== entry.epoch;
+    const superseded = entry.gen !== selectGen;
+    if (!deleted && !superseded) return "ok";
+    if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
+    await dbDisconnect(conn.id).catch(() => undefined);
+    return deleted ? "deleted" : "superseded";
   }
 
   /* C81: recency for the hero's Recent section — bumped whenever a
@@ -418,13 +433,15 @@ export const useConnectionsStore = defineStore("connections", () => {
       name?: string;
       id?: string | null;
       readOnly?: boolean;
+      /** #2109 review: the initiating select() generation — see connectEntryGates. */
+      initiatingGen?: number;
     },
   ) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
     const name = opts?.name?.trim() || fileName(path);
     status.setBusy(`Opening ${fileName(path)}…`);
-    const entry = connectEntryGates(opts?.id);
+    const entry = connectEntryGates(opts?.id, opts?.initiatingGen);
     try {
       const profile = await profilesConnectSqlite({
         name,
@@ -441,10 +458,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         folderId: profile.folder_id ?? opts?.folderId ?? null,
         connected: true,
       };
+      // #2109 review (security round): the gate closes this run's
+      // session when a deletion or a newer select() superseded it.
       const gate = await connectTailGate(conn, null, entry);
-      if (gate === "deleted") return conn;
+      if (gate !== "ok") return conn;
       upsert(conn);
-      if (gate === "superseded") return conn;
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, conn.path ?? path);
@@ -471,6 +489,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     id?: string | null;
     ssh?: SshTunnelForm | null;
     sslMode?: string | null;
+    /** #2109 review: the initiating select() generation — see connectEntryGates. */
+    initiatingGen?: number;
   }) {
     return connectServerDriver("postgres", opts);
   }
@@ -486,6 +506,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     id?: string | null;
     ssh?: SshTunnelForm | null;
     sslMode?: string | null;
+    /** #2109 review: the initiating select() generation — see connectEntryGates. */
+    initiatingGen?: number;
   }) {
     return connectServerDriver("mysql", opts);
   }
@@ -500,6 +522,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
+    /** #2109 review: the initiating select() generation — see connectEntryGates. */
+    initiatingGen?: number;
   }) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
@@ -514,7 +538,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2109 review (security round): the delete + supersede epochs a
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
-    const entry = connectEntryGates(opts.id);
+    const entry = connectEntryGates(opts.id, opts.initiatingGen);
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
@@ -554,13 +578,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect
-      // wins — the session closes instead of resurrecting the row; a
-      // newer select() owns the workspace — the row still goes live,
-      // the selection writes do not.
+      // wins, and so does a newer select() — the gate closes this run's
+      // session + tunnel and the row stays with the winning run.
       const gate = await connectTailGate(conn, tunnelId, entry);
-      if (gate === "deleted") return conn;
+      if (gate !== "ok") return conn;
       upsert(conn);
-      if (gate === "superseded") return conn;
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
@@ -585,6 +607,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
+    /** #2109 review: the initiating select() generation — see connectEntryGates. */
+    initiatingGen?: number;
   }) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
@@ -600,7 +624,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2109 review (security round): the delete + supersede epochs a
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
-    const entry = connectEntryGates(opts.id);
+    const entry = connectEntryGates(opts.id, opts.initiatingGen);
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
@@ -641,13 +665,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect
-      // wins — the session closes instead of resurrecting the row; a
-      // newer select() owns the workspace — the row still goes live,
-      // the selection writes do not.
+      // wins, and so does a newer select() — the gate closes this run's
+      // session + tunnel and the row stays with the winning run.
       const gate = await connectTailGate(conn, tunnelId, entry);
-      if (gate === "deleted") return conn;
+      if (gate !== "ok") return conn;
       upsert(conn);
-      if (gate === "superseded") return conn;
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
@@ -674,6 +696,8 @@ export const useConnectionsStore = defineStore("connections", () => {
       id?: string | null;
       ssh?: SshTunnelForm | null;
       sslMode?: string | null;
+      /** #2109 review: the initiating select() generation — see connectEntryGates. */
+      initiatingGen?: number;
     },
   ) {
     const status = useShellStatusStore();
@@ -690,7 +714,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2109 review (security round): the delete + supersede epochs a
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
-    const entry = connectEntryGates(opts.id);
+    const entry = connectEntryGates(opts.id, opts.initiatingGen);
     try {
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
@@ -748,13 +772,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect
-      // wins — the session closes instead of resurrecting the row; a
-      // newer select() owns the workspace — the row still goes live,
-      // the selection writes do not.
+      // wins, and so does a newer select() — the gate closes this run's
+      // session + tunnel and the row stays with the winning run.
       const gate = await connectTailGate(conn, tunnelId, entry);
-      if (gate === "deleted") return conn;
+      if (gate !== "ok") return conn;
       upsert(conn);
-      if (gate === "superseded") return conn;
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
@@ -768,7 +790,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
   }
 
-  async function ensureConnected(id: string) {
+  async function ensureConnected(id: string, initiatingGen?: number) {
     const conn = byId.get(id);
     if (!conn || conn.mock) return conn ?? null;
     if (conn.connected) return conn;
@@ -778,6 +800,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         folderId: conn.folderId,
         id: conn.id,
         readOnly: conn.readOnly,
+        initiatingGen,
       });
     }
     // Prefer in-memory cache; otherwise Rust loads from OS keyring (#1878).
@@ -803,6 +826,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         folderId: conn.folderId,
         id: conn.id,
         ssh: sshForm,
+        initiatingGen,
       });
     }
     if (conn.driver === "mongo") {
@@ -817,6 +841,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         folderId: conn.folderId,
         id: conn.id,
         ssh: sshForm,
+        initiatingGen,
       });
     }
     const opts = {
@@ -830,6 +855,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       id: conn.id,
       ssh: sshForm,
       sslMode: conn.sslMode ?? null,
+      initiatingGen,
     };
     return conn.driver === "mysql"
       ? connectMysql(opts)
@@ -931,7 +957,11 @@ export const useConnectionsStore = defineStore("connections", () => {
     touchRecency(id);
     if (!conn.mock && !conn.connected) {
       try {
-        conn = (await ensureConnected(id)) ?? conn;
+        // #2109 review: the run's own generation — ensureConnected
+        // awaits (the bastion-form reconstruction) before the connect
+        // helper starts, and a newer select() must not let this run's
+        // tail pass its supersede gate (#2109 review, security round).
+        conn = (await ensureConnected(id, gen)) ?? conn;
       } catch (err) {
         // Still select so Overview/SQL are reachable. An auth-class
         // failure offers re-auth right away (Flutter parity, #2133);
