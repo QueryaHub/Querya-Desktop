@@ -11,6 +11,7 @@ import { usePreferencesStore } from "./stores/preferences";
 import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
 import { provideQueryaMotion } from "./motion";
+import { HELLO_PANEL_ID } from "./api/extensions";
 import { buildCoreCommands, type AppCommand } from "./commands/registry";
 import TitleBar from "./ui/TitleBar.vue";
 import ConnectionsPanel from "./ui/ConnectionsPanel.vue";
@@ -36,8 +37,8 @@ const AboutDialog = defineAsyncComponent(() => import("./ui/AboutDialog.vue"));
 const SduiSampleDialog = defineAsyncComponent(
   () => import("./ui/sdui/SduiSampleDialog.vue"),
 );
-const HelloPanelDialog = defineAsyncComponent(
-  () => import("./ui/sdui/HelloPanelDialog.vue"),
+const ExtensionPanelDialog = defineAsyncComponent(
+  () => import("./ui/sdui/ExtensionPanelDialog.vue"),
 );
 const NewFolderDialog = defineAsyncComponent(
   () => import("./ui/NewFolderDialog.vue"),
@@ -71,7 +72,13 @@ const switcherOpen = ref(false);
 const tourOpen = ref(false);
 const aboutOpen = ref(false);
 const sduiSampleOpen = ref(false);
-const helloPanelOpen = ref(false);
+// #2374: one generic extension-panel dialog — the id it mounts is state;
+// null = closed. The hello sample and any sduiPanels extension share it.
+const extensionPanelId = ref<string | null>(null);
+
+function openExtensionPanel(id: string) {
+  extensionPanelId.value = id;
+}
 const newFolderOpen = ref(false);
 const newConnectionOpen = ref(false);
 
@@ -248,7 +255,10 @@ function onOpenSduiSample() {
 }
 
 function onOpenHelloPanel() {
-  helloPanelOpen.value = true;
+  // The palette command keeps its handler name (commands/registry.ts
+  // mirrors the manifest contribution id); it now opens the GENERIC
+  // dialog for the sample extension (#2374).
+  openExtensionPanel(HELLO_PANEL_ID);
 }
 
 /* C79: the menu/palette entry used to print a stub line while the
@@ -400,7 +410,11 @@ onUnmounted(() => {
       <StatusBar @open-preferences="onOpenPreferences" @open-about="onOpenAbout" />
     </div>
 
-    <PreferencesDialog :open="prefsOpen" @close="prefsOpen = false" />
+    <PreferencesDialog
+      :open="prefsOpen"
+      :open-extension-panel="openExtensionPanel"
+      @close="prefsOpen = false"
+    />
     <CommandPalette
       :open="paletteOpen"
       :commands="commands"
@@ -415,7 +429,11 @@ onUnmounted(() => {
     />
     <AboutDialog :open="aboutOpen" @close="aboutOpen = false" />
     <SduiSampleDialog :open="sduiSampleOpen" @close="sduiSampleOpen = false" />
-    <HelloPanelDialog :open="helloPanelOpen" @close="helloPanelOpen = false" />
+    <ExtensionPanelDialog
+      :open="extensionPanelId !== null"
+      :extension-id="extensionPanelId ?? HELLO_PANEL_ID"
+      @close="extensionPanelId = null"
+    />
     <NewFolderDialog
       :open="newFolderOpen"
       @close="newFolderOpen = false"

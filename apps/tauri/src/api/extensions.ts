@@ -152,11 +152,23 @@ export interface InstallProgress {
   percent: number;
 }
 
-const HELLO_SESSION = "hello-panel";
+/** Resolve one extension's executable by manifest id (#2374): the Rust
+ * side checks the registry scan (install shadows catalog) and falls back
+ * to the sidecar convention for the packaged shape. */
+export async function extExtensionExecutable(id: string): Promise<string> {
+  return invoke<string>("ext_extension_executable", { id });
+}
 
-/** Start hello-panel, fetch SDUI descriptor, leave session running for the caller. */
-export async function mountHelloPanel(
-  sessionId: string = HELLO_SESSION,
+/// The sample extension's manifest id (#2374): the palette command and the
+/// default panel mount hang off it.
+export const HELLO_PANEL_ID = "querya.hello-panel";
+
+/** Mount ANY extension's SDUI panel (#2374): resolve its executable, start
+ * the session, fetch the descriptor, leave the session running for the
+ * caller. */
+export async function mountExtensionPanel(
+  extensionId: string,
+  sessionId: string,
 ): Promise<{
   sessionId: string;
   descriptor: SduiPanelNode;
@@ -167,7 +179,7 @@ export async function mountHelloPanel(
   // The session id is a PARAMETER (#2302): the dialog mounts once per
   // boot with a generation-keyed id, so a re-entrant open can never stop
   // the session an in-flight boot just created.
-  const executable = await resolveHelloPanelExecutable();
+  const executable = await extExtensionExecutable(extensionId);
   await extHostStop(sessionId).catch(() => undefined);
   await extHostStart({
     sessionId,
@@ -175,7 +187,7 @@ export async function mountHelloPanel(
     handshakeParams: {
       // queryaVersion is injected by the host (#2300): a UI hardcode
       // would go stale against CARGO_PKG_VERSION.
-      pluginId: "querya.hello-panel",
+      pluginId: extensionId,
     },
   });
   try {

@@ -20,6 +20,12 @@ import QueryaButton from "./QueryaButton.vue";
 
 type Tab = "installed" | "marketplace" | "updates";
 
+const props = defineProps<{
+  /** #2374: opens the generic extension-panel dialog for an sduiPanels
+   * extension — the section renders the affordance, App owns the dialog. */
+  openPanel?: (id: string) => void;
+}>();
+
 const tab = ref<Tab>("installed");
 const installed = ref<InstalledExtension[]>([]);
 const skipped = ref<RegistrySkip[]>([]);
@@ -181,6 +187,15 @@ defineExpose({ loadInstalled, loadCatalog });
               role="status"
               >{{ progress.phase }} {{ Math.round(progress.percent * 100) }}%</span
             >
+            <QueryaButton
+              v-if="ext.sduiPanels && props.openPanel"
+              variant="secondary"
+              size="sm"
+              :data-testid="`ext-open-panel-${ext.id}`"
+              @click="props.openPanel?.(ext.id)"
+            >
+              Open panel
+            </QueryaButton>
             <QueryaButton
               variant="secondary"
               size="sm"
