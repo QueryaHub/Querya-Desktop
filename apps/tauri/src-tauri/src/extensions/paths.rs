@@ -33,20 +33,16 @@ fn sidecar_candidates(id: &str) -> Vec<String> {
     names
 }
 
-/// Absolute path of a sidecar binary by name: sibling of the current exe,
-/// then the Cargo target dir (covering the `target/{debug,release}/deps`
-/// test-binary layout).
+/// Absolute path of a sidecar binary by name, resolved by walking the
+/// current exe's ANCESTORS (#2374 CI round 2): cargo places the lib test
+/// harness under `target/debug/deps/` locally but under a build-script
+/// OUT_DIR on some layouts, and both sit below the profile directory where
+/// `cargo build --bins` drops the plain-named sidecars. The ancestor walk
+/// is the same trick `registry::catalog_directory` uses.
 pub fn sidecar_executable(name: &str) -> Result<PathBuf, String> {
-    if let Ok(mut exe) = env::current_exe() {
-        exe.pop();
-        let sibling = exe.join(name);
-        if sibling.is_file() {
-            return Ok(sibling);
-        }
-        // `target/{debug,release}/deps/<test>` → parent target profile dir
-        if exe.ends_with("deps") {
-            exe.pop();
-            let candidate = exe.join(name);
+    if let Ok(exe) = env::current_exe() {
+        for dir in exe.ancestors() {
+            let candidate = dir.join(name);
             if candidate.is_file() {
                 return Ok(candidate);
             }
