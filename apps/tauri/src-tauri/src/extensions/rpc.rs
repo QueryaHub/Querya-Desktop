@@ -12,9 +12,12 @@ use tokio::task::JoinHandle;
 
 /// Timeout for one request. Flutter uses 30 s for the same call
 /// (lib/core/extensions/rpc/json_rpc_stdio_client.dart); the Tauri host
-/// keeps 10 s and longer calls pass `send_request_timeout` explicitly —
-/// the divergence is documented in docs/tz-block-c-rpc-bridge.md §5.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+/// kept 10 s while the only child was the hello-panel sample — longer
+/// calls passed `send_request_timeout` explicitly (docs/tz-block-c-rpc-bridge.md
+/// §5). The first real driver (#2375) removed the reason for the
+/// divergence: a db.query against a large ClickHouse table legitimately
+/// runs past 10 s, so the default aligns with Flutter's 30 s.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// One NDJSON line, counted in bytes **before** decode — parity with
 /// Flutter's `kDefaultJsonRpcMaxLineBytes` and Block C §5. The cap bounds
 /// the *input*: a decoded Value can outrun its line bytes (structural
@@ -125,8 +128,12 @@ impl JsonRpcStdioClient {
         let reader_done = Arc::new(AtomicBool::new(false));
         let reader_done_task = Arc::clone(&reader_done);
 
-        let reader_task =
-            tokio::spawn(read_lines(stdout, pending_reader, closed_reader, reader_done_task));
+        let reader_task = tokio::spawn(read_lines(
+            stdout,
+            pending_reader,
+            closed_reader,
+            reader_done_task,
+        ));
 
         Self {
             stdin: Arc::new(Mutex::new(stdin)),
@@ -212,13 +219,10 @@ impl JsonRpcStdioClient {
                 // writer's (documented best-effort).
                 let remaining = timeout.saturating_sub(write_started.elapsed());
                 if !remaining.is_zero() {
-                    let _ = tokio::time::timeout(
-                        remaining,
-                        async {
-                            let mut stdin = self.stdin.lock().await;
-                            stdin.write_all(b"\n").await
-                        },
-                    )
+                    let _ = tokio::time::timeout(remaining, async {
+                        let mut stdin = self.stdin.lock().await;
+                        stdin.write_all(b"\n").await
+                    })
                     .await;
                 }
                 Some(format!(
@@ -260,10 +264,7 @@ impl JsonRpcStdioClient {
     }
 
     pub async fn close(&self) {
-        if self
-            .closed
-            .swap(true, Ordering::SeqCst)
-        {
+        if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
         fail_all(&self.pending, RpcError::new("JSON-RPC client closed")).await;
@@ -337,11 +338,7 @@ async fn read_lines<R>(
     // `send_request_timeout` fails fast instead of queueing into a dead
     // reader — while the stdin write still reaches a live child.
     reader_done.store(true, Ordering::SeqCst);
-    fail_all(
-        &pending,
-        RpcError::new("extension process stdout closed"),
-    )
-    .await;
+    fail_all(&pending, RpcError::new("extension process stdout closed")).await;
 }
 
 /// Decode one complete NDJSON line and resolve its pending request.
@@ -417,20 +414,15 @@ async fn write_phase(
                 "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
             ))
         })?;
-    match tokio::time::timeout(
-        WRITE_TIMEOUT,
-        async move {
-            let mut guard = guard;
-            guard.write_all(line.as_bytes()).await?;
-            guard.flush().await
-        },
-    )
+    match tokio::time::timeout(WRITE_TIMEOUT, async move {
+        let mut guard = guard;
+        guard.write_all(line.as_bytes()).await?;
+        guard.flush().await
+    })
     .await
     {
         Ok(Ok(())) => return Ok(()),
-        Ok(Err(io_err)) => {
-            return Err(RpcError::new(format!("write RPC request: {io_err}")))
-        }
+        Ok(Err(io_err)) => return Err(RpcError::new(format!("write RPC request: {io_err}"))),
         Err(_) => {}
     }
     // (The guard died with the cancelled write future.)
@@ -438,13 +430,10 @@ async fn write_phase(
     // the lock re-acquire: the guarantee is best-effort, not exact — a
     // queued writer may win the lock and merge with the fragment, and that
     // request then times out (bounded); children skip unparseable lines.
-    let _ = tokio::time::timeout(
-        Duration::from_secs(1),
-        async {
-            let mut stdin = stdin.lock().await;
-            stdin.write_all(b"\n").await
-        },
-    )
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        let mut stdin = stdin.lock().await;
+        stdin.write_all(b"\n").await
+    })
     .await;
     // One re-arm of the same line under a fresh lock hold, keeping the
     // pending id: a momentarily busy child may have drained by now.
@@ -455,27 +444,21 @@ async fn write_phase(
                 "write RPC request \"{method}\" queued behind stdin for {STDIN_LOCK_TIMEOUT:?}"
             ))
         })?;
-    match tokio::time::timeout(
-        WRITE_TIMEOUT,
-        async move {
-            let mut guard = guard;
-            guard.write_all(line.as_bytes()).await?;
-            guard.flush().await
-        },
-    )
+    match tokio::time::timeout(WRITE_TIMEOUT, async move {
+        let mut guard = guard;
+        guard.write_all(line.as_bytes()).await?;
+        guard.flush().await
+    })
     .await
     {
         Ok(Ok(())) => Ok(()),
         Ok(Err(io_err)) => Err(RpcError::new(format!("write RPC request: {io_err}"))),
         Err(_) => {
             // Close the re-arm's partial line too before returning.
-            let _ = tokio::time::timeout(
-                Duration::from_secs(1),
-                async {
-                    let mut stdin = stdin.lock().await;
-                    stdin.write_all(b"\n").await
-                },
-            )
+            let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                let mut stdin = stdin.lock().await;
+                stdin.write_all(b"\n").await
+            })
             .await;
             Err(RpcError::new(format!(
                 "write RPC request \"{method}\" to plugin stdin timed out within {WRITE_TIMEOUT:?}"
@@ -497,7 +480,9 @@ mod tests {
     use tokio::io::duplex;
 
     /// Wire a pending request to a reader task fed by a duplex pipe.
-    async fn harness(id: i64) -> (
+    async fn harness(
+        id: i64,
+    ) -> (
         tokio::io::DuplexStream,
         Arc<Mutex<PendingMap>>,
         oneshot::Receiver<Result<Value, RpcError>>,

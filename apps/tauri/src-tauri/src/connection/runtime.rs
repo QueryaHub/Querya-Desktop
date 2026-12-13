@@ -183,8 +183,7 @@ mod tests {
         let rt = runtime();
         let out = rt
             .block_on(async {
-                tokio::task::spawn_blocking(|| block_on_handed_off(async { 6 * 7 }))
-                    .await
+                tokio::task::spawn_blocking(|| block_on_handed_off(async { 6 * 7 })).await
             })
             .expect("blocking task");
         assert_eq!(out, 42);

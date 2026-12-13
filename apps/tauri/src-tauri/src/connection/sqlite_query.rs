@@ -102,7 +102,8 @@ fn stream_rows(
         if row_in_batch >= batch_size {
             buf.push(']');
             let ev = QueryEvent::Rows {
-                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+                rows: RawValue::from_string(std::mem::take(&mut buf))
+                    .expect("batch buffer is valid JSON"),
                 offset,
             };
             offset += batch_size as u64;
@@ -117,7 +118,8 @@ fn stream_rows(
     if row_in_batch > 0 {
         buf.push(']');
         emit(QueryEvent::Rows {
-            rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+            rows: RawValue::from_string(std::mem::take(&mut buf))
+                .expect("batch buffer is valid JSON"),
             offset,
         })?;
     }
@@ -310,8 +312,7 @@ mod tests {
         assert!(ok);
         for ev in &events {
             if let QueryEvent::Rows { rows, .. } = ev {
-                let parsed: Vec<serde_json::Value> =
-                    serde_json::from_str(rows.get()).unwrap();
+                let parsed: Vec<serde_json::Value> = serde_json::from_str(rows.get()).unwrap();
                 assert!(parsed.len() <= 3);
             }
         }

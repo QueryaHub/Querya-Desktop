@@ -29,7 +29,9 @@ pub fn load_schema(
         names.insert(focus.to_owned());
         // Also try bare name if focus was qualified and unused.
         if let Some((_, bare)) = focus.split_once('.') {
-            if !all_rels.iter().any(|r| r.from_table == focus || r.to_table == focus)
+            if !all_rels
+                .iter()
+                .any(|r| r.from_table == focus || r.to_table == focus)
                 && all_rels
                     .iter()
                     .any(|r| r.from_table == bare || r.to_table == bare)
@@ -91,10 +93,7 @@ pub fn load_schema(
     Ok(schema)
 }
 
-fn filter_relations_to_tables(
-    relations: &[ErdRelation],
-    tables: &[ErdTable],
-) -> Vec<ErdRelation> {
+fn filter_relations_to_tables(relations: &[ErdRelation], tables: &[ErdTable]) -> Vec<ErdRelation> {
     let names: HashSet<&str> = tables.iter().map(|t| t.name.as_str()).collect();
     relations
         .iter()
@@ -231,8 +230,7 @@ async fn load_tables_batch(
     .map_err(pg_err)?;
 
     use std::collections::HashMap;
-    let mut grouped: HashMap<(String, String), (String, bool, Vec<ColRow>)> =
-        HashMap::new();
+    let mut grouped: HashMap<(String, String), (String, bool, Vec<ColRow>)> = HashMap::new();
     for r in rows {
         let schema_name: String = r.get("schema_name");
         let bare: String = r.get("bare_name");
@@ -261,9 +259,7 @@ async fn load_tables_batch(
     // dropped (the old load_one_table returned None for them).
     let mut out = Vec::with_capacity(grouped.len());
     for (schema, bare) in keys {
-        let Some((name, is_view, cols)) =
-            grouped.remove(&(schema.clone(), bare.clone()))
-        else {
+        let Some((name, is_view, cols)) = grouped.remove(&(schema.clone(), bare.clone())) else {
             continue;
         };
         out.push(ErdTable {

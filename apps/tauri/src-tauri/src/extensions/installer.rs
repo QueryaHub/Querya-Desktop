@@ -46,10 +46,10 @@ pub fn peek_manifest(archive: &Path) -> Result<ExtensionManifest, String> {
 }
 
 fn read_archive(archive: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let file = fs::File::open(archive)
-        .map_err(|e| format!("archive not found or unreadable: {e}"))?;
-    let mut zip = ZipArchive::new(file)
-        .map_err(|e| format!("archive is not a readable zip: {e}"))?;
+    let file =
+        fs::File::open(archive).map_err(|e| format!("archive not found or unreadable: {e}"))?;
+    let mut zip =
+        ZipArchive::new(file).map_err(|e| format!("archive is not a readable zip: {e}"))?;
     if zip.len() > MAX_ENTRIES {
         return Err(format!(
             "archive holds {} entries (max {MAX_ENTRIES})",
@@ -159,8 +159,7 @@ fn parse_manifest(entries: &[ArchiveEntry]) -> Result<ExtensionManifest, String>
 
 /// Lowercase hex SHA-256 of a file (streamed — no full buffer).
 pub fn sha256_hex_file(path: &Path) -> Result<String, String> {
-    let file = fs::File::open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut reader = std::io::BufReader::new(file);
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -217,8 +216,7 @@ pub fn install_archive(
     // The id can contain dots and slashes-shaped ids are rejected: the
     // directory is `<root>/<id>` exactly (Flutter ExtensionPaths parity),
     // and `id_hash` keeps the staging names collision-free.
-    fs::create_dir_all(root)
-        .map_err(|e| format!("{}: {e}", root.display()))?;
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
 
     // A backup left by a CRASHED swap is the last good install: put it
     // back rather than letting this attempt delete it (Flutter parity).
@@ -232,18 +230,15 @@ pub fn install_archive(
     if staging.exists() {
         remove_dir_all_recursive(&staging)?;
     }
-    fs::create_dir_all(&staging)
-        .map_err(|e| format!("{}: {e}", staging.display()))?;
+    fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
 
     let mut total: u64 = 0;
     for (i, entry) in entries.iter().enumerate() {
         let target = staging.join(&entry.path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("{}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        fs::write(&target, &entry.bytes)
-            .map_err(|e| format!("{}: {e}", target.display()))?;
+        fs::write(&target, &entry.bytes).map_err(|e| format!("{}: {e}", target.display()))?;
         total += entry.bytes.len() as u64;
         if i % 16 == 0 {
             let fraction = 0.25 + 0.6 * (total as f64 / MAX_TOTAL_BYTES as f64);
@@ -310,6 +305,12 @@ pub fn install_archive(
             .as_ref()
             .map(|c| c.commands.clone())
             .unwrap_or_default(),
+        ext_type: manifest.ext_type.clone(),
+        drivers: manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.drivers.clone())
+            .unwrap_or_default(),
         source: Source::Install,
     })
 }
@@ -339,10 +340,12 @@ fn validate_main(main: &str) -> Result<(), String> {
     if path.is_absolute() {
         return Err(format!("main {main:?} is absolute"));
     }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::CurDir | Component::RootDir | Component::Prefix(_)))
-    {
+    if path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::CurDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
         return Err(format!("main {main:?} carries a . or .. component"));
     }
     Ok(())
@@ -355,13 +358,7 @@ fn id_hash(id: &str) -> String {
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), String> {
-    fs::rename(from, to).map_err(|e| {
-        format!(
-            "rename {} → {}: {e}",
-            from.display(),
-            to.display()
-        )
-    })
+    fs::rename(from, to).map_err(|e| format!("rename {} → {}: {e}", from.display(), to.display()))
 }
 
 fn remove_dir_all_recursive(dir: &Path) -> Result<(), String> {
@@ -426,9 +423,8 @@ mod tests {
                 ("querya-ext-sample", b"#!/bin/sh\n"),
             ],
         );
-        let installed =
-            install_archive(&archive, None, &root.join("extensions"), "0.1.0", None)
-                .expect("install");
+        let installed = install_archive(&archive, None, &root.join("extensions"), "0.1.0", None)
+            .expect("install");
         assert_eq!(installed.id, "querya.sample");
         assert_eq!(installed.source, Source::Install);
         assert!(installed.executable.is_file());
@@ -451,10 +447,7 @@ mod tests {
         let archive = zip_with(
             &root,
             &[
-                (
-                    "manifest.json",
-                    &manifest_json("querya.sample", "bin")[..],
-                ),
+                ("manifest.json", &manifest_json("querya.sample", "bin")[..]),
                 ("bin", b"x"),
             ],
         );
@@ -472,16 +465,12 @@ mod tests {
         let archive = zip_with(
             &root,
             &[
-                (
-                    "manifest.json",
-                    &manifest_json("querya.sample", "bin")[..],
-                ),
+                ("manifest.json", &manifest_json("querya.sample", "bin")[..]),
                 ("bin", b"x"),
                 ("../escaped.txt", b"evil"),
             ],
         );
-        let err =
-            install_archive(&archive, None, &root, "0.1.0", None).expect_err("slip");
+        let err = install_archive(&archive, None, &root, "0.1.0", None).expect_err("slip");
         assert!(err.contains("unsafe path"), "{err}");
         remove_dir_all_recursive(&root).ok();
     }
@@ -490,7 +479,8 @@ mod tests {
     fn the_common_prefix_is_stripped() {
         // Marketplaces ship `<id>-<version>/…` — the manifest and files
         // land at the archive root after the strip.
-        let root = std::env::temp_dir().join(format!("querya-install-prefix-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("querya-install-prefix-{}", std::process::id()));
         let archive = zip_with(
             &root,
             &[
@@ -501,8 +491,7 @@ mod tests {
                 ("sample-1.0.0/bin", b"x"),
             ],
         );
-        let installed =
-            install_archive(&archive, None, &root, "0.1.0", None).expect("install");
+        let installed = install_archive(&archive, None, &root, "0.1.0", None).expect("install");
         assert!(installed.executable.is_file());
         remove_dir_all_recursive(&root).ok();
     }
@@ -514,11 +503,13 @@ mod tests {
             &root,
             &[("manifest.json", &manifest_json("querya.sample", "gone")[..])],
         );
-        let err = install_archive(&archive, None, &root, "0.1.0", None)
-            .expect_err("missing main");
+        let err = install_archive(&archive, None, &root, "0.1.0", None).expect_err("missing main");
         assert!(err.contains("entry point not found"), "{err}");
         // No staging residue.
-        assert!(fs::read_dir(&root).expect("dir").count() <= 1, "the fixture zip is the only file");
+        assert!(
+            fs::read_dir(&root).expect("dir").count() <= 1,
+            "the fixture zip is the only file"
+        );
         remove_dir_all_recursive(&root).ok();
     }
 
@@ -529,37 +520,38 @@ mod tests {
         fs::create_dir_all(&root).expect("dir");
         let archive = zip_with(
             &root,
-            &[("manifest.json", &manifest_json("../escape", "bin")[..]), ("bin", b"x")],
+            &[
+                ("manifest.json", &manifest_json("../escape", "bin")[..]),
+                ("bin", b"x"),
+            ],
         );
-        let err =
-            install_archive(&archive, None, &root, "0.1.0", None).expect_err("traversal");
+        let err = install_archive(&archive, None, &root, "0.1.0", None).expect_err("traversal");
         assert!(err.contains("single path segment"), "{err}");
         // An absolute main is refused the same way.
         let archive = zip_with(
             &root.join("sub"),
-            &[("manifest.json", &manifest_json("querya.abs", "/etc/passwd")[..])],
+            &[(
+                "manifest.json",
+                &manifest_json("querya.abs", "/etc/passwd")[..],
+            )],
         );
-        let err = install_archive(&archive, None, &root, "0.1.0", None)
-            .expect_err("absolute main");
+        let err = install_archive(&archive, None, &root, "0.1.0", None).expect_err("absolute main");
         assert!(err.contains("absolute"), "{err}");
         remove_dir_all_recursive(&root).ok();
     }
 
     #[test]
     fn uninstall_removes_the_directory() {
-        let root = std::env::temp_dir().join(format!("querya-install-uninstall-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("querya-install-uninstall-{}", std::process::id()));
         let archive = zip_with(
             &root,
             &[
-                (
-                    "manifest.json",
-                    &manifest_json("querya.sample", "bin")[..],
-                ),
+                ("manifest.json", &manifest_json("querya.sample", "bin")[..]),
                 ("bin", b"x"),
             ],
         );
-        let installed =
-            install_archive(&archive, None, &root, "0.1.0", None).expect("install");
+        let installed = install_archive(&archive, None, &root, "0.1.0", None).expect("install");
         assert!(installed.path.is_dir());
         uninstall(&root, "querya.sample").expect("uninstall");
         assert!(!installed.path.exists());

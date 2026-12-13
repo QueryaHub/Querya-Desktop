@@ -13,10 +13,18 @@ use std::path::{Path, PathBuf};
 /// `ExtensionManifest.currentManifestVersion`).
 pub const CURRENT_MANIFEST_VERSION: i64 = 1;
 
+fn default_manifest_version() -> i64 {
+    CURRENT_MANIFEST_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionManifest {
     /// Format of the file itself — validated against CURRENT_MANIFEST_VERSION.
+    /// A manifest WITHOUT `manifestVersion` is format 1 — the documented
+    /// flutter rule (`ExtensionManifest`), and the clickhouse driver ships
+    /// that shape (#2375).
+    #[serde(default = "default_manifest_version")]
     pub manifest_version: i64,
     pub id: String,
     #[serde(default)]
@@ -39,6 +47,13 @@ pub struct ExtensionManifest {
     /// against the `ext.` prefix rule.
     #[serde(default)]
     pub contributions: Option<ManifestContributions>,
+    /// The extension's kind — the wire text (`database_driver`, `script`,
+    /// `theme`, …). #2375: the driver session routes on it; the vocabulary
+    /// stays open (an unknown kind is a value, not a parse error) because
+    /// the Flutter side already publishes more kinds than this build
+    /// consumes (#2376 owns the rest of the consumption).
+    #[serde(rename = "type", default)]
+    pub ext_type: Option<String>,
 }
 
 /// The recognized capability flags — the documented vocabulary (#2304,
@@ -69,6 +84,30 @@ pub struct ManifestCapabilities {
 pub struct ManifestContributions {
     #[serde(default)]
     pub commands: Vec<ManifestCommand>,
+    /// Drivers the extension contributes (#2375; the Flutter
+    /// `DriverContribution` parity) — a `database_driver` extension names
+    /// the driver ids its binary serves; New Connection resolves a saved
+    /// connection's driver through this list.
+    #[serde(default)]
+    pub drivers: Vec<ManifestDriverContribution>,
+}
+
+/// One contributed database driver — the manifest half of an extension
+/// driver choice (parity: `DriverContribution` in the Flutter model).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestDriverContribution {
+    pub driver_id: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub default_port: Option<i64>,
+    /// Relative path to the SDUI connection-form JSON — recognized and
+    /// carried; the form renderer itself is a filed follow-up (#2375).
+    #[serde(default)]
+    pub connection_form_schema: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -85,10 +124,16 @@ pub struct ManifestCommand {
     pub aliases: Vec<String>,
 }
 
-/// Whether an extension may publish a command id into the palette —
+/// Whether an extension may publish a command id into the PALETTE —
 /// contributions carry the `ext.` prefix so they cannot clobber the
 /// built-ins (Flutter `isAllowedExtensionCommandId`, #2304).
-fn allowed_extension_command_id(id: &str) -> bool {
+///
+/// The gate lives at the palette-sync layer, NOT the parse: flutter's
+/// `ExtensionManifest.fromJson` keeps every command and
+/// `extension_command_sync` filters. The clickhouse driver's shipped
+/// commands (`clickhouse.optimizeFinal`) prove a real manifest may carry
+/// non-prefixed ids — parse accepts, sync filters (#2375).
+pub fn allowed_extension_command_id(id: &str) -> bool {
     let trimmed = id.trim();
     !trimmed.is_empty() && !trimmed.starts_with("querya.") && trimmed.starts_with("ext.")
 }
@@ -110,8 +155,11 @@ impl ExtensionManifest {
         // #2304: a contribution command that would be FILTERED at palette
         // sync (no `ext.` prefix) is a manifest defect — fail closed.
         if let Some(contributions) = &mut manifest.contributions {
-            // Normalize first (Flutter's fromJson trims): the validated
-            // form and the STORED form are identical.
+            // Normalize (Flutter's fromJson trims): the parsed form and
+            // the STORED form are identical. The `ext.`-prefix rule is NOT
+            // a parse error — the palette sync filters (flutter parity,
+            // `extension_command_sync`); the clickhouse driver's shipped
+            // manifest carries non-prefixed ids (#2375).
             for command in &mut contributions.commands {
                 command.id = command.id.trim().to_owned();
                 if let Some(title) = &mut command.title {
@@ -123,15 +171,6 @@ impl ExtensionManifest {
                     .map(|alias| alias.trim().to_owned())
                     .filter(|alias| !alias.is_empty())
                     .collect();
-            }
-            for command in &contributions.commands {
-                if !allowed_extension_command_id(&command.id) {
-                    return Err(format!(
-                        "manifest.json: command {:?} lacks the ext. prefix — \
-                         contributions cannot clobber the built-ins",
-                        command.id
-                    ));
-                }
             }
         }
         Ok(manifest)
@@ -148,7 +187,16 @@ impl ExtensionManifest {
         let Some(range) = self.querya_desktop_range() else {
             return Ok(());
         };
-        let req = semver::VersionReq::parse(range)
+        // The cargo range grammar separates comparators with commas AND
+        // spaces; the semver crate takes commas only. The clickhouse driver
+        // ships the space form (">=0.4.0 <3.0.0", #2375) — split on BOTH
+        // separators and rejoin on commas.
+        let range: String = range
+            .split(',')
+            .flat_map(|part| part.split_whitespace())
+            .collect::<Vec<_>>()
+            .join(",");
+        let req = semver::VersionReq::parse(&range)
             .map_err(|e| format!("engines.querya_desktop {range:?}: {e}"))?;
         let ver = semver::Version::parse(app_version)
             .map_err(|e| format!("app version {app_version:?}: {e}"))?;
@@ -172,9 +220,7 @@ impl ExtensionManifest {
     /// manifest surfaces as `ExtHostError::Manifest` instead of silently
     /// degrading to the no-manifest path. One broken candidate does not
     /// hide the next.
-    pub fn find_near(
-        executable: &Path,
-    ) -> Result<Option<(ExtensionManifest, PathBuf)>, String> {
+    pub fn find_near(executable: &Path) -> Result<Option<(ExtensionManifest, PathBuf)>, String> {
         let dir = match executable.parent() {
             Some(dir) => dir,
             None => return Ok(None),
@@ -193,8 +239,7 @@ impl ExtensionManifest {
                 Ok(raw) => raw,
                 Err(e) => {
                     // Unreadable: remember and try the next candidate.
-                    first_error
-                        .get_or_insert(format!("{}: {e}", candidate.display()));
+                    first_error.get_or_insert(format!("{}: {e}", candidate.display()));
                     continue;
                 }
             };
@@ -225,8 +270,7 @@ mod tests {
 
     /// The CI schema gate (#2304 done-when) lives in the test build.
     static SAMPLE_MANIFEST_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../extensions/hello-panel/manifest.json")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../extensions/hello-panel/manifest.json")
     });
 
     fn manifest_json(version: i64, id: &str, engines: Option<&str>) -> String {
@@ -234,9 +278,7 @@ mod tests {
             Some(range) => format!(r#","engines": {{"querya_desktop": "{range}"}}"#),
             None => String::new(),
         };
-        format!(
-            r#"{{"manifestVersion": {version}, "id": "{id}", "name": "T"{engines}}}"#
-        )
+        format!(r#"{{"manifestVersion": {version}, "id": "{id}", "name": "T"{engines}}}"#)
     }
 
     #[test]
@@ -250,8 +292,8 @@ mod tests {
 
     #[test]
     fn a_future_format_fails_closed() {
-        let err = ExtensionManifest::parse(&manifest_json(2, "x", None))
-            .expect_err("format 2 is newer");
+        let err =
+            ExtensionManifest::parse(&manifest_json(2, "x", None)).expect_err("format 2 is newer");
         assert!(err.contains("format 2"), "{err}");
     }
 
@@ -262,8 +304,7 @@ mod tests {
 
     #[test]
     fn engines_range_validates_the_app_version() {
-        let ok =
-            ExtensionManifest::parse(&manifest_json(1, "x", Some(">=0.1.0, <0.5.0"))).unwrap();
+        let ok = ExtensionManifest::parse(&manifest_json(1, "x", Some(">=0.1.0, <0.5.0"))).unwrap();
         assert!(ok.validate_engines("0.4.7").is_ok());
         let bad = ok.validate_engines("0.5.0");
         assert!(bad.is_err() && bad.unwrap_err().contains("0.5.0"));
@@ -306,30 +347,35 @@ mod tests {
         let command = &m.contributions.as_ref().unwrap().commands[0];
         assert_eq!(command.id, "ext.padded");
         assert_eq!(command.title.as_deref(), Some("T"));
-        // An empty-after-trim id fails closed.
-        assert!(ExtensionManifest::parse(
+        // An empty-after-trim id is KEPT by the parse — the sync's prefix
+        // gate drops it (`allowed_extension_command_id("")` is false).
+        let blank = ExtensionManifest::parse(
             r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"   "}]}}"#,
         )
-        .is_err());
+        .expect("the parse keeps the trimmed-empty id");
+        assert_eq!(blank.contributions.as_ref().unwrap().commands[0].id, "");
+        assert!(!allowed_extension_command_id(""));
     }
 
+    /// The prefix rule gates the PALETTE, not the parse (#2375): flutter's
+    /// fromJson keeps every command and the sync filters — the clickhouse
+    /// driver ships non-prefixed ids the parse must accept.
     #[test]
-    fn a_command_without_the_ext_prefix_fails_closed() {
-        let err = ExtensionManifest::parse(
+    fn the_prefix_rule_gates_the_palette_not_the_parse() {
+        let m = ExtensionManifest::parse(
             r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"helloPanel.open","title":"Open"}]}}"#,
         )
-        .expect_err("no ext. prefix");
-        assert!(err.contains("ext. prefix"), "{err}");
-        // The prefixed form passes.
-        ExtensionManifest::parse(
-            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"ext.helloPanel.open","title":"Open"}]}}"#,
-        )
-        .expect("ext. prefix");
-        // Built-in ids collide by the same rule.
-        assert!(ExtensionManifest::parse(
-            r#"{"manifestVersion":1,"id":"x","contributions":{"commands":[{"id":"querya.prefs","title":"P"}]}}"#,
-        )
-        .is_err());
+        .expect("the parse keeps non-prefixed ids");
+        let commands = &m.contributions.as_ref().unwrap().commands;
+        assert_eq!(commands.len(), 1);
+        assert!(!allowed_extension_command_id(&commands[0].id));
+        assert!(allowed_extension_command_id("ext.helloPanel.open"));
+        assert!(!allowed_extension_command_id("querya.prefs"));
+        // And a manifest without manifestVersion is format 1 — the
+        // clickhouse driver ships that exact shape (#2375).
+        let legacy = ExtensionManifest::parse(r#"{"id":"legacy","name":"L","main":"bin/x"}"#)
+            .expect("manifestVersion defaults to 1");
+        assert_eq!(legacy.manifest_version, CURRENT_MANIFEST_VERSION);
     }
 
     /// The CI schema gate (#2304 done-when): the sample manifest that
@@ -339,7 +385,11 @@ mod tests {
     #[test]
     fn the_sample_manifest_passes_the_schema_gate() {
         let path = SAMPLE_MANIFEST_PATH.as_path();
-        assert!(path.is_file(), "sample manifest missing: {}", path.display());
+        assert!(
+            path.is_file(),
+            "sample manifest missing: {}",
+            path.display()
+        );
         let raw = std::fs::read_to_string(path).expect("read");
         let m = ExtensionManifest::parse(&raw).expect("sample parses");
         m.validate_engines(env!("CARGO_PKG_VERSION"))
