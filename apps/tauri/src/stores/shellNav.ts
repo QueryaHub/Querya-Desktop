@@ -16,7 +16,9 @@ export type RelationKind = "table" | "view" | "materialized_view";
 
 /** Detail-surface kinds. "function"/"procedure" cover the MySQL routine
  * rows too — the surface is shared with Postgres (#2109), the name is
- * historical. */
+ * historical. "extension"/"foreign_data" are the PG database-level tool
+ * rows (#2109 — Flutter pg_tree parity); "database" rows are NOT detail
+ * kinds — they only expand/collapse. */
 export type PgDetailKind =
   | "function"
   | "procedure"
@@ -24,7 +26,9 @@ export type PgDetailKind =
   | "index"
   | "trigger"
   | "type"
-  | "folder";
+  | "folder"
+  | "extension"
+  | "foreign_data";
 
 export type SelectedObject = {
   connectionId: string;
@@ -44,6 +48,8 @@ const PG_DETAIL_KINDS = new Set<string>([
   "trigger",
   "type",
   "folder",
+  "extension",
+  "foreign_data",
 ]);
 const PG_SCHEMA_TOOL_FOLDERS = new Set(["Indexes", "Triggers", "Types"]);
 
@@ -55,7 +61,9 @@ export function isPgDetailObjectKind(kind: string): kind is PgDetailKind {
   return PG_DETAIL_KINDS.has(kind);
 }
 
-/** Detail kinds a tree row can select (audit C50: one set, four callers). */
+/** Detail kinds a tree row can select (audit C50: one set, four callers).
+ * The PG database-level tool rows are selectable (#2109 — they open the
+ * Extensions / Foreign data detail); database rows are not. */
 const SELECTABLE_DETAIL_KINDS = new Set<string>([
   "function",
   "procedure",
@@ -63,6 +71,8 @@ const SELECTABLE_DETAIL_KINDS = new Set<string>([
   "index",
   "trigger",
   "type",
+  "extension",
+  "foreign_data",
 ]);
 
 /** The single selectable predicate: relations, the detail kinds above and
