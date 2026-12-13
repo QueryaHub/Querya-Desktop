@@ -1,5 +1,7 @@
-# querya-testdb-mysql: MySQL 8.0 with mysql_native_password (what CI runs), so
-# a client without TLS can connect. The init scripts run on the first start.
+# querya-testdb-mysql: MySQL 8.0 with mysql_native_password — the pin keeps
+# the plaintext auth path alive for extension drivers whose client may lack
+# an RSA exchange; the app's own live tests run caching_sha2, the escalation
+# path (#2269). The init scripts run on the first start.
 FROM mysql:8.0
 ENV MYSQL_ROOT_PASSWORD=querya \
     MYSQL_DATABASE=querya \
