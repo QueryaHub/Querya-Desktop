@@ -1,23 +1,26 @@
-//! #2296: the hello-panel dialog's lifecycle — boot, error state, action
-//! round-trips, close paths and the mid-boot race (C125/U2) — mounted in
-//! jsdom against a mocked extension host. App.vue keeps the dialog mounted
-//! and flips `open`, so every test starts closed and opens it, exactly like
-//! the shell does.
+//! #2296: the extension-panel dialog's lifecycle — boot, error state,
+//! action round-trips, close paths and the mid-boot race (C125/U2) —
+//! mounted in jsdom against a mocked extension host. #2374 generalized the
+//! dialog: it mounts ANY extension by id (the tests use the hello sample's).
+//! App.vue keeps the dialog mounted and flips `open`, so every test starts
+//! closed and opens it, exactly like the shell does.
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   extHostCall,
   extHostStop,
-  mountHelloPanel,
+  mountExtensionPanel,
 } from "../../api/extensions";
 import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "../../sdui/sampleHelloPanel";
-import HelloPanelDialog from "./HelloPanelDialog.vue";
+import ExtensionPanelDialog from "./ExtensionPanelDialog.vue";
+
+const HELLO_ID = "querya.hello-panel";
 
 vi.mock("../../api/extensions", () => ({
   extHostCall: vi.fn(),
   extHostStop: vi.fn(),
-  mountHelloPanel: vi.fn(),
+  mountExtensionPanel: vi.fn(),
 }));
 
 const MOUNTED = {
@@ -30,8 +33,8 @@ const MOUNTED = {
 function dialog() {
   const pinia = createPinia();
   setActivePinia(pinia);
-  return mount(HelloPanelDialog, {
-    props: { open: false },
+  return mount(ExtensionPanelDialog, {
+    props: { open: false, extensionId: HELLO_ID },
     global: { plugins: [pinia] },
   });
 }
@@ -41,17 +44,17 @@ async function open(wrapper: ReturnType<typeof dialog>) {
   await flushPromises();
 }
 
-describe("HelloPanelDialog", () => {
+describe("ExtensionPanelDialog", () => {
   beforeEach(() => {
     vi.mocked(extHostStop).mockReset().mockResolvedValue({ kind: "exited" });
     vi.mocked(extHostCall).mockReset().mockResolvedValue("pong");
-    vi.mocked(mountHelloPanel).mockReset().mockResolvedValue(MOUNTED);
+    vi.mocked(mountExtensionPanel).mockReset().mockResolvedValue(MOUNTED);
   });
 
   it("boots the extension and renders the panel descriptor", async () => {
     const wrapper = dialog();
     await open(wrapper);
-    expect(mountHelloPanel).toHaveBeenCalledTimes(1);
+    expect(mountExtensionPanel).toHaveBeenCalledTimes(1);
     expect(
       wrapper.find("[data-panel-id='querya.hello-panel']").exists(),
     ).toBe(true);
@@ -59,10 +62,10 @@ describe("HelloPanelDialog", () => {
   });
 
   it("surfaces a mount failure in the error state", async () => {
-    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("spawn boom"));
+    vi.mocked(mountExtensionPanel).mockRejectedValue(new Error("spawn boom"));
     const wrapper = dialog();
     await open(wrapper);
-    const error = wrapper.get("[data-testid='hello-panel-error']");
+    const error = wrapper.get("[data-testid='extension-panel-error']");
     expect(error.text()).toContain("spawn boom");
     expect(wrapper.find("[data-testid='sdui-panel']").exists()).toBe(false);
   });
@@ -72,23 +75,23 @@ describe("HelloPanelDialog", () => {
       stderrTail?: string[];
     };
     err.stderrTail = ["first diagnostic line", "second diagnostic line"];
-    vi.mocked(mountHelloPanel).mockRejectedValue(err);
+    vi.mocked(mountExtensionPanel).mockRejectedValue(err);
     const wrapper = dialog();
     await open(wrapper);
-    const stderr = wrapper.get("[data-testid='hello-panel-stderr']");
+    const stderr = wrapper.get("[data-testid='extension-panel-stderr']");
     expect(stderr.text()).toContain("first diagnostic line");
     expect(stderr.text()).toContain("second diagnostic line");
     // The error itself still renders.
-    expect(wrapper.get("[data-testid='hello-panel-error']").text()).toContain(
+    expect(wrapper.get("[data-testid='extension-panel-error']").text()).toContain(
       "handshake boom",
     );
   });
 
   it("no stderr block without a tail (#2301)", async () => {
-    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("spawn boom"));
+    vi.mocked(mountExtensionPanel).mockRejectedValue(new Error("spawn boom"));
     const wrapper = dialog();
     await open(wrapper);
-    expect(wrapper.find("[data-testid='hello-panel-stderr']").exists()).toBe(
+    expect(wrapper.find("[data-testid='extension-panel-stderr']").exists()).toBe(
       false,
     );
   });
@@ -96,7 +99,10 @@ describe("HelloPanelDialog", () => {
   it("keys the session per boot generation (#2302)", async () => {
     const wrapper = dialog();
     await open(wrapper);
-    expect(mountHelloPanel).toHaveBeenCalledWith("hello-panel-g1");
+    expect(mountExtensionPanel).toHaveBeenCalledWith(
+      HELLO_ID,
+      `${HELLO_ID}-g1`,
+    );
   });
 
   it("open→close→open shows no stale error (#2302)", async () => {
@@ -108,7 +114,7 @@ describe("HelloPanelDialog", () => {
         rejectFirst = reject;
       },
     );
-    vi.mocked(mountHelloPanel)
+    vi.mocked(mountExtensionPanel)
       .mockReturnValueOnce(first as never)
       .mockResolvedValueOnce(MOUNTED);
     const wrapper = dialog();
@@ -119,13 +125,16 @@ describe("HelloPanelDialog", () => {
     rejectFirst(new Error("stale boom"));
     await flushPromises();
     expect(
-      wrapper.find("[data-testid='hello-panel-error']").exists(),
+      wrapper.find("[data-testid='extension-panel-error']").exists(),
     ).toBe(false);
     expect(wrapper.find("[data-panel-id='querya.hello-panel']").exists()).toBe(
       true,
     );
     // The second boot keyed its own session (#2302 per-mount session).
-    expect(mountHelloPanel).toHaveBeenLastCalledWith("hello-panel-g2");
+    expect(mountExtensionPanel).toHaveBeenLastCalledWith(
+      HELLO_ID,
+      `${HELLO_ID}-g2`,
+    );
   });
 
   it("announces async state and heads the dialog (#2302)", async () => {
@@ -136,39 +145,39 @@ describe("HelloPanelDialog", () => {
 
     // The error state is an assertive alert — close and re-open so the
     // failing boot actually runs.
-    vi.mocked(mountHelloPanel).mockRejectedValue(new Error("boom"));
+    vi.mocked(mountExtensionPanel).mockRejectedValue(new Error("boom"));
     await wrapper.setProps({ open: false });
     await wrapper.setProps({ open: true });
     await flushPromises();
     expect(
-      wrapper.get("[data-testid='hello-panel-error']").attributes("role"),
+      wrapper.get("[data-testid='extension-panel-error']").attributes("role"),
     ).toBe("alert");
 
     // The loading status is polite; the action trace announces too.
     const wrapper2 = dialog();
-    vi.mocked(mountHelloPanel).mockReset();
+    vi.mocked(mountExtensionPanel).mockReset();
     let resolveMount: (v: typeof MOUNTED) => void = () => {};
-    vi.mocked(mountHelloPanel).mockReturnValue(
+    vi.mocked(mountExtensionPanel).mockReturnValue(
       new Promise((resolve) => {
         resolveMount = resolve;
       }),
     );
     await wrapper2.setProps({ open: true });
-    const loading = wrapper2.get("[data-testid='hello-panel-loading']");
+    const loading = wrapper2.get("[data-testid='extension-panel-loading']");
     expect(loading.attributes("role")).toBe("status");
     expect(loading.attributes("aria-live")).toBe("polite");
     resolveMount(MOUNTED);
     await flushPromises();
     await wrapper2.get("[data-sdui-button='hello.ping']").trigger("click");
     await flushPromises();
-    const trace = wrapper2.get("[data-testid='hello-panel-last-action']");
+    const trace = wrapper2.get("[data-testid='extension-panel-last-action']");
     expect(trace.attributes("role")).toBe("status");
     expect(trace.attributes("aria-live")).toBe("polite");
   });
 
   it("a boot resolving after unmount collects its session (#2302)", async () => {
     let resolveMount: (v: typeof MOUNTED) => void = () => {};
-    vi.mocked(mountHelloPanel).mockReturnValue(
+    vi.mocked(mountExtensionPanel).mockReturnValue(
       new Promise((resolve) => {
         resolveMount = resolve;
       }),
@@ -184,7 +193,7 @@ describe("HelloPanelDialog", () => {
   });
 
   it("renders the parser diagnostics as a warning (#2303)", async () => {
-    vi.mocked(mountHelloPanel).mockResolvedValue({
+    vi.mocked(mountExtensionPanel).mockResolvedValue({
       ...MOUNTED,
       diagnostics: [
         {
@@ -201,7 +210,7 @@ describe("HelloPanelDialog", () => {
     });
     const wrapper = dialog();
     await open(wrapper);
-    const diag = wrapper.get("[data-testid='hello-panel-diagnostics']");
+    const diag = wrapper.get("[data-testid='extension-panel-diagnostics']");
     expect(diag.text()).toContain('unknown "grid"');
     expect(diag.text()).toContain("+1 more");
     expect(diag.attributes("role")).toBe("status");
@@ -214,7 +223,7 @@ describe("HelloPanelDialog", () => {
     await flushPromises();
     expect(extHostCall).toHaveBeenCalledWith("hello-1", "system.ping");
     expect(
-      wrapper.get("[data-testid='hello-panel-last-action']").text(),
+      wrapper.get("[data-testid='extension-panel-last-action']").text(),
     ).toBe('system.ping → "pong"');
   });
 
@@ -249,7 +258,7 @@ describe("HelloPanelDialog", () => {
 
   it("stops the session that mounted after a mid-boot close (C125)", async () => {
     let resolveMount: ((value: typeof MOUNTED) => void) | undefined;
-    vi.mocked(mountHelloPanel).mockImplementation(
+    vi.mocked(mountExtensionPanel).mockImplementation(
       () =>
         new Promise((resolve) => {
           resolveMount = resolve as (value: typeof MOUNTED) => void;
@@ -265,7 +274,7 @@ describe("HelloPanelDialog", () => {
 
   it("re-entrant boots settle on the last session", async () => {
     const gates: Array<(value: typeof MOUNTED) => void> = [];
-    vi.mocked(mountHelloPanel).mockImplementation(
+    vi.mocked(mountExtensionPanel).mockImplementation(
       () =>
         new Promise((resolve) => {
           gates.push(resolve as (value: typeof MOUNTED) => void);

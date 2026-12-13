@@ -33,7 +33,12 @@ import QueryaButton from "./QueryaButton.vue";
 import QueryaSwitch from "./QueryaSwitch.vue";
 import { QueryaIcon, type QueryaIconName } from "./icons";
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{
+  open: boolean;
+  /** #2374: opens the generic extension-panel dialog for an id —
+   * PreferencesDialog owns no panel of its own, it delegates. */
+  openExtensionPanel?: (id: string) => void;
+}>();
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
@@ -663,7 +668,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
           <!-- Extensions (#2319): the marketplace/updates UI moved into
                its own component — stubs gone. -->
-          <ExtensionsSection v-else-if="category === 'extensions'" />
+          <ExtensionsSection
+            v-else-if="category === 'extensions'"
+            :open-panel="props.openExtensionPanel"
+          />
 
           <!-- MCP -->
           <div v-else-if="category === 'mcp'" class="section" data-testid="prefs-mcp">
