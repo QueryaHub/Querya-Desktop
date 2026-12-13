@@ -2,8 +2,8 @@ use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
-    ErdSchema, MongoFindResult, MysqlObjectDetail, PostgresObjectDetail, RedisKeyMeta,
-    RedisKeyView,
+    ErdSchema, MongoFindResult, MysqlObjectDetail, MySqlOverview, PostgresObjectDetail,
+    PostgresOverview, RedisKeyMeta, RedisKeyView,
     RedisScanPage, RedisScanPageWithMetas,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
@@ -1136,6 +1136,25 @@ pub async fn db_mysql_object_detail(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MysqlObjectDetail, ConnectionError> {
     registry.mysql_object_detail(&id, &object_id)
+}
+
+/// Postgres overview stats (#2109) — the per-database rows ride inside
+/// `PostgresOverview.databases`.
+#[tauri::command]
+pub async fn db_postgres_overview(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<PostgresOverview, ConnectionError> {
+    registry.postgres_overview(&id)
+}
+
+/// MySQL overview stats (#2109).
+#[tauri::command]
+pub async fn db_mysql_overview(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MySqlOverview, ConnectionError> {
+    registry.mysql_overview(&id)
 }
 
 /// Shim: schema names via object tree roots.

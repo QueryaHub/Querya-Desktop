@@ -366,6 +366,77 @@ export async function dbSqliteOverview(id: string): Promise<SqliteOverview> {
   return invoke<SqliteOverview>("db_sqlite_overview", { id });
 }
 
+/** Mirrors Rust `PostgresOverview` / `PgDatabaseStats` (#2109). */
+export type PgDatabaseStats = {
+  name: string;
+  size_bytes: number;
+  num_backends: number;
+  xact_commit: number;
+  xact_rollback: number;
+  blks_read: number;
+  blks_hit: number;
+  tup_returned: number;
+  tup_fetched: number;
+  tup_inserted: number;
+  tup_updated: number;
+  tup_deleted: number;
+};
+
+export type PostgresOverview = {
+  version: string;
+  uptime_seconds: number;
+  max_connections: string;
+  shared_buffers: string;
+  work_mem: string;
+  effective_cache_size: string;
+  data_directory: string;
+  listen_addresses: string;
+  server_encoding: string;
+  timezone: string;
+  backends_total: number;
+  backends_active: number;
+  backends_idle: number;
+  current_db_size_bytes: number;
+  databases: PgDatabaseStats[];
+};
+
+export async function dbPostgresOverview(
+  id: string,
+): Promise<PostgresOverview> {
+  return invoke<PostgresOverview>("db_postgres_overview", { id });
+}
+
+/** Mirrors Rust `MySqlOverview` / `MySqlSchemaStats` (#2109). */
+export type MySqlSchemaStats = {
+  name: string;
+  size_bytes: number;
+  table_count: number;
+};
+
+export type MySqlOverview = {
+  version: string;
+  uptime_seconds: number;
+  threads_connected: number;
+  threads_running: number;
+  max_used_connections: number;
+  max_connections: number;
+  questions: number;
+  slow_queries: number;
+  connections: number;
+  aborted_connects: number;
+  open_tables: number;
+  bytes_received: number;
+  bytes_sent: number;
+  innodb_buffer_pool_size: number;
+  datadir: string;
+  character_set_server: string;
+  schemas: MySqlSchemaStats[];
+};
+
+export async function dbMysqlOverview(id: string): Promise<MySqlOverview> {
+  return invoke<MySqlOverview>("db_mysql_overview", { id });
+}
+
 /** ER diagram catalog (mirrors Rust `ErdSchema`). */
 export type ErdColumn = {
   name: string;
