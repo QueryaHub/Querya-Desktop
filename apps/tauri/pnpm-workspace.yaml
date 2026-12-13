@@ -1,5 +1,10 @@
-# pnpm 11 gates postinstall scripts through allowBuilds; onlyBuiltDependencies
-# (pnpm 9/10 key) is dead here — pnpm 11 ignored the builds with it alone.
+# Two keys coexist until the pnpm 11 migration: pnpm 10 (the tauri-ci.yml
+# pin, and the devcontainer image) reads onlyBuiltDependencies; pnpm 11
+# reads allowBuilds and ignores the old key on its own. A dependency that
+# needs a build script goes into BOTH.
+onlyBuiltDependencies:
+  - esbuild
+  - vue-demi
 allowBuilds:
   esbuild: true
   vue-demi: true
