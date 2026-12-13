@@ -43,6 +43,7 @@ import {
   profilesList,
   profilesUpsert,
 } from "../api/connection";
+import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
 import type { ConnectionProfile } from "../api/connection";
@@ -464,5 +465,266 @@ describe("connections store — re-auth on select (#2133)", () => {
 
     await store.removeConnection("pg1");
     expect(store.reauthTarget).toBeNull();
+  });
+});
+/* #2109 review (security round): the select-ordering gates — a newer
+ * select() supersedes the older run's tail (boolean verdict), and a
+ * deletion issued mid-connect wins: the row is not resurrected and the
+ * session closes instead of orphaning. */
+describe("connections store — select ordering gates (#2109 review)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  async function deadPgConnection() {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.disconnect("pg1");
+    return store;
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  type PgProfile = ConnectionProfile;
+
+  const authFailure = new Error("postgres: password authentication failed");
+
+  it("a superseded select() resolves false — the newest click wins", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    first.resolve({ ...pgProfile });
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+  });
+
+  it("a delete during the connect wins — the row stays gone and the session closes", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run = store.select("pg1");
+    await store.removeConnection("pg1");
+    first.resolve({ ...pgProfile });
+    expect(await run).toBe(false);
+    expect(store.byId.has("pg1")).toBe(false);
+    expect(
+      store.items.some((c: LiveConnection) => c.id === "pg1"),
+    ).toBe(false);
+    // The session the late connect created closes instead of orphaning.
+    expect(dbDisconnect).toHaveBeenCalledWith("pg1");
+  });
+
+  it("a superseded auth failure still records the re-auth target", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    first.reject(authFailure);
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+    expect(store.reauthTarget?.conn.id).toBe("pg1");
+  });
+
+  it("a deleted connection does not target the re-auth dialog", async () => {
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run = store.select("pg1");
+    await store.removeConnection("pg1");
+    first.reject(authFailure);
+    expect(await run).toBe(false);
+    expect(store.reauthTarget).toBeNull();
+  });
+
+  it("a superseded run's connect tail does not re-select the older connection", async () => {
+    // #2109 review round 3: ensureConnected awaits the bastion-form
+    // reconstruction BEFORE the connect helper starts — the initiating
+    // generation must be threaded through, not re-captured from the
+    // live selectGen. Without it, run1's tail passes its own supersede
+    // gate (capturing run2's generation) and re-selects pg1 after the
+    // user's last click was pg2.
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockResolvedValueOnce({ ...pgProfile })
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.connectPostgres({
+      name: "second",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.disconnect("pg1");
+    await store.disconnect("pg2");
+
+    const nav = useShellNavStore();
+    let resolveForm!: (value: unknown) => void;
+    const formGate = new Promise((resolve) => {
+      resolveForm = resolve;
+    });
+    // pg1's ssh_enabled trips the bastion-form await in ensureConnected.
+    vi.mocked(profilesBastionForm).mockReturnValueOnce(
+      formGate as ReturnType<typeof profilesBastionForm>,
+    );
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+
+    const run1 = store.select("pg1"); // parks on the form gate
+    const run2 = store.select("pg2"); // supersedes
+    resolveForm(null);
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+    expect(nav.selectedConnectionId).toBe("pg2");
+  });
+
+  it("a superseded run's tail un-marks the row its dbDisconnect emptied", async () => {
+    // #2109 review round 4: the registry keys by id, so the loser's
+    // dbDisconnect closes the id's CURRENT session — the row must read
+    // disconnected afterwards, or ensureConnected would short-circuit on
+    // a dead session and the documented reconnect-on-click never fires.
+    const store = await deadPgConnection();
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ...pgProfile });
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    await run2; // the winner's tail completes first
+    first.resolve({ ...pgProfile });
+    expect(await run1).toBe(false);
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    // Round 5 finding 3: the un-mark resyncs the surface — the status
+    // bar stops claiming a live session (mirror of disconnect()'s finally).
+    expect(useShellStatusStore().statusMessage).toContain("Disconnected");
+  });
+
+  it("a dialog connect that loses the workspace race still goes live", async () => {
+    // Round 5 finding 1: generation-less runs keep their row, but the
+    // NAVIGATION stays with the newer select() — no workspace steal.
+    const store = useConnectionsStore();
+    const nav = useShellNavStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockResolvedValueOnce({ ...pgProfile })
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    await store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.connectPostgres({
+      name: "second", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.disconnect("pg1");
+    await store.disconnect("pg2");
+
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ ...pgProfile, id: "pg2", name: "second" });
+    const dialog = store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.select("pg2");
+    first.resolve({ ...pgProfile });
+    await dialog;
+    expect(store.byId.get("pg1")?.connected).toBe(true); // row goes live
+    expect(nav.selectedConnectionId).toBe("pg2"); // workspace not stolen
+  });
+
+  it("the un-mark closes the winner's tunnel instead of orphaning it", async () => {
+    // Round 5 finding 2: on a same-id double connect the row can carry
+    // the WINNER's tunnel; nulling it without closing would orphan it.
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    const tunnel = (id: string) => ({
+      id,
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelOpen)
+      .mockResolvedValueOnce(tunnel("tFixture"))
+      .mockResolvedValueOnce(tunnel("tLoser"))
+      .mockResolvedValueOnce(tunnel("tWinner"))
+      .mockResolvedValue(tunnel("tFallback"));
+    await store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p", ssh: sshForm,
+    });
+    await store.disconnect("pg1");
+
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    await run2;
+    first.resolve({ ...pgProfile });
+    expect(await run1).toBe(false);
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(sshTunnelClose).toHaveBeenCalledWith("tWinner");
+  });
+
+  it("a remove() during the bastion-form await still trips the delete gate", async () => {
+    // #2109 review round 4: ensureConnected awaits the bastion-form
+    // reconstruction BEFORE the connect helper starts — the delete epoch
+    // must be captured before that await (initiatingEpoch), or a
+    // remove() during it resurfaces the deleted row via the tail's
+    // upsert.
+    const store = await deadPgConnection();
+    let resolveForm!: (value: unknown) => void;
+    const formGate = new Promise((resolve) => {
+      resolveForm = resolve;
+    });
+    vi.mocked(profilesBastionForm).mockReturnValueOnce(
+      formGate as ReturnType<typeof profilesBastionForm>,
+    );
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    const run = store.select("pg1"); // parks on the form gate
+    await store.removeConnection("pg1");
+    resolveForm(null);
+    expect(await run).toBe(false);
+    expect(store.byId.has("pg1")).toBe(false);
   });
 });

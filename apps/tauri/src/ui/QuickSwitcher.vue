@@ -126,14 +126,23 @@ function openHit() {
   const hit = hits.value[selected.value];
   if (!hit) return;
   emit("close");
-  connections.select(hit.connectionId);
-  nav.setExpanded(hit.connectionId, true);
-  nav.selectObject({
-    connectionId: hit.connectionId,
-    name: hit.name,
-    kind: hit.kind,
-    schema: hit.schema,
-    objectId: hit.objectId,
+  /* #2109 review (security round): the same ordering as ConnectionRow's
+   * tree clicks — select() suspends on ensureConnected for a
+   * DISCONNECTED connection and its tail's selectConnection CLEARS the
+   * object selection, so the open must wait for the store's verdict
+   * (the generation token makes a superseded run resolve false). A
+   * connected connection's tail runs synchronously inside select(), so
+   * the common path only adds a microtask. */
+  void connections.select(hit.connectionId).then((settled) => {
+    if (!settled) return;
+    nav.setExpanded(hit.connectionId, true);
+    nav.selectObject({
+      connectionId: hit.connectionId,
+      name: hit.name,
+      kind: hit.kind,
+      schema: hit.schema,
+      objectId: hit.objectId,
+    });
   });
 }
 
