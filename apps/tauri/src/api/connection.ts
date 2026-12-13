@@ -13,7 +13,11 @@ export type SchemaObject = {
   schema?: string | null;
 };
 
+/* "database" / "extension" / "foreign_data" (#2109 — Flutter pg_tree
+ * parity: the PG tree grows a database level whose children include the
+ * Extensions / Foreign data tool rows). */
 export type SqlObjectKind =
+  | "database"
   | "schema"
   | "folder"
   | "table"
@@ -25,7 +29,10 @@ export type SqlObjectKind =
   | "function"
   | "procedure"
   | "sequence"
-  | "type";
+  | "type"
+  | "extension"
+  | "foreign_data"
+  | "schemas";
 
 /** Stable tree node from `db_list_children`. */
 export type SqlObjectNode = {
@@ -270,6 +277,24 @@ export type TypeListRow = {
   type_kind: string;
 };
 
+/** #2109 — one row of the per-database Extensions listing. */
+export type ExtensionRow = {
+  name: string;
+  version: string;
+};
+
+/** #2109 — one foreign-data wrapper; `handler` is null on legacy rows. */
+export type FdwRow = {
+  name: string;
+  handler: string | null;
+};
+
+/** #2109 — one foreign server mapped to a wrapper. */
+export type ForeignServerRow = {
+  server_name: string;
+  fdw_name: string;
+};
+
 /** Mirrors Rust `PostgresObjectDetail`. */
 export type PostgresObjectDetail =
   | {
@@ -314,13 +339,41 @@ export type PostgresObjectDetail =
     }
   | { kind: "schema_indexes"; schema: string; rows: IndexListRow[] }
   | { kind: "schema_triggers"; schema: string; rows: TriggerListRow[] }
-  | { kind: "schema_types"; schema: string; rows: TypeListRow[] };
+  | { kind: "schema_types"; schema: string; rows: TypeListRow[] }
+  /** #2109 — per-database tool rows (pg_tree parity: Extensions /
+   * Foreign data under the database node). */
+  | { kind: "extensions"; database: string; rows: ExtensionRow[] }
+  | {
+      kind: "foreign_data";
+      database: string;
+      fdws: FdwRow[];
+      servers: ForeignServerRow[];
+    };
 
 export async function dbPostgresObjectDetail(
   id: string,
   objectId: string,
 ): Promise<PostgresObjectDetail> {
   return invoke<PostgresObjectDetail>("db_postgres_object_detail", {
+    id,
+    objectId,
+  });
+}
+
+/** Mirrors Rust `MysqlObjectDetail` (#2109 — routine SHOW CREATE). */
+export type MysqlObjectDetail = {
+  kind: "routine";
+  schema: string;
+  name: string;
+  routine_type: string;
+  definition: string;
+};
+
+export async function dbMysqlObjectDetail(
+  id: string,
+  objectId: string,
+): Promise<MysqlObjectDetail> {
+  return invoke<MysqlObjectDetail>("db_mysql_object_detail", {
     id,
     objectId,
   });
@@ -345,6 +398,81 @@ export type SqliteOverview = {
 
 export async function dbSqliteOverview(id: string): Promise<SqliteOverview> {
   return invoke<SqliteOverview>("db_sqlite_overview", { id });
+}
+
+/** Mirrors Rust `PostgresOverview` / `PgDatabaseStats` (#2109). */
+export type PgDatabaseStats = {
+  name: string;
+  size_bytes: number;
+  num_backends: number;
+  xact_commit: number;
+  xact_rollback: number;
+  blks_read: number;
+  blks_hit: number;
+  tup_returned: number;
+  tup_fetched: number;
+  tup_inserted: number;
+  tup_updated: number;
+  tup_deleted: number;
+};
+
+export type PostgresOverview = {
+  version: string;
+  uptime_seconds: number;
+  max_connections: string;
+  shared_buffers: string;
+  work_mem: string;
+  effective_cache_size: string;
+  data_directory: string;
+  listen_addresses: string;
+  server_encoding: string;
+  timezone: string;
+  backends_total: number;
+  backends_active: number;
+  backends_idle: number;
+  current_db_size_bytes: number;
+  databases: PgDatabaseStats[];
+};
+
+export async function dbPostgresOverview(
+  id: string,
+): Promise<PostgresOverview> {
+  return invoke<PostgresOverview>("db_postgres_overview", { id });
+}
+
+/** Mirrors Rust `MySqlOverview` / `MySqlSchemaStats` (#2109). */
+export type MySqlSchemaStats = {
+  name: string;
+  size_bytes: number;
+  table_count: number;
+};
+
+export type MySqlOverview = {
+  version: string;
+  uptime_seconds: number;
+  threads_connected: number;
+  threads_running: number;
+  max_used_connections: number;
+  max_connections: number;
+  questions: number;
+  slow_queries: number;
+  connections: number;
+  aborted_connects: number;
+  open_tables: number;
+  bytes_received: number;
+  bytes_sent: number;
+  innodb_buffer_pool_size: number;
+  datadir: string;
+  character_set_server: string;
+  /** #2109 review — the Server card carries Flutter's Collation and Port
+   * rows too (mysql_stats_view.dart:552-573). */
+  collation_server: string;
+  port: string;
+  schemas: MySqlSchemaStats[];
+};
+
+export async function dbMysqlOverview(id: string): Promise<MySqlOverview> {
+  return invoke<MySqlOverview>("db_mysql_overview", { id });
 }
 
 /** ER diagram catalog (mirrors Rust `ErdSchema`). */
@@ -387,6 +515,10 @@ export async function dbErdSchema(
     schema?: string | null;
     focus?: string | null;
     depth?: number | null;
+    /** #2109: the focused object's tree id — loads that object's PG
+     * database catalog. Absent → the connection's own database
+     * (workspace-scoped ERD parity). */
+    objectId?: string | null;
   },
 ): Promise<ErdSchema> {
   return invoke<ErdSchema>("db_erd_schema", {
@@ -394,6 +526,7 @@ export async function dbErdSchema(
     schema: opts?.schema ?? null,
     focus: opts?.focus ?? null,
     depth: opts?.depth ?? null,
+    objectId: opts?.objectId ?? null,
   });
 }
 

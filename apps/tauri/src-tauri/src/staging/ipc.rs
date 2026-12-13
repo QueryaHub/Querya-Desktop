@@ -5,7 +5,7 @@ use super::apply::{
 };
 use super::StagingBuffer;
 use crate::connection::{
-    ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind,
+    runtime, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -26,6 +26,11 @@ pub struct StagingApplyRequest {
     pub connection_id: ConnectionId,
     pub table_name: String,
     pub schema: Option<String>,
+    /// #2109: the staged object's tree id — a db-scoped PG id routes the
+    /// apply transaction to that database's pool instead of the
+    /// connection's own database. Absent → the main pool (legacy paths).
+    #[serde(default)]
+    pub object_id: Option<String>,
     pub columns: Vec<String>,
     pub primary_keys: Vec<String>,
     /// Row count of the untouched baseline. The wire form is a delta
@@ -82,6 +87,11 @@ pub fn apply_staging_request(
     let id = req.connection_id.clone();
     let table = req.table_name.clone();
     let schema = req.schema.clone();
+    // #2109: resolve the database BEFORE into_buffer consumes the request.
+    let database = match req.object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
     let mut buffer = req.into_buffer();
 
     let driver = registry
@@ -96,10 +106,32 @@ pub fn apply_staging_request(
             })
         }),
         DriverKind::Postgres => registry.with_postgres(&id, |s| {
-            s.with_pool(|pool| {
-                apply_staging_postgres(pool, &mut buffer, &table, schema.as_deref())
-                    .map_err(map_apply_error)
-            })
+            match database.as_deref() {
+                // #2109: edits staged on a sibling-database table apply
+                // through THAT database's pool — pool_for returns the main
+                // pool when it IS the connected database. The pool lookup
+                // is async (it may connect), so it rides the hand-off
+                // future like the apply's own transaction already does.
+                Some(db) => {
+                    // #2267: the hand-off future must be Send + 'static —
+                    // the session handle, the database name and the staged
+                    // buffer are owned for the transaction's lifetime.
+                    let session = s.clone_handle();
+                    let db = db.to_owned();
+                    let table = table.clone();
+                    let schema = schema.clone();
+                    runtime::block_on_handed_off(async move {
+                        let pool = session.pool_for(&db).await?;
+                        let mut buffer = buffer;
+                        apply_staging_postgres(&pool, &mut buffer, &table, schema.as_deref())
+                            .map_err(map_apply_error)
+                    })
+                }
+                None => s.with_pool(|pool| {
+                    apply_staging_postgres(pool, &mut buffer, &table, schema.as_deref())
+                        .map_err(map_apply_error)
+                }),
+            }
         }),
         DriverKind::Mysql => registry.with_mysql(&id, |s| {
             s.with_pool(|pool| {
@@ -152,6 +184,7 @@ mod tests {
             connection_id: ConnectionId::new(),
             table_name: "users".into(),
             schema: None,
+            object_id: None,
             columns: vec!["id".into(), "name".into()],
             primary_keys: vec!["id".into()],
             original_row_count: original.len(),

@@ -5,10 +5,13 @@ import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import {
+  dbMysqlObjectDetail,
   dbPostgresObjectDetail,
   formatConnectionError,
+  type MysqlObjectDetail,
   type PostgresObjectDetail,
 } from "../api/connection";
+import { QueryaIcon } from "./icons";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -17,7 +20,9 @@ const { selectedObject } = storeToRefs(nav);
 
 const loading = ref(false);
 const error = ref<string | null>(null);
-const detail = ref<PostgresObjectDetail | null>(null);
+/* The PG detail surface carries MySQL routine details too (#2109 —
+   Flutter routes MysqlRoutineView through the same workspace pane). */
+const detail = ref<PostgresObjectDetail | MysqlObjectDetail | null>(null);
 
 const conn = computed(() => {
   const id = selectedObject.value?.connectionId;
@@ -28,11 +33,25 @@ const title = computed(() => {
   const d = detail.value;
   const obj = selectedObject.value;
   if (!d) return obj?.name ?? "Object";
+  /* #2109 — mysql_routine_view.dart:128,153: the routine pane title
+     leads with the kind word — 'Function · <db>.<routine>' /
+     'Procedure · <db>.<routine>'. */
+  if (d.kind === "routine") {
+    return `${d.routine_type === "function" ? "Function" : "Procedure"} · ${d.schema}.${d.name}`;
+  }
   if (d.kind === "function" || d.kind === "sequence" || d.kind === "type") {
     return `${d.schema}.${d.name}`;
   }
   if (d.kind === "index" || d.kind === "trigger") {
     return `${d.schema}.${d.table}.${d.name}`;
+  }
+  /* #2109 — database-level tool rows: 'Extensions · <database>' /
+     'Foreign data · <database>' (postgres_browser_views.dart:599,750). */
+  if (d.kind === "extensions") {
+    return `Extensions · ${d.database}`;
+  }
+  if (d.kind === "foreign_data") {
+    return `Foreign data · ${d.database}`;
   }
   const schemaFolderLabel: Record<
     "schema_indexes" | "schema_triggers" | "schema_types",
@@ -53,7 +72,14 @@ async function load() {
   const obj = selectedObject.value;
   const c = conn.value;
   const gen = ++loadGen;
-  if (!obj?.objectId || !c || c.mock || c.driver !== "postgres") {
+  // #2109: MySQL routine details ride this surface (function/procedure
+  // kinds) — the driver decides which detail command answers.
+  if (
+    !obj?.objectId ||
+    !c ||
+    c.mock ||
+    (c.driver !== "postgres" && c.driver !== "mysql")
+  ) {
     if (gen === loadGen) {
       detail.value = null;
       // A superseded run's finally was skipped by its own token — clear
@@ -67,7 +93,10 @@ async function load() {
   error.value = null;
   status.setBusy(`Loading ${obj.name}…`);
   try {
-    const detailRes = await dbPostgresObjectDetail(c.id, obj.objectId);
+    const detailRes =
+      c.driver === "mysql"
+        ? await dbMysqlObjectDetail(c.id, obj.objectId)
+        : await dbPostgresObjectDetail(c.id, obj.objectId);
     if (gen !== loadGen) return;
     detail.value = detailRes;
     status.setDone(title.value);
@@ -153,6 +182,16 @@ function formatBytes(b: number): string {
         <p class="meta-line">Kind: <strong>{{ detail.type_kind }}</strong></p>
       </div>
 
+      <!-- #2109: MySQL routine — Flutter MysqlRoutineView parity,
+           read-only code view with the ROUTINES type as the pill. -->
+      <div v-else-if="detail.kind === 'routine'" class="stack">
+        <p class="meta-line">
+          <span class="pill">{{ detail.routine_type }}</span>
+          {{ detail.schema }}.{{ detail.name }}
+        </p>
+        <pre class="ddl">{{ detail.definition }}</pre>
+      </div>
+
       <div v-else-if="detail.kind === 'schema_indexes'" class="list">
         <article v-for="(r, i) in detail.rows" :key="i" class="card">
           <h3>{{ r.table_name }}.{{ r.index_name }}</h3>
@@ -176,6 +215,40 @@ function formatBytes(b: number): string {
           <span class="pill">{{ r.type_kind }}</span>
         </article>
         <p v-if="!detail.rows.length" class="muted">No user types in this schema.</p>
+      </div>
+
+      <!-- #2109 — Extensions tool row: a PLAIN row, Flutter parity
+           (postgres_browser_views.dart:616-637) — leading extension glyph
+           16 primary, mono w600 name, muted lower-case 'v<version>'.
+           #2109 review: the bordered card and the uppercasing pill were
+           chrome Flutter never paints here. -->
+      <div v-else-if="detail.kind === 'extensions'" class="list">
+        <article v-for="(r, i) in detail.rows" :key="i" class="ext-row">
+          <QueryaIcon class="ext-ico" name="extension" :size="16" />
+          <span class="mono-name">{{ r.name }}</span>
+          <span class="ext-ver">v{{ r.version }}</span>
+        </article>
+        <p v-if="!detail.rows.length" class="muted">No extensions installed.</p>
+      </div>
+
+      <!-- #2109 — Foreign data tool row: two sections, wrapper rows show
+           ' · <handler>' when present, servers read 'server → fdw'
+           (postgres_browser_views.dart:768-808). -->
+      <div v-else-if="detail.kind === 'foreign_data'" class="list">
+        <p class="section-title">Foreign-data wrappers</p>
+        <article v-for="(r, i) in detail.fdws" :key="`fdw-${i}`" class="card">
+          <p class="mono-line">
+            {{ r.name }}{{ r.handler != null ? ` · ${r.handler}` : "" }}
+          </p>
+        </article>
+        <p v-if="!detail.fdws.length" class="muted">
+          No foreign-data wrappers.
+        </p>
+        <p class="section-title">Foreign servers</p>
+        <article v-for="(r, i) in detail.servers" :key="`srv-${i}`" class="card">
+          <p class="mono-line">{{ r.server_name }} → {{ r.fdw_name }}</p>
+        </article>
+        <p v-if="!detail.servers.length" class="muted">No foreign servers.</p>
       </div>
     </template>
   </section>
@@ -301,6 +374,52 @@ function formatBytes(b: number): string {
   font-size: 11px;
   color: var(--q-muted-foreground);
   text-transform: uppercase;
+}
+
+/* #2109 — extension rows: a plain Padding+Row in Flutter
+   (postgres_browser_views.dart:616-637) — extension glyph 16 primary,
+   mono 12 w600 foreground name (Expanded), muted 'v<version>' xSmall. */
+.ext-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.ext-ico {
+  flex: 0 0 auto;
+  color: var(--q-primary);
+}
+
+.mono-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--q-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
+
+.ext-ver {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+/* #2109 — FDW / server rows: mono 12px foreground
+   (postgres_browser_views.dart:781-789,812-818). */
+.mono-line {
+  margin: 0;
+  font-family: var(--q-font-mono);
+  font-size: 12px;
+  color: var(--q-foreground);
+}
+
+/* #2109 — FDW section headers: small + semiBold (querya_text small). */
+.section-title {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .state {

@@ -5,8 +5,8 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::mysql::{decode_opt_text, decode_text, MysqlSession};
 use super::object_tree::{
-    column_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider, ParsedObjectId,
-    SqlObjectKind, SqlObjectNode,
+    column_id, named_object_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider,
+    ParsedObjectId, SqlObjectKind, SqlObjectNode,
 };
 use super::runtime;
 
@@ -52,7 +52,10 @@ impl ObjectTreeProvider for MysqlObjectTree {
                 ParsedObjectId::Column { .. }
                 | ParsedObjectId::Folder { .. }
                 | ParsedObjectId::Named { .. }
-                | ParsedObjectId::RelationChild { .. } => Ok(vec![]),
+                | ParsedObjectId::RelationChild { .. }
+                | ParsedObjectId::Database { .. }
+                | ParsedObjectId::DbTool { .. }
+                | ParsedObjectId::SchemasFolder { .. } => Ok(vec![]),
             },
         }
     }
@@ -88,7 +91,7 @@ impl MysqlObjectTree {
                     .map(|r| {
                         let name = text(&r, 0)?;
                         Ok(SqlObjectNode::new(
-                            schema_id(DRIVER, &name),
+                            schema_id(DRIVER, None, &name),
                             name.clone(),
                             SqlObjectKind::Schema,
                             Some(name),
@@ -128,7 +131,7 @@ impl MysqlObjectTree {
                     .map(|r| Ok((text(&r, 0)?, text(&r, 1)?)))
                     .collect::<ConnectionResult<_>>()?;
 
-                Ok(decoded
+                let relations: Vec<SqlObjectNode> = decoded
                     .into_iter()
                     .filter_map(|(name, table_type)| {
                         let kind = match table_type.as_str() {
@@ -137,14 +140,60 @@ impl MysqlObjectTree {
                             _ => return None,
                         };
                         Some(SqlObjectNode::new(
-                            relation_id(DRIVER, kind, &schema, &name),
+                            relation_id(DRIVER, None, kind, &schema, &name),
                             name,
                             kind,
                             Some(schema.clone()),
                             Some(parent_id.clone()),
                         ))
                     })
-                    .collect())
+                    .collect();
+
+                // #2109: routines join the same child list — Flutter's
+                // _MysqlDatabaseNode renders Procedures and Functions
+                // groups (connections_panel_mysql.dart:546-566); the
+                // Tauri MySQL tree is flat chrome, so they land after the
+                // tables. #2109 review: the CASE keeps Flutter's group
+                // order — 'FUNCTION' < 'PROCEDURE' alphabetically, which
+                // is the inverse of the Flutter tree. Both columns decode
+                // like the rest (#2268).
+                let routine_rows = sqlx::query(
+                    "SELECT ROUTINE_NAME, ROUTINE_TYPE
+                     FROM information_schema.ROUTINES
+                     WHERE ROUTINE_SCHEMA = ?
+                     ORDER BY CASE ROUTINE_TYPE
+                                WHEN 'PROCEDURE' THEN 0 ELSE 1 END,
+                              ROUTINE_NAME",
+                )
+                .bind(&schema)
+                .fetch_all(&pool)
+                .await
+                .map_err(mysql_err)?;
+                let routines: Vec<(String, String)> = routine_rows
+                    .into_iter()
+                    .map(|r| Ok((text(&r, 0)?, text(&r, 1)?)))
+                    .collect::<ConnectionResult<_>>()?;
+
+                let mut all = relations;
+                all.extend(
+                    routines
+                        .into_iter()
+                        .filter_map(|(name, routine_type)| {
+                            let kind = match routine_type.as_str() {
+                                "PROCEDURE" => SqlObjectKind::Procedure,
+                                "FUNCTION" => SqlObjectKind::Function,
+                                _ => return None,
+                            };
+                            Some(SqlObjectNode::new(
+                                named_object_id(DRIVER, None, kind, &schema, &name),
+                                name,
+                                kind,
+                                Some(schema.clone()),
+                                Some(parent_id.clone()),
+                            ))
+                        }),
+                );
+                Ok(all)
             })
         })
     }
@@ -199,7 +248,7 @@ impl MysqlObjectTree {
             .into_iter()
             .map(|name| {
                 SqlObjectNode::new(
-                    column_id(DRIVER, kind, schema, table, &name),
+                    column_id(DRIVER, None, kind, schema, table, &name),
                     name,
                     SqlObjectKind::Column,
                     Some(schema.to_owned()),
@@ -306,7 +355,7 @@ fn opt_text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::mysql::{open_mysql, MysqlConnectParams};
+    use crate::connection::mysql::{open_mysql, MysqlConnectParams, MysqlSession};
 
     /// MySQL 8 reports information_schema strings as VARBINARY (#2268):
     /// every `Row::get::<String>` in the tree used to panic, and the
@@ -336,9 +385,63 @@ mod tests {
         })
     }
 
-    /// Seeds a probe table so all four decode paths run against real
-    /// information_schema rows, then walks schemas → relations → columns →
-    /// describe. Every step used to be a panic site.
+    /// #2109 review: seeds `querya_tree_probe_fn` on a server whose binlog
+    /// policy rejects CREATE FUNCTION for the non-SUPER test user (error
+    /// 1419 — the CI mysql:8.0 and the local querya-mysql both run
+    /// `log_bin_trust_function_creators = 0`). Tries root with the test
+    /// password, then "root" (the CI container's `MYSQL_ROOT_PASSWORD`);
+    /// returns the session that seeded it, so the teardown drops through
+    /// the same owner — querya cannot drop a root-owned routine (error
+    /// 1227). `None` when no user could seed: the function assertions
+    /// degrade like a server-less skip.
+    fn seed_probe_function(base: &MysqlConnectParams) -> Option<MysqlSession> {
+        if base.user == "root" {
+            // The main session IS root — its 1419 already stands.
+            return None;
+        }
+        let mut passwords = vec![base.password.clone().unwrap_or_default()];
+        if passwords[0] != "root" {
+            passwords.push("root".to_string());
+        }
+        for password in passwords {
+            let Ok(session) = open_mysql(MysqlConnectParams {
+                host: base.host.clone(),
+                port: base.port,
+                database: base.database.clone(),
+                user: "root".to_string(),
+                password: Some(password),
+                id: None,
+                ssl_mode: None,
+            }) else {
+                continue;
+            };
+            let seeded = session
+                .with_pool(|pool| {
+                    runtime::block_on(async {
+                        sqlx::raw_sql(
+                            "CREATE FUNCTION IF NOT EXISTS querya_tree_probe_fn()
+                             RETURNS INT
+                             DETERMINISTIC
+                             RETURN 1",
+                        )
+                        .execute(pool)
+                        .await?;
+                        Ok::<(), sqlx::Error>(())
+                    })
+                    .map_err(mysql_err)
+                })
+                .is_ok();
+            if seeded {
+                return Some(session);
+            }
+        }
+        None
+    }
+
+    /// Seeds a probe table AND a procedure/function so all four decode
+    /// paths run against real information_schema rows, then walks
+    /// schemas → relations → columns → describe and the routine detail.
+    /// Every step used to be a panic site; the routines are #2109.
     #[test]
     fn live_mysql_tree_survives_varbinary_metadata() {
         let Some(params) = live_params() else {
@@ -354,6 +457,7 @@ mod tests {
         };
         let tree = MysqlObjectTree::new(session.clone_handle());
 
+        let mut function_seeded = true;
         session
             .with_pool(|pool| {
                 runtime::block_on(async {
@@ -366,11 +470,64 @@ mod tests {
                     )
                     .execute(pool)
                     .await?;
+                    // #2109: a procedure and a function — the ROUTINES
+                    // decode path and the detail fetch need real rows.
+                    // DETERMINISTIC keeps the function legal on a
+                    // binlogged server (error 1418). #2109 review: the
+                    // routine DDL goes through raw_sql (COM_QUERY) —
+                    // MySQL rejects CREATE/DROP PROCEDURE and FUNCTION
+                    // in the prepared protocol with error 1295; the
+                    // compound BEGIN...END body is one statement, so
+                    // raw_sql handles it.
+                    sqlx::raw_sql(
+                        "CREATE PROCEDURE IF NOT EXISTS querya_tree_probe_proc()
+                         BEGIN
+                           SELECT 1;
+                         END",
+                    )
+                    .execute(pool)
+                    .await?;
+                    // #2109 review: 1419 — CREATE FUNCTION also needs
+                    // SUPER (or log_bin_trust_function_creators=1) on a
+                    // binlogged server, which the non-SUPER `querya` user
+                    // on CI and locally lacks; the root fallback below
+                    // seeds it, and the function assertions degrade when
+                    // even root cannot.
+                    match sqlx::raw_sql(
+                        "CREATE FUNCTION IF NOT EXISTS querya_tree_probe_fn()
+                         RETURNS INT
+                         DETERMINISTIC
+                         RETURN 1",
+                    )
+                    .execute(pool)
+                    .await
+                    {
+                        Ok(_) => {},
+                        // Error 1419 (binlogged CREATE FUNCTION without
+                        // SUPER). The `DatabaseError` trait only exposes
+                        // the SQLSTATE ("HY000"), so the guard matches
+                        // the rendered server number — 1419 is the only
+                        // SUPER-privilege rejection here (1418 was
+                        // pre-empted by DETERMINISTIC).
+                        Err(e) if e.to_string().contains("1419 (") => {
+                            function_seeded = false;
+                        },
+                        Err(e) => return Err(e),
+                    }
                     Ok::<(), sqlx::Error>(())
                 })
                 .map_err(mysql_err)
             })
             .expect("seed probe table");
+
+        // #2109 review: the 1419 fallback — the helper returns the root
+        // session when it seeded the function (the teardown drops it
+        // through the same owner; error 1227 otherwise).
+        let fn_session = if function_seeded {
+            None
+        } else {
+            live_params().and_then(|p| seed_probe_function(&p))
+        };
 
         // #2268's panic site: SCHEMA_NAME arrives as VARBINARY.
         let schemas = tree.list_children(None).expect("schemas decode");
@@ -390,6 +547,32 @@ mod tests {
             .expect("probe table listed");
         assert!(matches!(probe.kind, SqlObjectKind::Table));
 
+        // #2109: the routines surface next to the tables.
+        let routine_proc = relations
+            .iter()
+            .find(|r| r.name == "querya_tree_probe_proc")
+            .expect("probe procedure listed");
+        assert!(matches!(routine_proc.kind, SqlObjectKind::Procedure));
+        if function_seeded || fn_session.is_some() {
+            let routine_fn = relations
+                .iter()
+                .find(|r| r.name == "querya_tree_probe_fn")
+                .expect("probe function listed");
+            assert!(matches!(routine_fn.kind, SqlObjectKind::Function));
+            // #2109 review: Flutter's group order — Procedures lead
+            // Functions (connections_panel_mysql.dart:546-566), not
+            // alphabetical.
+            assert!(
+                relations
+                    .iter()
+                    .position(|r| r.id == routine_proc.id)
+                    < relations.iter().position(|r| r.id == routine_fn.id),
+                "the procedure must be listed before the function"
+            );
+        } else {
+            eprintln!("skip the function assertions: no user could seed it (error 1419)");
+        }
+
         let columns = tree
             .list_children(Some(&probe.id))
             .expect("columns decode");
@@ -407,9 +590,54 @@ mod tests {
         assert_eq!(note.default_value.as_deref(), Some("n"));
         assert_eq!(described.primary_keys, vec!["id".to_string()]);
 
+        // #2109: the routine detail resolves the SHOW CREATE definition.
+        let detail =
+            crate::connection::mysql_object_detail::fetch_detail(&session, &routine_proc.id)
+                .expect("procedure detail");
+        match detail {
+            crate::connection::mysql_object_detail::MysqlObjectDetail::Routine {
+                routine_type,
+                definition,
+                ..
+            } => {
+                assert_eq!(routine_type, "procedure");
+                assert!(
+                    definition.to_uppercase().contains("PROCEDURE"),
+                    "definition lacks the CREATE keyword: {definition}",
+                );
+            },
+        }
+
+        // #2109 review: the root-owned function drops through the session
+        // that seeded it — querya cannot drop it (error 1227 SYSTEM_USER).
+        if let Some(root) = fn_session.as_ref() {
+            root.with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::raw_sql("DROP FUNCTION IF EXISTS querya_tree_probe_fn")
+                        .execute(pool)
+                        .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("drop probe function (root session)");
+        }
+
         session
             .with_pool(|pool| {
                 runtime::block_on(async {
+                    // #2109 review: error 1295 again — the routine drops
+                    // need the unprepared protocol too. The function the
+                    // root session seeded already dropped above; the
+                    // owned-or-absent cases settle on IF EXISTS here.
+                    sqlx::raw_sql("DROP PROCEDURE IF EXISTS querya_tree_probe_proc")
+                        .execute(pool)
+                        .await?;
+                    if fn_session.is_none() {
+                        sqlx::raw_sql("DROP FUNCTION IF EXISTS querya_tree_probe_fn")
+                            .execute(pool)
+                            .await?;
+                    }
                     sqlx::query("DROP TABLE IF EXISTS querya_tree_probe")
                         .execute(pool)
                         .await?;
