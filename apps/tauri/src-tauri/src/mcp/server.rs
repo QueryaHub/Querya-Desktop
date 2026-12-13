@@ -6,9 +6,7 @@ use crate::connection::{
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
-use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig,
-};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -109,20 +107,21 @@ impl QueryaMcpServer {
         description = "List live SQL connections currently open in Querya Desktop (id, type, name)."
     )]
     fn list_connections(&self) -> Result<CallToolResult, String> {
-        let sessions = self
-            .registry
-            .list_sessions()
-            .map_err(|e| e.to_string())?;
+        let sessions = self.registry.list_sessions().map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for (id, driver) in sessions {
             // Redis/Mongo are not exposed via SQL MCP tools yet.
             if matches!(driver, DriverKind::Redis | DriverKind::Mongo) {
                 continue;
             }
+            // The driver text is owned BEFORE the label call consumes
+            // `driver` (DriverKind lost Copy with Extension(String),
+            // #2375).
+            let driver_text = driver.as_str().to_owned();
             let (name, database) = connection_label(&self.registry, &id, driver);
             out.push(McpConnectionInfo {
                 id: id.as_str().to_owned(),
-                driver: driver.as_str().to_owned(),
+                driver: driver_text,
                 name,
                 database,
             });
@@ -216,17 +215,15 @@ impl QueryaMcpServer {
 
         // The closure is consumed by the call above — the Arc has a single
         // strong ref left, so the accumulator comes back by value.
-        let out_mutex = std::sync::Arc::into_inner(out)
-            .expect("run_query output Arc was not uniquely owned");
+        let out_mutex =
+            std::sync::Arc::into_inner(out).expect("run_query output Arc was not uniquely owned");
         let RunQueryOut {
             columns,
             mut rows,
             row_count,
             truncated,
             error,
-        } = out_mutex
-            .into_inner()
-            .expect("run_query output mutex");
+        } = out_mutex.into_inner().expect("run_query output mutex");
 
         if let Some(message) = error {
             return Err(message);
@@ -286,6 +283,8 @@ fn connection_label(
             })
             .unwrap_or_else(|_| (id.as_str().to_owned(), None)),
         DriverKind::Redis | DriverKind::Mongo => (id.as_str().to_owned(), None),
+        // An extension driver exposes no richer label than its id yet.
+        DriverKind::Extension(id) => (id, None),
     }
 }
 
@@ -493,7 +492,10 @@ mod tests {
     ) -> (McpController, u16, String) {
         let ep_path = dir.join("mcp-endpoint.json");
         let ctrl = McpController::new(Arc::clone(&registry));
-        let status = ctrl.start_async(Some(ep_path.clone())).await.expect("start");
+        let status = ctrl
+            .start_async(Some(ep_path.clone()))
+            .await
+            .expect("start");
         let McpStatus::Running { port, .. } = status else {
             panic!("expected running status");
         };

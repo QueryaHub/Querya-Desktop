@@ -5,14 +5,10 @@
 
 #![cfg(test)]
 
-use super::{
-    apply_staging_mysql, apply_staging_postgres, ApplyError, StagingBuffer,
-};
+use super::{apply_staging_mysql, apply_staging_postgres, ApplyError, StagingBuffer};
 use crate::connection::manager::ConnectionSession;
-use crate::connection::mysql::{open_mysql, MysqlConnectParams, MysqlSession, MySqlPool};
-use crate::connection::postgres::{
-    open_postgres, PgPool, PostgresConnectParams, PostgresSession,
-};
+use crate::connection::mysql::{open_mysql, MySqlPool, MysqlConnectParams, MysqlSession};
+use crate::connection::postgres::{open_postgres, PgPool, PostgresConnectParams, PostgresSession};
 use crate::connection::runtime;
 use sqlx::Row;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -44,7 +40,7 @@ fn pg_params() -> Option<PostgresConnectParams> {
         user,
         password: Some(password),
         id: None,
-            ssl_mode: None,
+        ssl_mode: None,
     })
 }
 
@@ -67,7 +63,7 @@ fn mysql_params() -> Option<MysqlConnectParams> {
         user,
         password: Some(password),
         id: None,
-            ssl_mode: None,
+        ssl_mode: None,
     })
 }
 
@@ -105,15 +101,12 @@ impl PgHarness {
         if let Err(e) = session.with_pool(|pool| {
             runtime::block_on(async {
                 for stmt in &stmts {
-                    sqlx::query(stmt)
-                        .execute(pool)
-                        .await
-                        .map_err(|e| {
-                            crate::connection::ConnectionError::driver(
-                                crate::connection::DriverKind::Postgres,
-                                e.to_string(),
-                            )
-                        })?;
+                    sqlx::query(stmt).execute(pool).await.map_err(|e| {
+                        crate::connection::ConnectionError::driver(
+                            crate::connection::DriverKind::Postgres,
+                            e.to_string(),
+                        )
+                    })?;
                 }
                 Ok(())
             })
@@ -126,9 +119,7 @@ impl PgHarness {
     }
 
     fn pool(&self) -> PgPool {
-        self.session
-            .with_pool(|p| Ok(p.clone()))
-            .expect("pool")
+        self.session.with_pool(|p| Ok(p.clone())).expect("pool")
     }
 
     fn load_buffer(&self) -> StagingBuffer {
@@ -144,8 +135,7 @@ impl PgHarness {
                     vec![
                         r.get::<i32, _>(0).to_string(),
                         r.get::<String, _>(1),
-                        r.try_get::<String, _>(2)
-                            .unwrap_or_else(|_| "NULL".into()),
+                        r.try_get::<String, _>(2).unwrap_or_else(|_| "NULL".into()),
                     ]
                 })
                 .collect::<Vec<_>>()
@@ -220,13 +210,12 @@ impl MysqlHarness {
             runtime::block_on(async {
                 // MySQL may need separate statements.
                 for stmt in create.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                    sqlx::query(stmt)
-                        .execute(pool)
-                        .await
-                        .map_err(|e| crate::connection::ConnectionError::driver(
+                    sqlx::query(stmt).execute(pool).await.map_err(|e| {
+                        crate::connection::ConnectionError::driver(
                             crate::connection::DriverKind::Mysql,
                             e.to_string(),
-                        ))?;
+                        )
+                    })?;
                 }
                 Ok(())
             })
@@ -239,16 +228,11 @@ impl MysqlHarness {
     }
 
     fn pool(&self) -> MySqlPool {
-        self.session
-            .with_pool(|p| Ok(p.clone()))
-            .expect("pool")
+        self.session.with_pool(|p| Ok(p.clone())).expect("pool")
     }
 
     fn load_buffer(&self) -> StagingBuffer {
-        let sql = format!(
-            "SELECT id, name, email FROM `{}` ORDER BY id",
-            self.table
-        );
+        let sql = format!("SELECT id, name, email FROM `{}` ORDER BY id", self.table);
         let pool = self.pool();
         let rows = runtime::block_on(async {
             let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
@@ -257,8 +241,7 @@ impl MysqlHarness {
                     vec![
                         r.get::<i32, _>(0).to_string(),
                         r.get::<String, _>(1),
-                        r.try_get::<String, _>(2)
-                            .unwrap_or_else(|_| "NULL".into()),
+                        r.try_get::<String, _>(2).unwrap_or_else(|_| "NULL".into()),
                     ]
                 })
                 .collect::<Vec<_>>()
@@ -267,10 +250,7 @@ impl MysqlHarness {
     }
 
     fn read_users(&self) -> Vec<(i32, String, Option<String>)> {
-        let sql = format!(
-            "SELECT id, name, email FROM `{}` ORDER BY id",
-            self.table
-        );
+        let sql = format!("SELECT id, name, email FROM `{}` ORDER BY id", self.table);
         let pool = self.pool();
         runtime::block_on(async {
             let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
@@ -314,8 +294,7 @@ fn e2e_postgres_stage_generate_apply_success() {
         "diana@test.com".into(),
     ]));
 
-    let result =
-        apply_staging_postgres(&h.pool(), &mut buf, &h.table, Some("public")).unwrap();
+    let result = apply_staging_postgres(&h.pool(), &mut buf, &h.table, Some("public")).unwrap();
     assert_eq!(result.statements_applied, 3);
     assert!(!buf.is_dirty());
     assert_eq!(
@@ -335,11 +314,7 @@ fn e2e_postgres_apply_failure_keeps_staging() {
     };
     let mut buf = h.load_buffer();
     buf.set_cell(0, 1, "Alice Updated");
-    buf.add_row(Some(vec![
-        "1".into(),
-        "Dup".into(),
-        "dup@test.com".into(),
-    ]));
+    buf.add_row(Some(vec!["1".into(), "Dup".into(), "dup@test.com".into()]));
 
     let err = apply_staging_postgres(&h.pool(), &mut buf, &h.table, Some("public")).unwrap_err();
     assert!(matches!(err, ApplyError::Execute { .. }), "{err:?}");
@@ -389,11 +364,7 @@ fn e2e_mysql_apply_failure_keeps_staging() {
     };
     let mut buf = h.load_buffer();
     buf.set_cell(0, 1, "Alice Updated");
-    buf.add_row(Some(vec![
-        "1".into(),
-        "Dup".into(),
-        "dup@test.com".into(),
-    ]));
+    buf.add_row(Some(vec!["1".into(), "Dup".into(), "dup@test.com".into()]));
 
     let err = apply_staging_mysql(&h.pool(), &mut buf, &h.table, None).unwrap_err();
     assert!(matches!(err, ApplyError::Execute { .. }), "{err:?}");

@@ -11,16 +11,20 @@ mod updates;
 pub use connection::{
     ColumnMeta, ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager,
     ConnectionRegistry, DriverKind, ErdColumn, ErdRelation, ErdSchema, ErdTable, MongoFindResult,
-    ObjectTreeProvider, PostgresObjectDetail, QueryEvent, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
+    ObjectTreeProvider, PostgresObjectDetail, QueryEvent, RedisKeyMeta, RedisKeyView,
+    RedisScanPage, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview,
+    TableSchema,
 };
-pub use profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
-pub use secrets::{KeyringSecretStore, MemorySecretStore, SecretError, SecretStore, SharedSecretStore};
-pub use extensions::{ExtHostError, ExtensionHost, ExtensionSessionInfo, ExtensionStopOutcome};
+pub use extensions::{
+    DriverSession, DriverSessionManager, DriverStatus, ExtHostError, ExtensionHost,
+    ExtensionSessionInfo, ExtensionStopOutcome,
+};
 pub use mcp::{McpController, McpError, McpStatus};
-pub use ssh_tunnel::{
-    SshTunnelError, SshTunnelInfo, SshTunnelOpenRequest, SshTunnelRegistry,
+pub use profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
+pub use secrets::{
+    KeyringSecretStore, MemorySecretStore, SecretError, SecretStore, SharedSecretStore,
 };
+pub use ssh_tunnel::{SshTunnelError, SshTunnelInfo, SshTunnelOpenRequest, SshTunnelRegistry};
 pub use staging::{
     apply_plan_mysql, apply_plan_postgres, apply_plan_sqlite, apply_staging_mysql,
     apply_staging_postgres, apply_staging_sqlite, generate_plan, ApplyError, ApplyResult,
@@ -32,24 +36,17 @@ use commands::{
     db_apply_staging, db_connect_mongo, db_connect_mysql, db_connect_postgres, db_connect_redis,
     db_connect_sqlite, db_describe_object, db_disconnect, db_erd_schema, db_execute_query,
     db_is_connected, db_list_children, db_list_columns, db_list_schemas, db_list_tables,
-    db_mysql_object_detail, db_mysql_overview, db_postgres_object_detail,
-    db_postgres_overview, db_sqlite_overview, mongo_find, mongo_list_collections,
-    mongo_list_databases, mongo_ping, profiles_connect_mongo, profiles_connect_mysql,
-    profiles_bastion_form, profiles_connect_postgres, profiles_connect_redis,
-    profiles_connect_sqlite, profiles_delete,
-    profiles_list, profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping,
-    redis_read_key, redis_scan, redis_scan_page, redis_set, mcp_start, mcp_status, mcp_stop,
-    mcp_shim_executable, ssh_tunnel_close,
-    ssh_tunnel_list,
-    ssh_tunnel_open, ext_host_start, ext_host_call, ext_host_stop,
-    ext_host_stderr_tail,
-    ext_registry_scan,
-    ext_install_archive,
-    ext_install_marketplace,
-    ext_uninstall,
-    ext_marketplace_list,
-    ext_hello_panel_executable,
-    ext_extension_executable,
+    db_mysql_object_detail, db_mysql_overview, db_postgres_object_detail, db_postgres_overview,
+    db_sqlite_overview, ext_driver_call, ext_driver_start, ext_driver_status, ext_driver_stop,
+    ext_driver_test, ext_extension_executable, ext_hello_panel_executable, ext_host_call,
+    ext_host_start, ext_host_stderr_tail, ext_host_stop, ext_install_archive,
+    ext_install_marketplace, ext_marketplace_list, ext_registry_scan, ext_uninstall,
+    mcp_shim_executable, mcp_start, mcp_status, mcp_stop, mongo_find, mongo_list_collections,
+    mongo_list_databases, mongo_ping, profiles_bastion_form, profiles_connect_mongo,
+    profiles_connect_mysql, profiles_connect_postgres, profiles_connect_redis,
+    profiles_connect_sqlite, profiles_delete, profiles_list, profiles_upsert, redis_get,
+    redis_key_metas, redis_keyspace, redis_ping, redis_read_key, redis_scan, redis_scan_page,
+    redis_set, ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open,
 };
 use updates::update_check;
 
@@ -100,6 +97,11 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let registry = std::sync::Arc::new(ConnectionRegistry::new());
+    // #2375: the driver-session runtime shares the extension host's Arc —
+    // one child-process registry, two state layers.
+    let ext_host = std::sync::Arc::new(ExtensionHost::new());
+    let driver_sessions =
+        std::sync::Arc::new(DriverSessionManager::new(std::sync::Arc::clone(&ext_host)));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -108,7 +110,8 @@ pub fn run() {
         .manage(KeyringSecretStore::shared())
         .manage(SshTunnelRegistry::new())
         .manage(McpController::new(registry))
-        .manage(std::sync::Arc::new(ExtensionHost::new()))
+        .manage(std::sync::Arc::clone(&ext_host))
+        .manage(driver_sessions)
         .setup(|app| {
             use tauri::Manager;
             // #2292 R15: the store open (sqlite + schema migrations) is
@@ -116,9 +119,8 @@ pub fn run() {
             // instead of serially in front of it. The join lands before
             // setup returns, so every command sees the managed store.
             let store_task = std::thread::spawn(ProfileStore::open_default);
-            open_main_window(app).map_err(|e| {
-                std::io::Error::other(format!("open main window: {e}"))
-            })?;
+            open_main_window(app)
+                .map_err(|e| std::io::Error::other(format!("open main window: {e}")))?;
             let store = store_task
                 .join()
                 .map_err(|_| std::io::Error::other("profile store thread panicked"))?
@@ -182,13 +184,18 @@ pub fn run() {
             ext_host_call,
             ext_host_stop,
             ext_host_stderr_tail,
-    ext_registry_scan,
-    ext_install_archive,
-    ext_install_marketplace,
-    ext_uninstall,
-    ext_marketplace_list,
+            ext_registry_scan,
+            ext_install_archive,
+            ext_install_marketplace,
+            ext_uninstall,
+            ext_marketplace_list,
             ext_hello_panel_executable,
             ext_extension_executable,
+            ext_driver_start,
+            ext_driver_test,
+            ext_driver_call,
+            ext_driver_stop,
+            ext_driver_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

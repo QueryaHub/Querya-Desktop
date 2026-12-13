@@ -54,7 +54,7 @@ pub fn fetch_detail(
             return Err(ConnectionError::invalid_config(
                 "mysql detail requires a routine id",
             ))
-        },
+        }
     };
     let schema = schema.to_owned();
     let name = name.to_owned();
@@ -70,9 +70,9 @@ pub fn fetch_detail(
             .fetch_all(&pool)
             .await
             .map_err(mysql_err)?;
-            let row = rows.first().ok_or_else(|| {
-                mysql_err(format!("SHOW CREATE {kind_word} returned no row"))
-            })?;
+            let row = rows
+                .first()
+                .ok_or_else(|| mysql_err(format!("SHOW CREATE {kind_word} returned no row")))?;
             // The CREATE column is not at a fixed index across MySQL
             // versions — Flutter's MysqlRoutineView prefers column 2 and
             // then scans for the FULL keywords (mysql_routine_view.dart:
@@ -121,8 +121,8 @@ pub fn fetch_detail(
                     }
                 }
             }
-            let definition = definition
-                .ok_or_else(|| mysql_err("SHOW CREATE returned no CREATE statement"))?;
+            let definition =
+                definition.ok_or_else(|| mysql_err("SHOW CREATE returned no CREATE statement"))?;
             Ok(MysqlObjectDetail::Routine {
                 schema,
                 name,

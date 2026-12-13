@@ -88,20 +88,13 @@ impl SqliteSession {
         self.with_connection(super::sqlite_introspect::list_tables)
     }
 
-    pub fn list_columns(
-        &self,
-        table: &str,
-    ) -> ConnectionResult<super::introspect::TableSchema> {
+    pub fn list_columns(&self, table: &str) -> ConnectionResult<super::introspect::TableSchema> {
         self.with_connection(|c| super::sqlite_introspect::list_columns(c, table))
     }
 
     /// Flutter `databaseOverview` for the Overview / Database Info tab.
-    pub fn database_overview(
-        &self,
-    ) -> ConnectionResult<super::sqlite_introspect::SqliteOverview> {
-        self.with_connection(|c| {
-            super::sqlite_introspect::database_overview(c, &self.path)
-        })
+    pub fn database_overview(&self) -> ConnectionResult<super::sqlite_introspect::SqliteOverview> {
+        self.with_connection(|c| super::sqlite_introspect::database_overview(c, &self.path))
     }
 
     /// Stream a query on a dedicated handle.
@@ -150,7 +143,9 @@ impl SqliteSession {
                 .lock()
                 .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
             if guard.is_none() {
-                return Err(ConnectionError::Disconnected { id: self.id.clone() });
+                return Err(ConnectionError::Disconnected {
+                    id: self.id.clone(),
+                });
             }
         }
         // A dedicated streaming handle keeps the primary connection — and
@@ -176,7 +171,9 @@ impl SqliteSession {
         // drained the cache — re-check so a dead session cannot re-open
         // the stream handle behind its own back.
         if self.disconnecting.load(Ordering::SeqCst) {
-            return Err(ConnectionError::Disconnected { id: self.id.clone() });
+            return Err(ConnectionError::Disconnected {
+                id: self.id.clone(),
+            });
         }
         let needs_open = match cached.as_ref() {
             Some((flags, _)) => *flags != ro,
@@ -259,8 +256,7 @@ impl ConnectionSession for SqliteSession {
                     }
                 }
                 Err(_) => {
-                    drain_error =
-                        Some(ConnectionError::io("sqlite stream cache lock poisoned"));
+                    drain_error = Some(ConnectionError::io("sqlite stream cache lock poisoned"));
                 }
             }
         }
@@ -277,8 +273,7 @@ impl ConnectionSession for SqliteSession {
                 }
                 Err(_) => {
                     if drain_error.is_none() {
-                        drain_error =
-                            Some(ConnectionError::io("sqlite connection lock poisoned"));
+                        drain_error = Some(ConnectionError::io("sqlite connection lock poisoned"));
                     }
                 }
             }
@@ -441,17 +436,14 @@ fn stream_with_deadline(
             emit(event)
         }
     };
-    let result = super::sqlite_query::execute_streaming(
-        c, sql, limit, None, emit_counted,
-    );
+    let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit_counted);
     drop(_handler);
     // #2279 review backstop: the progress handler only fires inside the
     // VDBE loop — a statement parked in prepare or busy-wait would run
     // unbounded. When the wall clock ran out without a handler interrupt,
     // report the deadline like the interrupt path does.
-    let backstop = !fired.load(Ordering::SeqCst)
-        && !gone.load(Ordering::SeqCst)
-        && Instant::now() >= deadline;
+    let backstop =
+        !fired.load(Ordering::SeqCst) && !gone.load(Ordering::SeqCst) && Instant::now() >= deadline;
     {
         let mut live = match ctl.lock() {
             Ok(guard) => guard,
@@ -477,9 +469,7 @@ fn stream_with_deadline(
         // deadline's (#2022 review watcher TOCTOU) — keep the generic
         // error there instead of mislabelling it a timeout.
         Err(ConnectionError::Driver { message, .. })
-            if fired_now
-                && !gone.load(Ordering::SeqCst)
-                && message.contains("interrupt") =>
+            if fired_now && !gone.load(Ordering::SeqCst) && message.contains("interrupt") =>
         {
             Err(ConnectionError::driver(
                 DriverKind::Sqlite,
@@ -514,8 +504,8 @@ fn stream_with_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
     use crate::connection::manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
+    use std::sync::mpsc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_db() -> std::path::PathBuf {
@@ -530,9 +520,7 @@ mod tests {
     fn open_and_disconnect_temp_db() {
         let path = temp_db();
         let path_str = path.to_string_lossy().to_string();
-        let session =
-            open_sqlite_with_id(&path_str, ConnectionId::new(), false)
-                .expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         assert_eq!(session.driver(), DriverKind::Sqlite);
         assert_eq!(session.path(), path_str);
         session.disconnect().expect("disconnect");
@@ -573,10 +561,8 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
-            )
-            .unwrap();
+            conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
+                .unwrap();
         }
         let reg = ConnectionRegistry::with_builtin_drivers();
         let id = reg
@@ -586,9 +572,7 @@ mod tests {
                 read_only: false,
             })
             .expect("connect");
-        let schemas = reg
-            .with_sqlite(&id, |s| s.list_schemas())
-            .expect("schemas");
+        let schemas = reg.with_sqlite(&id, |s| s.list_schemas()).expect("schemas");
         assert_eq!(schemas, vec!["main".to_string()]);
         let tables = reg.with_sqlite(&id, |s| s.list_tables()).expect("tables");
         assert_eq!(tables.len(), 1);
@@ -641,15 +625,18 @@ mod tests {
     fn stream_handle_is_reused_across_runs() {
         let path = temp_db();
         let path_str = path.to_string_lossy().to_string();
-        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false)
-            .expect("open");
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         session
             .execute_streaming("SELECT 1", None, false, |_| Ok(()))
             .unwrap();
         session
             .execute_streaming("SELECT 2", None, false, |_| Ok(()))
             .unwrap();
-        assert_eq!(session.stream_opens(), 1, "the second run must reuse the handle");
+        assert_eq!(
+            session.stream_opens(),
+            1,
+            "the second run must reuse the handle"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -715,12 +702,9 @@ mod tests {
         // writer instead of failing instantly.
         let started = Instant::now();
         session
-            .execute_streaming(
-                "INSERT INTO t (id, v) VALUES (1, 'x')",
-                None,
-                false,
-                |_| Ok(()),
-            )
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, false, |_| {
+                Ok(())
+            })
             .expect("write must wait for the external writer, not BUSY");
         let waited = started.elapsed();
         releaser.join().unwrap();
@@ -820,27 +804,24 @@ mod tests {
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         let err = session
-            .execute_streaming(
-                "INSERT INTO t (id, v) VALUES (1, 'x')",
-                None,
-                true,
-                |_| Ok(()),
-            )
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, true, |_| {
+                Ok(())
+            })
             .unwrap_err();
         match err {
             ConnectionError::Driver { message, .. } => {
-                assert!(message.contains("readonly"), "unexpected message: {message}");
+                assert!(
+                    message.contains("readonly"),
+                    "unexpected message: {message}"
+                );
             }
             other => panic!("expected a readonly error, got {other:?}"),
         }
         // The writable handle of the same session still writes.
         session
-            .execute_streaming(
-                "INSERT INTO t (id, v) VALUES (2, 'y')",
-                None,
-                false,
-                |_| Ok(()),
-            )
+            .execute_streaming("INSERT INTO t (id, v) VALUES (2, 'y')", None, false, |_| {
+                Ok(())
+            })
             .expect("read-write stream still writes");
         let _ = std::fs::remove_file(&path);
     }

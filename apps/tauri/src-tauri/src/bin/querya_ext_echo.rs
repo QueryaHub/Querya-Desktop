@@ -150,10 +150,7 @@ fn main() {
                 }
             }
             "system.ping" => ok(id, json!("pong")),
-            "echo.lastHandshake" => ok(
-                id,
-                last_handshake_params.clone().unwrap_or(Value::Null),
-            ),
+            "echo.lastHandshake" => ok(id, last_handshake_params.clone().unwrap_or(Value::Null)),
             "echo.echo" => match flood_stdout_bytes {
                 Some(n) => ok(id, json!("x".repeat(n))),
                 None => ok(id, params.unwrap_or(Value::Null)),

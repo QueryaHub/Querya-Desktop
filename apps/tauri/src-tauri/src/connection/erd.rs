@@ -98,12 +98,7 @@ impl ErdSchema {
             r.optional = col.is_nullable;
             r.one_to_one = col.is_unique
                 || (col.is_primary_key
-                    && src
-                        .columns
-                        .iter()
-                        .filter(|c| c.is_primary_key)
-                        .count()
-                        == 1);
+                    && src.columns.iter().filter(|c| c.is_primary_key).count() == 1);
         }
     }
 

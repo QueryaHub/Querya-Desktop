@@ -21,8 +21,8 @@ pub fn mcp_shim_executable() -> Result<PathBuf, super::host::McpError> {
         });
     }
 
-    let mut exe = env::current_exe().map_err(|e| {
-        super::host::McpError::Io { message: format!("current_exe: {e}") }
+    let mut exe = env::current_exe().map_err(|e| super::host::McpError::Io {
+        message: format!("current_exe: {e}"),
     })?;
     exe.pop();
     let sibling = exe.join(NAME);

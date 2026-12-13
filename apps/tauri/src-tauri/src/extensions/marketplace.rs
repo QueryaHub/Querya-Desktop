@@ -17,8 +17,7 @@ use super::registry::InstalledExtension;
 
 /// The published registry index (Flutter parity:
 /// StaticRegistryRepository.defaultIndexUrl).
-pub const DEFAULT_INDEX_URL: &str =
-    "https://queryahub.github.io/extensions/index.json";
+pub const DEFAULT_INDEX_URL: &str = "https://queryahub.github.io/extensions/index.json";
 
 /// The index format this build reads (Flutter `supportedSchema`).
 pub const SUPPORTED_SCHEMA: i64 = 1;
@@ -98,10 +97,7 @@ pub fn parse_index(doc: &Value, platform: &str) -> Vec<MarketplaceEntry> {
         };
         out.push(MarketplaceEntry {
             id: id.to_owned(),
-            name: entry
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            name: entry.get("name").and_then(Value::as_str).map(str::to_owned),
             description: entry
                 .get("description")
                 .and_then(Value::as_str)
@@ -110,7 +106,10 @@ pub fn parse_index(doc: &Value, platform: &str) -> Vec<MarketplaceEntry> {
                 .get("publisher")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            version: entry.get("version").and_then(Value::as_str).map(str::to_owned),
+            version: entry
+                .get("version")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             download_url: download_url.to_owned(),
             sha256,
         });
@@ -129,8 +128,7 @@ pub async fn download(client: &reqwest::Client, url: &str, dest: &Path) -> Resul
                     .bytes()
                     .await
                     .map_err(|e| format!("GET {url}: {e}"))?;
-                std::fs::write(dest, &bytes)
-                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+                std::fs::write(dest, &bytes).map_err(|e| format!("{}: {e}", dest.display()))?;
                 return Ok(());
             }
             Ok(response) => {
@@ -179,10 +177,12 @@ pub async fn install_from_marketplace(
             doc.get("schema")
         ));
     }
-    let entry = entries
-        .iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| format!("\"{id}\" is not in the marketplace index for {}", platform_key()))?;
+    let entry = entries.iter().find(|e| e.id == id).ok_or_else(|| {
+        format!(
+            "\"{id}\" is not in the marketplace index for {}",
+            platform_key()
+        )
+    })?;
 
     report(on_progress, "download", 0.1);
     let staging = root.join(format!(".marketplace-{id}.download"));
@@ -198,8 +198,7 @@ pub async fn install_from_marketplace(
         std::fs::remove_file(&staging).ok();
         return Err(format!(
             "index says '{}' but the archive's manifest is '{}'",
-            id,
-            manifest.id
+            id, manifest.id
         ));
     }
 
@@ -280,8 +279,14 @@ mod tests {
     fn the_platform_key_is_the_index_vocabulary() {
         let key = platform_key();
         assert!(
-            ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"]
-                .contains(&key),
+            [
+                "linux-x64",
+                "linux-arm64",
+                "macos-arm64",
+                "macos-x64",
+                "windows-x64"
+            ]
+            .contains(&key),
             "unexpected platform key {key}"
         );
     }

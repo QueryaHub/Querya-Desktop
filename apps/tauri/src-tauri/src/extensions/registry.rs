@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::manifest::{ExtensionManifest, ManifestCommand};
+use super::manifest::{ExtensionManifest, ManifestCommand, ManifestDriverContribution};
 
 /// One installed extension — the manifest IS the identity (M1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +43,14 @@ pub struct InstalledExtension {
     pub sdui_panels: bool,
     /// Palette contributions, validated by [`ExtensionManifest::parse`].
     pub commands: Vec<ManifestCommand>,
+    /// The manifest's `type` — the wire text (`database_driver`,
+    /// `script`, …). #2375: the driver session resolves extension
+    /// drivers through it.
+    #[serde(rename = "type")]
+    pub ext_type: Option<String>,
+    /// Contributed drivers (#2375) — a `database_driver` extension names
+    /// the driver ids its binary serves.
+    pub drivers: Vec<ManifestDriverContribution>,
     /// Which directory the extension came from — "install" or "catalog".
     pub source: Source,
 }
@@ -151,14 +159,22 @@ pub fn scan_directory(
         let manifest = match ExtensionManifest::parse(&raw) {
             Ok(manifest) => manifest,
             Err(e) => {
-                skipped.push(RegistrySkip { dir: name, reason: e, source });
+                skipped.push(RegistrySkip {
+                    dir: name,
+                    reason: e,
+                    source,
+                });
                 continue;
             }
         };
         // D7 parity: the engines range filters LOCAL side-loads the same
         // way the market reader filters installs — hidden WITH a reason.
         if let Err(e) = manifest.validate_engines(app_version) {
-            skipped.push(RegistrySkip { dir: name, reason: e, source });
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason: e,
+                source,
+            });
             continue;
         }
         let main = manifest.main.clone().unwrap_or_default();
@@ -204,6 +220,11 @@ pub fn scan_directory(
             .as_ref()
             .map(|c| c.commands.clone())
             .unwrap_or_default();
+        let drivers = manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.drivers.clone())
+            .unwrap_or_default();
         installed.push(InstalledExtension {
             id: manifest.id.clone(),
             name: manifest.name.clone(),
@@ -213,6 +234,8 @@ pub fn scan_directory(
             executable,
             sdui_panels,
             commands,
+            ext_type: manifest.ext_type.clone(),
+            drivers,
             source,
         });
     }
@@ -251,8 +274,7 @@ pub fn catalog_directory() -> Option<PathBuf> {
 /// catalog — an installed id shadows the catalog copy (the install wins).
 pub fn scan(app_version: &str) -> RegistryScan {
     let mut scan = RegistryScan::default();
-    let mut installed_ids: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
+    let mut installed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (dir, source) in [
         (install_directory(), Source::Install),
         (catalog_directory(), Source::Catalog),
@@ -304,7 +326,8 @@ mod tests {
     #[test]
     fn every_drop_carries_its_reason() {
         // M5: no silent drops — each shape gets a diagnosable row.
-        let dir = std::env::temp_dir().join(format!("querya-registry-drops-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-drops-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         // No manifest.
         std::fs::create_dir_all(dir.join("nameless")).expect("dir");
@@ -331,20 +354,30 @@ mod tests {
             .map(|s| (s.dir.as_str(), s.reason.clone()))
             .collect();
         assert!(reasons.contains(&("nameless", "no manifest.json".to_owned())));
-        assert!(reasons.iter().any(|(d, r)| *d == "broken" && r.contains("manifest.json")));
-        assert!(reasons.iter().any(|(d, r)| *d == "old-host" && r.contains(">=99.0.0")));
+        assert!(reasons
+            .iter()
+            .any(|(d, r)| *d == "broken" && r.contains("manifest.json")));
+        assert!(reasons
+            .iter()
+            .any(|(d, r)| *d == "old-host" && r.contains(">=99.0.0")));
         assert!(reasons.contains(&(
             "headless",
             "entry point not found: querya-ext-headless".to_owned()
         )));
-        assert!(!reasons.iter().any(|(d, _)| *d == ".hidden"), "dot-folders are ignored");
+        assert!(
+            !reasons.iter().any(|(d, _)| *d == ".hidden"),
+            "dot-folders are ignored"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn a_missing_directory_is_the_first_run() {
-        let (installed, skipped) =
-            scan_directory(Path::new("/nonexistent/querya-extensions"), Source::Install, "0.1.0");
+        let (installed, skipped) = scan_directory(
+            Path::new("/nonexistent/querya-extensions"),
+            Source::Install,
+            "0.1.0",
+        );
         assert!(installed.is_empty());
         assert!(skipped.is_empty());
     }
@@ -353,7 +386,8 @@ mod tests {
     fn the_install_shadows_the_catalog() {
         // Same id in both roots: the install wins, the catalog copy does
         // not double up (and is not a skip — one card in the UI).
-        let root = std::env::temp_dir().join(format!("querya-registry-shadow-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("querya-registry-shadow-{}", std::process::id()));
         let install = root.join("install");
         let catalog = root.join("catalog");
         write_manifest(&install.join("x"), "x", "");
@@ -424,7 +458,10 @@ mod tests {
         std::fs::write(dir.join("querya-ext-outside"), "x").unwrap();
 
         let (installed, skipped) = scan_directory(&dir, Source::Install, "0.1.0");
-        assert!(installed.is_empty(), "neither escape installs: {installed:?}");
+        assert!(
+            installed.is_empty(),
+            "neither escape installs: {installed:?}"
+        );
         assert_eq!(skipped.len(), 2);
         assert!(
             skipped

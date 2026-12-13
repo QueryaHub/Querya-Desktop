@@ -96,11 +96,10 @@ pub fn fetch_overview(session: &PostgresSession) -> ConnectionResult<PostgresOve
     session.with_pool(|pool| {
         let pool = pool.clone();
         runtime::block_on_handed_off(async move {
-            let version: String =
-                sqlx::query_scalar("SELECT version()")
-                    .fetch_one(&pool)
-                    .await
-                    .map_err(pg_err)?;
+            let version: String = sqlx::query_scalar("SELECT version()")
+                .fetch_one(&pool)
+                .await
+                .map_err(pg_err)?;
             let uptime_seconds: i64 = sqlx::query_scalar(
                 "SELECT EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time()))::bigint",
             )
@@ -138,12 +137,8 @@ pub fn fetch_overview(session: &PostgresSession) -> ConnectionResult<PostgresOve
             // #2109 review — the three memory settings render like
             // Flutter's Server Settings card (postgres_stats_view.dart:534-540):
             // formatPgSetting over setting + unit.
-            let setting_fmt = |key: &str| {
-                format_pg_setting(
-                    &setting(key),
-                    units.get(key).map(String::as_str),
-                )
-            };
+            let setting_fmt =
+                |key: &str| format_pg_setting(&setting(key), units.get(key).map(String::as_str));
 
             let backends = sqlx::query(
                 "SELECT count(*) AS total,
@@ -277,7 +272,7 @@ mod tests {
             Err(e) => {
                 eprintln!("skip postgres overview live test: {e}");
                 return;
-            },
+            }
         };
         let overview = fetch_overview(&session).expect("overview");
         assert!(!overview.version.is_empty(), "version empty");

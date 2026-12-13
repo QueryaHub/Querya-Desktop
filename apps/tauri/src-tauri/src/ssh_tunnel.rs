@@ -5,7 +5,9 @@ use russh::keys::known_hosts::{
     check_known_hosts, check_known_hosts_path, known_host_keys, known_host_keys_path,
     learn_known_hosts, learn_known_hosts_path,
 };
-use russh::keys::{decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{
+    decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate,
+};
 use russh::{ChannelMsg, Disconnect};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -123,9 +125,7 @@ impl client::Handler for ClientHandler {
         // through client::connect as a tunnel-open failure).
         let pubkey = server_public_key.public_key();
         let known = match &self.known_hosts {
-            Some(path) => {
-                check_known_hosts_path(&self.host, self.port, &pubkey, path)?
-            }
+            Some(path) => check_known_hosts_path(&self.host, self.port, &pubkey, path)?,
             None => check_known_hosts(&self.host, self.port, &pubkey)?,
         };
         if known {
@@ -145,9 +145,7 @@ impl client::Handler for ClientHandler {
             });
         }
         match &self.known_hosts {
-            Some(path) => {
-                learn_known_hosts_path(&self.host, self.port, &pubkey, path)?
-            }
+            Some(path) => learn_known_hosts_path(&self.host, self.port, &pubkey, path)?,
             None => learn_known_hosts(&self.host, self.port, &pubkey)?,
         }
         Ok(true)
@@ -194,19 +192,13 @@ impl SshTunnelRegistry {
     ) -> Result<SshTunnelInfo, SshTunnelError> {
         validate(&request)?;
         let (info, live) = open_tunnel(request, self.known_hosts.clone()).await?;
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| SshTunnelError::Poisoned)?;
+        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
         guard.insert(info.id.clone(), live);
         Ok(info)
     }
 
     pub fn close(&self, id: &str) -> Result<bool, SshTunnelError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| SshTunnelError::Poisoned)?;
+        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
         let Some(live) = guard.remove(id) else {
             return Ok(false);
         };
@@ -227,10 +219,7 @@ impl SshTunnelRegistry {
     }
 
     pub fn list(&self) -> Result<Vec<SshTunnelInfo>, SshTunnelError> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| SshTunnelError::Poisoned)?;
+        let guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
         Ok(guard.values().map(|t| t.info.clone()).collect())
     }
 }
@@ -269,7 +258,7 @@ fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
     if !has_password && !has_pem && !has_path {
         return Err(SshTunnelError::invalid_config(
             "SSH auth requires a password or private key",
-));
+        ));
     }
     Ok(())
 }
@@ -284,10 +273,7 @@ async fn open_tunnel(
         ..Default::default()
     });
 
-    let addrs = (
-        request.bastion_host.trim().to_owned(),
-        request.bastion_port,
-    );
+    let addrs = (request.bastion_host.trim().to_owned(), request.bastion_port);
     let handler = ClientHandler {
         known_hosts,
         host: request.bastion_host.trim().to_owned(),
@@ -403,7 +389,9 @@ async fn authenticate(
         .await
         .map_err(|e| SshTunnelError::auth_failed(format!("SSH password auth failed: {e}")))?;
     if !auth.success() {
-        return Err(SshTunnelError::auth_failed("SSH password authentication rejected"));
+        return Err(SshTunnelError::auth_failed(
+            "SSH password authentication rejected",
+        ));
     }
     Ok(())
 }
@@ -419,10 +407,7 @@ async fn auth_publickey(
         .map_err(|e| SshTunnelError::auth_failed(format!("SSH key hash negotiate: {e}")))?
         .flatten();
     let auth = session
-        .authenticate_publickey(
-            user,
-            PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-        )
+        .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
         .await
         .map_err(|e| SshTunnelError::auth_failed(format!("SSH publickey auth failed: {e}")))?;
     if !auth.success() {
@@ -548,11 +533,7 @@ mod tests {
     impl ServerHandler for ForwardServer {
         type Error = russh::Error;
 
-        async fn auth_password(
-            &mut self,
-            user: &str,
-            password: &str,
-        ) -> Result<Auth, Self::Error> {
+        async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
             if user == "querya" && password == "tunnel" {
                 Ok(Auth::Accept)
             } else {
@@ -574,9 +555,7 @@ mod tests {
             let mut remote = match TcpStream::connect(&target).await {
                 Ok(s) => s,
                 Err(e) => {
-                    reply
-                        .reject(russh::ChannelOpenFailure::ConnectFailed)
-                        .await;
+                    reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                     return Err(russh::Error::IO(std::io::Error::other(format!(
                         "forward connect {target}: {e}"
                     ))));
@@ -810,11 +789,9 @@ mod tests {
 
             let known_hosts = temp_known_hosts("changed");
             // Pre-learn a stranger key for the same host:port.
-            let stranger = russh::keys::PrivateKey::random(
-                &mut rand::rng(),
-                russh::keys::Algorithm::Ed25519,
-            )
-            .unwrap();
+            let stranger =
+                russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+                    .unwrap();
             learn_known_hosts_path(
                 "127.0.0.1",
                 bastion_port,
@@ -891,7 +868,10 @@ mod tests {
                 })
                 .await
                 .expect_err("different-algorithm key must reject");
-            assert!(err.to_string().to_lowercase().contains("key changed"), "{err}");
+            assert!(
+                err.to_string().to_lowercase().contains("key changed"),
+                "{err}"
+            );
             // The pin must not widen: the RSA line survives, no Ed25519 entry appears.
             let content = std::fs::read_to_string(&known_hosts).unwrap();
             assert!(content.contains("ssh-rsa"), "RSA pin lost: {content:?}");
