@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::manifest::{ExtensionManifest, ManifestCommand, ManifestDriverContribution};
+use super::manifest::{
+    ExtensionManifest, ManifestCommand, ManifestDriverContribution, KNOWN_TYPES,
+};
 
 /// One installed extension — the manifest IS the identity (M1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,8 +39,15 @@ pub struct InstalledExtension {
     pub publisher: Option<String>,
     /// The extension root — contains `manifest.json` and `main`.
     pub path: PathBuf,
-    /// The resolved executable (`path` + manifest `main`), verified a file.
+    /// The resolved executable (`path` + manifest `main`), verified a
+    /// file. A theme without `main` lands on the extension root — a
+    /// PLACEHOLDER, not a spawn target; consumers gate on `spawns`.
     pub executable: PathBuf,
+    /// Whether the extension ships a runnable entry point (#2376 review):
+    /// `main` exists → the catalog is its SPAWN surface. A theme installs
+    /// without one — the placeholder executable is not spawnable, and the
+    /// consumers gate on this flag instead of re-checking the type.
+    pub spawns: bool,
     /// `capabilities.sduiPanels` — the UI mounts panels for these.
     pub sdui_panels: bool,
     /// Palette contributions, validated by [`ExtensionManifest::parse`].
@@ -75,12 +84,16 @@ pub struct RegistrySkip {
     pub source: Source,
 }
 
-/// The whole scan: what installed, what dropped and why.
+/// The whole scan: what installed, what dropped and why, and the
+/// NON-DROPPING complaints (#2376) — unknown manifest fields and missing
+/// `type` surface as warnings in the same place the drops are visible,
+/// never as silence.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryScan {
     pub installed: Vec<InstalledExtension>,
     pub skipped: Vec<RegistrySkip>,
+    pub warnings: Vec<RegistrySkip>,
 }
 
 /// True when `main`'s own segments walk back out of (or land on) the
@@ -110,12 +123,17 @@ pub fn scan_directory(
     dir: &Path,
     source: Source,
     app_version: &str,
-) -> (Vec<InstalledExtension>, Vec<RegistrySkip>) {
+) -> (
+    Vec<InstalledExtension>,
+    Vec<RegistrySkip>,
+    Vec<RegistrySkip>,
+) {
     let mut installed = Vec::new();
     let mut skipped = Vec::new();
+    let mut warnings = Vec::new();
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(_) => return (installed, skipped),
+        Err(_) => return (installed, skipped, warnings),
     };
     // Collect first: the iterator borrows `dir`, the drop reasons borrow
     // entry names — keeping both alive across the loop is easier than
@@ -177,9 +195,99 @@ pub fn scan_directory(
             });
             continue;
         }
+
+        // #2376: the docs contract is the allowlist — unknown fields and
+        // a missing/unknown `type` are warnings, visible where the drops
+        // are visible, never silence.
+        if !manifest.extra.is_empty() {
+            warnings.push(RegistrySkip {
+                dir: name.clone(),
+                reason: format!(
+                    "unknown manifest fields: {}",
+                    manifest
+                        .extra
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                source,
+            });
+        }
+        if let Some(caps) = &manifest.capabilities {
+            if !caps.extra.is_empty() {
+                let mut keys: Vec<&str> = caps.extra.keys().map(String::as_str).collect();
+                keys.sort_unstable();
+                warnings.push(RegistrySkip {
+                    dir: name.clone(),
+                    reason: format!("unknown capability flags: {}", keys.join(", ")),
+                    source,
+                });
+            }
+        }
+        let ext_type = manifest.ext_type.as_deref();
+        let is_theme = ext_type == Some("theme");
+        match ext_type {
+            None => warnings.push(RegistrySkip {
+                dir: name.clone(),
+                reason: "manifest declares no type — the documented vocabulary is database_driver, theme, script".to_owned(),
+                source,
+            }),
+            Some(t) if !KNOWN_TYPES.contains(&t) => warnings.push(RegistrySkip {
+                dir: name.clone(),
+                reason: format!(
+                    "unknown manifest type {t:?} — the documented vocabulary is database_driver, theme, script"
+                ),
+                source,
+            }),
+            _ => {}
+        }
+
+        let drivers = manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.drivers.clone())
+            .unwrap_or_default();
+        // #2376 defect visibility: a database_driver that names no driver
+        // could never resolve through the driver session — a skip WITH a
+        // reason, the same culture as every other drop (M5).
+        if ext_type == Some("database_driver") && drivers.is_empty() {
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason:
+                    "database_driver without contributions.drivers — the manifest names no driver"
+                        .to_owned(),
+                source,
+            });
+            continue;
+        }
+
+        // #2376 review: the sandbox policy gates the INSTALL (installer);
+        // the catalog scan surfaces the violations as a warning — a
+        // locally-dropped block the policy rejects stays visible where the
+        // drops are visible, never silently honoured.
+        if ext_type == Some("database_driver") {
+            let violations = match &manifest.sandbox {
+                Some(sandbox) => sandbox.policy_errors(),
+                None => vec![
+                    "no sandbox block — the policy requires one for database_driver installs"
+                        .to_owned(),
+                ],
+            };
+            if !violations.is_empty() {
+                warnings.push(RegistrySkip {
+                    dir: name.clone(),
+                    reason: format!("sandbox policy: {}", violations.join("; ")),
+                    source,
+                });
+            }
+        }
+
         let main = manifest.main.clone().unwrap_or_default();
         let main = main.trim();
-        if main.is_empty() {
+        // The docs contract: `main` is for drivers and scripts — a theme
+        // ships no executable, so it installs without one (#2376).
+        if main.is_empty() && !is_theme {
             skipped.push(RegistrySkip {
                 dir: name,
                 reason: "manifest declares no main entry point".to_owned(),
@@ -193,17 +301,26 @@ pub fn scan_directory(
         // Lexical only (no symlink chase): the tree under the install root
         // is the author's own, and the installer's zip-slip guard already
         // contained the extracted archive at install time.
-        let main_path = Path::new(main);
-        if main_path.is_absolute() || main_escapes_root(main_path) {
-            skipped.push(RegistrySkip {
-                dir: name,
-                reason: format!("main escapes the extension root: {main}"),
-                source,
-            });
-            continue;
+        if !main.is_empty() {
+            let main_path = Path::new(main);
+            if main_path.is_absolute() || main_escapes_root(main_path) {
+                skipped.push(RegistrySkip {
+                    dir: name,
+                    reason: format!("main escapes the extension root: {main}"),
+                    source,
+                });
+                continue;
+            }
         }
-        let executable = path.join(main);
-        if !executable.is_file() {
+        // A theme without a main lands on the extension root as its
+        // executable placeholder — nothing spawns a theme (the card is
+        // the manifest alone), and the file check only guards real mains.
+        let executable = if main.is_empty() {
+            path.clone()
+        } else {
+            path.join(main)
+        };
+        if !main.is_empty() && !executable.is_file() {
             skipped.push(RegistrySkip {
                 dir: name,
                 reason: format!("entry point not found: {main}"),
@@ -220,17 +337,13 @@ pub fn scan_directory(
             .as_ref()
             .map(|c| c.commands.clone())
             .unwrap_or_default();
-        let drivers = manifest
-            .contributions
-            .as_ref()
-            .map(|c| c.drivers.clone())
-            .unwrap_or_default();
         installed.push(InstalledExtension {
             id: manifest.id.clone(),
             name: manifest.name.clone(),
             version: manifest.version.clone(),
-            publisher: manifest.publisher.clone(),
+            publisher: manifest.publisher_or_author(),
             path,
+            spawns: !main.is_empty(),
             executable,
             sdui_panels,
             commands,
@@ -239,7 +352,7 @@ pub fn scan_directory(
             source,
         });
     }
-    (installed, skipped)
+    (installed, skipped, warnings)
 }
 
 /// The install directory: `QUERYA_EXTENSIONS_DIR` → `~/.querya/extensions`.
@@ -280,7 +393,7 @@ pub fn scan(app_version: &str) -> RegistryScan {
         (catalog_directory(), Source::Catalog),
     ] {
         let Some(dir) = dir else { continue };
-        let (installed, skipped) = scan_directory(&dir, source, app_version);
+        let (installed, skipped, warnings) = scan_directory(&dir, source, app_version);
         for ext in installed {
             if installed_ids.insert(ext.id.clone()) {
                 scan.installed.push(ext);
@@ -289,6 +402,7 @@ pub fn scan(app_version: &str) -> RegistryScan {
             // install taking over (no skip row: the UI shows one card).
         }
         scan.skipped.extend(skipped);
+        scan.warnings.extend(warnings);
     }
     scan
 }
@@ -314,7 +428,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("querya-registry-{}", std::process::id()));
         let ext = dir.join("good");
         write_manifest(&ext, "good", r#","capabilities":{"sduiPanels":true}"#);
-        let (installed, skipped) = scan_directory(ext.parent().unwrap(), Source::Install, "0.1.0");
+        let (installed, skipped, _) =
+            scan_directory(ext.parent().unwrap(), Source::Install, "0.1.0");
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].id, "good");
         assert!(installed[0].sdui_panels);
@@ -347,7 +462,7 @@ mod tests {
         // Dot-folder: ignored, not skipped.
         std::fs::create_dir_all(dir.join(".hidden")).expect("dir");
 
-        let (installed, skipped) = scan_directory(&dir, Source::Install, "0.1.0");
+        let (installed, skipped, _) = scan_directory(&dir, Source::Install, "0.1.0");
         assert!(installed.is_empty());
         let reasons: Vec<(&str, String)> = skipped
             .iter()
@@ -373,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_missing_directory_is_the_first_run() {
-        let (installed, skipped) = scan_directory(
+        let (installed, skipped, _) = scan_directory(
             Path::new("/nonexistent/querya-extensions"),
             Source::Install,
             "0.1.0",
@@ -396,7 +511,7 @@ mod tests {
         let mut scan = RegistryScan::default();
         let mut seen = std::collections::HashSet::new();
         for (dir, source) in [(&install, Source::Install), (&catalog, Source::Catalog)] {
-            let (installed, _) = scan_directory(dir, source, "0.1.0");
+            let (installed, _, _) = scan_directory(dir, source, "0.1.0");
             for ext in installed {
                 if seen.insert(ext.id.clone()) {
                     scan.installed.push(ext);
@@ -416,7 +531,7 @@ mod tests {
             panic!("the dev catalog resolved to nothing from a cargo test");
         };
         assert!(catalog.join("hello-panel").join("manifest.json").is_file());
-        let (installed, skipped) =
+        let (installed, skipped, _) =
             scan_directory(&catalog, Source::Catalog, env!("CARGO_PKG_VERSION"));
         let hello_installed = installed.iter().any(|e| e.id == "querya.hello-panel");
         let hello_skipped = skipped.iter().any(|s| s.dir == "hello-panel");
@@ -429,6 +544,106 @@ mod tests {
         if let Some(hello) = installed.iter().find(|e| e.id == "querya.hello-panel") {
             assert!(hello.sdui_panels);
         }
+    }
+
+    /// #2376: the docs contract — `main` is for drivers and scripts; a
+    /// THEME ships no executable, so it installs without one (the card
+    /// is the manifest alone, and nothing spawns a theme).
+    #[test]
+    fn a_theme_installs_without_a_main() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-theme-{}", std::process::id()));
+        let theme = dir.join("dark-theme");
+        std::fs::create_dir_all(&theme).unwrap();
+        std::fs::write(
+            theme.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"querya.dark-theme","name":"Dark","version":"1.0.0","type":"theme"}"#,
+        )
+        .unwrap();
+
+        let (installed, skipped, warnings) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert_eq!(installed.len(), 1, "{skipped:?}");
+        assert_eq!(installed[0].id, "querya.dark-theme");
+        // The placeholder lands on the extension root — no file check.
+        assert_eq!(installed[0].executable, theme);
+        assert!(skipped.is_empty());
+        assert!(warnings.is_empty(), "theme is a known type: {warnings:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2376 defect visibility: a database_driver that names no driver
+    /// could never resolve through the driver session — a skip WITH a
+    /// reason (M5 culture), not a silent card.
+    #[test]
+    fn a_driver_without_contributed_drivers_is_skipped_with_a_reason() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-nodriver-{}", std::process::id()));
+        let ext = dir.join("nameless-driver");
+        write_manifest(&ext, "nameless", r#","type":"database_driver""#);
+
+        let (installed, skipped, warnings) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert!(installed.is_empty());
+        assert_eq!(skipped.len(), 1);
+        assert!(
+            skipped[0].reason.contains("names no driver"),
+            "{:?}",
+            skipped[0].reason
+        );
+        assert!(warnings.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2376: the docs contract is the allowlist — unknown fields and a
+    /// missing/unknown `type` are WARNINGS: the extension still installs
+    /// (the complaint rides along), but nothing is silent.
+    #[test]
+    fn unknown_fields_and_types_warn_without_dropping() {
+        let dir = std::env::temp_dir().join(format!("querya-registry-warn-{}", std::process::id()));
+        // Unknown top-level field — installs, warns.
+        let foobar = dir.join("foobar");
+        write_manifest(&foobar, "foo.bar", r#","type":"script","futureField":42"#);
+        // Unknown type — installs, warns.
+        let widget = dir.join("widget");
+        write_manifest(&widget, "q.widget", r#","type":"widget""#);
+        // No type — installs, warns.
+        let typeless = dir.join("typeless");
+        write_manifest(&typeless, "q.typeless", "");
+
+        let (installed, skipped, warnings) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert_eq!(installed.len(), 3, "{skipped:?}");
+        assert!(skipped.is_empty());
+        let reasons: Vec<&str> = warnings.iter().map(|w| w.reason.as_str()).collect();
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r.contains("unknown manifest fields: futureField")),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r.contains(r#"unknown manifest type "widget""#)),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.iter().any(|r| r.contains("declares no type")),
+            "{reasons:?}"
+        );
+        // Unknown capability flags warn the same way.
+        let flaggy = dir.join("flaggy");
+        write_manifest(
+            &flaggy,
+            "q.flaggy",
+            r#","type":"script","capabilities":{"sduiPanels":true,"futureFlag":true}"#,
+        );
+        let (_installed, _skipped, warnings2) = scan_directory(&dir, Source::Install, "0.1.0");
+        let all: Vec<&str> = warnings2.iter().map(|w| w.reason.as_str()).collect();
+        assert!(
+            all.iter()
+                .any(|r| r.contains("unknown capability flags: futureFlag")),
+            "{all:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #2374 review: `main` is manifest-controlled and the catalog is the
@@ -457,7 +672,7 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("querya-ext-outside"), "x").unwrap();
 
-        let (installed, skipped) = scan_directory(&dir, Source::Install, "0.1.0");
+        let (installed, skipped, _) = scan_directory(&dir, Source::Install, "0.1.0");
         assert!(
             installed.is_empty(),
             "neither escape installs: {installed:?}"

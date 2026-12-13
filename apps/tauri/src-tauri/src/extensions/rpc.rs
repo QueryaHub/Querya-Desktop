@@ -17,7 +17,9 @@ use tokio::task::JoinHandle;
 /// §5). The first real driver (#2375) removed the reason for the
 /// divergence: a db.query against a large ClickHouse table legitimately
 /// runs past 10 s, so the default aligns with Flutter's 30 s.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The default call timeout — the host may override it per session from
+/// the manifest's `sandbox.permissions.resources.timeout_seconds` (#2376).
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// One NDJSON line, counted in bytes **before** decode — parity with
 /// Flutter's `kDefaultJsonRpcMaxLineBytes` and Block C §5. The cap bounds
 /// the *input*: a decoded Value can outrun its line bytes (structural

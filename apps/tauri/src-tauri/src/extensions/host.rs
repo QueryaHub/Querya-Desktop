@@ -52,6 +52,12 @@ pub struct ExtensionSessionInfo {
     pub executable: String,
 }
 
+/// The ceiling a manifest's `timeout_seconds` may set for a session's
+/// calls — generous on purpose (the clickhouse driver declares 600), but
+/// a manifest must not be able to hang a dead child's call indefinitely
+/// (#2376 review).
+const MAX_CALL_TIMEOUT_SECS: i64 = 3600;
+
 /// How an extension session's child process ended during `stop` (#2134):
 /// a distinguishable state — «did not answer in time and was killed» must
 /// not read the same as «exited by itself». #2299: the ExitStatus is READ
@@ -147,6 +153,11 @@ impl std::error::Error for ExtHostError {}
 
 struct LiveSession {
     info: ExtensionSessionInfo,
+    /// The manifest-declared call timeout (#2376) — the session's own
+    /// `sandbox.permissions.resources.timeout_seconds`, or the host
+    /// default. The watchdog's auto-restart swaps the rpc client, not
+    /// this: a restarted child keeps its manifest's promise.
+    call_timeout: Duration,
     /// #2299: the watchdog SWAPS this on auto-restart — call()/ping()
     /// clone it under the registry lock, so every call rides the live
     /// child's client.
@@ -564,6 +575,25 @@ impl ExtensionHost {
         let scratch = sandbox::create_scratch(&scratch_key).map_err(|e| ExtHostError::Spawn {
             message: format!("create sandbox scratch: {e}"),
         })?;
+        // #2376: the manifest's sandbox block drives the launch — the
+        // network mode decides share-net, and a declared per-extension
+        // timeout overrides the default call timeout for this session.
+        let network = manifest
+            .as_ref()
+            .and_then(|(m, _)| m.sandbox.as_ref())
+            .map(|sandbox| sandbox.wants_network())
+            .unwrap_or(true);
+        // The manifest declares intent, not a blank cheque: a declared
+        // timeout is clamped to a generous ceiling (a year would hang a
+        // dead child's call for a year), the zero/negative case falls
+        // back to the default (#2376 review).
+        let call_timeout = manifest
+            .as_ref()
+            .and_then(|(m, _)| m.sandbox.as_ref())
+            .and_then(|sandbox| sandbox.timeout_seconds())
+            .filter(|secs| *secs > 0)
+            .map(|secs| Duration::from_secs(secs.min(MAX_CALL_TIMEOUT_SECS) as u64))
+            .unwrap_or(super::rpc::DEFAULT_TIMEOUT);
         let spec = SandboxSpec {
             scratch,
             extension_root: manifest.as_ref().map(|(_, root)| root.clone()),
@@ -571,6 +601,7 @@ impl ExtensionHost {
                 .as_ref()
                 .map(|(m, _)| m.id.clone())
                 .unwrap_or_else(|| session_id.clone()),
+            network,
         };
 
         let mut child = match spawn_extension(&executable, &args, &spec) {
@@ -660,6 +691,7 @@ impl ExtensionHost {
             session_id,
             LiveSession {
                 info: info.clone(),
+                call_timeout,
                 rpc: Arc::clone(&rpc),
                 stderr_tail,
                 drain,
@@ -707,14 +739,18 @@ impl ExtensionHost {
         method: &str,
         params: Option<Value>,
     ) -> Result<Value, ExtHostError> {
-        let (rpc, dead) = {
+        let (rpc, dead, call_timeout) = {
             let guard = self.sessions.lock().await;
             let session = guard
                 .get(session_id)
                 .ok_or_else(|| ExtHostError::UnknownSession {
                     session_id: session_id.to_owned(),
                 })?;
-            (Arc::clone(&session.rpc), Arc::clone(&session.dead))
+            (
+                Arc::clone(&session.rpc),
+                Arc::clone(&session.dead),
+                session.call_timeout,
+            )
         };
         if dead.load(Ordering::SeqCst) {
             // #2299: a fallen child is distinguishable from "method not
@@ -723,7 +759,7 @@ impl ExtensionHost {
                 message: format!("extension process exited before {method}"),
             });
         }
-        rpc.send_request(method, params)
+        rpc.send_request_timeout(method, params, call_timeout)
             .await
             .map_err(|e: RpcError| {
                 if rpc.reader_done() {
