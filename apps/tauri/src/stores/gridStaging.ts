@@ -8,6 +8,9 @@ export type StagingTableTarget = {
   connectionId: string;
   tableName: string;
   schema?: string | null;
+  /** #2109: the staged object's tree id — applyChanges forwards it so a
+   * sibling PG database's table applies through that database's pool. */
+  objectId?: string | null;
   primaryKeys: string[];
 };
 
@@ -138,6 +141,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
         connectionId: t.connectionId,
         tableName: t.tableName,
         schema: t.schema ?? null,
+        objectId: t.objectId ?? null,
         columns: snap.columns,
         primaryKeys: snap.primaryKeys.length ? snap.primaryKeys : t.primaryKeys,
         originalRowCount: snap.originalRowCount,

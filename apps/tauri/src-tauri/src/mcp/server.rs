@@ -173,35 +173,45 @@ impl QueryaMcpServer {
         // so the database itself is the second gate under assert_read_only
         // (#2026; SQLite-file only — pg/mysql keep the SQL gate, see
         // ConnectionRegistry::execute_query).
+        // database: the MCP tool takes a raw SQL statement, not an object
+        // id — `None` runs on the connection's own database (#2109).
         self.registry
-            .execute_query(&id, &args.sql, Some(MCP_MAX_ROWS), false, true, move |ev| {
-                let mut out = sink.lock().expect("run_query output mutex");
-                match ev {
-                    QueryEvent::Columns { names } => out.columns = names,
-                    QueryEvent::Rows {
-                        rows: chunk,
-                        offset: _,
-                    } => {
-                        // #2292 R11: parse into raw cells, not a Value
-                        // tree — the batch was serialized once at the
-                        // stream and the tool result ships it as-is.
-                        let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
-                            serde_json::from_str(chunk.get())
-                                .map_err(|e| ConnectionError::io(e.to_string()))?;
-                        out.rows.extend(parsed);
+            .execute_query(
+                &id,
+                &args.sql,
+                Some(MCP_MAX_ROWS),
+                false,
+                true,
+                None,
+                move |ev| {
+                    let mut out = sink.lock().expect("run_query output mutex");
+                    match ev {
+                        QueryEvent::Columns { names } => out.columns = names,
+                        QueryEvent::Rows {
+                            rows: chunk,
+                            offset: _,
+                        } => {
+                            // #2292 R11: parse into raw cells, not a Value
+                            // tree — the batch was serialized once at the
+                            // stream and the tool result ships it as-is.
+                            let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
+                                serde_json::from_str(chunk.get())
+                                    .map_err(|e| ConnectionError::io(e.to_string()))?;
+                            out.rows.extend(parsed);
+                        }
+                        QueryEvent::Done {
+                            row_count: n,
+                            truncated: t,
+                            ..
+                        } => {
+                            out.row_count = n;
+                            out.truncated = t;
+                        }
+                        QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
                     }
-                    QueryEvent::Done {
-                        row_count: n,
-                        truncated: t,
-                        ..
-                    } => {
-                        out.row_count = n;
-                        out.truncated = t;
-                    }
-                    QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
             .map_err(|e| e.to_string())?;
 
         // The closure is consumed by the call above — the Arc has a single
