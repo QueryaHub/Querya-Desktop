@@ -730,12 +730,17 @@ mod tests {
         std::fs::write(ext_dir.join("bin").join("clickhouse_rpc_server"), "x").unwrap();
 
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
-        let result = DriverSessionManager::resolve_driver("clickhouse");
-        let _ = result; // the scan also sees the dev catalog — fine.
+        // The scan also sees the dev catalog — fine: resolution picks the
+        // driver-bearing extension either way.
+        let (ext, contribution) =
+            DriverSessionManager::resolve_driver("clickhouse").expect("the temp install resolves");
+        assert_eq!(ext.id, "queryahub.clickhouse-driver");
+        assert_eq!(contribution.driver_id, "clickhouse");
+        assert_eq!(contribution.default_port, Some(8123));
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
 
         // (The env var is process-global; the live test below re-sets it
-        // around its own scan. Here we only pin the failure shape.)
+        // around its own scan. Here we also pin the failure shape.)
         let unknown = DriverSessionManager::resolve_driver("nope");
         assert!(unknown.is_err());
         let err = unknown.unwrap_err();
