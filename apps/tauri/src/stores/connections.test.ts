@@ -43,6 +43,7 @@ import {
   profilesList,
   profilesUpsert,
 } from "../api/connection";
+import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
 import type { ConnectionProfile } from "../api/connection";
@@ -565,5 +566,54 @@ describe("connections store — select ordering gates (#2109 review)", () => {
     first.reject(authFailure);
     expect(await run).toBe(false);
     expect(store.reauthTarget).toBeNull();
+  });
+
+  it("a superseded run's connect tail does not re-select the older connection", async () => {
+    // #2109 review round 3: ensureConnected awaits the bastion-form
+    // reconstruction BEFORE the connect helper starts — the initiating
+    // generation must be threaded through, not re-captured from the
+    // live selectGen. Without it, run1's tail passes its own supersede
+    // gate (capturing run2's generation) and re-selects pg1 after the
+    // user's last click was pg2.
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockResolvedValueOnce({ ...pgProfile })
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.connectPostgres({
+      name: "second",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.disconnect("pg1");
+    await store.disconnect("pg2");
+
+    const nav = useShellNavStore();
+    let resolveForm!: (value: unknown) => void;
+    const formGate = new Promise((resolve) => {
+      resolveForm = resolve;
+    });
+    // pg1's ssh_enabled trips the bastion-form await in ensureConnected.
+    vi.mocked(profilesBastionForm).mockReturnValueOnce(
+      formGate as ReturnType<typeof profilesBastionForm>,
+    );
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+
+    const run1 = store.select("pg1"); // parks on the form gate
+    const run2 = store.select("pg2"); // supersedes
+    resolveForm(null);
+    expect(await run2).toBe(true);
+    expect(await run1).toBe(false);
+    expect(nav.selectedConnectionId).toBe("pg2");
   });
 });
