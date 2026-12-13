@@ -364,7 +364,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
           <p class="path">{{ endpointLabel }}</p>
         </div>
         <QueryaButton
-          v-if="isSqlite"
+          v-if="isSqlite || serverConn"
           variant="secondary"
           size="md"
           :disabled="loading"
@@ -400,6 +400,11 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
           <div class="chip">
             <QueryaIcon class="chip-ico" name="tableGroup" :size="16" />
             <div class="chip-body">
+              <!-- #2109 review: the counts read the LOADED tree — for PG
+                   they span every database (the tree's roots are the
+                   databases now), MySQL roots are databases and SQLite is
+                   single-file, so the chip was already server-wide
+                   there. Deliberate: the chip mirrors the sidebar. -->
               <span class="chip-l">Schemas / tables</span>
               <span class="chip-v"
                 >{{ tables.length }} tables · {{ views.length }} views</span
@@ -407,6 +412,13 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
             </div>
           </div>
         </section>
+
+        <!-- #2109 review: the stats fetch gets the same loading
+             affordance the SQLite overview has — the header Refresh
+             re-runs loadOverview (generation-guarded, #2253). -->
+        <p v-if="loading && !pgOverview && !mysqlOverview" class="status">
+          Loading database stats…
+        </p>
 
         <!-- #2109: the stats tables — Flutter PostgresStatsView /
              MysqlStatsView parity (the static snapshot; the history
