@@ -206,6 +206,41 @@ pub fn install_archive(
     let manifest = parse_manifest(&entries)?;
     manifest.validate_engines(app_version)?;
 
+    // #2376: the sandbox policy gates the install (docs contract) — a
+    // database_driver without a sandbox block, or with one the policy
+    // rejects, is a Preview listing: recognized, reported, not installed.
+    if manifest.ext_type.as_deref() == Some("database_driver") {
+        // #2376 review: install success implies catalog visibility — the
+        // scan skips a driverless database_driver with a reason, so the
+        // install refuses it with the same one (a driverless driver could
+        // never resolve through the driver session).
+        let drivers = manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.drivers.len())
+            .unwrap_or(0);
+        if drivers == 0 {
+            return Err(format!(
+                "{}: database_driver without contributions.drivers — the manifest names no driver",
+                manifest.id
+            ));
+        }
+        let violations = match &manifest.sandbox {
+            Some(sandbox) => sandbox.policy_errors(),
+            None => vec![
+                "the sandbox policy requires a sandbox block for database_driver installs"
+                    .to_owned(),
+            ],
+        };
+        if !violations.is_empty() {
+            return Err(format!(
+                "sandbox policy for {}: {}",
+                manifest.id,
+                violations.join("; ")
+            ));
+        }
+    }
+
     // The id becomes a path exactly once — validated above (#2318 review).
     let ext_dir = install_dir_for(root, &manifest.id)?;
     // Staging/backup names derive from the hash ALONE: two ids that share
@@ -250,24 +285,34 @@ pub fn install_archive(
     // The manifest's entry point must exist and run (ensureDriverExecutables
     // parity): fail before the swap, not at first spawn.
     let main = manifest.main.as_deref().unwrap_or("").trim();
-    if main.is_empty() {
+    // The docs contract (#2376): `main` is for drivers and scripts — a
+    // theme ships no executable. The marketplace path installs a theme
+    // exactly like the registry scan does: no main check, the extension
+    // root as the placeholder executable, `spawns: false`.
+    let is_theme = manifest.ext_type.as_deref() == Some("theme");
+    if main.is_empty() && !is_theme {
         remove_dir_all_recursive(&staging).ok();
         return Err("manifest declares no main entry point".to_owned());
     }
-    if let Err(e) = validate_main(main) {
-        remove_dir_all_recursive(&staging).ok();
-        return Err(e);
-    }
-    let executable = staging.join(main);
-    if !executable.is_file() {
-        remove_dir_all_recursive(&staging).ok();
-        return Err(format!("entry point not found in archive: {main}"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("{}: {e}", executable.display()))?;
+    // The executable resolves and gets its mode ONLY when a main exists —
+    // a theme's placeholder is the extension root itself (spawns: false,
+    // and the InstalledExtension literal derives the same placeholder).
+    if !main.is_empty() {
+        if let Err(e) = validate_main(main) {
+            remove_dir_all_recursive(&staging).ok();
+            return Err(e);
+        }
+        let exe = staging.join(main);
+        if !exe.is_file() {
+            remove_dir_all_recursive(&staging).ok();
+            return Err(format!("entry point not found in archive: {main}"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("{}: {e}", exe.display()))?;
+        }
     }
 
     // The swap: old dir aside → staging in → rollback on failure.
@@ -293,9 +338,16 @@ pub fn install_archive(
         id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
-        publisher: manifest.publisher.clone(),
+        publisher: manifest.publisher_or_author(),
         path: ext_dir.clone(),
-        executable: ext_dir.join(main),
+        spawns: !main.is_empty(),
+        // A theme's placeholder lands on the installed root — the same
+        // shape the registry scan produces (#2376 review).
+        executable: if main.is_empty() {
+            ext_dir.clone()
+        } else {
+            ext_dir.join(main)
+        },
         sdui_panels: manifest
             .capabilities
             .as_ref()
@@ -457,6 +509,100 @@ mod tests {
         // Nothing landed: the install directory holds no staging residue.
         assert!(!root.join("querya.sample").exists());
         remove_dir_all_recursive(&root).ok();
+    }
+
+    /// #2376: the sandbox policy gates the install — a database_driver
+    /// without a sandbox block, or with one the policy rejects, is a
+    /// Preview listing: recognized, reported, not installed.
+    #[test]
+    fn a_driver_without_a_passing_sandbox_block_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-installer-gate-{}", std::process::id()));
+        let no_block = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.nd-driver","name":"ND","version":"1.0.0","type":"database_driver","main":"querya-ext-nd","contributions":{"drivers":[{"driverId":"nd"}]}}"# as &[u8],
+                ),
+                ("querya-ext-nd", b"x"),
+            ],
+        );
+        let err = install_archive(&no_block, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("no sandbox block");
+        assert!(err.contains("sandbox policy"), "{err}");
+        assert!(err.contains("sandbox block"), "{err}");
+
+        let rejected = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.bad-driver","name":"B","version":"1.0.0","type":"database_driver","main":"querya-ext-bad","contributions":{"drivers":[{"driverId":"bad"}]},"sandbox":{"engine":"wasm"}}"# as &[u8],
+                ),
+                ("querya-ext-bad", b"x"),
+            ],
+        );
+        let err = install_archive(&rejected, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("rejected block");
+        assert!(err.contains("engine"), "{err}");
+
+        // #2376 review: install success implies catalog visibility — a
+        // driverless database_driver refuses with the scan's own reason.
+        let driverless = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.empty-driver","name":"E","version":"1.0.0","type":"database_driver","main":"querya-ext-e","sandbox":{"engine":"process"}}"# as &[u8],
+                ),
+                ("querya-ext-e", b"x"),
+            ],
+        );
+        let err = install_archive(&driverless, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("driverless");
+        assert!(err.contains("names no driver"), "{err}");
+
+        // A script extension is not gated by the driver policy.
+        let script = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.plain-script","name":"S","version":"1.0.0","type":"script","main":"querya-ext-s"}"# as &[u8],
+                ),
+                ("querya-ext-s", b"x"),
+            ],
+        );
+        install_archive(&script, None, &dir.join("root"), "0.4.0", None)
+            .expect("the script installs ungated");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2376 review: the marketplace path installs a theme exactly like
+    /// the registry scan — no main check, the root as the placeholder,
+    /// `spawns: false`.
+    #[test]
+    fn a_theme_installs_from_an_archive_without_a_main() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-installer-theme-{}", std::process::id()));
+        let theme = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.dark-theme","name":"Dark","version":"1.0.0","type":"theme"}"# as &[u8],
+                ),
+            ],
+        );
+        let installed =
+            install_archive(&theme, None, &dir.join("root"), "0.4.0", None).expect("theme");
+        assert!(!installed.spawns);
+        assert_eq!(
+            installed.executable,
+            dir.join("root").join("querya.dark-theme")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
