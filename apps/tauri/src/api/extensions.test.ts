@@ -1,9 +1,10 @@
 //! #2309: the TS half of the extensions wire contract — the invoke
 //! commands, the ExtHostError union the Rust series maps onto, and
-//! mountHelloPanel's session lifecycle (start → panel.get → diagnostics
-//! → stop-on-failure).
+//! mountExtensionPanel's session lifecycle (resolve → start → panel.get →
+//! diagnostics → stop-on-failure). #2374 generalized the mount: ANY
+//! extension id, resolved through ext_extension_executable.
 import { describe, expect, it, vi } from "vitest";
-import { extHostStderrTail, mountHelloPanel } from "./extensions";
+import { extHostStderrTail, mountExtensionPanel } from "./extensions";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -25,7 +26,7 @@ function mockHostCallSequence(opts: {
   invokeMock.mockReset();
   invokeMock.mockImplementation((cmd: string) => {
     switch (cmd) {
-      case "ext_hello_panel_executable":
+      case "ext_extension_executable":
         return Promise.resolve(SESSION_INFO.executable);
       case "ext_host_start":
         return Promise.resolve(SESSION_INFO);
@@ -43,17 +44,21 @@ function mockHostCallSequence(opts: {
   });
 }
 
-describe("mountHelloPanel (#2309)", () => {
+describe("mountExtensionPanel (#2309/#2374)", () => {
   it("starts the session, parses the descriptor, keeps the session", async () => {
     mockHostCallSequence({});
-    const mounted = await mountHelloPanel();
+    const mounted = await mountExtensionPanel("querya.hello-panel", "hello-panel");
     expect(mounted.sessionId).toBe("hello-panel");
     expect(mounted.descriptor.type).toBe("panel");
     expect(mounted.diagnostics).toEqual([]);
-    // The session stays RUNNING for the caller (teardown is theirs).
+    // The id resolves through the registry-backed command (#2374)…
+    expect(invokeMock).toHaveBeenCalledWith("ext_extension_executable", {
+      id: "querya.hello-panel",
+    });
+    // …and the session stays RUNNING for the caller (teardown is theirs).
     const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
     expect(commands).toEqual([
-      "ext_hello_panel_executable",
+      "ext_extension_executable",
       "ext_host_stop",
       "ext_host_start",
       "ext_host_call",
@@ -65,7 +70,10 @@ describe("mountHelloPanel (#2309)", () => {
       panelError: { kind: "rpc", message: "panel boom" },
       tail: ["line one", "line two"],
     });
-    const failure = await mountHelloPanel().catch((err: unknown) => err);
+    const failure = await mountExtensionPanel(
+      "querya.hello-panel",
+      "hello-panel",
+    ).catch((err: unknown) => err);
     expect(failure).toBeInstanceOf(Error);
     const wrapped = failure as Error & { stderrTail?: string[] };
     expect(wrapped.message).toContain("panel boom");
@@ -85,7 +93,7 @@ describe("mountHelloPanel (#2309)", () => {
         ],
       },
     });
-    const mounted = await mountHelloPanel();
+    const mounted = await mountExtensionPanel("querya.hello-panel", "hello-panel");
     expect(mounted.descriptor.children).toHaveLength(1);
     expect(mounted.diagnostics).toHaveLength(1);
     expect(mounted.diagnostics[0]?.path).toContain("children[1]");
