@@ -52,6 +52,12 @@ pub struct ExtensionSessionInfo {
     pub executable: String,
 }
 
+/// The ceiling a manifest's `timeout_seconds` may set for a session's
+/// calls — generous on purpose (the clickhouse driver declares 600), but
+/// a manifest must not be able to hang a dead child's call indefinitely
+/// (#2376 review).
+const MAX_CALL_TIMEOUT_SECS: i64 = 3600;
+
 /// How an extension session's child process ended during `stop` (#2134):
 /// a distinguishable state — «did not answer in time and was killed» must
 /// not read the same as «exited by itself». #2299: the ExitStatus is READ
@@ -577,12 +583,16 @@ impl ExtensionHost {
             .and_then(|(m, _)| m.sandbox.as_ref())
             .map(|sandbox| sandbox.wants_network())
             .unwrap_or(true);
+        // The manifest declares intent, not a blank cheque: a declared
+        // timeout is clamped to a generous ceiling (a year would hang a
+        // dead child's call for a year), the zero/negative case falls
+        // back to the default (#2376 review).
         let call_timeout = manifest
             .as_ref()
             .and_then(|(m, _)| m.sandbox.as_ref())
             .and_then(|sandbox| sandbox.timeout_seconds())
             .filter(|secs| *secs > 0)
-            .map(|secs| Duration::from_secs(secs.max(0) as u64))
+            .map(|secs| Duration::from_secs(secs.min(MAX_CALL_TIMEOUT_SECS) as u64))
             .unwrap_or(super::rpc::DEFAULT_TIMEOUT);
         let spec = SandboxSpec {
             scratch,
