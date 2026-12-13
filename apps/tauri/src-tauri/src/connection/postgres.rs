@@ -35,8 +35,8 @@ const SIBLING_POOL_CACHE_LIMIT: usize = 8;
 /// Eviction only ever runs inside [`SiblingPools::insert`], i.e. while
 /// `pool_for` is connecting a NEW sibling — never while a stream holds a
 /// pool: `pool_for` callers hold `PgPool` clones (Arc handles), so a
-/// busy sibling simply survives its `close()` until its connections come
-/// back, and the evicted entry is already out of the map.
+/// busy sibling simply survives the eviction's drop until its connections
+/// come back, and the evicted entry is already out of the map.
 struct SiblingPools {
     pools: HashMap<String, PgPool>,
     recency: Vec<String>,
@@ -67,8 +67,9 @@ impl SiblingPools {
     }
 
     /// Insert a fresh pool and evict least-recently-used entries past the
-    /// limit, returning the first evicted pool for the caller to close
-    /// (closing awaits, so it happens OUTSIDE this guard).
+    /// limit, returning the first evicted pool — the caller DROPS it
+    /// outside this guard (a drop marks the pool closed without the
+    /// awaited `close()`, see the eviction site in `pool_for`).
     fn insert(&mut self, database: &str, pool: PgPool) -> Option<PgPool> {
         self.pools.insert(database.to_owned(), pool.clone());
         self.touch(database);
@@ -245,12 +246,14 @@ impl PostgresSession {
             }
             guard.insert(database, pool.clone())
         };
-        // #2109 review: the LRU eviction's `close()` awaits, so it happens
-        // outside the guard — and only while connecting a NEW sibling
-        // (never mid-stream: callers hold pool clones, see `SiblingPools`).
-        if let Some(evicted) = evicted {
-            evicted.close().await;
-        }
+        // #2109 review: DROP the evicted pool instead of `close()`-ing it.
+        // sqlx's `Pool::close` awaits every CHECKED-OUT connection, so
+        // the awaited close used to park a new sibling expansion behind a
+        // 20s preview stream running on the evicted pool. Dropping is not
+        // a leak: `PoolInner::drop` marks the pool closed — idle
+        // connections drop immediately, checked-out ones close when
+        // released. `disconnect` keeps the graceful awaited close.
+        drop(evicted);
         Ok(pool)
     }
 }
@@ -305,11 +308,22 @@ impl ConnectionSession for PostgresSession {
             guard.recency.clear();
             taken.into_values().collect()
         };
+        // #2109 review: the main pool and every sibling close CONCURRENTLY —
+        // the sequential for + block_on froze the caller (a Disconnect click
+        // on the main thread) for the SUM of the in-flight streams'
+        // remainders, one awaited `close()` after another. `join_all`
+        // drives all closes on the runtime at once, so the freeze is the
+        // MAX remainder instead, and the graceful awaited close stays.
+        let mut closing = siblings;
         if let Some(pool) = pool {
-            runtime::block_on(pool.close());
+            closing.push(pool);
         }
-        for sibling in siblings {
-            runtime::block_on(sibling.close());
+        if !closing.is_empty() {
+            runtime::block_on(futures_util::future::join_all(
+                closing
+                    .into_iter()
+                    .map(|pool| async move { pool.close().await }),
+            ));
         }
         Ok(())
     }
@@ -420,4 +434,120 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         opts,
         siblings: Arc::new(Mutex::new(SiblingPools::new())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pool with no server behind it — the `SiblingPools` logic never
+    /// connects, and `connect_options().get_database()` pins WHICH pool an
+    /// eviction returned. Built inside the querya runtime: sqlx spawns the
+    /// pool's idle-reaper task at creation, which requires an entered
+    /// Tokio context the bare test-harness thread does not have.
+    fn lazy_pool(database: &str) -> PgPool {
+        runtime::block_on(async move {
+            PgPoolOptions::new().connect_lazy_with(
+                PgConnectOptions::new()
+                    .host("127.0.0.1")
+                    .database(database),
+            )
+        })
+    }
+
+    fn insert_n(cache: &mut SiblingPools, n: usize) {
+        for i in 0..n {
+            let name = format!("db{i}");
+            assert!(
+                cache.insert(&name, lazy_pool(&name)).is_none(),
+                "insert {name} must not evict"
+            );
+        }
+    }
+
+    /// #2109 review: `get` TOUCHES the recency order — the cache hit moves
+    /// the database to the BACK (most recently used).
+    #[test]
+    fn get_touches_recency() {
+        let mut cache = SiblingPools::new();
+        insert_n(&mut cache, 2);
+        assert_eq!(cache.recency, ["db0", "db1"]);
+        let hit = cache.get("db0").expect("cached pool");
+        assert_eq!(hit.connect_options().get_database(), Some("db0"));
+        assert_eq!(cache.recency, ["db1", "db0"]);
+    }
+
+    /// #2109 review: an insert past the cap evicts the LEAST-recently-used
+    /// entry and RETURNS it — the front of the recency list, identified
+    /// here by the pool's own connect options.
+    #[test]
+    fn insert_past_the_cap_evicts_the_least_recently_used() {
+        let mut cache = SiblingPools::new();
+        insert_n(&mut cache, SIBLING_POOL_CACHE_LIMIT);
+        assert_eq!(
+            cache.recency.first().map(String::as_str),
+            Some("db0"),
+            "the cap is full, db0 sits at the FRONT"
+        );
+        let evicted = cache
+            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .expect("the overflowing insert evicts");
+        assert_eq!(
+            evicted.connect_options().get_database(),
+            Some("db0"),
+            "db0 is the least-recently-used pool"
+        );
+        assert!(!cache.pools.contains_key("db0"));
+        assert_eq!(cache.pools.len(), SIBLING_POOL_CACHE_LIMIT);
+        let fresh = format!("db{SIBLING_POOL_CACHE_LIMIT}");
+        assert_eq!(
+            cache.recency.last().map(String::as_str),
+            Some(fresh.as_str()),
+            "the fresh pool is the most recently used"
+        );
+    }
+
+    /// #2109 review: a cache hit after a touch changes the eviction order —
+    /// with db0 browsed, the next overflow victim is db1, not db0.
+    #[test]
+    fn cache_hit_changes_eviction_order() {
+        let mut cache = SiblingPools::new();
+        insert_n(&mut cache, SIBLING_POOL_CACHE_LIMIT);
+        assert!(cache.get("db0").is_some());
+        let evicted = cache
+            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .expect("the overflowing insert evicts");
+        assert_eq!(
+            evicted.connect_options().get_database(),
+            Some("db1"),
+            "db0 was touched, so db1 is the least-recently-used pool"
+        );
+        assert!(cache.pools.contains_key("db0"));
+        assert!(!cache.pools.contains_key("db1"));
+    }
+
+    /// #2109 review: the defensive drift path — a recency entry WITHOUT a
+    /// pool (a map entry removed elsewhere) is dropped from the list and
+    /// the eviction scan continues to the next real LRU.
+    #[test]
+    fn recency_entry_without_a_pool_is_skipped() {
+        let mut cache = SiblingPools::new();
+        insert_n(&mut cache, SIBLING_POOL_CACHE_LIMIT);
+        // Drift: a stale recency entry in FRONT of every real pool.
+        cache.recency.insert(0, "ghost".to_owned());
+        let evicted = cache
+            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .expect("the overflowing insert evicts");
+        assert_eq!(
+            evicted.connect_options().get_database(),
+            Some("db0"),
+            "the ghost entry is skipped, db0 is the real LRU"
+        );
+        assert!(!cache.recency.contains(&"ghost".to_owned()));
+        assert_eq!(
+            cache.recency.first().map(String::as_str),
+            Some("db1"),
+            "the scan removed the ghost and stopped at the evicted db0"
+        );
+    }
 }

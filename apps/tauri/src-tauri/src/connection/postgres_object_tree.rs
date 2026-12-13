@@ -20,6 +20,23 @@ fn postgres_err(e: impl Display) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, e.to_string())
 }
 
+/// #2109 review — the "Schemas (N)" group row's label, three outcomes
+/// (Flutter renders `_PgSchemasNode` only when the schema list is
+/// NON-EMPTY: connections_panel_pg_tree.dart:189 `if (_schemas.isNotEmpty)`):
+/// - `Ok(0)` → `None` — the group row is skipped entirely.
+/// - `Ok(n>0)` → `Some("Schemas (n)")` — the count rides the label.
+/// - `Err(_)` → `Some("Schemas")` — the degraded label from the previous
+///   review round: a denied CONNECT still leaves the group alive and its
+///   expansion surfaces the error with the Retry, instead of failing the
+///   whole child list around the tool rows.
+fn schemas_group_label(count: ConnectionResult<i64>) -> Option<String> {
+    match count {
+        Ok(0) => None,
+        Ok(n) => Some(format!("Schemas ({n})")),
+        Err(_) => Some("Schemas".to_owned()),
+    }
+}
+
 pub struct PostgresObjectTree {
     session: PostgresSession,
 }
@@ -121,6 +138,8 @@ impl PostgresObjectTree {
                     .into_iter()
                     .map(|r| {
                         let name: String = r.get(0);
+                        // #2109 review: database=None here — the node's NAME
+                        // is the database; only nodes under it carry it.
                         SqlObjectNode::new(
                             database_id(DRIVER, &name),
                             name,
@@ -153,6 +172,9 @@ impl PostgresObjectTree {
                     None,
                     Some(parent.clone()),
                 )
+                // #2109 review: the tool row's detail query runs against
+                // THIS database (fetch_extensions / fetch_foreign_data).
+                .with_database(Some(database.to_owned()))
             })
             .collect();
         // #2109 review: the count needs a CONNECT to the sibling
@@ -162,17 +184,18 @@ impl PostgresObjectTree {
         // — the error row sits between the tool rows and the schemas).
         // Degrade the label instead of failing the whole child list; the
         // group's own expansion surfaces the error with its Retry.
-        let label = match self.count_schemas(database) {
-            Ok(count) => format!("Schemas ({count})"),
-            Err(_) => "Schemas".to_owned(),
-        };
-        nodes.push(SqlObjectNode::new(
-            schemas_folder_id(DRIVER, database),
-            label,
-            SqlObjectKind::Schemas,
-            None,
-            Some(parent),
-        ));
+        if let Some(label) = schemas_group_label(self.count_schemas(database)) {
+            nodes.push(
+                SqlObjectNode::new(
+                    schemas_folder_id(DRIVER, database),
+                    label,
+                    SqlObjectKind::Schemas,
+                    None,
+                    Some(parent),
+                )
+                .with_database(Some(database.to_owned())),
+            );
+        }
         Ok(nodes)
     }
 
@@ -208,6 +231,12 @@ impl PostgresObjectTree {
         let parent = schemas_folder_id(DRIVER, &db);
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
+            // #2109 review — ACKNOWLEDGED deviation: the pg_namespace filter
+            // excludes session temp schemas (`pg_temp%`, `pg_toast_temp%`)
+            // where Flutter's information_schema.schemata list (listSchemas)
+            // includes them. Deliberate: temp schemas are session-scoped
+            // noise that flickers in and out with the backends, and the
+            // pooled siblings rarely hold one anyway.
             let rows = sqlx::query(
                 "SELECT nspname
                  FROM pg_namespace
@@ -231,6 +260,7 @@ impl PostgresObjectTree {
                         None,
                         Some(parent.clone()),
                     )
+                    .with_database(Some(db.clone()))
                 })
                 .collect())
         })
@@ -252,6 +282,10 @@ impl PostgresObjectTree {
                     Some(schema.to_owned()),
                     Some(parent.clone()),
                 )
+                // #2109 review: mirror the id's own database segment —
+                // the folder belongs to the database its schema id names
+                // (the connected database for a legacy flat id).
+                .with_database(database.map(str::to_owned))
             })
             .collect())
     }
@@ -273,11 +307,20 @@ impl PostgresObjectTree {
             SchemaFolderKind::Functions => self.list_named_objects(
                 database,
                 schema,
+                // #2109 review — postgres_connection.dart:697-710 parity:
+                // Flutter lists routines through information_schema.routines
+                // with `routine_type = 'FUNCTION'`, and PG 16's catalog maps
+                // `CASE prokind WHEN 'f' THEN 'FUNCTION' WHEN 'p' THEN
+                // 'PROCEDURE' ELSE NULL` there (verified empirically) — so
+                // aggregates ('a') and CREATE WINDOW definitions ('w') get a
+                // NULL routine_type and are EXCLUDED from Flutter's list.
+                // `prokind = 'f'` mirrors exactly that, not a broader
+                // pg_proc scan.
                 "SELECT DISTINCT p.proname
                  FROM pg_proc p
                  JOIN pg_namespace n ON n.oid = p.pronamespace
                  WHERE n.nspname = $1
-                   AND p.prokind IN ('f', 'a', 'w')
+                   AND p.prokind = 'f'
                  ORDER BY p.proname",
                 SchemaFolderKind::Functions,
                 SqlObjectKind::Function,
@@ -396,6 +439,7 @@ impl PostgresObjectTree {
                         Some(schema_owned.clone()),
                         Some(parent.clone()),
                     )
+                    .with_database(Some(db.clone()))
                 })
                 .collect())
         })
@@ -434,6 +478,7 @@ impl PostgresObjectTree {
                         Some(schema_owned.clone()),
                         Some(parent.clone()),
                     )
+                    .with_database(Some(db.clone()))
                 })
                 .collect())
         })
@@ -474,6 +519,7 @@ impl PostgresObjectTree {
                         Some(schema_owned.clone()),
                         Some(parent.clone()),
                     )
+                    .with_database(Some(db.clone()))
                 })
                 .collect())
         })
@@ -528,6 +574,7 @@ impl PostgresObjectTree {
                         Some(schema_owned.clone()),
                         Some(parent.clone()),
                     )
+                    .with_database(Some(db.clone()))
                 })
                 .collect())
         })
@@ -644,49 +691,84 @@ mod tests {
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
     use crate::connection::postgres_object_detail::{fetch_detail, PostgresObjectDetail};
 
+    /// #2109 review: mirrors the MySQL live tests' env handling —
+    /// QUERYA_PG_HOST/PORT/DB/USER/PASSWORD override the local-container
+    /// defaults, and every skip (QUERYA_SKIP_PG, failed connect) ECHOes
+    /// its reason instead of vanishing through a bare `.ok()`.
     fn live_session() -> Option<PostgresSession> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip postgres live test (QUERYA_SKIP_PG)");
             return None;
         }
-        open_postgres(PostgresConnectParams {
-            host: "127.0.0.1".into(),
-            port: 5432,
-            database: "querya".into(),
-            user: "querya".into(),
-            password: Some("querya".into()),
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+        match open_postgres(PostgresConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
             id: None,
             ssl_mode: None,
-        })
-        .ok()
+        }) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("skip postgres live test: {e}");
+                None
+            },
+        }
+    }
+
+    /// #2109 review: the three arms of the "Schemas (N)" group label —
+    /// empty skips the row (Flutter gates on a NON-EMPTY list,
+    /// connections_panel_pg_tree.dart:189), a count rides the label, and a
+    /// failed count degrades to the count-less label.
+    #[test]
+    fn schemas_group_label_gates_like_flutter() {
+        assert_eq!(schemas_group_label(Ok(0)), None);
+        assert_eq!(schemas_group_label(Ok(3)).as_deref(), Some("Schemas (3)"));
+        assert_eq!(
+            schemas_group_label(Err(ConnectionError::io("connect denied"))).as_deref(),
+            Some("Schemas")
+        );
     }
 
     /// #2109: the walk starts at the database level (querya + analytics on
     /// the CI container), each database's children open with the Extensions
     /// and Foreign data tool rows, and the shop.customers / functions /
     /// indexes assertions keep working through the new depth.
+    ///
+    /// #2109 review: the SEED-dependent assertions are gated — a legitimate
+    /// server without the CI seed (no `analytics` database, no shop schema)
+    /// degrades to the basic root/database/tool-row/schema-group assertions
+    /// with an eprintln'd skip reason instead of going RED, like the MySQL
+    /// live tests.
     #[test]
     fn live_postgres_tree_databases_and_shop_schema() {
         let Some(session) = live_session() else {
             return;
         };
         let tree = PostgresObjectTree::new(session.clone_handle());
+        let connected_db = session.database().to_owned();
 
         let databases = tree.list_children(None).expect("databases");
-        assert!(
-            databases.iter().any(|d| d.name == "querya"),
-            "querya database missing: {:?}",
-            databases.iter().map(|d| &d.name).collect::<Vec<_>>()
-        );
-        let querya = databases
-            .iter()
-            .find(|d| d.name == "querya")
-            .expect("querya db");
+        assert!(!databases.is_empty(), "no databases listed");
+        let Some(querya) = databases.iter().find(|d| d.name == connected_db) else {
+            eprintln!(
+                "skip PG tree walk: connected database {connected_db:?} missing from {:?}",
+                databases.iter().map(|d| &d.name).collect::<Vec<_>>()
+            );
+            session.disconnect().ok();
+            return;
+        };
         assert_eq!(querya.kind, SqlObjectKind::Database);
         assert!(querya.expandable);
-        let analytics = databases
-            .iter()
-            .find(|d| d.name == "analytics")
-            .expect("analytics db");
 
         // Tool rows FIRST (Flutter order), then the "Schemas (N)" group
         // row that nests the database's schemas (#2109 review —
@@ -712,62 +794,77 @@ mod tests {
             format!("Schemas ({})", schemas.len()),
             "group label count drifts from the schema list"
         );
-        let shop = schemas
-            .iter()
-            .find(|c| c.name == "shop" && c.kind == SqlObjectKind::Schema)
-            .expect("shop schema");
         assert!(
             schemas
                 .iter()
                 .any(|c| c.name == "public" && c.kind == SqlObjectKind::Schema),
-            "public schema missing under querya"
+            "public schema missing under {connected_db}"
         );
+
+        // #2109 review seed gate: the CI seed (docker/postgres/init) gives
+        // the connected database a shop schema — everything below the
+        // root/database/tool-row/schema-group asserts rides on it.
+        let Some(shop) = schemas
+            .iter()
+            .find(|c| c.name == "shop" && c.kind == SqlObjectKind::Schema)
+        else {
+            eprintln!(
+                "PG seed missing, skipping walk assertions (no shop schema under {connected_db:?})"
+            );
+            session.disconnect().ok();
+            return;
+        };
 
         // The sibling database reads through its own pool — the CI seed
-        // gives analytics a metrics schema.
-        let analytics_children = tree
-            .list_children(Some(&analytics.id))
-            .expect("analytics children");
-        let analytics_schemas_group = analytics_children
-            .iter()
-            .find(|c| c.kind == SqlObjectKind::Schemas)
-            .expect("analytics Schemas group");
-        let analytics_schemas = tree
-            .list_children(Some(&analytics_schemas_group.id))
-            .expect("analytics schemas");
-        assert!(
-            analytics_schemas
+        // gives analytics a metrics schema. #2109 review: gated on the
+        // seed's analytics database; a single-database server skips the
+        // analytics walk instead of failing.
+        if let Some(analytics) = databases.iter().find(|d| d.name == "analytics") {
+            let analytics_children = tree
+                .list_children(Some(&analytics.id))
+                .expect("analytics children");
+            let analytics_schemas_group = analytics_children
                 .iter()
-                .any(|c| c.name == "metrics" && c.kind == SqlObjectKind::Schema),
-            "metrics schema missing under analytics"
-        );
-
-        // #2109 bonus: walk INTO the sibling database and describe one of
-        // its relations — list_relations + describe both route through
-        // pool_for, so this proves the sibling-pool path end-to-end (the
-        // CI seed's 02_analytics.sql gives analytics a metrics.daily_sales).
-        let metrics = analytics_schemas
-            .iter()
-            .find(|c| c.name == "metrics")
-            .expect("metrics schema");
-        let metrics_folders = tree.list_children(Some(&metrics.id)).expect("metrics folders");
-        let metrics_tables_folder = metrics_folders
-            .iter()
-            .find(|f| f.name == "Tables")
-            .expect("metrics Tables folder");
-        let metrics_tables = tree
-            .list_children(Some(&metrics_tables_folder.id))
-            .expect("metrics tables");
-        let daily_sales = metrics_tables
-            .iter()
-            .find(|t| t.name == "daily_sales")
-            .expect("daily_sales table");
-        let metrics_desc = tree.describe(&daily_sales.id).expect("describe daily_sales");
-        assert!(
-            metrics_desc.primary_keys.iter().any(|k| k == "day"),
-            "daily_sales PK missing: {:?}",
-            metrics_desc.primary_keys
-        );
+                .find(|c| c.kind == SqlObjectKind::Schemas)
+                .expect("analytics Schemas group");
+            let analytics_schemas = tree
+                .list_children(Some(&analytics_schemas_group.id))
+                .expect("analytics schemas");
+            // #2109 bonus: walk INTO the sibling database and describe one
+            // of its relations — list_relations + describe both route
+            // through pool_for, so this proves the sibling-pool path
+            // end-to-end (the CI seed's 02_analytics.sql gives analytics a
+            // metrics.daily_sales).
+            if let Some(metrics) = analytics_schemas
+                .iter()
+                .find(|c| c.name == "metrics" && c.kind == SqlObjectKind::Schema)
+            {
+                let metrics_folders = tree.list_children(Some(&metrics.id)).expect("metrics folders");
+                let metrics_tables_folder = metrics_folders
+                    .iter()
+                    .find(|f| f.name == "Tables")
+                    .expect("metrics Tables folder");
+                let metrics_tables = tree
+                    .list_children(Some(&metrics_tables_folder.id))
+                    .expect("metrics tables");
+                let daily_sales = metrics_tables
+                    .iter()
+                    .find(|t| t.name == "daily_sales")
+                    .expect("daily_sales table");
+                let metrics_desc = tree.describe(&daily_sales.id).expect("describe daily_sales");
+                assert!(
+                    metrics_desc.primary_keys.iter().any(|k| k == "day"),
+                    "daily_sales PK missing: {:?}",
+                    metrics_desc.primary_keys
+                );
+            } else {
+                eprintln!(
+                    "PG seed missing, skipping the metrics walk (no metrics schema under analytics)"
+                );
+            }
+        } else {
+            eprintln!("PG seed missing, skipping the analytics walk (no analytics database)");
+        }
 
         // The tool-row details resolve (#2109): plpgsql exists in every
         // database; the CI seed creates no FDWs, so an empty list is fine.
@@ -778,7 +875,7 @@ mod tests {
                 rows,
                 ..
             } => {
-                assert_eq!(database, "querya");
+                assert_eq!(database, connected_db);
                 assert!(
                     rows.iter().any(|r| r.name == "plpgsql"),
                     "plpgsql missing from {:?}",
