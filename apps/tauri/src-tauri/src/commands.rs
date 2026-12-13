@@ -1231,19 +1231,30 @@ pub async fn db_sqlite_overview(
 }
 
 /// ER diagram catalog: tables/views + FK edges (optional neighbourhood).
+///
+/// `object_id` (#2109): when the ERD was opened from a tree object, its
+/// id routes the catalog load to that object's PG database — the
+/// connection-level call (no object id) keeps the connection's own
+/// database, matching the Flutter workspace-scoped ERD parity.
 #[tauri::command]
 pub async fn db_erd_schema(
     id: ConnectionId,
     schema: Option<String>,
     focus: Option<String>,
     depth: Option<u32>,
+    object_id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ErdSchema, ConnectionError> {
+    let database = match object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
     registry.erd_schema(
         &id,
         schema.as_deref(),
         focus.as_deref(),
         depth,
+        database.as_deref(),
     )
 }
 
@@ -1266,16 +1277,24 @@ pub async fn db_execute_query(
     sql: String,
     limit: Option<u32>,
     confirmed: Option<bool>,
+    // #2109: the selected object's id — a db-scoped PG id routes the
+    // stream to that database's pool (table previews under a
+    // non-default database). Absent → the connection's own database.
+    object_id: Option<String>,
     on_event: Channel<crate::connection::QueryEvent>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<(), ConnectionError> {
     let limit = limit.map(|n| n as usize);
     let confirmed = confirmed.unwrap_or(false);
+    let database = match object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
     // The UI stream handle keeps write access — DML runs here too
     // (#2026; MCP passes read_only=true from its own call site).
     // #2267: the closure is owned + Send — the hand-off future outlives
     // this frame, so the channel moves in instead of being borrowed.
-    registry.execute_query(&id, &sql, limit, confirmed, false, move |ev| {
+    registry.execute_query(&id, &sql, limit, confirmed, false, database.as_deref(), move |ev| {
         on_event
             .send(ev)
             .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))

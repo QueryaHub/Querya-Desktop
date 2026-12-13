@@ -591,6 +591,51 @@ mod tests {
         session.disconnect().unwrap();
     }
 
+    /// #2109: a data path routes a db-scoped query through
+    /// `execute_streaming_in` — the stream runs on the sibling pool of a
+    /// database the session did NOT connect with (the CI seed's
+    /// `analytics`/`metrics` next to `querya`).
+    #[test]
+    fn live_postgres_streams_sibling_database() {
+        let Some(params) = live_params() else {
+            return;
+        };
+        let session = match open_postgres(params) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        if session.database() == "analytics" {
+            // The connected database IS the target — nothing to prove.
+            session.disconnect().ok();
+            return;
+        }
+        // #2267: owned + Send closure — the events travel through the mutex.
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&events);
+        session
+            .execute_streaming_in(
+                "analytics",
+                "SELECT count(*) AS n FROM metrics.daily_sales",
+                Some(1),
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
+                    Ok(())
+                },
+            )
+            .expect("sibling-database stream");
+        let events = events.lock().expect("events mutex");
+        assert!(matches!(events.first(), Some(QueryEvent::Columns { .. })));
+        let n = events.iter().find_map(|e| match e {
+            QueryEvent::Rows { .. } => rows_of(e).first().and_then(|r| r.first().cloned()),
+            _ => None,
+        });
+        assert!(
+            matches!(n, Some(serde_json::Value::Number(_))),
+            "expected a numeric count from analytics.metrics.daily_sales, got {n:?}"
+        );
+        session.disconnect().unwrap();
+    }
+
     #[test]
     fn live_postgres_decodes_numeric_not_placeholder() {
         let Some(params) = live_params() else {

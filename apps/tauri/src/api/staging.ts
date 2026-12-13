@@ -4,6 +4,9 @@ export type StagingApplyRequest = {
   connectionId: string;
   tableName: string;
   schema?: string | null;
+  /** #2109: the staged object's tree id — routes the apply transaction
+   * to that object's PG database. Absent → the connection's main pool. */
+  objectId?: string | null;
   columns: string[];
   primaryKeys: string[];
   /** Row count of the untouched baseline (#2277 delta wire). */
