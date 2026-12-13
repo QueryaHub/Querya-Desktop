@@ -94,10 +94,14 @@ export interface RegistrySkip {
   source: "install" | "catalog";
 }
 
-/// The whole discovery scan (#2317).
+/// The whole discovery scan (#2317). `warnings` carries the
+/// non-dropping complaints (#2376) — unknown manifest fields, missing/
+/// unknown type, unknown capability flags, sandbox-policy violations —
+/// in the same shape as the skips, in the same place they are visible.
 export interface RegistryScan {
   installed: InstalledExtension[];
   skipped: RegistrySkip[];
+  warnings: RegistrySkip[];
 }
 
 /// One marketplace index entry — the platform build resolved (#2319).
