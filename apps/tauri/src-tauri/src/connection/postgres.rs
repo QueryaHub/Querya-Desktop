@@ -19,6 +19,79 @@ pub type PgPool = Pool<Postgres>;
 /// main pool (queries, staging, ERD) keeps the full budget.
 const SIBLING_POOL_CONNECTIONS: u32 = 2;
 
+/// #2109 review: the sibling-pool cache is BOUNDED — an eager loadSubtree
+/// over a many-database server would otherwise keep a 2-connection pool
+/// per browsed database alive until disconnect. 8 siblings (≤16
+/// connections worst case) covers a realistic multi-database session —
+/// more than the CI seed's two, far below a server with hundreds of
+/// databases — and overflow evicts the least-recently-used pool.
+const SIBLING_POOL_CACHE_LIMIT: usize = 8;
+
+/// #2109 review: recency-tracked sibling-pool cache — a hand-rolled LRU
+/// (a recency `Vec<String>` + the pool map, no new deps). Recency order:
+/// BACK = most recently used; eviction removes the FRONT when an insert
+/// overflows the limit.
+///
+/// Eviction only ever runs inside [`SiblingPools::insert`], i.e. while
+/// `pool_for` is connecting a NEW sibling — never while a stream holds a
+/// pool: `pool_for` callers hold `PgPool` clones (Arc handles), so a
+/// busy sibling simply survives its `close()` until its connections come
+/// back, and the evicted entry is already out of the map.
+struct SiblingPools {
+    pools: HashMap<String, PgPool>,
+    recency: Vec<String>,
+}
+
+impl SiblingPools {
+    fn new() -> Self {
+        Self {
+            pools: HashMap::new(),
+            recency: Vec::new(),
+        }
+    }
+
+    /// Look up a cached pool and touch its recency.
+    fn get(&mut self, database: &str) -> Option<PgPool> {
+        let pool = self.pools.get(database).cloned();
+        if pool.is_some() {
+            self.touch(database);
+        }
+        pool
+    }
+
+    fn touch(&mut self, database: &str) {
+        if let Some(pos) = self.recency.iter().position(|d| d == database) {
+            self.recency.remove(pos);
+        }
+        self.recency.push(database.to_owned());
+    }
+
+    /// Insert a fresh pool and evict least-recently-used entries past the
+    /// limit, returning the first evicted pool for the caller to close
+    /// (closing awaits, so it happens OUTSIDE this guard).
+    fn insert(&mut self, database: &str, pool: PgPool) -> Option<PgPool> {
+        self.pools.insert(database.to_owned(), pool.clone());
+        self.touch(database);
+        let mut evicted = None;
+        while self.pools.len() > SIBLING_POOL_CACHE_LIMIT {
+            let Some(lru) = self.recency.first().cloned() else {
+                break;
+            };
+            self.recency.remove(0);
+            match self.pools.remove(&lru) {
+                Some(p) => {
+                    evicted = Some(p);
+                    break;
+                }
+                // Defensive: a recency entry without a pool (drift) is
+                // dropped from the list and the scan continues.
+                None => continue,
+            }
+        }
+        evicted
+    }
+}
+
 pub struct PostgresSession {
     id: ConnectionId,
     host: String,
@@ -32,7 +105,9 @@ pub struct PostgresSession {
     /// #2109: per-sibling-database pools, keyed by database name. Shared
     /// with every `clone_handle` so the cached tree provider and the
     /// registry session see the same pools (and `disconnect` closes them).
-    siblings: Arc<Mutex<HashMap<String, PgPool>>>,
+    /// #2109 review: bounded by `SIBLING_POOL_CACHE_LIMIT` with LRU
+    /// eviction — see [`SiblingPools`].
+    siblings: Arc<Mutex<SiblingPools>>,
 }
 
 impl PostgresSession {
@@ -103,6 +178,31 @@ impl PostgresSession {
         })
     }
 
+    /// #2109: like [`execute_streaming`], but the stream runs on the pool
+    /// serving `database` — data paths (table preview, staging, ERD) route
+    /// through the object id's database segment instead of the connection's
+    /// own database. `pool_for` returns the MAIN pool when `database` IS
+    /// the connected one, so callers may pass it unconditionally.
+    ///
+    /// The SQL text is owned for the hand-off future (Send + 'static,
+    /// #2267) — the sibling lookup happens inside it, because `pool_for`
+    /// may connect.
+    pub fn execute_streaming_in(
+        &self,
+        database: &str,
+        sql: &str,
+        limit: Option<usize>,
+        emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
+    ) -> ConnectionResult<()> {
+        let session = self.clone_handle();
+        let db = database.to_owned();
+        let sql = sql.to_owned();
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            super::postgres_query::execute_streaming(&pool, &sql, limit, None, emit)
+        })
+    }
+
     /// #2109: the pool serving one tree database — the main pool when it IS
     /// the connected database, otherwise a cached sibling pool connected
     /// with the same options and a different `database` (tree reads only:
@@ -116,12 +216,13 @@ impl PostgresSession {
         if database == self.database {
             return self.with_pool(|pool| Ok(pool.clone()));
         }
+        // #2109 review: `get` touches the recency order — a pool the user
+        // keeps browsing must not be evicted as least-recently-used.
         let cached = self
             .siblings
             .lock()
             .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?
-            .get(database)
-            .cloned();
+            .get(database);
         if let Some(pool) = cached {
             return Ok(pool);
         }
@@ -134,14 +235,22 @@ impl PostgresSession {
         // sibling both miss the check above and both connect — the loser
         // re-checks and returns the winner's pool instead of overwriting it
         // (the extra pool closes when this one drops).
-        let mut guard = self
-            .siblings
-            .lock()
-            .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?;
-        if let Some(existing) = guard.get(database) {
-            return Ok(existing.clone());
+        let evicted = {
+            let mut guard = self
+                .siblings
+                .lock()
+                .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?;
+            if let Some(existing) = guard.get(database) {
+                return Ok(existing);
+            }
+            guard.insert(database, pool.clone())
+        };
+        // #2109 review: the LRU eviction's `close()` awaits, so it happens
+        // outside the guard — and only while connecting a NEW sibling
+        // (never mid-stream: callers hold pool clones, see `SiblingPools`).
+        if let Some(evicted) = evicted {
+            evicted.close().await;
         }
-        guard.insert(database.to_owned(), pool.clone());
         Ok(pool)
     }
 }
@@ -192,7 +301,9 @@ impl ConnectionSession for PostgresSession {
                 .siblings
                 .lock()
                 .map_err(|_| ConnectionError::io("postgres sibling pool lock poisoned"))?;
-            std::mem::take(&mut *guard).into_values().collect()
+            let taken = std::mem::take(&mut guard.pools);
+            guard.recency.clear();
+            taken.into_values().collect()
         };
         if let Some(pool) = pool {
             runtime::block_on(pool.close());
@@ -307,6 +418,6 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         user: user.to_owned(),
         pool: Arc::new(Mutex::new(Some(pool))),
         opts,
-        siblings: Arc::new(Mutex::new(HashMap::new())),
+        siblings: Arc::new(Mutex::new(SiblingPools::new())),
     })
 }

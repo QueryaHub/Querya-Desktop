@@ -20,7 +20,14 @@ export async function dbExecuteQuery(
   id: string,
   sql: string,
   onEvent: QueryEventHandler,
-  opts?: { limit?: number; confirmed?: boolean },
+  opts?: {
+    limit?: number;
+    confirmed?: boolean;
+    /** #2109: the selected object's tree id — routes the stream to that
+     * object's PG database (sibling pool). Absent → the connection's own
+     * database. */
+    objectId?: string | null;
+  },
 ): Promise<void> {
   const channel = new Channel<QueryEvent>();
   channel.onmessage = onEvent;
@@ -29,6 +36,7 @@ export async function dbExecuteQuery(
     sql,
     limit: opts?.limit ?? null,
     confirmed: opts?.confirmed ?? false,
+    objectId: opts?.objectId ?? null,
     onEvent: channel,
   });
 }

@@ -155,7 +155,7 @@ impl PostgresObjectTree {
                 )
             })
             .collect();
-        let schema_count = self.list_schemas(Some(database))?.len();
+        let schema_count = self.count_schemas(database)?;
         nodes.push(SqlObjectNode::new(
             schemas_folder_id(DRIVER, database),
             format!("Schemas ({schema_count})"),
@@ -164,6 +164,31 @@ impl PostgresObjectTree {
             Some(parent),
         ));
         Ok(nodes)
+    }
+
+    /// #2109 review: the group label only needs the COUNT — `count(*)`
+    /// with list_schemas' exact nspname filter, so no rows leave the
+    /// server per database. The Schemas-folder expansion re-lists them
+    /// anyway: Flutter loads schemas eagerly per database
+    /// (connections_panel_pg_tree.dart `_PgDatabaseNode._loadSchemas`),
+    /// while the Tauri tree fetches lazily per node — one extra catalog
+    /// scan per expansion is the honest cost, and a provider-side cache
+    /// would go stale across Refresh.
+    fn count_schemas(&self, database: &str) -> ConnectionResult<i64> {
+        let (session, db) = self.db_of(Some(database));
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            sqlx::query_scalar(
+                "SELECT count(*)
+                 FROM pg_namespace
+                 WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                   AND nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
+                   AND nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'",
+            )
+            .fetch_one(&pool)
+            .await
+            .map_err(postgres_err)
+        })
     }
 
     /// The database's schema nodes — children of its "Schemas (N)" group
@@ -705,6 +730,33 @@ mod tests {
                 .iter()
                 .any(|c| c.name == "metrics" && c.kind == SqlObjectKind::Schema),
             "metrics schema missing under analytics"
+        );
+
+        // #2109 bonus: walk INTO the sibling database and describe one of
+        // its relations — list_relations + describe both route through
+        // pool_for, so this proves the sibling-pool path end-to-end (the
+        // CI seed's 02_analytics.sql gives analytics a metrics.daily_sales).
+        let metrics = analytics_schemas
+            .iter()
+            .find(|c| c.name == "metrics")
+            .expect("metrics schema");
+        let metrics_folders = tree.list_children(Some(&metrics.id)).expect("metrics folders");
+        let metrics_tables_folder = metrics_folders
+            .iter()
+            .find(|f| f.name == "Tables")
+            .expect("metrics Tables folder");
+        let metrics_tables = tree
+            .list_children(Some(&metrics_tables_folder.id))
+            .expect("metrics tables");
+        let daily_sales = metrics_tables
+            .iter()
+            .find(|t| t.name == "daily_sales")
+            .expect("daily_sales table");
+        let metrics_desc = tree.describe(&daily_sales.id).expect("describe daily_sales");
+        assert!(
+            metrics_desc.primary_keys.iter().any(|k| k == "day"),
+            "daily_sales PK missing: {:?}",
+            metrics_desc.primary_keys
         );
 
         // The tool-row details resolve (#2109): plpgsql exists in every
