@@ -1786,20 +1786,21 @@ mod tests {
     /// clean stop.
     #[tokio::test]
     async fn catalog_gates_a_live_installed_extension() {
-        let echo =
-            crate::extensions::paths::sidecar_executable("querya-ext-echo")
-                .expect("echo sidecar — cargo test builds the package's bins");
+        let echo = crate::extensions::paths::sidecar_executable("querya-ext-echo")
+            .expect("echo sidecar — tauri-ci builds the package's bins before cargo test");
         let dir = unique_temp_dir("querya-catalog-live");
         let ext = dir.join("echo");
         std::fs::create_dir_all(&ext).unwrap();
-        // `main` is the ABSOLUTE sidecar path — Path::join keeps an
-        // absolute rhs, so the registry's executable is the real binary.
+        // The containment rule (#2374 review) rejects an absolute `main`,
+        // so the sidecar COPIES into the extension tree — the way an
+        // install does — and the manifest points at the relative name.
+        std::fs::copy(&echo, ext.join("querya-ext-echo")).unwrap();
         let manifest = serde_json::json!({
             "manifestVersion": 1,
             "id": "querya.ext-echo",
             "name": "Echo",
             "version": "1.0.0",
-            "main": echo.display().to_string(),
+            "main": "querya-ext-echo",
             "engines": { "querya_desktop": ">=0.1.0" },
         });
         std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
@@ -1807,12 +1808,13 @@ mod tests {
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
         let catalog = extension_catalog().expect("catalog");
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
-        assert!(executable_in_catalog(&echo, &catalog));
+        let spawned = ext.join("querya-ext-echo");
+        assert!(executable_in_catalog(&spawned, &catalog));
 
         let host = std::sync::Arc::new(crate::extensions::ExtensionHost::new());
         host.start(
             "live-echo".to_string(),
-            echo.clone(),
+            spawned.clone(),
             Vec::new(),
             serde_json::json!({ "pluginId": "querya.ext-echo" }),
         )
