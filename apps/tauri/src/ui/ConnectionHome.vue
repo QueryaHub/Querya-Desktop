@@ -9,8 +9,12 @@ import {
 } from "vue";
 import { storeToRefs } from "pinia";
 import {
+  dbMysqlOverview,
+  dbPostgresOverview,
   dbSqliteOverview,
   formatConnectionError,
+  type MySqlOverview,
+  type PostgresOverview,
   type SqliteOverview,
 } from "../api/connection";
 import { useConnectionsStore } from "../stores/connections";
@@ -63,8 +67,21 @@ const views = computed(() =>
 );
 
 const overview = ref<SqliteOverview | null>(null);
+/* #2109: the PG/MySQL overview stats — the same generation token
+   guards them as the SQLite overview. */
+const pgOverview = ref<PostgresOverview | null>(null);
+const mysqlOverview = ref<MySqlOverview | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
+
+function humanDuration(secs: number): string {
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  if (m < 60) return `${m}m ${secs % 60}s`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
@@ -99,7 +116,38 @@ let overviewGen = 0;
 async function loadOverview() {
   const c = conn.value;
   const gen = ++overviewGen;
+  pgOverview.value = null;
+  mysqlOverview.value = null;
   if (!c) return;
+  // #2109: PG/MySQL stats fill the static-chips gap — Flutter's
+  // PostgresStatsView / MysqlStatsView carry the server settings and
+  // the per-database tables.
+  if (c.driver === "postgres" || c.driver === "mysql") {
+    if (c.mock) {
+      error.value = null;
+      loading.value = false;
+      return;
+    }
+    loading.value = true;
+    error.value = null;
+    try {
+      if (c.driver === "postgres") {
+        const res = await dbPostgresOverview(c.id);
+        if (gen !== overviewGen) return;
+        pgOverview.value = res;
+      } else {
+        const res = await dbMysqlOverview(c.id);
+        if (gen !== overviewGen) return;
+        mysqlOverview.value = res;
+      }
+    } catch (err) {
+      if (gen !== overviewGen) return;
+      error.value = formatConnectionError(err);
+    } finally {
+      if (gen === overviewGen) loading.value = false;
+    }
+    return;
+  }
   if (c.driver !== "sqlite") {
     overview.value = null;
     error.value = null;
@@ -351,6 +399,113 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
             </div>
           </div>
         </section>
+
+        <!-- #2109: the stats tables — Flutter PostgresStatsView /
+             MysqlStatsView parity (the static snapshot; the history
+             charts stay Flutter-side for now). -->
+        <section v-if="pgOverview" class="stats" aria-label="Postgres stats">
+          <h2 class="stats-h">Server</h2>
+          <dl class="stats-grid">
+            <div><dt>Version</dt><dd>{{ pgOverview.version }}</dd></div>
+            <div><dt>Uptime</dt><dd>{{ humanDuration(pgOverview.uptime_seconds) }}</dd></div>
+            <div>
+              <dt>Backends</dt>
+              <dd>{{ pgOverview.backends_active }} active /
+                {{ pgOverview.backends_total }} ({{ pgOverview.backends_idle }} idle)</dd>
+            </div>
+            <div><dt>This database</dt><dd>{{ formatBytes(pgOverview.current_db_size_bytes) }}</dd></div>
+            <div><dt>max_connections</dt><dd>{{ pgOverview.max_connections }}</dd></div>
+            <div><dt>shared_buffers</dt><dd>{{ pgOverview.shared_buffers }}</dd></div>
+            <div><dt>work_mem</dt><dd>{{ pgOverview.work_mem }}</dd></div>
+            <div><dt>effective_cache_size</dt><dd>{{ pgOverview.effective_cache_size }}</dd></div>
+            <div><dt>data_directory</dt><dd class="wrap">{{ pgOverview.data_directory }}</dd></div>
+            <div><dt>listen_addresses</dt><dd>{{ pgOverview.listen_addresses || "—" }}</dd></div>
+            <div><dt>server_encoding</dt><dd>{{ pgOverview.server_encoding }}</dd></div>
+            <div><dt>timezone</dt><dd>{{ pgOverview.timezone }}</dd></div>
+          </dl>
+          <h2 class="stats-h">Databases</h2>
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>Database</th>
+                <th>Size</th>
+                <th>Backends</th>
+                <th>Commits</th>
+                <th>Rollbacks</th>
+                <th>Blocks r/h</th>
+                <th>Tuples r/f/i/u/d</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="db in pgOverview.databases" :key="db.name">
+                <td>{{ db.name }}</td>
+                <td>{{ formatBytes(db.size_bytes) }}</td>
+                <td>{{ db.num_backends }}</td>
+                <td>{{ db.xact_commit }}</td>
+                <td>{{ db.xact_rollback }}</td>
+                <td>{{ db.blks_read }} / {{ db.blks_hit }}</td>
+                <td class="num">
+                  {{ db.tup_returned }} / {{ db.tup_fetched }} /
+                  {{ db.tup_inserted }} / {{ db.tup_updated }} /
+                  {{ db.tup_deleted }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section v-if="mysqlOverview" class="stats" aria-label="MySQL stats">
+          <h2 class="stats-h">Server</h2>
+          <dl class="stats-grid">
+            <div><dt>Version</dt><dd>{{ mysqlOverview.version }}</dd></div>
+            <div><dt>Uptime</dt><dd>{{ humanDuration(mysqlOverview.uptime_seconds) }}</dd></div>
+            <div>
+              <dt>Threads</dt>
+              <dd>{{ mysqlOverview.threads_connected }} connected /
+                {{ mysqlOverview.threads_running }} running</dd>
+            </div>
+            <div>
+              <dt>Max used connections</dt>
+              <dd>{{ mysqlOverview.max_used_connections }} /
+                {{ mysqlOverview.max_connections }}</dd>
+            </div>
+            <div><dt>Questions</dt><dd>{{ mysqlOverview.questions }}</dd></div>
+            <div><dt>Slow queries</dt><dd>{{ mysqlOverview.slow_queries }}</dd></div>
+            <div><dt>Connections</dt><dd>{{ mysqlOverview.connections }}</dd></div>
+            <div><dt>Aborted</dt><dd>{{ mysqlOverview.aborted_connects }}</dd></div>
+            <div><dt>Open tables</dt><dd>{{ mysqlOverview.open_tables }}</dd></div>
+            <div>
+              <dt>Received / sent</dt>
+              <dd>{{ formatBytes(mysqlOverview.bytes_received) }} /
+                {{ formatBytes(mysqlOverview.bytes_sent) }}</dd>
+            </div>
+            <div>
+              <dt>InnoDB buffer pool</dt>
+              <dd>{{ formatBytes(mysqlOverview.innodb_buffer_pool_size) }}</dd>
+            </div>
+            <div><dt>Character set</dt><dd>{{ mysqlOverview.character_set_server }}</dd></div>
+            <div><dt>Datadir</dt><dd class="wrap">{{ mysqlOverview.datadir }}</dd></div>
+          </dl>
+          <h2 class="stats-h">Schemas</h2>
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>Schema</th>
+                <th>Size</th>
+                <th>Tables</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in mysqlOverview.schemas" :key="s.name">
+                <td>{{ s.name }}</td>
+                <td>{{ formatBytes(s.size_bytes) }}</td>
+                <td>{{ s.table_count }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <p v-if="error" class="status err">{{ error }}</p>
       </template>
 
       <p v-else-if="loading && !overview" class="status">
@@ -674,6 +829,86 @@ h1 {
   color: var(--q-foreground);
   line-height: 1.25;
   word-break: break-word;
+}
+
+/* #2109: overview stats — the card chrome mirrors .tables-card; the
+   definition grid carries the server settings, the table the per-db
+   rows (Flutter PostgresStatsView / MysqlStatsView parity). */
+.stats {
+  margin-top: 16px;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--q-card);
+  border: 1px solid color-mix(in srgb, var(--q-border) 50%, transparent);
+}
+
+.stats-h {
+  margin: 18px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
+
+.stats > .stats-h:first-child {
+  margin-top: 0;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 6px 24px;
+  margin: 0;
+}
+
+.stats-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+}
+
+.stats-grid dt {
+  color: var(--q-muted-foreground);
+  white-space: nowrap;
+}
+
+.stats-grid dd {
+  margin: 0;
+  color: var(--q-foreground);
+  text-align: right;
+  word-break: break-word;
+}
+
+.stats-grid dd.wrap {
+  word-break: break-all;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.stats-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--q-muted-foreground);
+  padding: 6px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 60%, transparent);
+  white-space: nowrap;
+}
+
+.stats-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  color: var(--q-foreground);
+}
+
+.stats-table td.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .tables-card {
