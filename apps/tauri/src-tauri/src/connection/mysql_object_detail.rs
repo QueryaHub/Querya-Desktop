@@ -74,21 +74,35 @@ pub fn fetch_detail(
                 mysql_err(format!("SHOW CREATE {kind_word} returned no row"))
             })?;
             // The CREATE column is not at a fixed index across MySQL
-            // versions — Flutter's MysqlRoutineView scans for the
-            // CREATE-prefixed column (mysql_routine_view.dart:94-108);
-            // same scan here, on decoded text (#2268: metadata arrives
-            // VARBINARY).
+            // versions — Flutter's MysqlRoutineView prefers column 2 and
+            // then scans for the FULL keywords (mysql_routine_view.dart:
+            // 92-108). #2109 review: a bare "CREATE"-prefix scan matched
+            // the routine's OWN name when it starts with `create_` —
+            // column 0 is the name, and the loop broke there instead of
+            // reaching the DDL. Column-2-first, keyword-scan second, on
+            // decoded text (#2268: metadata arrives VARBINARY).
+            let column_count = row.columns().len();
             let mut definition = None;
-            for i in 0..row.columns().len() {
-                let Ok(text) = decode_text(row, i) else {
-                    continue;
-                };
-                if text
-                    .get(..6)
-                    .is_some_and(|head| head.eq_ignore_ascii_case("CREATE"))
-                {
-                    definition = Some(text);
-                    break;
+            if column_count > 2 {
+                if let Ok(text) = decode_text(row, 2) {
+                    if !text.trim().is_empty() {
+                        definition = Some(text);
+                    }
+                }
+            }
+            if definition.is_none() {
+                for i in 0..column_count {
+                    let Ok(text) = decode_text(row, i) else {
+                        continue;
+                    };
+                    let upper = text.to_uppercase();
+                    if upper.contains("CREATE PROCEDURE")
+                        || upper.contains("CREATE DEFINER")
+                        || upper.contains("CREATE FUNCTION")
+                    {
+                        definition = Some(text);
+                        break;
+                    }
                 }
             }
             let definition = definition

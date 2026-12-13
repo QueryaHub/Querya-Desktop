@@ -155,10 +155,20 @@ impl PostgresObjectTree {
                 )
             })
             .collect();
-        let schema_count = self.count_schemas(database)?;
+        // #2109 review: the count needs a CONNECT to the sibling
+        // database — a denied login (or a database mid-restore) fails
+        // it, and Flutter keeps the tool rows static around a failed
+        // schemas section (connections_panel_pg_tree.dart:_PgDatabaseNode
+        // — the error row sits between the tool rows and the schemas).
+        // Degrade the label instead of failing the whole child list; the
+        // group's own expansion surfaces the error with its Retry.
+        let label = match self.count_schemas(database) {
+            Ok(count) => format!("Schemas ({count})"),
+            Err(_) => "Schemas".to_owned(),
+        };
         nodes.push(SqlObjectNode::new(
             schemas_folder_id(DRIVER, database),
-            format!("Schemas ({schema_count})"),
+            label,
             SqlObjectKind::Schemas,
             None,
             Some(parent),
