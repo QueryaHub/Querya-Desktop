@@ -165,9 +165,15 @@ pub fn fetch_overview(session: &PostgresSession) -> ConnectionResult<PostgresOve
                     .map_err(pg_err)?;
 
             let db_rows = sqlx::query(
-                // #2109 review — postgres_connection.dart:781 parity: the
-                // Databases table lists user databases only; the template
-                // databases never show up as rows.
+                // #2109 review — the Databases table lists user databases
+                // only; the template databases never show up as rows. Flutter
+                // SPLITS the two predicates: its own stats query uses
+                // `datname NOT LIKE 'template%'` (postgres_connection.dart:780)
+                // while listDatabases — the tree — uses `datistemplate = false`
+                // (postgres_connection.dart:508), so a non-template database
+                // named `template_*` is browsable yet missing from the stats
+                // table. The TREE's predicate wins here: `NOT d.datistemplate`
+                // keeps stats and tree on one database list.
                 "SELECT d.datname AS name,
                         pg_database_size(d.oid) AS size_bytes,
                         s.numbackends, s.xact_commit, s.xact_rollback,
@@ -176,7 +182,7 @@ pub fn fetch_overview(session: &PostgresSession) -> ConnectionResult<PostgresOve
                         s.tup_updated, s.tup_deleted
                  FROM pg_database d
                  JOIN pg_stat_database s ON s.datid = d.oid
-                 WHERE d.datname NOT LIKE 'template%'
+                 WHERE NOT d.datistemplate
                  ORDER BY d.datname",
             )
             .fetch_all(&pool)

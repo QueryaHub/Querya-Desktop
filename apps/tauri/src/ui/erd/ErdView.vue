@@ -29,28 +29,40 @@ const catalog = shallowRef<ErdSchema | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
+/* C44 pattern (#2249 review), shared with PgObjectView/ConnectionHome:
+ * the catalog load races when the selection moves fast — #2109 added the
+ * objectId prop to the watch, so database switches race too. One token:
+ * the newest run writes, stragglers drop, and a superseded run's finally
+ * cannot clear the busy flag a newer run just raised. */
+let loadGen = 0;
+
 async function load() {
+  const gen = ++loadGen;
   loading.value = true;
   error.value = null;
   try {
     if (props.mock) {
+      // Synchronous demo path — no await, so the token cannot move.
       catalog.value = demoErdSchema({
         focus: props.focus ?? null,
         depth: props.depth ?? 1,
       });
       return;
     }
-    catalog.value = await dbErdSchema(props.connectionId, {
+    const res = await dbErdSchema(props.connectionId, {
       schema: props.schema ?? null,
       focus: props.focus ?? null,
       depth: props.focus ? (props.depth ?? 1) : null,
       objectId: props.objectId ?? null,
     });
+    if (gen !== loadGen) return;
+    catalog.value = res;
   } catch (err) {
+    if (gen !== loadGen) return;
     catalog.value = null;
     error.value = formatConnectionError(err);
   } finally {
-    loading.value = false;
+    if (gen === loadGen) loading.value = false;
   }
 }
 
