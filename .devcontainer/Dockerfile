@@ -42,17 +42,21 @@ ARG PNPM_MAJOR=10
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gpg \
- && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
+ && curl --proto '=https' --tlsv1.2 -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g "pnpm@${PNPM_MAJOR}"
 
 # RUSTUP_HOME/CARGO_HOME under /opt: the registry cache survives in the image
 # layer; a workspace target volume is the documented speed tweak (docs).
+# clippy+rustfmt are NOT in the minimal profile — tauri-ci gates on
+# `cargo clippy -D warnings`, so the container must carry them (the guard
+# test asserts the component flag survives).
 ENV RUSTUP_HOME=/opt/rustup \
     CARGO_HOME=/opt/cargo
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-    | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+    | sh -s -- -y --no-modify-path --profile minimal \
+        --component clippy,rustfmt --default-toolchain stable
 ENV PATH=/opt/cargo/bin:$PATH
 
 # The tauri-ci.yml apt set minus what the Flutter block already installs

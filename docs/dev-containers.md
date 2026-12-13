@@ -245,9 +245,11 @@ pnpm tauri dev                     # vite serves the devUrl on 1420 (forwarded)
 - The secret store is the OS keyring (Secret Service): a container without
   dbus cannot reach it — `QUERYA_SKIP_KEYRING=1` skips the keyring live test,
   the way CI runs it.
-- `pnpm install` may warn about ignored build scripts: `apps/tauri/pnpm-workspace.yaml`
-  carries the pnpm-11 `allowBuilds` key while the image pins pnpm 10 (the CI
-  version). `pnpm approve-builds --all` accepts the current set.
+- Build scripts: `apps/tauri/pnpm-workspace.yaml` carries BOTH keys until the
+  pnpm 11 migration — `onlyBuiltDependencies` (pnpm 10, the CI pin this image
+  uses) and `allowBuilds` (pnpm 11). A dependency that needs a build script
+  goes into both; then `pnpm install` is silent and the approved set is
+  committed, not container-local.
 - Cargo writes to `apps/tauri/src-tauri/target` inside the workspace. For fast
   rebuilds across container recreations, mount it as a named volume
   (`"mounts": ["source=querya-tauri-target,target=/workspaces/Querya-Desktop/apps/tauri/src-tauri/target,type=volume"]`);
@@ -356,5 +358,5 @@ The whole path from the template to the Marketplace is in
 | MySQL / MongoDB / ClickHouse show `starting` for a while | They have a start period of 30–40 s; wait for `healthy`. |
 | `flutter test` hangs or is slow in the container | Give Docker at least 4 CPUs and 8 GB, and run one section at a time. |
 | `pnpm tauri dev` shows a blank window in the container | `WEBKIT_DISABLE_DMABUF_RENDERER=1` is already in `remoteEnv`; add `WEBKIT_DISABLE_COMPOSITING_MODE=1`, then `LIBGL_ALWAYS_SOFTWARE=1`. |
-| `pnpm install` in apps/tauri warns about ignored build scripts | The `allowBuilds` key in `apps/tauri/pnpm-workspace.yaml` was written by pnpm 11; the image pins pnpm 10 (the CI version) — run `pnpm approve-builds --all`. |
+| `pnpm install` in apps/tauri warns about ignored build scripts | The workspace yaml must carry the dependency in BOTH keys — `onlyBuiltDependencies` (pnpm 10) and `allowBuilds` (pnpm 11); add it to both. |
 | The keyring live test fails without dbus | No Secret Service in the container: `QUERYA_SKIP_KEYRING=1` skips it (the CI pattern). |
