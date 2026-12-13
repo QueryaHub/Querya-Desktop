@@ -42,6 +42,12 @@ pub struct ExtensionManifest {
     pub version: Option<String>,
     #[serde(default)]
     pub publisher: Option<String>,
+    /// `author` — the docs' documented fallback: read when `publisher` is
+    /// missing (flutter parity: `publisher ?? author`, extension_manifest.
+    /// dart). Without it the field lands in `extra` and the scan warns
+    /// against the docs' own allowlist (#2376 review).
+    #[serde(default)]
+    pub author: Option<String>,
     #[serde(default)]
     pub main: Option<String>,
     /// `engines` — the host range lives under `querya_desktop`.
@@ -324,6 +330,15 @@ pub fn allowed_extension_command_id(id: &str) -> bool {
 }
 
 impl ExtensionManifest {
+    /// The displayed publisher — `publisher`, falling back to the docs'
+    /// documented `author` alias (flutter parity, #2376 review).
+    pub fn publisher_or_author(&self) -> Option<String> {
+        self.publisher
+            .clone()
+            .or_else(|| self.author.clone())
+            .filter(|s| !s.trim().is_empty())
+    }
+
     /// Parse + validate a manifest document.
     pub fn parse(json: &str) -> Result<Self, String> {
         let mut manifest: Self =
@@ -664,6 +679,26 @@ mod tests {
         assert_eq!(extra.extra.get("futureField"), Some(&serde_json::json!(42)));
         // The documented type vocabulary is exactly three entries.
         assert_eq!(KNOWN_TYPES, ["database_driver", "theme", "script"]);
+    }
+
+    /// The docs' documented publisher fallback (#2376 review): `author`
+    /// is read when `publisher` is missing (flutter parity), and never
+    /// lands in `extra` as a false "unknown field" warning.
+    #[test]
+    fn author_is_the_documented_publisher_fallback() {
+        let m = ExtensionManifest::parse(r#"{"manifestVersion":1,"id":"x","author":"Alice"}"#)
+            .expect("parses");
+        assert_eq!(m.publisher_or_author().as_deref(), Some("Alice"));
+        assert!(m.extra.is_empty());
+        // publisher WINS over author when both are present.
+        let both = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","publisher":"Pub","author":"Alice"}"#,
+        )
+        .expect("parses");
+        assert_eq!(both.publisher_or_author().as_deref(), Some("Pub"));
+        // Neither → None (the card shows no author).
+        let none = ExtensionManifest::parse(r#"{"manifestVersion":1,"id":"x"}"#).unwrap();
+        assert_eq!(none.publisher_or_author(), None);
     }
 
     /// The Rust known-set mirrors the Flutter `ExtensionCapabilities`

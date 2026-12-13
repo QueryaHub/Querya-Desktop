@@ -341,7 +341,7 @@ pub fn scan_directory(
             id: manifest.id.clone(),
             name: manifest.name.clone(),
             version: manifest.version.clone(),
-            publisher: manifest.publisher.clone(),
+            publisher: manifest.publisher_or_author(),
             path,
             spawns: !main.is_empty(),
             executable,

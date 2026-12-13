@@ -29,6 +29,7 @@ const props = defineProps<{
 const tab = ref<Tab>("installed");
 const installed = ref<InstalledExtension[]>([]);
 const skipped = ref<RegistrySkip[]>([]);
+const warnings = ref<RegistrySkip[]>([]);
 const catalog = ref<MarketplaceEntry[]>([]);
 const installedError = ref<string | null>(null);
 const catalogError = ref<string | null>(null);
@@ -41,6 +42,7 @@ async function loadInstalled() {
     const scan = await extRegistryScan();
     installed.value = scan.installed;
     skipped.value = scan.skipped;
+    warnings.value = scan.warnings ?? [];
     installedError.value = null;
   } catch (err) {
     installedError.value = err instanceof Error ? err.message : String(err);
@@ -216,6 +218,20 @@ defineExpose({ loadInstalled, loadCatalog });
         <ul>
           <li v-for="s in skipped" :key="`${s.source}:${s.dir}`" class="mono">
             {{ s.dir }} — {{ s.reason }}
+          </li>
+        </ul>
+      </div>
+      <!-- #2376: the non-dropping complaints — the docs contract is the
+           allowlist, so unknown fields/types/capabilities stay visible
+           next to the drops instead of dying on the wire. -->
+      <div v-if="warnings.length" class="skipped" data-testid="ext-warnings">
+        <p class="hint">
+          {{ warnings.length }} manifest{{ warnings.length === 1 ? "" : "s" }} with
+          warnings:
+        </p>
+        <ul>
+          <li v-for="(w, i) in warnings" :key="`${w.source}:${w.dir}:${i}`" class="mono">
+            {{ w.dir }} — {{ w.reason }}
           </li>
         </ul>
       </div>

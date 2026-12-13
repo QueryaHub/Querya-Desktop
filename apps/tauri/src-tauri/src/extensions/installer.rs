@@ -285,24 +285,34 @@ pub fn install_archive(
     // The manifest's entry point must exist and run (ensureDriverExecutables
     // parity): fail before the swap, not at first spawn.
     let main = manifest.main.as_deref().unwrap_or("").trim();
-    if main.is_empty() {
+    // The docs contract (#2376): `main` is for drivers and scripts — a
+    // theme ships no executable. The marketplace path installs a theme
+    // exactly like the registry scan does: no main check, the extension
+    // root as the placeholder executable, `spawns: false`.
+    let is_theme = manifest.ext_type.as_deref() == Some("theme");
+    if main.is_empty() && !is_theme {
         remove_dir_all_recursive(&staging).ok();
         return Err("manifest declares no main entry point".to_owned());
     }
-    if let Err(e) = validate_main(main) {
-        remove_dir_all_recursive(&staging).ok();
-        return Err(e);
-    }
-    let executable = staging.join(main);
-    if !executable.is_file() {
-        remove_dir_all_recursive(&staging).ok();
-        return Err(format!("entry point not found in archive: {main}"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("{}: {e}", executable.display()))?;
+    // The executable resolves and gets its mode ONLY when a main exists —
+    // a theme's placeholder is the extension root itself (spawns: false,
+    // and the InstalledExtension literal derives the same placeholder).
+    if !main.is_empty() {
+        if let Err(e) = validate_main(main) {
+            remove_dir_all_recursive(&staging).ok();
+            return Err(e);
+        }
+        let exe = staging.join(main);
+        if !exe.is_file() {
+            remove_dir_all_recursive(&staging).ok();
+            return Err(format!("entry point not found in archive: {main}"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("{}: {e}", exe.display()))?;
+        }
     }
 
     // The swap: old dir aside → staging in → rollback on failure.
@@ -328,10 +338,16 @@ pub fn install_archive(
         id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
-        publisher: manifest.publisher.clone(),
+        publisher: manifest.publisher_or_author(),
         path: ext_dir.clone(),
-        spawns: !main.trim().is_empty(),
-        executable: ext_dir.join(main),
+        spawns: !main.is_empty(),
+        // A theme's placeholder lands on the installed root — the same
+        // shape the registry scan produces (#2376 review).
+        executable: if main.is_empty() {
+            ext_dir.clone()
+        } else {
+            ext_dir.join(main)
+        },
         sdui_panels: manifest
             .capabilities
             .as_ref()
@@ -560,6 +576,32 @@ mod tests {
         );
         install_archive(&script, None, &dir.join("root"), "0.4.0", None)
             .expect("the script installs ungated");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2376 review: the marketplace path installs a theme exactly like
+    /// the registry scan — no main check, the root as the placeholder,
+    /// `spawns: false`.
+    #[test]
+    fn a_theme_installs_from_an_archive_without_a_main() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-installer-theme-{}", std::process::id()));
+        let theme = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.dark-theme","name":"Dark","version":"1.0.0","type":"theme"}"# as &[u8],
+                ),
+            ],
+        );
+        let installed =
+            install_archive(&theme, None, &dir.join("root"), "0.4.0", None).expect("theme");
+        assert!(!installed.spawns);
+        assert_eq!(
+            installed.executable,
+            dir.join("root").join("querya.dark-theme")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
