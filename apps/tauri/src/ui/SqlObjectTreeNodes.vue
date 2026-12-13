@@ -79,17 +79,38 @@ function isSelectable(node: TreeUiNode): boolean {
  * vertical padding (querya_connection_tree_row.dart:63).
  */
 function isLeafKind(kind: TreeUiNode["kind"]): boolean {
-  return kind !== "schema" && kind !== "folder";
+  /* "database" rows are expandable group rows (#2109 — PG database level),
+   * never leaves. #2109 review: the "schemas" group row
+   * (_PgSchemasNode, connections_panel_pg_tree.dart:313) is a group row
+   * too, and the tool rows (extension / foreign_data) carry group chrome
+   * like the rows they sit beside (_PgDbToolRow,
+   * connections_panel_pg_tree.dart:239-268) — not the leafList indent. */
+  return (
+    kind !== "schema" &&
+    kind !== "folder" &&
+    kind !== "database" &&
+    kind !== "schemas" &&
+    kind !== "extension" &&
+    kind !== "foreign_data"
+  );
+}
+
+/** PG database-level tool rows (Extensions / Foreign data) — Flutter
+ * _PgDbToolRow: group-row chrome + a decorative trailing chevron. */
+function isToolRow(node: TreeUiNode): boolean {
+  return node.kind === "extension" || node.kind === "foreign_data";
 }
 
 /**
- * MySQL root rows are databases (information_schema.SCHEMATA) and carry
- * the database chrome (mysql.dart:458-470: 14px glyph primary@0.7, 12px
- * foreground label, verticalPadding 4); Postgres roots are schemas
- * (pg_tree.dart:513-518: 13px glyph primary@0.6). SqlObjectKind has no
- * database kind, so the connection driver decides.
+ * Database rows carry the database chrome (connections_panel_pg_tree.dart:141-155:
+ * 14px glyph primary@0.7, 12px foreground label, verticalPadding 4). PG
+ * ships an explicit "database" kind (#2109); MySQL still routes database
+ * rows through the "schema" kind, so the connection driver decides there
+ * (mysql.dart:458-470), and Postgres schema roots keep the schema chrome
+ * (pg_tree.dart:513-518: 13px glyph primary@0.6).
  */
 function isDatabaseRow(node: TreeUiNode): boolean {
+  if (node.kind === "database") return true;
   return (
     node.kind === "schema" &&
     conns.byId.get(props.connectionId)?.driver === "mysql"
@@ -98,10 +119,14 @@ function isDatabaseRow(node: TreeUiNode): boolean {
 
 /** Per-kind row chrome classes — folder rows muted, schema / database
  * rows foreground with tinted glyphs (the WIP muted ALL group rows;
- * Flutter differs per kind). */
+ * Flutter differs per kind). #2109 review: the tool rows and the
+ * "Schemas (N)" group row take the muted group chrome too
+ * (connections_panel_pg_tree.dart:239-268, 313-330). */
 function nodeMainClasses(node: TreeUiNode): string[] {
-  if (node.kind === "folder") return ["group"];
-  if (node.kind === "schema") {
+  if (node.kind === "folder" || node.kind === "schemas" || isToolRow(node)) {
+    return ["group"];
+  }
+  if (node.kind === "schema" || node.kind === "database") {
     return isDatabaseRow(node) ? ["db-row"] : ["schema-row"];
   }
   return [];
@@ -116,7 +141,12 @@ function glyphName(node: TreeUiNode): QueryaIconName {
 
 function glyphSize(node: TreeUiNode): number {
   if (isDatabaseRow(node)) return TREE_ICON_DB; // treeConnection — 14
-  if (node.kind === "schema" || node.kind === "folder") {
+  if (
+    node.kind === "schema" ||
+    node.kind === "folder" ||
+    node.kind === "schemas" ||
+    isToolRow(node)
+  ) {
     return TREE_ICON_GROUP; // treeGroup — 13
   }
   return TREE_ICON_LEAF; // treeLeaf — 12
@@ -322,6 +352,15 @@ function settleKids(html: HTMLElement, done: () => void) {
              (querya_connection_tree_row.dart:30,40 — _tooltipMinLength 28). -->
         <span class="name" :title="node.name.length >= 28 ? node.name : undefined">{{ node.name }}</span>
       </button>
+      <!-- #2109 — Flutter's _PgDbToolRow trails a muted expandClosed
+           chevron (connections_panel_pg_tree.dart:248-253): decorative —
+           the row opens its detail pane on tap, it never expands. -->
+      <QueryaIcon
+        v-if="isToolRow(node)"
+        class="tool-chev"
+        name="chevronRight"
+        :size="TREE_ICON_EXPAND"
+      />
     </div>
     <Transition
       :css="false"
@@ -461,6 +500,15 @@ function settleKids(html: HTMLElement, done: () => void) {
   cursor: default;
 }
 
+/* #2109 — the tool rows' trailing chevron: same 18px slot and muted
+ * colour as the leading chevron (connections_panel_pg_tree.dart:248-253
+ * — QueryaIcons.expandClosed, mutedForeground, treeExpand size). */
+.tool-chev {
+  flex: 0 0 18px;
+  width: 18px;
+  color: var(--q-muted-foreground);
+}
+
 /* AnimatedRotation parity: one chevron_right glyph rotating 90° on
  * toggle — Flutter never swaps the icon, it rotates (treeExpand
  * 200ms, easeOutCubic = --q-motion-ease-enter). Motion Reduced / Off
@@ -530,9 +578,10 @@ function settleKids(html: HTMLElement, done: () => void) {
   color: var(--q-tree-schema-icon);
 }
 
-/* Database rows (MySQL roots — SqlObjectKind has no database kind, the
- * driver decides): foreground 12px + 14px glyph primary@0.7,
- * verticalPadding 4 (pg_tree.dart:138-155, mysql.dart:458-470). */
+/* Database rows (PG "database" kind #2109; MySQL roots still ride the
+ * "schema" kind — the driver decides): foreground 12px + 14px glyph
+ * primary@0.7, verticalPadding 4 (connections_panel_pg_tree.dart:141-155,
+ * mysql.dart:458-470). */
 .node-main.db-row {
   padding: 4px 4px;
   font-size: 12px;
