@@ -41,6 +41,19 @@ function resolveIcon(kind: SqlObjectKind, name?: string): QueryaIconName {
     return (name && FOLDER_ICONS[name]) || "folder";
   }
   switch (kind) {
+    /* #2109 — PG database level + tool rows: storage_rounded /
+     * extension_rounded / hub_rounded (querya_icons.dart:12,16-17). */
+    case "database":
+      return "database";
+    case "extension":
+      return "extension";
+    case "foreign_data":
+      return "network";
+    /* #2109 — the "Schemas (N)" group row under a PG database:
+     * account_tree (querya_icons.dart:13 schemasFolder,
+     * connections_panel_pg_tree.dart:324). */
+    case "schemas":
+      return "schemas";
     case "schema":
       return "schema";
     case "table":

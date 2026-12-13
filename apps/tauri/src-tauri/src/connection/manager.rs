@@ -5,6 +5,7 @@ use super::mysql::MysqlSession;
 use super::postgres::PostgresSession;
 use super::query::QueryEvent;
 use super::redis::RedisSession;
+use super::runtime;
 use super::sqlite::SqliteSession;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -365,6 +366,25 @@ impl ConnectionRegistry {
         f(mongo)
     }
 
+    /// #2109: the database a data-path call for this object id runs in —
+    /// PG tree ids are db-scoped (`Some`), flat sqlite/mysql ids and
+    /// unparseable ids resolve `None` → the connection's main pool. The
+    /// id's own driver segment routes; the connection's driver confirms —
+    /// a flat id on a PG connection (or vice versa) is a caller mistake
+    /// and `None` keeps the legacy path.
+    pub fn database_for_object(
+        &self,
+        id: &ConnectionId,
+        object_id: &str,
+    ) -> ConnectionResult<Option<String>> {
+        if self.driver_of(id) != Some(DriverKind::Postgres) {
+            return Ok(None);
+        }
+        Ok(super::object_tree::parse_object_id(object_id)
+            .ok()
+            .and_then(|parsed| parsed.database().map(str::to_owned)))
+    }
+
     /// Driver-aware query stream (SQLite + Postgres + MySQL).
     ///
     /// `confirmed` must be true for DROP / TRUNCATE / unconditional DELETE|UPDATE
@@ -372,10 +392,16 @@ impl ConnectionRegistry {
     /// [`ConnectionError::NeedsConfirmation`]. `read_only` opens the SQLite
     /// stream handle without write access — MCP passes true (#2026).
     ///
+    /// `database` (#2109) is the object id's database segment for PG:
+    /// `Some` routes the stream through `pool_for` (sibling pool for a
+    /// non-default database), `None` — and every sqlite/mysql call — runs
+    /// on the main pool.
+    ///
     /// The DB-level gate is **SQLite-only**: pg/mysql run on pooled sessions
     /// the UI also writes through, so a per-query read-only transaction is
     /// not worth its weight there — `assert_read_only` above stays the only
     /// gate for those drivers. Callers must not assume uniform enforcement.
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_query(
         &self,
         id: &ConnectionId,
@@ -383,6 +409,7 @@ impl ConnectionRegistry {
         limit: Option<usize>,
         confirmed: bool,
         read_only: bool,
+        database: Option<&str>,
         // #2267: the pg/mysql branches hand the stream to the querya
         // runtime, whose future must be Send + 'static — the bound rides
         // through here. The sqlite branch stays plain sync.
@@ -400,9 +427,14 @@ impl ConnectionRegistry {
             // Server drivers: `read_only` is intentionally not plumbed —
             // pooled sessions are shared with UI writes, so the SQL-level
             // assert_read_only above is the only gate (#2026 review).
-            DriverKind::Postgres => {
-                self.with_postgres(id, |s| s.execute_streaming(sql, limit, emit))
-            }
+            DriverKind::Postgres => self.with_postgres(id, |s| match database {
+                // #2109: a db-scoped object id runs the stream on that
+                // database's pool — `pool_for` hands back the main pool
+                // when it IS the connected database.
+                Some(db) => s.execute_streaming_in(db, sql, limit, emit),
+                None => s.execute_streaming(sql, limit, emit),
+            }),
+            // MySQL ids stay flat — `database` is ignored.
             DriverKind::Mysql => self.with_mysql(id, |s| s.execute_streaming(sql, limit, emit)),
             DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
@@ -419,6 +451,34 @@ impl ConnectionRegistry {
         self.with_postgres(id, |s| {
             super::postgres_object_detail::fetch_detail(s, object_id)
         })
+    }
+
+    /// MySQL function / procedure detail (#2109 — Flutter MysqlRoutineView
+    /// parity).
+    pub fn mysql_object_detail(
+        &self,
+        id: &ConnectionId,
+        object_id: &str,
+    ) -> ConnectionResult<super::mysql_object_detail::MysqlObjectDetail> {
+        self.with_mysql(id, |s| {
+            super::mysql_object_detail::fetch_detail(s, object_id)
+        })
+    }
+
+    /// Postgres overview stats (#2109 — Flutter PostgresStatsView parity).
+    pub fn postgres_overview(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<super::postgres_stats::PostgresOverview> {
+        self.with_postgres(id, super::postgres_stats::fetch_overview)
+    }
+
+    /// MySQL overview stats (#2109 — Flutter MysqlStatsView parity).
+    pub fn mysql_overview(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<super::mysql_stats::MySqlOverview> {
+        self.with_mysql(id, super::mysql_stats::fetch_overview)
     }
 
     /// Driver-agnostic object tree for a live connection (SQLite first).
@@ -520,12 +580,21 @@ impl ConnectionRegistry {
     }
 
     /// ER diagram catalog (tables + FK edges). Optional neighbourhood around `focus`.
+    ///
+    /// `database` (#2109) is the object id's database segment: a db-scoped
+    /// id loads THAT database's catalog through `pool_for` (an ERD opened
+    /// from an analytics table must not preview the connection's database).
+    /// `None` — the ConnectionHome workspace-level call — keeps the main
+    /// pool, matching the Flutter parity (workspace-scoped to the
+    /// connection's database). Only the POOL SELECTION changes;
+    /// `postgres_erd::load_schema` keeps its `(pool, …)` shape.
     pub fn erd_schema(
         &self,
         id: &ConnectionId,
         schema: Option<&str>,
         focus: Option<&str>,
         depth: Option<u32>,
+        database: Option<&str>,
     ) -> ConnectionResult<super::erd::ErdSchema> {
         let depth = depth.unwrap_or(1) as usize;
         match self.driver_of(id).ok_or_else(|| ConnectionError::NotFound {
@@ -537,8 +606,24 @@ impl ConnectionRegistry {
                 })
             }),
             DriverKind::Postgres => self.with_postgres(id, |s| {
-                s.with_pool(|pool| {
-                    super::postgres_erd::load_schema(pool, schema, focus, depth)
+                // #2267: the hand-off future must be Send + 'static — the
+                // session handle, the database name and the filters are
+                // owned for the read (pool_for may CONNECT).
+                let session = s.clone_handle();
+                let database = database.map(str::to_owned);
+                let schema = schema.map(str::to_owned);
+                let focus = focus.map(str::to_owned);
+                runtime::block_on_handed_off(async move {
+                    let pool = match database.as_deref() {
+                        Some(db) => session.pool_for(db).await?,
+                        None => session.with_pool(|pool| Ok(pool.clone()))?,
+                    };
+                    super::postgres_erd::load_schema(
+                        &pool,
+                        schema.as_deref(),
+                        focus.as_deref(),
+                        depth,
+                    )
                 })
             }),
             DriverKind::Mysql => Err(ConnectionError::UnsupportedDriver {
@@ -728,7 +813,7 @@ mod tests {
             })
             .unwrap();
         let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, |_| Ok(()))
+            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, None, |_| Ok(()))
             .unwrap_err();
         match err {
             ConnectionError::SqlGuard { rule, .. } => {

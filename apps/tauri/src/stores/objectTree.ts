@@ -94,7 +94,9 @@ export function filterTree(nodes: TreeUiNode[], q: string): TreeUiNode[] {
 /* C50: the relation-kind set lives in shellNav — one spelling. */
 const isRelationKind = isRelationObjectKind;
 
-/** Collect tables/views under schemas (and Postgres folder groups). */
+/** Collect tables/views wherever they hang — under schemas, folder groups
+ * or (PG #2109) database → schema branches. The walk follows loaded
+ * children, so the extra database level needs no special case. */
 function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
   const out: TreeUiNode[] = [];
   function walk(nodes: TreeUiNode[]) {

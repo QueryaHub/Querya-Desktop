@@ -1,16 +1,20 @@
-//! Postgres object tree: schemas → folders → objects (Flutter pg tree parity).
+//! Postgres object tree: databases → schemas → folders → objects
+//! (Flutter pg tree parity, #2109).
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::object_tree::{
-    column_id, folder_id, named_object_id, parse_object_id, relation_child_id, relation_id,
-    schema_id, ObjectTreeProvider, ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
+    column_id, database_id, db_tool_id, folder_id, named_object_id, parse_object_id,
+    relation_child_id, relation_id, schemas_folder_id, schema_id, DbToolKind, ObjectTreeProvider,
+    ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
 };
 use super::postgres::PostgresSession;
 use super::runtime;
 use sqlx::Row;
 use std::fmt::Display;
+
+const DRIVER: DriverKind = DriverKind::Postgres;
 
 fn postgres_err(e: impl Display) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, e.to_string())
@@ -36,23 +40,45 @@ impl PostgresObjectTree {
     pub fn new(session: PostgresSession) -> Self {
         Self { session }
     }
+
+    /// #2109: resolve the database a query runs in and clone the session
+    /// handle for the hand-off future. PG ids are always db-scoped; the
+    /// fallback keeps the connected database for legacy callers.
+    fn db_of(&self, database: Option<&str>) -> (PostgresSession, String) {
+        let db = database.unwrap_or(self.session.database()).to_owned();
+        let session = self.session.clone_handle();
+        (session, db)
+    }
 }
 
 impl ObjectTreeProvider for PostgresObjectTree {
     fn list_children(&self, parent_id: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
         match parent_id {
-            None => self.list_schemas(),
+            None => self.list_databases(),
             Some(pid) => match parse_object_id(pid)? {
-                ParsedObjectId::Schema { schema, .. } => self.list_schema_folders(&schema),
-                ParsedObjectId::Folder { schema, folder, .. } => {
-                    self.list_folder_children(&schema, folder)
+                ParsedObjectId::Database { database, .. } => {
+                    self.list_database_children(&database)
                 }
+                ParsedObjectId::DbTool { .. } => Ok(vec![]),
+                ParsedObjectId::SchemasFolder { database, .. } => {
+                    self.list_schemas(Some(&database))
+                }
+                ParsedObjectId::Schema { database, schema, .. } => {
+                    self.list_schema_folders(database.as_deref(), &schema)
+                }
+                ParsedObjectId::Folder {
+                    database,
+                    schema,
+                    folder,
+                    ..
+                } => self.list_folder_children(database.as_deref(), &schema, folder),
                 ParsedObjectId::Relation {
+                    database,
                     kind,
                     schema,
                     name,
                     ..
-                } => self.list_columns_nodes(kind, &schema, &name),
+                } => self.list_columns_nodes(database.as_deref(), kind, &schema, &name),
                 ParsedObjectId::Column { .. }
                 | ParsedObjectId::Named { .. }
                 | ParsedObjectId::RelationChild { .. } => Ok(vec![]),
@@ -63,8 +89,12 @@ impl ObjectTreeProvider for PostgresObjectTree {
     fn describe(&self, object_id: &str) -> ConnectionResult<TableSchema> {
         match parse_object_id(object_id)? {
             ParsedObjectId::Relation {
-                kind, schema, name, ..
-            } => self.describe_relation(kind, &schema, &name),
+                database,
+                kind,
+                schema,
+                name,
+                ..
+            } => self.describe_relation(database.as_deref(), kind, &schema, &name),
             _ => Err(ConnectionError::invalid_config(
                 "describe expects table or view id",
             )),
@@ -73,17 +103,15 @@ impl ObjectTreeProvider for PostgresObjectTree {
 }
 
 impl PostgresObjectTree {
-    fn list_schemas(&self) -> ConnectionResult<Vec<SqlObjectNode>> {
+    /// #2109 — Flutter pg_tree parity: connections_panel_pg_tree.dart:3
+    /// (`_PgDatabasesNode` root). The non-template databases on the MAIN
+    /// pool; the mirror query is postgres_connection.dart's `listDatabases`.
+    fn list_databases(&self) -> ConnectionResult<Vec<SqlObjectNode>> {
         self.session.with_pool(|pool| {
             let pool = pool.clone();
             runtime::block_on_handed_off(async move {
                 let rows = sqlx::query(
-                    "SELECT nspname
-                     FROM pg_namespace
-                     WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-                       AND nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
-                       AND nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'
-                     ORDER BY nspname",
+                    "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname",
                 )
                 .fetch_all(&pool)
                 .await
@@ -94,9 +122,9 @@ impl PostgresObjectTree {
                     .map(|r| {
                         let name: String = r.get(0);
                         SqlObjectNode::new(
-                            schema_id(DriverKind::Postgres, &name),
+                            database_id(DRIVER, &name),
                             name,
-                            SqlObjectKind::Schema,
+                            SqlObjectKind::Database,
                             None,
                             None,
                         )
@@ -106,13 +134,109 @@ impl PostgresObjectTree {
         })
     }
 
-    fn list_schema_folders(&self, schema: &str) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let parent = schema_id(DriverKind::Postgres, schema);
+    /// #2109 — Flutter pg_tree parity: connections_panel_pg_tree.dart:161-198
+    /// (`_PgDatabaseNode`) — the Extensions and Foreign data tool rows come
+    /// FIRST, then the schemas. `DbToolKind::ALL` keeps that order
+    /// (Extensions, then ForeignData). #2109 review: the schemas hang
+    /// inside Flutter's "Schemas (N)" group row (`_PgSchemasNode`,
+    /// connections_panel_pg_tree.dart:189-198,313), not directly under the
+    /// database — the count rides the group's label.
+    fn list_database_children(&self, database: &str) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let parent = database_id(DRIVER, database);
+        let mut nodes: Vec<SqlObjectNode> = DbToolKind::ALL
+            .into_iter()
+            .map(|tool| {
+                SqlObjectNode::new(
+                    db_tool_id(DRIVER, tool, database),
+                    tool.label().to_owned(),
+                    tool.kind(),
+                    None,
+                    Some(parent.clone()),
+                )
+            })
+            .collect();
+        let schema_count = self.count_schemas(database)?;
+        nodes.push(SqlObjectNode::new(
+            schemas_folder_id(DRIVER, database),
+            format!("Schemas ({schema_count})"),
+            SqlObjectKind::Schemas,
+            None,
+            Some(parent),
+        ));
+        Ok(nodes)
+    }
+
+    /// #2109 review: the group label only needs the COUNT — `count(*)`
+    /// with list_schemas' exact nspname filter, so no rows leave the
+    /// server per database. The Schemas-folder expansion re-lists them
+    /// anyway: Flutter loads schemas eagerly per database
+    /// (connections_panel_pg_tree.dart `_PgDatabaseNode._loadSchemas`),
+    /// while the Tauri tree fetches lazily per node — one extra catalog
+    /// scan per expansion is the honest cost, and a provider-side cache
+    /// would go stale across Refresh.
+    fn count_schemas(&self, database: &str) -> ConnectionResult<i64> {
+        let (session, db) = self.db_of(Some(database));
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            sqlx::query_scalar(
+                "SELECT count(*)
+                 FROM pg_namespace
+                 WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                   AND nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
+                   AND nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'",
+            )
+            .fetch_one(&pool)
+            .await
+            .map_err(postgres_err)
+        })
+    }
+
+    /// The database's schema nodes — children of its "Schemas (N)" group
+    /// row (#2109), so `parent` is the group id, not the database id.
+    fn list_schemas(&self, database: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let (session, db) = self.db_of(database);
+        let parent = schemas_folder_id(DRIVER, &db);
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(
+                "SELECT nspname
+                 FROM pg_namespace
+                 WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                   AND nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
+                   AND nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'
+                 ORDER BY nspname",
+            )
+            .fetch_all(&pool)
+            .await
+            .map_err(postgres_err)?;
+
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let name: String = r.get(0);
+                    SqlObjectNode::new(
+                        schema_id(DRIVER, Some(&db), &name),
+                        name,
+                        SqlObjectKind::Schema,
+                        None,
+                        Some(parent.clone()),
+                    )
+                })
+                .collect())
+        })
+    }
+
+    fn list_schema_folders(
+        &self,
+        database: Option<&str>,
+        schema: &str,
+    ) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let parent = schema_id(DRIVER, database, schema);
         Ok(SchemaFolderKind::ALL
             .into_iter()
             .map(|folder| {
                 SqlObjectNode::new(
-                    folder_id(DriverKind::Postgres, schema, folder),
+                    folder_id(DRIVER, database, schema, folder),
                     folder.label().to_owned(),
                     SqlObjectKind::Folder,
                     Some(schema.to_owned()),
@@ -124,16 +248,20 @@ impl PostgresObjectTree {
 
     fn list_folder_children(
         &self,
+        database: Option<&str>,
         schema: &str,
         folder: SchemaFolderKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         match folder {
-            SchemaFolderKind::Tables => self.list_relations(schema, RelationFilter::Tables),
-            SchemaFolderKind::Views => self.list_relations(schema, RelationFilter::Views),
+            SchemaFolderKind::Tables => {
+                self.list_relations(database, schema, RelationFilter::Tables)
+            }
+            SchemaFolderKind::Views => self.list_relations(database, schema, RelationFilter::Views),
             SchemaFolderKind::MaterializedViews => {
-                self.list_relations(schema, RelationFilter::MaterializedViews)
+                self.list_relations(database, schema, RelationFilter::MaterializedViews)
             }
             SchemaFolderKind::Functions => self.list_named_objects(
+                database,
                 schema,
                 "SELECT DISTINCT p.proname
                  FROM pg_proc p
@@ -145,6 +273,7 @@ impl PostgresObjectTree {
                 SqlObjectKind::Function,
             ),
             SchemaFolderKind::Sequences => self.list_named_objects(
+                database,
                 schema,
                 "SELECT c.relname
                  FROM pg_class c
@@ -155,6 +284,7 @@ impl PostgresObjectTree {
                 SqlObjectKind::Sequence,
             ),
             SchemaFolderKind::Indexes => self.list_relation_children(
+                database,
                 schema,
                 "SELECT c.relname::text, i.relname::text
                  FROM pg_index x
@@ -168,6 +298,7 @@ impl PostgresObjectTree {
                 SqlObjectKind::Index,
             ),
             SchemaFolderKind::Triggers => self.list_relation_children(
+                database,
                 schema,
                 "SELECT c.relname::text, t.tgname::text
                  FROM pg_trigger t
@@ -180,6 +311,7 @@ impl PostgresObjectTree {
                 SqlObjectKind::Trigger,
             ),
             SchemaFolderKind::Types => self.list_named_objects(
+                database,
                 schema,
                 "SELECT t.typname::text
                  FROM pg_type t
@@ -195,9 +327,11 @@ impl PostgresObjectTree {
 
     fn list_relations(
         &self,
+        database: Option<&str>,
         schema: &str,
         filter: RelationFilter,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let (session, db) = self.db_of(database);
         let schema_owned = schema.to_owned();
         let sql = match filter {
             RelationFilter::Tables => {
@@ -226,125 +360,118 @@ impl PostgresObjectTree {
                  ORDER BY c.relname"
             }
         };
-        self.session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                let rows = sqlx::query(sql)
-                    .bind(&schema_owned)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(postgres_err)?;
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(sql)
+                .bind(&schema_owned)
+                .fetch_all(&pool)
+                .await
+                .map_err(postgres_err)?;
 
-                let parent = folder_id(DriverKind::Postgres, &schema_owned, filter.folder());
-                Ok(rows
-                    .into_iter()
-                    .map(|r| {
-                        let name: String = r.get(0);
-                        let relkind: String = r.get(1);
-                        let kind = match relkind.as_str() {
-                            "v" => SqlObjectKind::View,
-                            "m" => SqlObjectKind::MaterializedView,
-                            _ => SqlObjectKind::Table,
-                        };
-                        SqlObjectNode::new(
-                            relation_id(DriverKind::Postgres, kind, &schema_owned, &name),
-                            name,
-                            kind,
-                            Some(schema_owned.clone()),
-                            Some(parent.clone()),
-                        )
-                    })
-                    .collect())
-            })
+            let parent = folder_id(DRIVER, Some(&db), &schema_owned, filter.folder());
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let name: String = r.get(0);
+                    let relkind: String = r.get(1);
+                    let kind = match relkind.as_str() {
+                        "v" => SqlObjectKind::View,
+                        "m" => SqlObjectKind::MaterializedView,
+                        _ => SqlObjectKind::Table,
+                    };
+                    SqlObjectNode::new(
+                        relation_id(DRIVER, Some(&db), kind, &schema_owned, &name),
+                        name,
+                        kind,
+                        Some(schema_owned.clone()),
+                        Some(parent.clone()),
+                    )
+                })
+                .collect())
         })
     }
 
     fn list_named_objects(
         &self,
+        database: Option<&str>,
         schema: &str,
         sql: &str,
         folder: SchemaFolderKind,
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let (session, db) = self.db_of(database);
         let schema_owned = schema.to_owned();
         // #2267: the hand-off future must be Send + 'static — the SQL text
         // is owned for the read, not borrowed from the parameter.
         let sql = sql.to_owned();
-        self.session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                let rows = sqlx::query(&sql)
-                    .bind(&schema_owned)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(postgres_err)?;
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(&sql)
+                .bind(&schema_owned)
+                .fetch_all(&pool)
+                .await
+                .map_err(postgres_err)?;
 
-                let parent = folder_id(DriverKind::Postgres, &schema_owned, folder);
-                Ok(rows
-                    .into_iter()
-                    .map(|r| {
-                        let name: String = r.get(0);
-                        SqlObjectNode::new(
-                            named_object_id(DriverKind::Postgres, kind, &schema_owned, &name),
-                            name,
-                            kind,
-                            Some(schema_owned.clone()),
-                            Some(parent.clone()),
-                        )
-                    })
-                    .collect())
-            })
+            let parent = folder_id(DRIVER, Some(&db), &schema_owned, folder);
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let name: String = r.get(0);
+                    SqlObjectNode::new(
+                        named_object_id(DRIVER, Some(&db), kind, &schema_owned, &name),
+                        name,
+                        kind,
+                        Some(schema_owned.clone()),
+                        Some(parent.clone()),
+                    )
+                })
+                .collect())
         })
     }
 
     fn list_relation_children(
         &self,
+        database: Option<&str>,
         schema: &str,
         sql: &str,
         folder: SchemaFolderKind,
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let (session, db) = self.db_of(database);
         let schema_owned = schema.to_owned();
         // #2267: the hand-off future must be Send + 'static — the SQL text
         // is owned for the read, not borrowed from the parameter.
         let sql = sql.to_owned();
-        self.session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                let rows = sqlx::query(&sql)
-                    .bind(&schema_owned)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(postgres_err)?;
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(&sql)
+                .bind(&schema_owned)
+                .fetch_all(&pool)
+                .await
+                .map_err(postgres_err)?;
 
-                let parent = folder_id(DriverKind::Postgres, &schema_owned, folder);
-                Ok(rows
-                    .into_iter()
-                    .map(|r| {
-                        let table: String = r.get(0);
-                        let name: String = r.get(1);
-                        let label = format!("{table}.{name}");
-                        SqlObjectNode::new(
-                            relation_child_id(
-                                DriverKind::Postgres,
-                                kind,
-                                &schema_owned,
-                                &table,
-                                &name,
-                            ),
-                            label,
-                            kind,
-                            Some(schema_owned.clone()),
-                            Some(parent.clone()),
-                        )
-                    })
-                    .collect())
-            })
+            let parent = folder_id(DRIVER, Some(&db), &schema_owned, folder);
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let table: String = r.get(0);
+                    let name: String = r.get(1);
+                    let label = format!("{table}.{name}");
+                    SqlObjectNode::new(
+                        relation_child_id(DRIVER, Some(&db), kind, &schema_owned, &table, &name),
+                        label,
+                        kind,
+                        Some(schema_owned.clone()),
+                        Some(parent.clone()),
+                    )
+                })
+                .collect())
         })
     }
 
     fn list_columns_nodes(
         &self,
+        database: Option<&str>,
         kind: SqlObjectKind,
         schema: &str,
         table: &str,
@@ -352,135 +479,133 @@ impl PostgresObjectTree {
         // #2282 R9: the tree only shows column names — the full
         // describe_relation (per-column PK correlated subquery +
         // pg_get_expr defaults + format_type) stays for the detail view.
+        let (session, db) = self.db_of(database);
         let schema_owned = schema.to_owned();
         let table_owned = table.to_owned();
         // #2282 review: constrain the relation kind — the listing folders
         // query the same relkinds, so an expansion can only see the
         // relation the node was built from.
         let kinds = relation_kinds(kind);
-        let parent = relation_id(DriverKind::Postgres, kind, schema, table);
-        let names = self.session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                let rows = sqlx::query(
-                    "SELECT a.attname
-                     FROM pg_attribute a
-                     JOIN pg_class c ON c.oid = a.attrelid
-                     JOIN pg_namespace n ON n.oid = c.relnamespace
-                     WHERE n.nspname = $1
-                       AND c.relname = $2
-                       AND c.relkind::text = ANY($3)
-                       AND a.attnum > 0
-                       AND NOT a.attisdropped
-                     ORDER BY a.attnum",
-                )
-                .bind(&schema_owned)
-                .bind(&table_owned)
-                .bind(&kinds)
-                .fetch_all(&pool)
-                .await
-                .map_err(postgres_err)?;
-                let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-                Ok(names)
-            })
-        })?;
-        Ok(names
-            .into_iter()
-            .map(|name| {
-                SqlObjectNode::new(
-                    column_id(DriverKind::Postgres, kind, schema, table, &name),
-                    name,
-                    SqlObjectKind::Column,
-                    Some(schema.to_owned()),
-                    Some(parent.clone()),
-                )
-            })
-            .collect())
+        let parent = relation_id(DRIVER, Some(&db), kind, schema, table);
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(
+                "SELECT a.attname
+                 FROM pg_attribute a
+                 JOIN pg_class c ON c.oid = a.attrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = $1
+                   AND c.relname = $2
+                   AND c.relkind::text = ANY($3)
+                   AND a.attnum > 0
+                   AND NOT a.attisdropped
+                 ORDER BY a.attnum",
+            )
+            .bind(&schema_owned)
+            .bind(&table_owned)
+            .bind(&kinds)
+            .fetch_all(&pool)
+            .await
+            .map_err(postgres_err)?;
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    let name: String = r.get(0);
+                    SqlObjectNode::new(
+                        column_id(DRIVER, Some(&db), kind, &schema_owned, &table_owned, &name),
+                        name,
+                        SqlObjectKind::Column,
+                        Some(schema_owned.clone()),
+                        Some(parent.clone()),
+                    )
+                })
+                .collect())
+        })
     }
 
     fn describe_relation(
         &self,
+        database: Option<&str>,
         kind: SqlObjectKind,
         schema: &str,
         table: &str,
     ) -> ConnectionResult<TableSchema> {
+        let (session, db) = self.db_of(database);
         let schema = schema.to_owned();
         let table = table.to_owned();
         // #2282 review: same relkind constraint as the light query — a
         // same-named table/view pair must not merge into one detail.
         let kinds = relation_kinds(kind);
-        self.session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                let rows = sqlx::query(
-                    "SELECT a.attname,
-                            pg_catalog.format_type(a.atttypid, a.atttypmod),
-                            NOT a.attnotnull,
-                            COALESCE(
-                              (SELECT a2.attnum
-                               FROM pg_index i
-                               JOIN pg_attribute a2
-                                 ON a2.attrelid = i.indrelid AND a2.attnum = ANY (i.indkey)
-                               WHERE i.indrelid = c.oid AND i.indisprimary AND a2.attname = a.attname
-                               LIMIT 1),
-                              0
-                            ) AS pk_pos,
-                            pg_get_expr(ad.adbin, ad.adrelid)
-                     FROM pg_attribute a
-                     JOIN pg_class c ON c.oid = a.attrelid
-                     JOIN pg_namespace n ON n.oid = c.relnamespace
-                     LEFT JOIN pg_attrdef ad
-                       ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-                     WHERE n.nspname = $1
-                       AND c.relname = $2
-                       AND c.relkind::text = ANY($3)
-                       AND a.attnum > 0
-                       AND NOT a.attisdropped
-                     ORDER BY a.attnum",
-                )
-                .bind(&schema)
-                .bind(&table)
-                .bind(&kinds)
-                .fetch_all(&pool)
-                .await
-                .map_err(postgres_err)?;
+        runtime::block_on_handed_off(async move {
+            let pool = session.pool_for(&db).await?;
+            let rows = sqlx::query(
+                "SELECT a.attname,
+                        pg_catalog.format_type(a.atttypid, a.atttypmod),
+                        NOT a.attnotnull,
+                        COALESCE(
+                          (SELECT a2.attnum
+                           FROM pg_index i
+                           JOIN pg_attribute a2
+                             ON a2.attrelid = i.indrelid AND a2.attnum = ANY (i.indkey)
+                           WHERE i.indrelid = c.oid AND i.indisprimary AND a2.attname = a.attname
+                           LIMIT 1),
+                          0
+                        ) AS pk_pos,
+                        pg_get_expr(ad.adbin, ad.adrelid)
+                 FROM pg_attribute a
+                 JOIN pg_class c ON c.oid = a.attrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 LEFT JOIN pg_attrdef ad
+                   ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                 WHERE n.nspname = $1
+                   AND c.relname = $2
+                   AND c.relkind::text = ANY($3)
+                   AND a.attnum > 0
+                   AND NOT a.attisdropped
+                 ORDER BY a.attnum",
+            )
+            .bind(&schema)
+            .bind(&table)
+            .bind(&kinds)
+            .fetch_all(&pool)
+            .await
+            .map_err(postgres_err)?;
 
-                if rows.is_empty() {
-                    return Err(postgres_err(format!("relation {schema}.{table} not found")));
+            if rows.is_empty() {
+                return Err(postgres_err(format!("relation {schema}.{table} not found")));
+            }
+
+            let mut columns = Vec::with_capacity(rows.len());
+            let mut primary_keys = Vec::new();
+            for r in rows {
+                let name: String = r.get(0);
+                let data_type: String = r.get(1);
+                let is_nullable: bool = r.get(2);
+                let pk_pos: i32 = r.get(3);
+                let default_value: Option<String> = r.get(4);
+                let is_primary_key = pk_pos > 0;
+                if is_primary_key {
+                    primary_keys.push(name.clone());
                 }
+                columns.push(ColumnMeta {
+                    name,
+                    data_type,
+                    is_nullable,
+                    is_primary_key,
+                    primary_key_position: if is_primary_key {
+                        Some(pk_pos)
+                    } else {
+                        None
+                    },
+                    default_value,
+                });
+            }
 
-                let mut columns = Vec::with_capacity(rows.len());
-                let mut primary_keys = Vec::new();
-                for r in rows {
-                    let name: String = r.get(0);
-                    let data_type: String = r.get(1);
-                    let is_nullable: bool = r.get(2);
-                    let pk_pos: i32 = r.get(3);
-                    let default_value: Option<String> = r.get(4);
-                    let is_primary_key = pk_pos > 0;
-                    if is_primary_key {
-                        primary_keys.push(name.clone());
-                    }
-                    columns.push(ColumnMeta {
-                        name,
-                        data_type,
-                        is_nullable,
-                        is_primary_key,
-                        primary_key_position: if is_primary_key {
-                            Some(pk_pos)
-                        } else {
-                            None
-                        },
-                        default_value,
-                    });
-                }
-
-                Ok(TableSchema {
-                    table_name: table,
-                    schema: Some(schema),
-                    columns,
-                    primary_keys,
-                })
+            Ok(TableSchema {
+                table_name: table,
+                schema: Some(schema),
+                columns,
+                primary_keys,
             })
         })
     }
@@ -507,6 +632,7 @@ mod tests {
     use super::*;
     use crate::connection::manager::ConnectionSession;
     use crate::connection::postgres::{open_postgres, PostgresConnectParams};
+    use crate::connection::postgres_object_detail::{fetch_detail, PostgresObjectDetail};
 
     fn live_session() -> Option<PostgresSession> {
         if std::env::var_os("QUERYA_SKIP_PG").is_some() {
@@ -524,15 +650,138 @@ mod tests {
         .ok()
     }
 
+    /// #2109: the walk starts at the database level (querya + analytics on
+    /// the CI container), each database's children open with the Extensions
+    /// and Foreign data tool rows, and the shop.customers / functions /
+    /// indexes assertions keep working through the new depth.
     #[test]
-    fn live_postgres_tree_shop_schema() {
+    fn live_postgres_tree_databases_and_shop_schema() {
         let Some(session) = live_session() else {
             return;
         };
         let tree = PostgresObjectTree::new(session.clone_handle());
-        let schemas = tree.list_children(None).expect("schemas");
-        assert!(schemas.iter().any(|s| s.name == "shop"));
-        let shop = schemas.iter().find(|s| s.name == "shop").unwrap();
+
+        let databases = tree.list_children(None).expect("databases");
+        assert!(
+            databases.iter().any(|d| d.name == "querya"),
+            "querya database missing: {:?}",
+            databases.iter().map(|d| &d.name).collect::<Vec<_>>()
+        );
+        let querya = databases
+            .iter()
+            .find(|d| d.name == "querya")
+            .expect("querya db");
+        assert_eq!(querya.kind, SqlObjectKind::Database);
+        assert!(querya.expandable);
+        let analytics = databases
+            .iter()
+            .find(|d| d.name == "analytics")
+            .expect("analytics db");
+
+        // Tool rows FIRST (Flutter order), then the "Schemas (N)" group
+        // row that nests the database's schemas (#2109 review —
+        // connections_panel_pg_tree.dart:313 _PgSchemasNode parity).
+        let children = tree.list_children(Some(&querya.id)).expect("db children");
+        assert_eq!(children.first().map(|c| c.name.as_str()), Some("Extensions"));
+        assert_eq!(children.first().map(|c| c.kind), Some(SqlObjectKind::Extension));
+        assert_eq!(children.get(1).map(|c| c.name.as_str()), Some("Foreign data"));
+        assert_eq!(
+            children.get(1).map(|c| c.kind),
+            Some(SqlObjectKind::ForeignData)
+        );
+        let schemas_group = children
+            .iter()
+            .find(|c| c.kind == SqlObjectKind::Schemas)
+            .expect("Schemas (N) group row");
+        assert!(schemas_group.expandable);
+        let schemas = tree
+            .list_children(Some(&schemas_group.id))
+            .expect("schemas");
+        assert_eq!(
+            schemas_group.name,
+            format!("Schemas ({})", schemas.len()),
+            "group label count drifts from the schema list"
+        );
+        let shop = schemas
+            .iter()
+            .find(|c| c.name == "shop" && c.kind == SqlObjectKind::Schema)
+            .expect("shop schema");
+        assert!(
+            schemas
+                .iter()
+                .any(|c| c.name == "public" && c.kind == SqlObjectKind::Schema),
+            "public schema missing under querya"
+        );
+
+        // The sibling database reads through its own pool — the CI seed
+        // gives analytics a metrics schema.
+        let analytics_children = tree
+            .list_children(Some(&analytics.id))
+            .expect("analytics children");
+        let analytics_schemas_group = analytics_children
+            .iter()
+            .find(|c| c.kind == SqlObjectKind::Schemas)
+            .expect("analytics Schemas group");
+        let analytics_schemas = tree
+            .list_children(Some(&analytics_schemas_group.id))
+            .expect("analytics schemas");
+        assert!(
+            analytics_schemas
+                .iter()
+                .any(|c| c.name == "metrics" && c.kind == SqlObjectKind::Schema),
+            "metrics schema missing under analytics"
+        );
+
+        // #2109 bonus: walk INTO the sibling database and describe one of
+        // its relations — list_relations + describe both route through
+        // pool_for, so this proves the sibling-pool path end-to-end (the
+        // CI seed's 02_analytics.sql gives analytics a metrics.daily_sales).
+        let metrics = analytics_schemas
+            .iter()
+            .find(|c| c.name == "metrics")
+            .expect("metrics schema");
+        let metrics_folders = tree.list_children(Some(&metrics.id)).expect("metrics folders");
+        let metrics_tables_folder = metrics_folders
+            .iter()
+            .find(|f| f.name == "Tables")
+            .expect("metrics Tables folder");
+        let metrics_tables = tree
+            .list_children(Some(&metrics_tables_folder.id))
+            .expect("metrics tables");
+        let daily_sales = metrics_tables
+            .iter()
+            .find(|t| t.name == "daily_sales")
+            .expect("daily_sales table");
+        let metrics_desc = tree.describe(&daily_sales.id).expect("describe daily_sales");
+        assert!(
+            metrics_desc.primary_keys.iter().any(|k| k == "day"),
+            "daily_sales PK missing: {:?}",
+            metrics_desc.primary_keys
+        );
+
+        // The tool-row details resolve (#2109): plpgsql exists in every
+        // database; the CI seed creates no FDWs, so an empty list is fine.
+        let ext_detail = fetch_detail(&session, &children[0].id).expect("extension detail");
+        match ext_detail {
+            PostgresObjectDetail::Extensions {
+                database,
+                rows,
+                ..
+            } => {
+                assert_eq!(database, "querya");
+                assert!(
+                    rows.iter().any(|r| r.name == "plpgsql"),
+                    "plpgsql missing from {:?}",
+                    rows.iter().map(|r| &r.name).collect::<Vec<_>>()
+                );
+            }
+            other => panic!("expected Extensions, got {other:?}"),
+        }
+        let fdw_detail = fetch_detail(&session, &children[1].id).expect("fdw detail");
+        match fdw_detail {
+            PostgresObjectDetail::ForeignData { .. } => {},
+            other => panic!("expected ForeignData, got {other:?}"),
+        }
 
         let folders = tree.list_children(Some(&shop.id)).expect("folders");
         let names: Vec<_> = folders.iter().map(|f| f.name.as_str()).collect();

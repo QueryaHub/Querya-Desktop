@@ -2,7 +2,8 @@ use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     DriverKind,
-    ErdSchema, MongoFindResult, PostgresObjectDetail, RedisKeyMeta, RedisKeyView,
+    ErdSchema, MongoFindResult, MysqlObjectDetail, MySqlOverview, PostgresObjectDetail,
+    PostgresOverview, RedisKeyMeta, RedisKeyView,
     RedisScanPage, RedisScanPageWithMetas,
     SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
@@ -1127,7 +1128,37 @@ pub async fn db_postgres_object_detail(
     registry.postgres_object_detail(&id, &object_id)
 }
 
-/// Shim: schema names via object tree roots.
+/// MySQL function / procedure detail (#2109).
+#[tauri::command]
+pub async fn db_mysql_object_detail(
+    id: ConnectionId,
+    object_id: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MysqlObjectDetail, ConnectionError> {
+    registry.mysql_object_detail(&id, &object_id)
+}
+
+/// Postgres overview stats (#2109) — the per-database rows ride inside
+/// `PostgresOverview.databases`.
+#[tauri::command]
+pub async fn db_postgres_overview(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<PostgresOverview, ConnectionError> {
+    registry.postgres_overview(&id)
+}
+
+/// MySQL overview stats (#2109).
+#[tauri::command]
+pub async fn db_mysql_overview(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MySqlOverview, ConnectionError> {
+    registry.mysql_overview(&id)
+}
+
+/// Shim: schema names via object tree roots. (#2109: the PG tree root is
+/// the database level now — for PG this shim answers database names.)
 #[tauri::command]
 pub fn db_list_schemas(
     id: ConnectionId,
@@ -1151,7 +1182,7 @@ pub fn db_list_tables(
     // list_children there. Other drivers keep the scan (their legacy
     // callers were sqlite anyway).
     let main_id = if registry.driver_of(&id) == Some(DriverKind::Sqlite) {
-        Some(crate::connection::schema_id(DriverKind::Sqlite, "main"))
+        Some(crate::connection::schema_id(DriverKind::Sqlite, None, "main"))
     } else {
         registry
             .list_children(&id, None)?
@@ -1200,19 +1231,30 @@ pub async fn db_sqlite_overview(
 }
 
 /// ER diagram catalog: tables/views + FK edges (optional neighbourhood).
+///
+/// `object_id` (#2109): when the ERD was opened from a tree object, its
+/// id routes the catalog load to that object's PG database — the
+/// connection-level call (no object id) keeps the connection's own
+/// database, matching the Flutter workspace-scoped ERD parity.
 #[tauri::command]
 pub async fn db_erd_schema(
     id: ConnectionId,
     schema: Option<String>,
     focus: Option<String>,
     depth: Option<u32>,
+    object_id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ErdSchema, ConnectionError> {
+    let database = match object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
     registry.erd_schema(
         &id,
         schema.as_deref(),
         focus.as_deref(),
         depth,
+        database.as_deref(),
     )
 }
 
@@ -1235,16 +1277,24 @@ pub async fn db_execute_query(
     sql: String,
     limit: Option<u32>,
     confirmed: Option<bool>,
+    // #2109: the selected object's id — a db-scoped PG id routes the
+    // stream to that database's pool (table previews under a
+    // non-default database). Absent → the connection's own database.
+    object_id: Option<String>,
     on_event: Channel<crate::connection::QueryEvent>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<(), ConnectionError> {
     let limit = limit.map(|n| n as usize);
     let confirmed = confirmed.unwrap_or(false);
+    let database = match object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
     // The UI stream handle keeps write access — DML runs here too
     // (#2026; MCP passes read_only=true from its own call site).
     // #2267: the closure is owned + Send — the hand-off future outlives
     // this frame, so the channel moves in instead of being borrowed.
-    registry.execute_query(&id, &sql, limit, confirmed, false, move |ev| {
+    registry.execute_query(&id, &sql, limit, confirmed, false, database.as_deref(), move |ev| {
         on_event
             .send(ev)
             .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))
