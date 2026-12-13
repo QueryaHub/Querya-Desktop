@@ -206,6 +206,26 @@ pub fn install_archive(
     let manifest = parse_manifest(&entries)?;
     manifest.validate_engines(app_version)?;
 
+    // #2376: the sandbox policy gates the install (docs contract) — a
+    // database_driver without a sandbox block, or with one the policy
+    // rejects, is a Preview listing: recognized, reported, not installed.
+    if manifest.ext_type.as_deref() == Some("database_driver") {
+        let violations = match &manifest.sandbox {
+            Some(sandbox) => sandbox.policy_errors(),
+            None => vec![
+                "the sandbox policy requires a sandbox block for database_driver installs"
+                    .to_owned(),
+            ],
+        };
+        if !violations.is_empty() {
+            return Err(format!(
+                "sandbox policy for {}: {}",
+                manifest.id,
+                violations.join("; ")
+            ));
+        }
+    }
+
     // The id becomes a path exactly once — validated above (#2318 review).
     let ext_dir = install_dir_for(root, &manifest.id)?;
     // Staging/backup names derive from the hash ALONE: two ids that share
@@ -457,6 +477,58 @@ mod tests {
         // Nothing landed: the install directory holds no staging residue.
         assert!(!root.join("querya.sample").exists());
         remove_dir_all_recursive(&root).ok();
+    }
+
+    /// #2376: the sandbox policy gates the install — a database_driver
+    /// without a sandbox block, or with one the policy rejects, is a
+    /// Preview listing: recognized, reported, not installed.
+    #[test]
+    fn a_driver_without_a_passing_sandbox_block_is_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-installer-gate-{}", std::process::id()));
+        let no_block = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.nd-driver","name":"ND","version":"1.0.0","type":"database_driver","main":"querya-ext-nd"}"# as &[u8],
+                ),
+                ("querya-ext-nd", b"x"),
+            ],
+        );
+        let err = install_archive(&no_block, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("no sandbox block");
+        assert!(err.contains("sandbox policy"), "{err}");
+        assert!(err.contains("sandbox block"), "{err}");
+
+        let rejected = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.bad-driver","name":"B","version":"1.0.0","type":"database_driver","main":"querya-ext-bad","sandbox":{"engine":"wasm"}}"# as &[u8],
+                ),
+                ("querya-ext-bad", b"x"),
+            ],
+        );
+        let err = install_archive(&rejected, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("rejected block");
+        assert!(err.contains("engine"), "{err}");
+
+        // A script extension is not gated by the driver policy.
+        let script = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.plain-script","name":"S","version":"1.0.0","type":"script","main":"querya-ext-s"}"# as &[u8],
+                ),
+                ("querya-ext-s", b"x"),
+            ],
+        );
+        install_archive(&script, None, &dir.join("root"), "0.4.0", None)
+            .expect("the script installs ungated");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

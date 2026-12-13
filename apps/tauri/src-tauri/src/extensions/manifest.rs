@@ -6,12 +6,20 @@
 //! its `engines.querya_desktop` range is checked against the app version.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The manifest format this build reads (Flutter:
 /// `ExtensionManifest.currentManifestVersion`).
 pub const CURRENT_MANIFEST_VERSION: i64 = 1;
+
+/// The documented `type` vocabulary (docs/extension-manifest.md): only
+/// `database_driver` gets the OS-process sandbox and runs under the
+/// tester; `theme` ships no executable; `script` is the sidecar shape
+/// (the hello-panel sample). An unknown type is a warning, not a parse
+/// error — the vocabulary stays open (#2376).
+pub const KNOWN_TYPES: &[&str] = &["database_driver", "theme", "script"];
 
 fn default_manifest_version() -> i64 {
     CURRENT_MANIFEST_VERSION
@@ -44,8 +52,9 @@ pub struct ExtensionManifest {
     #[serde(default)]
     pub capabilities: Option<ManifestCapabilities>,
     /// Contributions block (#2304): the palette commands, validated
-    /// against the `ext.` prefix rule.
-    #[serde(default)]
+    /// against the `ext.` prefix rule. `contributes` is the documented
+    /// alias (docs/extension-manifest.md).
+    #[serde(default, alias = "contributes")]
     pub contributions: Option<ManifestContributions>,
     /// The extension's kind — the wire text (`database_driver`, `script`,
     /// `theme`, …). #2375: the driver session routes on it; the vocabulary
@@ -54,6 +63,182 @@ pub struct ExtensionManifest {
     /// consumes (#2376 owns the rest of the consumption).
     #[serde(rename = "type", default)]
     pub ext_type: Option<String>,
+    /// Marketplace listing — the docs contract
+    /// (docs/extension-manifest.md): these ride along, never silently
+    /// dropped (#2376). `icon` is a path inside the archive.
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub preview: Option<String>,
+    /// The sandbox policy block (#2376): drivers declare it; the policy
+    /// validator decides install-ability (docs: a driver without the
+    /// block, or with one the policy rejects, is a Preview listing).
+    #[serde(default)]
+    pub sandbox: Option<ManifestSandbox>,
+    /// Unknown top-level fields — surfaced as scan warnings, never silent
+    /// (#2376): the docs contract is the allowlist.
+    #[serde(default, flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// The documented sandbox policy caps (docs/extension-manifest.md): the
+/// numbers the app enforces on a declared block.
+pub const MAX_SANDBOX_SCRATCH_MB: i64 = 100;
+pub const MAX_SANDBOX_MEMORY_MB: i64 = 512;
+pub const MAX_SANDBOX_MAX_OPEN_FILES: i64 = 64;
+
+/// The documented network permission modes.
+pub const SANDBOX_NETWORK_MODES: &[&str] = &["connection_host_only", "none"];
+
+/// The sandbox policy block (docs/extension-manifest.md "The sandbox
+/// block"): the execution engine, the permissions it requests, and the
+/// policy validator that decides install-ability (#2376).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestSandbox {
+    /// `process` — the OS-process sandbox (bwrap/seatbelt). `wasm` and
+    /// `quickjs` are reserved for embedded scripts; the policy rejects
+    /// them today.
+    #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<ManifestSandboxPermissions>,
+    /// `secretsStore` — camelCase INSIDE the block (the clickhouse driver
+    /// ships it; the flutter model predates the key).
+    #[serde(default, rename = "secretsStore")]
+    pub secrets_store: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ManifestSandboxPermissions {
+    #[serde(default)]
+    pub network: Option<ManifestSandboxNetwork>,
+    #[serde(default)]
+    pub filesystem: Option<ManifestSandboxFilesystem>,
+    #[serde(default)]
+    pub resources: Option<ManifestSandboxResources>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ManifestSandboxNetwork {
+    /// `connection_host_only` — sockets to the user-configured host only;
+    /// `none` — no sockets at all (the theme/parser shape).
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub allow_ssl: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ManifestSandboxFilesystem {
+    /// Quota for the read-write scratch, MB — the policy caps it.
+    #[serde(default)]
+    pub scratch_mb: Option<i64>,
+    /// Only `scratch_only` is supported today.
+    #[serde(default)]
+    pub access: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ManifestSandboxResources {
+    /// Hard RAM limit for the plugin process, MB — the policy caps it.
+    #[serde(default)]
+    pub memory_mb: Option<i64>,
+    /// Maximum open file descriptors — the policy caps it.
+    #[serde(default)]
+    pub max_open_files: Option<i64>,
+    /// Optional per-extension request timeout, seconds — the host honours
+    /// it for the session's calls (#2376).
+    #[serde(default)]
+    pub timeout_seconds: Option<i64>,
+}
+
+impl ManifestSandbox {
+    /// Policy violations — empty means the block is installable. A driver
+    /// without this block, or with violations, is a Preview listing that
+    /// cannot be installed (docs contract).
+    pub fn policy_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        if let Some(engine) = self.engine.as_deref() {
+            if engine != "process" {
+                errors.push(format!(
+                    "sandbox engine {engine:?} — only \"process\" runs under                      the OS sandbox today (wasm/quickjs are reserved for                      embedded scripts)"
+                ));
+            }
+        }
+        if let Some(permissions) = &self.permissions {
+            if let Some(mode) = permissions.network.as_ref().and_then(|n| n.mode.as_deref()) {
+                if !SANDBOX_NETWORK_MODES.contains(&mode) {
+                    errors.push(format!(
+                        "sandbox network mode {mode:?} — expected                          \"connection_host_only\" or \"none\""
+                    ));
+                }
+            }
+            if let Some(filesystem) = &permissions.filesystem {
+                if let Some(access) = filesystem.access.as_deref() {
+                    if access != "scratch_only" {
+                        errors.push(format!(
+                            "sandbox filesystem access {access:?} — only                              \"scratch_only\" is supported"
+                        ));
+                    }
+                }
+                if let Some(mb) = filesystem.scratch_mb {
+                    if mb > MAX_SANDBOX_SCRATCH_MB {
+                        errors.push(format!(
+                            "sandbox scratch_mb {mb} exceeds the                              {MAX_SANDBOX_SCRATCH_MB} MB cap"
+                        ));
+                    }
+                }
+            }
+            if let Some(resources) = &permissions.resources {
+                if let Some(mb) = resources.memory_mb {
+                    if mb > MAX_SANDBOX_MEMORY_MB {
+                        errors.push(format!(
+                            "sandbox memory_mb {mb} exceeds the                              {MAX_SANDBOX_MEMORY_MB} MB cap"
+                        ));
+                    }
+                }
+                if let Some(files) = resources.max_open_files {
+                    if files > MAX_SANDBOX_MAX_OPEN_FILES {
+                        errors.push(format!(
+                            "sandbox max_open_files {files} exceeds the                              {MAX_SANDBOX_MAX_OPEN_FILES} cap"
+                        ));
+                    }
+                }
+            }
+        }
+        errors
+    }
+
+    /// Whether the declared network permission asks for sockets: `none`
+    /// → no network; anything else (including a missing block) keeps the
+    /// host's share-net default — the current behaviour, and what a
+    /// driver's `connection_host_only` needs (flutter parity: the runner
+    /// hardcodes `--share-net` because DB drivers need TCP/TLS).
+    pub fn wants_network(&self) -> bool {
+        self.permissions
+            .as_ref()
+            .and_then(|p| p.network.as_ref())
+            .and_then(|n| n.mode.as_deref())
+            .is_none_or(|mode| mode != "none")
+    }
+
+    /// The manifest-declared per-extension call timeout, seconds (#2376).
+    pub fn timeout_seconds(&self) -> Option<i64> {
+        self.permissions
+            .as_ref()
+            .and_then(|p| p.resources.as_ref())
+            .and_then(|r| r.timeout_seconds)
+    }
 }
 
 /// The recognized capability flags — the documented vocabulary (#2304,
@@ -401,6 +586,84 @@ mod tests {
         assert_eq!(commands[0].id, "ext.helloPanel.open");
         // The aliases fan-out survives the gate (#2304 review).
         assert_eq!(commands[0].aliases, ["sdui", "hello"]);
+    }
+
+    /// The clickhouse driver's exact sandbox shape (#2376): every
+    /// documented field parses, the policy accepts it, and the network
+    /// mode + timeout feed the host.
+    #[test]
+    fn the_sandbox_policy_consumes_the_documented_block() {
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"queryahub.clickhouse-driver","type":"database_driver","sandbox":{"engine":"process","permissions":{"network":{"mode":"connection_host_only","allow_ssl":true},"filesystem":{"scratch_mb":100,"access":"scratch_only"},"resources":{"memory_mb":256,"max_open_files":64,"timeout_seconds":600}},"secretsStore":true}}"#,
+        )
+        .expect("parses");
+        let sandbox = m.sandbox.as_ref().expect("sandbox");
+        assert!(
+            sandbox.policy_errors().is_empty(),
+            "{:?}",
+            sandbox.policy_errors()
+        );
+        assert_eq!(sandbox.secrets_store, Some(true));
+        assert!(sandbox.wants_network());
+        assert_eq!(sandbox.timeout_seconds(), Some(600));
+    }
+
+    #[test]
+    fn the_policy_rejects_what_the_docs_cap() {
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","type":"database_driver","sandbox":{"engine":"wasm","permissions":{"network":{"mode":"lan"},"filesystem":{"access":"read_write","scratch_mb":500},"resources":{"memory_mb":9999,"max_open_files":999}}}}"#,
+        )
+        .expect("parses");
+        let errors = m.sandbox.as_ref().unwrap().policy_errors();
+        assert!(errors.iter().any(|e| e.contains("engine")), "{errors:?}");
+        assert!(
+            errors.iter().any(|e| e.contains("network mode")),
+            "{errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("scratch_only")),
+            "{errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("scratch_mb")),
+            "{errors:?}"
+        );
+        assert!(errors.iter().any(|e| e.contains("memory_mb")), "{errors:?}");
+        assert!(
+            errors.iter().any(|e| e.contains("max_open_files")),
+            "{errors:?}"
+        );
+        // network "none" → no sockets; a missing block keeps the default.
+        let none = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","sandbox":{"permissions":{"network":{"mode":"none"}}}}"#,
+        )
+        .unwrap();
+        assert!(!none.sandbox.as_ref().unwrap().wants_network());
+        let bare = ExtensionManifest::parse(r#"{"manifestVersion":1,"id":"x"}"#).unwrap();
+        assert!(bare.sandbox.is_none());
+    }
+
+    #[test]
+    fn listing_fields_and_the_contributes_alias_parse() {
+        let m = ExtensionManifest::parse(
+            r#"{"manifestVersion":1,"id":"x","name":"N","version":"1.0.0","type":"script","description":"D","icon":"assets/icon.svg","homepage":"https://example.test","license":"MIT","tags":["db"],"preview":"p.png","contributes":{"commands":[{"id":"ext.x"}]}}"#,
+        )
+        .expect("parses");
+        assert_eq!(m.description.as_deref(), Some("D"));
+        assert_eq!(m.icon.as_deref(), Some("assets/icon.svg"));
+        assert_eq!(m.homepage.as_deref(), Some("https://example.test"));
+        assert_eq!(m.license.as_deref(), Some("MIT"));
+        assert_eq!(m.tags, ["db"]);
+        assert_eq!(m.preview.as_deref(), Some("p.png"));
+        // `contributes` is the documented alias of `contributions`.
+        assert!(m.contributions.is_some());
+        // Unknown top-level fields land in the extras map — the scan
+        // surfaces them as warnings (#2376), never silence.
+        let extra =
+            ExtensionManifest::parse(r#"{"manifestVersion":1,"id":"x","futureField":42}"#).unwrap();
+        assert_eq!(extra.extra.get("futureField"), Some(&serde_json::json!(42)));
+        // The documented type vocabulary is exactly three entries.
+        assert_eq!(KNOWN_TYPES, ["database_driver", "theme", "script"]);
     }
 
     /// The Rust known-set mirrors the Flutter `ExtensionCapabilities`
