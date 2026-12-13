@@ -85,7 +85,17 @@ pub fn fetch_detail(
             let mut definition = None;
             if column_count > 2 {
                 if let Ok(text) = decode_text(row, 2) {
-                    if !text.trim().is_empty() {
+                    let trimmed = text.trim();
+                    // Security review: accept column 2 only when it
+                    // actually LOOKS like the DDL — a future SHOW CREATE
+                    // shape that puts something else at index 2 falls
+                    // through to the keyword scan instead of rendering
+                    // as the definition.
+                    if !trimmed.is_empty()
+                        && trimmed
+                            .get(..6)
+                            .is_some_and(|head| head.eq_ignore_ascii_case("CREATE"))
+                    {
                         definition = Some(text);
                     }
                 }
@@ -95,10 +105,16 @@ pub fn fetch_detail(
                     let Ok(text) = decode_text(row, i) else {
                         continue;
                     };
+                    // Security review: the '(' requirement keeps a
+                    // routine NAMED like a keyword (`create_function_helper`
+                    // — column 0 of SHOW CREATE) from masquerading as the
+                    // DDL; a real definition always carries the routine's
+                    // parameter list.
                     let upper = text.to_uppercase();
-                    if upper.contains("CREATE PROCEDURE")
-                        || upper.contains("CREATE DEFINER")
-                        || upper.contains("CREATE FUNCTION")
+                    if text.contains('(')
+                        && (upper.contains("CREATE PROCEDURE")
+                            || upper.contains("CREATE DEFINER")
+                            || upper.contains("CREATE FUNCTION"))
                     {
                         definition = Some(text);
                         break;
