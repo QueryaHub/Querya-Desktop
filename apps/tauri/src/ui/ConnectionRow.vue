@@ -68,11 +68,15 @@ async function onRelationClick(node: TreeUiNode) {
    * DISCONNECTED connection, and its tail runs nav.selectConnection —
    * which CLEARS selectedObject. selectObject must land AFTER select()
    * settles, or the first tree click snapped the workspace back to
-   * ConnectionHome. select() never rejects (its ensureConnected catch
-   * selects the connection anyway, stores/connections.ts select), so
-   * no try/catch here — the click still opens the object on a failed
-   * connect. */
-  await connections.select(props.conn.id);
+   * ConnectionHome. The store-level generation token inside select()
+   * (#2109 review, security round) makes the verdict authoritative
+   * across components: a newer click supersedes this run, a connection
+   * deleted mid-connect resolves false — both bail before writing, and
+   * the token covers rows of DIFFERENT ConnectionRow instances too.
+   * select() itself never rejects (its ensureConnected catch selects
+   * the connection anyway) — the object opens on a failed connect. */
+  const settled = await connections.select(props.conn.id);
+  if (!settled) return;
   nav.selectObject({
     connectionId: props.conn.id,
     name: node.name,
