@@ -64,7 +64,7 @@ jobs:
           cache-to: type=gha,mode=max
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=Querya Desktop dev container (Flutter ${{ steps.flutter.outputs.version }} + Linux desktop toolchain)
+            org.opencontainers.image.description=Querya Desktop dev container (Flutter ${{ steps.flutter.outputs.version }} + Linux desktop toolchain + Tauri node/pnpm/rust/webkit2gtk)
             org.opencontainers.image.licenses=MIT
 
       - name: Smoke test
@@ -76,6 +76,12 @@ jobs:
           docker run --rm querya-devcontainer:test docker --version
           docker run --rm querya-devcontainer:test docker compose version
           docker run --rm querya-devcontainer:test bash -c 'clang --version && cmake --version && ninja --version && pkg-config --exists gtk+-3.0 libsecret-1'
+          docker run --rm querya-devcontainer:test rustc --version
+          docker run --rm querya-devcontainer:test cargo --version
+          docker run --rm querya-devcontainer:test node --version
+          docker run --rm querya-devcontainer:test pnpm --version
+          docker run --rm querya-devcontainer:test bash -c 'pkg-config --exists webkit2gtk-4.1 && pkg-config --modversion webkit2gtk-4.1'
+          docker run --rm querya-devcontainer:test bash -c 'command -v xdotool >/dev/null && command -v import >/dev/null && sqlite3 --version && convert --version | head -n1 && fc-list | grep -q .'
 
       - name: Push
         if: github.event_name != 'pull_request'
@@ -90,5 +96,5 @@ jobs:
             ${{ env.IMAGE }}:flutter-${{ steps.flutter.outputs.version }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=Querya Desktop dev container (Flutter ${{ steps.flutter.outputs.version }} + Linux desktop toolchain)
+            org.opencontainers.image.description=Querya Desktop dev container (Flutter ${{ steps.flutter.outputs.version }} + Linux desktop toolchain + Tauri node/pnpm/rust/webkit2gtk)
             org.opencontainers.image.licenses=MIT
