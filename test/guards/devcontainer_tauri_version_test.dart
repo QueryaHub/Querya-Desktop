@@ -66,5 +66,16 @@ void main() {
       isNot(contains('RUST_VERSION=')),
       reason: "a baked rust pin drifts from CI's floating stable toolchain",
     );
+
+    // tauri-ci gates on `cargo clippy -D warnings`, and the rustup minimal
+    // profile excludes clippy/rustfmt — the container must request them or
+    // the CI gate cannot run inside it (security review round 1 on #2370).
+    expect(ci, contains('cargo clippy'),
+        reason: 'tauri-ci lost its clippy gate?');
+    expect(
+      dockerfile,
+      matches(RegExp(r'--component\s+[\w,]*clippy[\w,]*')),
+      reason: 'the image must carry clippy for CI\'s -D warnings gate',
+    );
   });
 }
