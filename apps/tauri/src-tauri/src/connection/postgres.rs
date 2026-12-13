@@ -354,7 +354,9 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
         return Err(ConnectionError::invalid_config("postgres host is empty"));
     }
     if database.is_empty() {
-        return Err(ConnectionError::invalid_config("postgres database is empty"));
+        return Err(ConnectionError::invalid_config(
+            "postgres database is empty",
+        ));
     }
     if user.is_empty() {
         return Err(ConnectionError::invalid_config("postgres user is empty"));
@@ -366,18 +368,14 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
     // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
     // wins over the URL's own `?sslmode=` (the form is the source of truth).
     let ssl_from_form = match params.ssl_mode.as_deref() {
-        Some(raw) => Some(
-            super::ssl::pg_ssl_mode(raw)
-                .map_err(ConnectionError::invalid_config)?,
-        ),
+        Some(raw) => Some(super::ssl::pg_ssl_mode(raw).map_err(ConnectionError::invalid_config)?),
         None => None,
     };
 
     // Also accept full URLs in host for power users (`postgres://…`).
     let opts = if host.contains("://") {
-        let mut opts = PgConnectOptions::from_str(host).map_err(|e| {
-            ConnectionError::invalid_config(format!("invalid postgres url: {e}"))
-        })?;
+        let mut opts = PgConnectOptions::from_str(host)
+            .map_err(|e| ConnectionError::invalid_config(format!("invalid postgres url: {e}")))?;
         // Persisted URLs are stripped of userinfo by the command layer and the
         // form fields are the source of truth (#2021) — re-apply them so a
         // stripped URL + resolved password/user still connects.
@@ -412,10 +410,8 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
     // The pool carries the #2022 server-side cancellation hook
     // (`pg_pool_options`); the options are kept on the session so #2109's
     // sibling pools clone them per database.
-    let pool = runtime::block_on(async {
-        pg_pool_options(4).connect_with(opts.clone()).await
-    })
-    .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+    let pool = runtime::block_on(async { pg_pool_options(4).connect_with(opts.clone()).await })
+        .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
     runtime::block_on(async {
         sqlx::query("SELECT 1")
@@ -447,11 +443,8 @@ mod tests {
     /// Tokio context the bare test-harness thread does not have.
     fn lazy_pool(database: &str) -> PgPool {
         runtime::block_on(async move {
-            PgPoolOptions::new().connect_lazy_with(
-                PgConnectOptions::new()
-                    .host("127.0.0.1")
-                    .database(database),
-            )
+            PgPoolOptions::new()
+                .connect_lazy_with(PgConnectOptions::new().host("127.0.0.1").database(database))
         })
     }
 
@@ -490,7 +483,10 @@ mod tests {
             "the cap is full, db0 sits at the FRONT"
         );
         let evicted = cache
-            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .insert(
+                &format!("db{SIBLING_POOL_CACHE_LIMIT}"),
+                lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")),
+            )
             .expect("the overflowing insert evicts");
         assert_eq!(
             evicted.connect_options().get_database(),
@@ -515,7 +511,10 @@ mod tests {
         insert_n(&mut cache, SIBLING_POOL_CACHE_LIMIT);
         assert!(cache.get("db0").is_some());
         let evicted = cache
-            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .insert(
+                &format!("db{SIBLING_POOL_CACHE_LIMIT}"),
+                lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")),
+            )
             .expect("the overflowing insert evicts");
         assert_eq!(
             evicted.connect_options().get_database(),
@@ -536,7 +535,10 @@ mod tests {
         // Drift: a stale recency entry in FRONT of every real pool.
         cache.recency.insert(0, "ghost".to_owned());
         let evicted = cache
-            .insert(&format!("db{SIBLING_POOL_CACHE_LIMIT}"), lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")))
+            .insert(
+                &format!("db{SIBLING_POOL_CACHE_LIMIT}"),
+                lazy_pool(&format!("db{SIBLING_POOL_CACHE_LIMIT}")),
+            )
             .expect("the overflowing insert evicts");
         assert_eq!(
             evicted.connect_options().get_database(),

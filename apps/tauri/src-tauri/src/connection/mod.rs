@@ -5,6 +5,7 @@ mod error;
 mod id;
 mod introspect;
 pub(crate) mod manager;
+pub(crate) mod mongo;
 pub(crate) mod mysql;
 mod mysql_object_detail;
 mod mysql_object_tree;
@@ -18,17 +19,16 @@ mod postgres_object_tree;
 pub(crate) mod postgres_query;
 mod postgres_stats;
 mod query;
-pub(crate) mod mongo;
 pub(crate) mod redis;
 pub(crate) mod runtime;
 mod smoke_slice;
 mod sql_guard;
-pub(crate) mod ssl;
 mod sqlite;
 mod sqlite_erd;
 mod sqlite_introspect;
 mod sqlite_object_tree;
 pub(crate) mod sqlite_query;
+pub(crate) mod ssl;
 pub(crate) mod url_sanitize;
 
 /// Statement / execution timeout for streaming queries (#2022).
@@ -71,18 +71,18 @@ pub(crate) fn with_query_timeout_env<T>(secs: &str, f: impl FnOnce() -> T) -> T 
 
 pub use erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
 pub use error::ConnectionError;
-pub use sql_guard::assert_read_only;
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
-pub use object_tree::{schema_id, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
+pub use mongo::MongoFindResult;
 pub use mysql_object_detail::MysqlObjectDetail;
 pub use mysql_stats::MySqlOverview;
+pub use object_tree::{schema_id, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
 pub use postgres_object_detail::PostgresObjectDetail;
 pub use postgres_stats::PostgresOverview;
 pub use query::QueryEvent;
-pub use mongo::MongoFindResult;
 pub use redis::{
     RedisDbKeyspace, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
 };
+pub use sql_guard::assert_read_only;
 pub use sqlite_introspect::SqliteOverview;

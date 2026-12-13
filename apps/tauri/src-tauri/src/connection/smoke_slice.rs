@@ -28,9 +28,7 @@ fn connect_introspect_query_fixture() {
         })
         .expect("connect fixture");
 
-    let schemas = reg
-        .with_sqlite(&id, |s| s.list_schemas())
-        .expect("schemas");
+    let schemas = reg.with_sqlite(&id, |s| s.list_schemas()).expect("schemas");
     assert_eq!(schemas, vec!["main".to_string()]);
 
     let tables = reg.with_sqlite(&id, |s| s.list_tables()).expect("tables");

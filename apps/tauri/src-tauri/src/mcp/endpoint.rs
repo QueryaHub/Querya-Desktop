@@ -30,11 +30,7 @@ impl McpEndpoint {
         #[cfg(target_os = "windows")]
         {
             let base = std::env::var("LOCALAPPDATA")
-                .or_else(|_| {
-                    std::env::var("USERPROFILE").map(|h| {
-                        format!("{h}\\AppData\\Local")
-                    })
-                })
+                .or_else(|_| std::env::var("USERPROFILE").map(|h| format!("{h}\\AppData\\Local")))
                 .unwrap_or_else(|_| ".".into());
             return PathBuf::from(base).join("Querya").join("mcp-endpoint.json");
         }

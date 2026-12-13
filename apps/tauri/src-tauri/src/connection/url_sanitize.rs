@@ -39,7 +39,7 @@ fn userinfo_and_tail(raw: &str) -> Option<(&str, &str)> {
     let authority = &rest[..delim];
     if let Some(at) = authority.rfind('@') {
         // Everything after the cutting '@' is host + path + query.
-        return Some((&rest[..at], &rest[at + "@" .len()..]));
+        return Some((&rest[..at], &rest[at + "@".len()..]));
     }
     // Fallback: cut at the last '@' anywhere in the remainder. The tail then
     // starts at the real host; everything before it is userinfo. Fire only
@@ -48,11 +48,9 @@ fn userinfo_and_tail(raw: &str) -> Option<(&str, &str)> {
     // no), and an '@' in the plain path stays untouched (`redis://h/2@x`).
     let at = rest.rfind('@')?;
     let userinfo = &rest[..at];
-    let host_and_tail = &rest[at + "@" .len()..];
+    let host_and_tail = &rest[at + "@".len()..];
     let colon = userinfo.find(':')?;
-    if userinfo
-        .find('/')
-        .is_some_and(|slash| slash < colon)
+    if userinfo.find('/').is_some_and(|slash| slash < colon)
         || host_and_tail.is_empty()
         || host_and_tail.contains(char::is_whitespace)
     {
@@ -112,7 +110,7 @@ pub fn with_password(raw: &str, user: Option<&str>, password: &str) -> String {
     let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(auth_end);
     let host_part = match authority.rfind('@') {
-        Some(at) => &authority[at + "@" .len()..],
+        Some(at) => &authority[at + "@".len()..],
         None => authority,
     };
     let user = user.filter(|s| !s.is_empty()).map(pct_encode);
@@ -198,10 +196,7 @@ mod tests {
             strip_userinfo("postgres://user:s3cret@db.example.com:5432/app?sslmode=require"),
             "postgres://db.example.com:5432/app?sslmode=require"
         );
-        assert_eq!(
-            strip_userinfo("mysql://u:p@h:3306/db"),
-            "mysql://h:3306/db"
-        );
+        assert_eq!(strip_userinfo("mysql://u:p@h:3306/db"), "mysql://h:3306/db");
         // Password-only userinfo (redis ACL style).
         assert_eq!(strip_userinfo("redis://:pw@h:6379/2"), "redis://h:6379/2");
         assert_eq!(
@@ -230,7 +225,10 @@ mod tests {
         assert_eq!(strip_userinfo("redis://h/2@x"), "redis://h/2@x");
         // A ':' AFTER the first '/' means the '@' belongs to the path, not
         // to userinfo (`db/app:x@y` keeps its shape) — review tightening.
-        assert_eq!(strip_userinfo("postgres://db/app:x@y"), "postgres://db/app:x@y");
+        assert_eq!(
+            strip_userinfo("postgres://db/app:x@y"),
+            "postgres://db/app:x@y"
+        );
     }
 
     #[test]
@@ -317,11 +315,7 @@ mod tests {
         // #2021) reads it as an already-encoded '@' — that is the documented
         // trade-off, covered by `with_password_is_idempotent_for_encoded_secrets`.
         for s in ["", "p@ss:word/", "plain", "%zz", "100%", "ключ", "a b%c"] {
-            assert_eq!(
-                pct_decode(&pct_encode(s)),
-                s,
-                "round trip failed for {s:?}"
-            );
+            assert_eq!(pct_decode(&pct_encode(s)), s, "round trip failed for {s:?}");
         }
     }
 }

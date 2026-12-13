@@ -175,24 +175,20 @@ impl MysqlObjectTree {
                     .collect::<ConnectionResult<_>>()?;
 
                 let mut all = relations;
-                all.extend(
-                    routines
-                        .into_iter()
-                        .filter_map(|(name, routine_type)| {
-                            let kind = match routine_type.as_str() {
-                                "PROCEDURE" => SqlObjectKind::Procedure,
-                                "FUNCTION" => SqlObjectKind::Function,
-                                _ => return None,
-                            };
-                            Some(SqlObjectNode::new(
-                                named_object_id(DRIVER, None, kind, &schema, &name),
-                                name,
-                                kind,
-                                Some(schema.clone()),
-                                Some(parent_id.clone()),
-                            ))
-                        }),
-                );
+                all.extend(routines.into_iter().filter_map(|(name, routine_type)| {
+                    let kind = match routine_type.as_str() {
+                        "PROCEDURE" => SqlObjectKind::Procedure,
+                        "FUNCTION" => SqlObjectKind::Function,
+                        _ => return None,
+                    };
+                    Some(SqlObjectNode::new(
+                        named_object_id(DRIVER, None, kind, &schema, &name),
+                        name,
+                        kind,
+                        Some(schema.clone()),
+                        Some(parent_id.clone()),
+                    ))
+                }));
                 Ok(all)
             })
         })
@@ -372,8 +368,7 @@ mod tests {
             .unwrap_or(3306);
         let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
         let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
-        let password =
-            std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
         Some(MysqlConnectParams {
             host,
             port,
@@ -534,7 +529,7 @@ mod tests {
                     .execute(pool)
                     .await
                     {
-                        Ok(_) => {},
+                        Ok(_) => {}
                         // Error 1419 (binlogged CREATE FUNCTION without
                         // SUPER). The `DatabaseError` trait only exposes
                         // the SQLSTATE ("HY000"), so the guard matches
@@ -543,7 +538,7 @@ mod tests {
                         // pre-empted by DETERMINISTIC).
                         Err(e) if e.to_string().contains("1419 (") => {
                             function_seeded = false;
-                        },
+                        }
                         Err(e) => return Err(e),
                     }
                     Ok::<(), sqlx::Error>(())
@@ -587,20 +582,18 @@ mod tests {
             // Functions (connections_panel_mysql.dart:546-566), not
             // alphabetical.
             assert!(
-                relations
-                    .iter()
-                    .position(|r| r.id == routine_proc.id)
+                relations.iter().position(|r| r.id == routine_proc.id)
                     < relations.iter().position(|r| r.id == found.id),
                 "the procedure must be listed before the function"
             );
             routine_fn = Some(found.clone());
         } else {
-            eprintln!("skip the function assertions: no root could flip the trust flag (error 1419)");
+            eprintln!(
+                "skip the function assertions: no root could flip the trust flag (error 1419)"
+            );
         }
 
-        let columns = tree
-            .list_children(Some(&probe.id))
-            .expect("columns decode");
+        let columns = tree.list_children(Some(&probe.id)).expect("columns decode");
         let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, vec!["id", "label", "note"]);
 
@@ -630,7 +623,7 @@ mod tests {
                     definition.to_uppercase().contains("PROCEDURE"),
                     "definition lacks the CREATE keyword: {definition}",
                 );
-            },
+            }
         }
 
         // #2109 review: the function detail must resolve the DDL too —
@@ -638,11 +631,9 @@ mod tests {
         // CREATE-prefix scan would surface the routine's own name and
         // fail the FUNCTION keyword below.
         if let Some(routine_fn) = routine_fn {
-            let fn_detail = crate::connection::mysql_object_detail::fetch_detail(
-                &session,
-                &routine_fn.id,
-            )
-            .expect("function detail");
+            let fn_detail =
+                crate::connection::mysql_object_detail::fetch_detail(&session, &routine_fn.id)
+                    .expect("function detail");
             match fn_detail {
                 crate::connection::mysql_object_detail::MysqlObjectDetail::Routine {
                     routine_type,
@@ -654,7 +645,7 @@ mod tests {
                         definition.to_uppercase().contains("FUNCTION"),
                         "definition lacks the CREATE keyword: {definition}",
                     );
-                },
+                }
             }
         }
 
