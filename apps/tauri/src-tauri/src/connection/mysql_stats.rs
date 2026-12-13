@@ -36,6 +36,11 @@ pub struct MySqlOverview {
     pub innodb_buffer_pool_size: i64,
     pub datadir: String,
     pub character_set_server: String,
+    /// #2109 review — the Server card carries Flutter's Collation and Port
+    /// rows too (mysql_stats_view.dart:552-573; the values ride the
+    /// SHOW GLOBAL VARIABLES map mysql_connection.dart:834-835 reads).
+    pub collation_server: String,
+    pub port: String,
     pub schemas: Vec<MySqlSchemaStats>,
 }
 
@@ -77,8 +82,12 @@ pub fn fetch_overview(session: &MysqlSession) -> ConnectionResult<MySqlOverview>
             let var_num = |key: &str| var(key).trim().parse::<i64>().unwrap_or(0);
 
             let schema_rows = sqlx::query(
+                // #2109 review: SUM of BIGINT UNSIGNED columns is DECIMAL in
+                // MySQL — sqlx cannot decode that as i64 (error: "SQL type
+                // DECIMAL"), so the CAST pins it back to SIGNED.
                 "SELECT TABLE_SCHEMA AS name,
-                        COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) AS size_bytes,
+                        CAST(COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) AS SIGNED)
+                          AS size_bytes,
                         COUNT(*) AS table_count
                  FROM information_schema.TABLES
                  WHERE TABLE_SCHEMA NOT IN
@@ -117,6 +126,10 @@ pub fn fetch_overview(session: &MysqlSession) -> ConnectionResult<MySqlOverview>
                 innodb_buffer_pool_size: var_num("innodb_buffer_pool_size"),
                 datadir: var("datadir"),
                 character_set_server: var("character_set_server"),
+                // #2109 review — mysql_stats_view.dart:552-573 Server card:
+                // Collation and Port rows next to the charset.
+                collation_server: var("collation_server"),
+                port: var("port"),
                 schemas,
             })
         })
