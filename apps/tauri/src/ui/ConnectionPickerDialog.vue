@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
@@ -24,6 +24,19 @@ const emit = defineEmits<{
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
+
+function onKey(e: KeyboardEvent) {
+  // C127: window-level Escape with an open guard — the focus trap is
+  // Tab-only, and the overlay @keydown misses clicks on non-focusable
+  // copy (the hint text). Every other overlay wires this.
+  if (!props.open) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    emit("close");
+  }
+}
+onMounted(() => window.addEventListener("keydown", onKey, true));
+onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
