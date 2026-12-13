@@ -1526,6 +1526,13 @@ pub fn ext_hello_panel_executable() -> Result<String, String> {
 pub fn ext_extension_executable(id: String) -> Result<String, String> {
     let scan = crate::extensions::registry::scan(env!("CARGO_PKG_VERSION"));
     if let Some(ext) = scan.installed.iter().find(|e| e.id == id) {
+        // #2376 review: the placeholder executable of a mainless theme is
+        // not a spawn surface — the gate is explicit, not a type check.
+        if !ext.spawns {
+            return Err(format!(
+                "extension {id} ships no executable — it is not a spawn surface"
+            ));
+        }
         return Ok(ext.executable.display().to_string());
     }
     crate::extensions::paths::sidecar_for_extension(&id)

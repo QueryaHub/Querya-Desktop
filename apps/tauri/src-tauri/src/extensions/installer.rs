@@ -210,6 +210,21 @@ pub fn install_archive(
     // database_driver without a sandbox block, or with one the policy
     // rejects, is a Preview listing: recognized, reported, not installed.
     if manifest.ext_type.as_deref() == Some("database_driver") {
+        // #2376 review: install success implies catalog visibility — the
+        // scan skips a driverless database_driver with a reason, so the
+        // install refuses it with the same one (a driverless driver could
+        // never resolve through the driver session).
+        let drivers = manifest
+            .contributions
+            .as_ref()
+            .map(|c| c.drivers.len())
+            .unwrap_or(0);
+        if drivers == 0 {
+            return Err(format!(
+                "{}: database_driver without contributions.drivers — the manifest names no driver",
+                manifest.id
+            ));
+        }
         let violations = match &manifest.sandbox {
             Some(sandbox) => sandbox.policy_errors(),
             None => vec![
@@ -315,6 +330,7 @@ pub fn install_archive(
         version: manifest.version.clone(),
         publisher: manifest.publisher.clone(),
         path: ext_dir.clone(),
+        spawns: !main.trim().is_empty(),
         executable: ext_dir.join(main),
         sdui_panels: manifest
             .capabilities
@@ -491,7 +507,7 @@ mod tests {
             &[
                 (
                     "manifest.json",
-                    br#"{"manifestVersion":1,"id":"querya.nd-driver","name":"ND","version":"1.0.0","type":"database_driver","main":"querya-ext-nd"}"# as &[u8],
+                    br#"{"manifestVersion":1,"id":"querya.nd-driver","name":"ND","version":"1.0.0","type":"database_driver","main":"querya-ext-nd","contributions":{"drivers":[{"driverId":"nd"}]}}"# as &[u8],
                 ),
                 ("querya-ext-nd", b"x"),
             ],
@@ -506,7 +522,7 @@ mod tests {
             &[
                 (
                     "manifest.json",
-                    br#"{"manifestVersion":1,"id":"querya.bad-driver","name":"B","version":"1.0.0","type":"database_driver","main":"querya-ext-bad","sandbox":{"engine":"wasm"}}"# as &[u8],
+                    br#"{"manifestVersion":1,"id":"querya.bad-driver","name":"B","version":"1.0.0","type":"database_driver","main":"querya-ext-bad","contributions":{"drivers":[{"driverId":"bad"}]},"sandbox":{"engine":"wasm"}}"# as &[u8],
                 ),
                 ("querya-ext-bad", b"x"),
             ],
@@ -514,6 +530,22 @@ mod tests {
         let err = install_archive(&rejected, None, &dir.join("root"), "0.4.0", None)
             .expect_err("rejected block");
         assert!(err.contains("engine"), "{err}");
+
+        // #2376 review: install success implies catalog visibility — a
+        // driverless database_driver refuses with the scan's own reason.
+        let driverless = zip_with(
+            &dir,
+            &[
+                (
+                    "manifest.json",
+                    br#"{"manifestVersion":1,"id":"querya.empty-driver","name":"E","version":"1.0.0","type":"database_driver","main":"querya-ext-e","sandbox":{"engine":"process"}}"# as &[u8],
+                ),
+                ("querya-ext-e", b"x"),
+            ],
+        );
+        let err = install_archive(&driverless, None, &dir.join("root"), "0.4.0", None)
+            .expect_err("driverless");
+        assert!(err.contains("names no driver"), "{err}");
 
         // A script extension is not gated by the driver policy.
         let script = zip_with(
