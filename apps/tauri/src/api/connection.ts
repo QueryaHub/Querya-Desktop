@@ -42,6 +42,13 @@ export type SqlObjectNode = {
   schema?: string | null;
   parent_id?: string | null;
   expandable: boolean;
+  /**
+   * #2109 review — the PG database the node's query ran against, set on
+   * schema-level and deeper nodes (Rust mirror: SqlObjectNode.database).
+   * Absent for mysql (its schema already carries the name), sqlite and
+   * Database-root nodes.
+   */
+  database?: string | null;
 };
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */

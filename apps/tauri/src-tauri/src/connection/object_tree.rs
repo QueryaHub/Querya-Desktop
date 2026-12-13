@@ -209,6 +209,14 @@ pub struct SqlObjectNode {
     pub kind: SqlObjectKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
+    /// #2109 review — the PG database this node belongs to: the database
+    /// the node's own query ran against, so a UI can disambiguate two
+    /// same-named schemas under different databases without parsing the id.
+    /// `None` for Database nodes (their name IS the database) and for the
+    /// flat sqlite/mysql trees (mysql's `schema` field already IS the
+    /// database; sqlite is single-file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub expandable: bool,
@@ -227,9 +235,20 @@ impl SqlObjectNode {
             name,
             kind,
             schema,
+            // #2109 review: builders keep the 5-arg `new` stable — only
+            // the PG tree sets a database, via [`with_database`].
+            database: None,
             parent_id,
             expandable: kind.is_expandable(),
         }
+    }
+
+    /// #2109 review — builder-style database segment: the PG tree stamps
+    /// each node with the database its query ran against (Database nodes
+    /// and the flat sqlite/mysql providers keep `None`).
+    pub fn with_database(mut self, database: Option<String>) -> Self {
+        self.database = database;
+        self
     }
 }
 

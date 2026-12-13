@@ -355,7 +355,7 @@ fn opt_text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::mysql::{open_mysql, MysqlConnectParams, MysqlSession};
+    use crate::connection::mysql::{open_mysql, MysqlConnectParams};
 
     /// MySQL 8 reports information_schema strings as VARBINARY (#2268):
     /// every `Row::get::<String>` in the tree used to panic, and the
@@ -385,69 +385,84 @@ mod tests {
         })
     }
 
-    /// #2109 review: seeds `querya_tree_probe_fn` on a server whose binlog
-    /// policy rejects CREATE FUNCTION for the non-SUPER test user (error
-    /// 1419 — the CI mysql:8.0 and the local querya-mysql both run
-    /// `log_bin_trust_function_creators = 0`). Tries root with the test
-    /// password, then "root" (the CI container's `MYSQL_ROOT_PASSWORD`);
-    /// returns the session that seeded it, so the teardown drops through
-    /// the same owner — querya cannot drop a root-owned routine (error
-    /// 1227). `None` when no user could seed: the function assertions
-    /// degrade like a server-less skip.
-    fn seed_probe_function(base: &MysqlConnectParams) -> Option<MysqlSession> {
+    /// #2109 review: flips `log_bin_trust_function_creators` on a root
+    /// session so CREATE FUNCTION succeeds for the non-SUPER test user
+    /// (error 1419 otherwise — the CI mysql:8.0 and the local
+    /// querya-mysql both run `log_bin_trust_function_creators = 0`).
+    /// The function must be TEST-USER-owned for the detail assertion:
+    /// a root-owned function shows `Create Function: NULL` to the other
+    /// user (verified on mysql:8.0 and 8.4), which is what the old
+    /// root-fallback seeding hit. Tries root with the test password,
+    /// then "root" (the CI container's `MYSQL_ROOT_PASSWORD`); `false`
+    /// when no root could connect — CREATE FUNCTION then hits 1419 and
+    /// the function assertions degrade to a skip like a server-less one.
+    fn enable_function_creators(base: &MysqlConnectParams) -> bool {
         if base.user == "root" {
-            // The main session IS root — its 1419 already stands.
-            return None;
+            // The main session IS root — its SUPER stands.
+            return true;
         }
         let mut passwords = vec![base.password.clone().unwrap_or_default()];
         if passwords[0] != "root" {
             passwords.push("root".to_string());
         }
-        for password in passwords {
+        passwords.iter().any(|password| {
             let Ok(session) = open_mysql(MysqlConnectParams {
                 host: base.host.clone(),
                 port: base.port,
                 database: base.database.clone(),
                 user: "root".to_string(),
-                password: Some(password),
+                password: Some(password.clone()),
                 id: None,
                 ssl_mode: None,
             }) else {
-                continue;
+                return false;
             };
-            let seeded = session
+            session
                 .with_pool(|pool| {
                     runtime::block_on(async {
-                        sqlx::raw_sql(
-                            "CREATE FUNCTION IF NOT EXISTS querya_tree_probe_fn()
-                             RETURNS INT
-                             DETERMINISTIC
-                             RETURN 1",
-                        )
-                        .execute(pool)
-                        .await?;
+                        sqlx::query("SET GLOBAL log_bin_trust_function_creators = 1")
+                            .execute(pool)
+                            .await?;
+                        // #2109 review: clear a stale probe of ANY owner
+                        // first — a root-owned leftover from a run that
+                        // died mid-walk hides its DDL from the test user
+                        // (`Create Function: NULL`), and the seed's
+                        // CREATE FUNCTION IF NOT EXISTS would keep it.
+                        // (The test user cannot drop what it never owned
+                        // — error 1227.)
+                        sqlx::raw_sql("DROP FUNCTION IF EXISTS create_tree_probe_fn")
+                            .execute(pool)
+                            .await?;
                         Ok::<(), sqlx::Error>(())
                     })
                     .map_err(mysql_err)
                 })
-                .is_ok();
-            if seeded {
-                return Some(session);
-            }
-        }
-        None
+                .is_ok()
+        })
     }
 
     /// Seeds a probe table AND a procedure/function so all four decode
     /// paths run against real information_schema rows, then walks
     /// schemas → relations → columns → describe and the routine detail.
     /// Every step used to be a panic site; the routines are #2109.
+    /// #2109 review: both routines are deliberately named `create_*` —
+    /// column 0 of SHOW CREATE is the routine's own name, and a
+    /// CREATE-prefix scan from column 0 used to surface the name instead
+    /// of the DDL for any `create_…` routine (mysql_object_detail.rs).
     #[test]
     fn live_mysql_tree_survives_varbinary_metadata() {
         let Some(params) = live_params() else {
             eprintln!("skip mysql tree live test (QUERYA_SKIP_MYSQL)");
             return;
         };
+        // #2109 review: the test user's CREATE FUNCTION needs
+        // log_bin_trust_function_creators (error 1419 on a binlogged
+        // server without it) — flip it through a root session first so
+        // the probe function is TEST-USER-owned; a root-owned function
+        // hides its DDL from the test user (`Create Function: NULL`),
+        // which is what the detail assertion needs. When no root could
+        // connect, the seed below degrades the function assertions.
+        enable_function_creators(&params);
         let session = match open_mysql(params) {
             Ok(s) => s,
             Err(e) => {
@@ -456,6 +471,23 @@ mod tests {
             }
         };
         let tree = MysqlObjectTree::new(session.clone_handle());
+
+        // #2109 review: drop a leftover probe first — a run that died
+        // mid-walk (or an older seed owned by root, whose `Create
+        // Function: NULL` hides the DDL from the test user) would
+        // otherwise make `CREATE FUNCTION IF NOT EXISTS` keep the stale
+        // ownership.
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    sqlx::raw_sql("DROP FUNCTION IF EXISTS create_tree_probe_fn")
+                        .execute(pool)
+                        .await?;
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(mysql_err)
+            })
+            .expect("drop stale probe function");
 
         let mut function_seeded = true;
         session
@@ -480,7 +512,7 @@ mod tests {
                     // compound BEGIN...END body is one statement, so
                     // raw_sql handles it.
                     sqlx::raw_sql(
-                        "CREATE PROCEDURE IF NOT EXISTS querya_tree_probe_proc()
+                        "CREATE PROCEDURE IF NOT EXISTS create_tree_probe_proc()
                          BEGIN
                            SELECT 1;
                          END",
@@ -490,11 +522,11 @@ mod tests {
                     // #2109 review: 1419 — CREATE FUNCTION also needs
                     // SUPER (or log_bin_trust_function_creators=1) on a
                     // binlogged server, which the non-SUPER `querya` user
-                    // on CI and locally lacks; the root fallback below
-                    // seeds it, and the function assertions degrade when
-                    // even root cannot.
+                    // on CI and locally lacks; enable_function_creators
+                    // above flipped the flag through root, and the
+                    // function assertions degrade when even root cannot.
                     match sqlx::raw_sql(
-                        "CREATE FUNCTION IF NOT EXISTS querya_tree_probe_fn()
+                        "CREATE FUNCTION IF NOT EXISTS create_tree_probe_fn()
                          RETURNS INT
                          DETERMINISTIC
                          RETURN 1",
@@ -520,15 +552,6 @@ mod tests {
             })
             .expect("seed probe table");
 
-        // #2109 review: the 1419 fallback — the helper returns the root
-        // session when it seeded the function (the teardown drops it
-        // through the same owner; error 1227 otherwise).
-        let fn_session = if function_seeded {
-            None
-        } else {
-            live_params().and_then(|p| seed_probe_function(&p))
-        };
-
         // #2268's panic site: SCHEMA_NAME arrives as VARBINARY.
         let schemas = tree.list_children(None).expect("schemas decode");
         assert!(!schemas.is_empty(), "expected a non-system schema");
@@ -550,15 +573,16 @@ mod tests {
         // #2109: the routines surface next to the tables.
         let routine_proc = relations
             .iter()
-            .find(|r| r.name == "querya_tree_probe_proc")
+            .find(|r| r.name == "create_tree_probe_proc")
             .expect("probe procedure listed");
         assert!(matches!(routine_proc.kind, SqlObjectKind::Procedure));
-        if function_seeded || fn_session.is_some() {
-            let routine_fn = relations
+        let mut routine_fn: Option<SqlObjectNode> = None;
+        if function_seeded {
+            let found = relations
                 .iter()
-                .find(|r| r.name == "querya_tree_probe_fn")
+                .find(|r| r.name == "create_tree_probe_fn")
                 .expect("probe function listed");
-            assert!(matches!(routine_fn.kind, SqlObjectKind::Function));
+            assert!(matches!(found.kind, SqlObjectKind::Function));
             // #2109 review: Flutter's group order — Procedures lead
             // Functions (connections_panel_mysql.dart:546-566), not
             // alphabetical.
@@ -566,11 +590,12 @@ mod tests {
                 relations
                     .iter()
                     .position(|r| r.id == routine_proc.id)
-                    < relations.iter().position(|r| r.id == routine_fn.id),
+                    < relations.iter().position(|r| r.id == found.id),
                 "the procedure must be listed before the function"
             );
+            routine_fn = Some(found.clone());
         } else {
-            eprintln!("skip the function assertions: no user could seed it (error 1419)");
+            eprintln!("skip the function assertions: no root could flip the trust flag (error 1419)");
         }
 
         let columns = tree
@@ -608,36 +633,46 @@ mod tests {
             },
         }
 
-        // #2109 review: the root-owned function drops through the session
-        // that seeded it — querya cannot drop it (error 1227 SYSTEM_USER).
-        if let Some(root) = fn_session.as_ref() {
-            root.with_pool(|pool| {
-                runtime::block_on(async {
-                    sqlx::raw_sql("DROP FUNCTION IF EXISTS querya_tree_probe_fn")
-                        .execute(pool)
-                        .await?;
-                    Ok::<(), sqlx::Error>(())
-                })
-                .map_err(mysql_err)
-            })
-            .expect("drop probe function (root session)");
+        // #2109 review: the function detail must resolve the DDL too —
+        // both probes are named `create_*`, so the old column-0
+        // CREATE-prefix scan would surface the routine's own name and
+        // fail the FUNCTION keyword below.
+        if let Some(routine_fn) = routine_fn {
+            let fn_detail = crate::connection::mysql_object_detail::fetch_detail(
+                &session,
+                &routine_fn.id,
+            )
+            .expect("function detail");
+            match fn_detail {
+                crate::connection::mysql_object_detail::MysqlObjectDetail::Routine {
+                    routine_type,
+                    definition,
+                    ..
+                } => {
+                    assert_eq!(routine_type, "function");
+                    assert!(
+                        definition.to_uppercase().contains("FUNCTION"),
+                        "definition lacks the CREATE keyword: {definition}",
+                    );
+                },
+            }
         }
 
         session
             .with_pool(|pool| {
                 runtime::block_on(async {
                     // #2109 review: error 1295 again — the routine drops
-                    // need the unprepared protocol too. The function the
-                    // root session seeded already dropped above; the
-                    // owned-or-absent cases settle on IF EXISTS here.
-                    sqlx::raw_sql("DROP PROCEDURE IF EXISTS querya_tree_probe_proc")
+                    // need the unprepared protocol too. The function is
+                    // test-user-owned now (enable_function_creators
+                    // flipped the trust flag), so the old owner-matched
+                    // root fallback (error 1227) is gone; the
+                    // not-seeded case settles on IF EXISTS.
+                    sqlx::raw_sql("DROP PROCEDURE IF EXISTS create_tree_probe_proc")
                         .execute(pool)
                         .await?;
-                    if fn_session.is_none() {
-                        sqlx::raw_sql("DROP FUNCTION IF EXISTS querya_tree_probe_fn")
-                            .execute(pool)
-                            .await?;
-                    }
+                    sqlx::raw_sql("DROP FUNCTION IF EXISTS create_tree_probe_fn")
+                        .execute(pool)
+                        .await?;
                     sqlx::query("DROP TABLE IF EXISTS querya_tree_probe")
                         .execute(pool)
                         .await?;
