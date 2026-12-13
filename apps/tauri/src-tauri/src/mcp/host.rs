@@ -165,10 +165,7 @@ impl McpController {
     }
 
     pub fn status(&self) -> Result<McpStatus, McpError> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| McpError::Poisoned)?;
+        let guard = self.inner.lock().map_err(|_| McpError::Poisoned)?;
         let path = McpEndpoint::default_path();
         match guard.as_ref() {
             Some(h) => Ok(McpStatus::Running {
@@ -199,10 +196,7 @@ impl McpController {
         let _serialize = self.starting.lock().await;
 
         {
-            let guard = self
-                .inner
-                .lock()
-                .map_err(|_| McpError::Poisoned)?;
+            let guard = self.inner.lock().map_err(|_| McpError::Poisoned)?;
             if guard.is_some() {
                 drop(guard);
                 return self.status();
@@ -211,10 +205,14 @@ impl McpController {
 
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(|e| McpError::Io { message: format!("bind MCP loopback: {e}") })?;
+            .map_err(|e| McpError::Io {
+                message: format!("bind MCP loopback: {e}"),
+            })?;
         let port = listener
             .local_addr()
-            .map_err(|e| McpError::Io { message: format!("MCP local addr: {e}") })?
+            .map_err(|e| McpError::Io {
+                message: format!("MCP local addr: {e}"),
+            })?
             .port();
         let token = McpEndpoint::new_token();
         let endpoint_path = endpoint_path.unwrap_or_else(McpEndpoint::default_path);
@@ -224,9 +222,9 @@ impl McpController {
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").into(),
         };
-        endpoint
-            .write(&endpoint_path)
-            .map_err(|e| McpError::Io { message: format!("write MCP endpoint: {e}") })?;
+        endpoint.write(&endpoint_path).map_err(|e| McpError::Io {
+            message: format!("write MCP endpoint: {e}"),
+        })?;
 
         let stop = Arc::new(AtomicBool::new(false));
         // #2292 R14: event-driven stop — see ssh_tunnel.rs.
@@ -272,10 +270,7 @@ impl McpController {
             }
         });
 
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| McpError::Poisoned)?;
+        let mut guard = self.inner.lock().map_err(|_| McpError::Poisoned)?;
         *guard = Some(RunningHost {
             port,
             endpoint_path: endpoint_path.clone(),
@@ -294,10 +289,7 @@ impl McpController {
         // finish, and leave the host running after "stop".
         let _serialize = self.starting.lock().await;
         let running = {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| McpError::Poisoned)?;
+            let mut guard = self.inner.lock().map_err(|_| McpError::Poisoned)?;
             guard.take()
         };
         if let Some(h) = running {
@@ -330,9 +322,7 @@ async fn handle_connection(
                 "message": "Invalid Querya MCP token. Restart the MCP client."
             }
         });
-        let _ = socket
-            .write_all(format!("{err}\n").as_bytes())
-            .await;
+        let _ = socket.write_all(format!("{err}\n").as_bytes()).await;
         let _ = socket.shutdown().await;
         return Err(McpError::InvalidToken);
     }
@@ -366,10 +356,9 @@ async fn handle_connection(
         inner: socket,
         since_newline: 0,
     };
-    let running = server
-        .serve(capped)
-        .await
-        .map_err(|e| McpError::Io { message: format!("MCP serve failed: {e}") })?;
+    let running = server.serve(capped).await.map_err(|e| McpError::Io {
+        message: format!("MCP serve failed: {e}"),
+    })?;
     let _ = running.waiting().await;
     Ok(())
 }
@@ -389,12 +378,18 @@ async fn read_handshake_line(socket: &mut TcpStream) -> Result<String, McpError>
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err(McpError::Handshake { message: "MCP handshake timed out".into() });
+            return Err(McpError::Handshake {
+                message: "MCP handshake timed out".into(),
+            });
         }
         tokio::time::timeout(remaining, socket.read_exact(&mut byte))
             .await
-            .map_err(|_| McpError::Handshake { message: "MCP handshake timed out".into() })?
-            .map_err(|e| McpError::Handshake { message: format!("MCP handshake read: {e}") })?;
+            .map_err(|_| McpError::Handshake {
+                message: "MCP handshake timed out".into(),
+            })?
+            .map_err(|e| McpError::Handshake {
+                message: format!("MCP handshake read: {e}"),
+            })?;
         if byte[0] == b'\n' {
             break;
         }
@@ -402,10 +397,14 @@ async fn read_handshake_line(socket: &mut TcpStream) -> Result<String, McpError>
             buf.push(byte[0]);
         }
         if buf.len() > 4096 {
-            return Err(McpError::Handshake { message: "MCP handshake too long".into() });
+            return Err(McpError::Handshake {
+                message: "MCP handshake too long".into(),
+            });
         }
     }
-    String::from_utf8(buf).map_err(|_| McpError::Handshake { message: "MCP handshake is not UTF-8".into() })
+    String::from_utf8(buf).map_err(|_| McpError::Handshake {
+        message: "MCP handshake is not UTF-8".into(),
+    })
 }
 
 #[cfg(test)]
@@ -438,9 +437,7 @@ mod tests {
                 panic!("expected running status");
             };
 
-            let endpoint = McpEndpoint::read(&ep_path)
-                .unwrap()
-                .expect("endpoint file");
+            let endpoint = McpEndpoint::read(&ep_path).unwrap().expect("endpoint file");
             assert_eq!(endpoint.port, port);
 
             let mut stream = TcpStream::connect(("127.0.0.1", port))

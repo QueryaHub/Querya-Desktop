@@ -13,10 +13,10 @@ use super::sandbox::{self, SandboxSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -126,7 +126,10 @@ impl std::fmt::Display for ExtHostError {
                 write!(f, "unknown extension session: {session_id}")
             }
             Self::NotInCatalog { executable } => {
-                write!(f, "extension executable is not in the catalog: {executable}")
+                write!(
+                    f,
+                    "extension executable is not in the catalog: {executable}"
+                )
             }
             Self::Spawn { message }
             | Self::Handshake { message }
@@ -134,12 +137,8 @@ impl std::fmt::Display for ExtHostError {
             | Self::Crashed { message }
             | Self::Manifest { message }
             | Self::Catalog { message }
-            | Self::Exit { message } => {
-                f.write_str(message)
-            }
-            Self::Rpc { message, .. } => {
-                f.write_str(message)
-            }
+            | Self::Exit { message } => f.write_str(message),
+            Self::Rpc { message, .. } => f.write_str(message),
         }
     }
 }
@@ -323,12 +322,21 @@ async fn handshake_extension(
         .get("extensionId")
         .or_else(|| handshake.get("pluginId"))
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ExtHostError::Handshake {
-                message: "system.handshake response without extensionId".into(),
-            }
-        })?
-        .to_owned();
+        .map(str::to_owned)
+        // The child need not echo its identity: the HOST spawned it FOR a
+        // known manifest, and the handshake params carry the pluginId the
+        // host sent. The clickhouse driver answers without one — flutter
+        // parity keeps the RESULT, never the identity, in the bridge
+        // (#2375); the manifest stays the identity source (M1).
+        .or_else(|| {
+            params
+                .get("pluginId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| ExtHostError::Handshake {
+            message: "system.handshake response without extensionId".into(),
+        })?;
     // Protocol honesty (#2300): the child must DECLARE a supported version.
     match handshake.get("protocolVersion").and_then(Value::as_i64) {
         Some(SUPPORTED_PROTOCOL_VERSION) => {}
@@ -386,10 +394,7 @@ fn spawn_watchdog(
 ) {
     tokio::spawn(async move {
         let mut child = child;
-        pid.store(
-            child.id().map_or(0, |id| id as usize),
-            Ordering::SeqCst,
-        );
+        pid.store(child.id().map_or(0, |id| id as usize), Ordering::SeqCst);
         let mut restarts = 0usize;
         loop {
             tokio::time::sleep(WATCHDOG_TICK).await;
@@ -438,10 +443,7 @@ fn spawn_watchdog(
             {
                 Some(new_child) => {
                     child = new_child;
-                    pid.store(
-                        child.id().map_or(0, |id| id as usize),
-                        Ordering::SeqCst,
-                    );
+                    pid.store(child.id().map_or(0, |id| id as usize), Ordering::SeqCst);
                     dead.store(false, Ordering::SeqCst);
                 }
                 None => {
@@ -484,7 +486,10 @@ async fn respawn_extension(
     let stdout = child.stdout.take()?;
     let drain = spawn_stderr_drain(stderr, Arc::clone(stderr_tail));
     let new_rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
-    if handshake_extension(&new_rpc, handshake_params).await.is_err() {
+    if handshake_extension(&new_rpc, handshake_params)
+        .await
+        .is_err()
+    {
         drain.abort();
         return None;
     }
@@ -544,9 +549,8 @@ impl ExtensionHost {
             Err(message) => return Err(ExtHostError::Manifest { message }),
         };
         if let Some((m, _)) = &manifest {
-            m.validate_engines(env!("CARGO_PKG_VERSION")).map_err(|message| {
-                ExtHostError::Manifest { message }
-            })?;
+            m.validate_engines(env!("CARGO_PKG_VERSION"))
+                .map_err(|message| ExtHostError::Manifest { message })?;
         }
 
         // One generation per start — the watchdog's swap key AND the
@@ -557,10 +561,8 @@ impl ExtensionHost {
         // same session id gets a FRESH scratch, so the collect path below
         // can never remove the directory the new child is using.
         let scratch_key = format!("{session_id}_g{generation}");
-        let scratch = sandbox::create_scratch(&scratch_key).map_err(|e| {
-            ExtHostError::Spawn {
-                message: format!("create sandbox scratch: {e}"),
-            }
+        let scratch = sandbox::create_scratch(&scratch_key).map_err(|e| ExtHostError::Spawn {
+            message: format!("create sandbox scratch: {e}"),
         })?;
         let spec = SandboxSpec {
             scratch,
@@ -602,13 +604,13 @@ impl ExtensionHost {
         // The handshake is HONEST (#2300, #2136): queryaVersion is THIS
         // build's version — a caller hardcode never wins; a found manifest
         // supplies the pluginId fallback.
-        let mut handshake_params =
-            if handshake_params.is_object() { handshake_params } else { json!({}) };
+        let mut handshake_params = if handshake_params.is_object() {
+            handshake_params
+        } else {
+            json!({})
+        };
         if let Some(obj) = handshake_params.as_object_mut() {
-            obj.insert(
-                "queryaVersion".into(),
-                json!(env!("CARGO_PKG_VERSION")),
-            );
+            obj.insert("queryaVersion".into(), json!(env!("CARGO_PKG_VERSION")));
             obj.entry("pluginId".to_owned())
                 .or_insert_with(|| json!(spec.plugin_id));
         }
@@ -635,10 +637,7 @@ impl ExtensionHost {
         let pid = Arc::new(AtomicUsize::new(0));
         // Seed the pid NOW — the watchdog's first poll can land after
         // `start()` returns, and stop()/child_pid must never read 0.
-        pid.store(
-            child.id().map_or(0, |id| id as usize),
-            Ordering::SeqCst,
-        );
+        pid.store(child.id().map_or(0, |id| id as usize), Ordering::SeqCst);
         let (status_tx, status_rx) = mpsc::channel::<Option<ExitStatus>>(1);
 
         // The watchdog needs its own Arc (the session's copy moves into
@@ -748,11 +747,11 @@ impl ExtensionHost {
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
         let (rpc, stopping, pid, mut status_rx, drain, scratch) = {
             let mut guard = self.sessions.lock().await;
-            let session = guard.remove(session_id).ok_or_else(|| {
-                ExtHostError::UnknownSession {
+            let session = guard
+                .remove(session_id)
+                .ok_or_else(|| ExtHostError::UnknownSession {
                     session_id: session_id.to_owned(),
-                }
-            })?;
+                })?;
             (
                 session.rpc,
                 session.stopping,

@@ -13,8 +13,7 @@ use url::Url;
 // Single source for the update endpoint (#2057): the plugin's JS `check()`
 // is never called — `update_check` builds its own updater with these
 // per-channel endpoints. `tauri.conf.json` keeps only the pubkey.
-const RELEASES_BASE: &str =
-    "https://github.com/QueryaHub/Querya-Desktop/releases/latest/download";
+const RELEASES_BASE: &str = "https://github.com/QueryaHub/Querya-Desktop/releases/latest/download";
 const STABLE_MANIFEST: &str = "querya-tauri-latest.json";
 const DEV_MANIFEST: &str = "querya-tauri-latest-dev.json";
 
@@ -69,8 +68,10 @@ pub async fn update_check(
     let endpoint = format!("{RELEASES_BASE}/{manifest}");
     let updater = app
         .updater_builder()
-        .endpoints(vec![Url::parse(&endpoint).map_err(|e| UpdateError::Manifest {
-            message: e.to_string(),
+        .endpoints(vec![Url::parse(&endpoint).map_err(|e| {
+            UpdateError::Manifest {
+                message: e.to_string(),
+            }
         })?])
         .map_err(|e| UpdateError::Manifest {
             message: e.to_string(),

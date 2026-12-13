@@ -360,9 +360,7 @@ fn urlencoding_user(s: &str) -> String {
 
 /// #2292 R10: bson straight into the JSON string — no per-document Value
 /// tree between the driver and the wire.
-fn bson_document_to_json(
-    doc: &Document,
-) -> ConnectionResult<Box<serde_json::value::RawValue>> {
+fn bson_document_to_json(doc: &Document) -> ConnectionResult<Box<serde_json::value::RawValue>> {
     let s = serde_json::to_string(doc)
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
     serde_json::value::RawValue::from_string(s)

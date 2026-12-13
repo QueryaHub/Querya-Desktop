@@ -116,7 +116,8 @@ pub fn execute_streaming(
             if row_in_batch >= batch_size {
                 buf.push(']');
                 let ev = QueryEvent::Rows {
-                    rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+                    rows: RawValue::from_string(std::mem::take(&mut buf))
+                        .expect("batch buffer is valid JSON"),
                     offset,
                 };
                 offset += batch_size as u64;
@@ -129,7 +130,8 @@ pub fn execute_streaming(
         if row_in_batch > 0 {
             buf.push(']');
             emit(QueryEvent::Rows {
-                rows: RawValue::from_string(std::mem::take(&mut buf)).expect("batch buffer is valid JSON"),
+                rows: RawValue::from_string(std::mem::take(&mut buf))
+                    .expect("batch buffer is valid JSON"),
                 offset,
             })?;
         }
@@ -166,12 +168,8 @@ impl CellKind {
         match name {
             "TINYINT" | "BOOLEAN" | "BOOL" => Self::Bool,
             "SMALLINT" | "MEDIUMINT" | "INT" | "INTEGER" | "BIGINT" | "YEAR" => Self::I64,
-            "TINYINT UNSIGNED"
-            | "SMALLINT UNSIGNED"
-            | "MEDIUMINT UNSIGNED"
-            | "INT UNSIGNED"
-            | "INTEGER UNSIGNED"
-            | "BIGINT UNSIGNED" => Self::U64,
+            "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
+            | "INTEGER UNSIGNED" | "BIGINT UNSIGNED" => Self::U64,
             "FLOAT" | "DOUBLE" | "REAL" => Self::F64,
             "DECIMAL" | "NUMERIC" | "NEWDECIMAL" => Self::Decimal,
             "CHAR" | "VARCHAR" | "TINYTEXT" | "TEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM"
@@ -204,11 +202,7 @@ fn write_mysql_cell(out: &mut String, row: &MySqlRow, i: usize, kind: CellKind) 
     }
 }
 
-fn write_mysql_cell_decoded(
-    out: &mut String,
-    raw: MySqlValueRef<'_>,
-    kind: CellKind,
-) -> bool {
+fn write_mysql_cell_decoded(out: &mut String, raw: MySqlValueRef<'_>, kind: CellKind) -> bool {
     match kind {
         CellKind::Bool => decode::<i8>(raw.clone())
             .or_else(|| decode::<bool>(raw).map(i8::from))
@@ -241,11 +235,10 @@ fn write_mysql_cell_decoded(
             query::write_display_json(out, &v.normalize());
             true
         }),
-        CellKind::Text => decode::<String>(raw)
-            .is_some_and(|v| {
-                query::write_json_str(out, &v);
-                true
-            }),
+        CellKind::Text => decode::<String>(raw).is_some_and(|v| {
+            query::write_json_str(out, &v);
+            true
+        }),
         CellKind::Bytes => decode::<Vec<u8>>(raw).is_some_and(|v| {
             query::write_hex0x(out, &v);
             true
@@ -268,11 +261,10 @@ fn write_mysql_cell_decoded(
                 return true;
             }
             decode::<String>(raw).is_some_and(|s| {
-                serde_json::from_str::<serde_json::Value>(&s)
-                    .is_ok_and(|v| {
-                        query::write_value_json(out, &v);
-                        true
-                    })
+                serde_json::from_str::<serde_json::Value>(&s).is_ok_and(|v| {
+                    query::write_value_json(out, &v);
+                    true
+                })
             })
         }
         CellKind::Unknown => {
@@ -295,18 +287,16 @@ where
     T::decode(raw).ok()
 }
 
-
-
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::query::{write_i64_json, write_u64_json};
     use crate::connection::manager::ConnectionSession;
     use crate::connection::mysql::{open_mysql, MysqlConnectParams};
     use crate::connection::query::QueryEvent;
-    use super::super::query::{write_i64_json, write_u64_json};
 
     fn live_params() -> Option<MysqlConnectParams> {
         if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
@@ -319,8 +309,7 @@ mod tests {
             .unwrap_or(3306);
         let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
         let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
-        let password =
-            std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
         Some(MysqlConnectParams {
             host,
             port,
@@ -369,13 +358,9 @@ mod tests {
             "expected Rows"
         );
         assert!(
-            events.iter().any(|e| matches!(
-                e,
-                QueryEvent::Done {
-                    row_count: 1,
-                    ..
-                }
-            )),
+            events
+                .iter()
+                .any(|e| matches!(e, QueryEvent::Done { row_count: 1, .. })),
             "expected Done row_count=1"
         );
         session.disconnect().ok();
@@ -427,8 +412,7 @@ mod timeout_tests {
             .unwrap_or(3306);
         let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
         let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
-        let password =
-            std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
         Some(MysqlConnectParams {
             host,
             port,
@@ -450,13 +434,11 @@ mod timeout_tests {
         // env knob must be set BEFORE opening (#2022); the guard keeps it
         // from racing the parallel timeout tests.
         let outcome: Option<Result<(), crate::connection::ConnectionError>> =
-            crate::connection::with_query_timeout_env("1", || {
-                match open_mysql(params) {
-                    Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
-                    Err(e) => {
-                        eprintln!("skip mysql timeout test: {e}");
-                        None
-                    }
+            crate::connection::with_query_timeout_env("1", || match open_mysql(params) {
+                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
+                Err(e) => {
+                    eprintln!("skip mysql timeout test: {e}");
+                    None
                 }
             });
         let Some(result) = outcome else { return };

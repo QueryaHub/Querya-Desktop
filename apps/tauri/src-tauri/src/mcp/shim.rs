@@ -17,11 +17,17 @@ pub async fn run_shim(endpoint_file: Option<PathBuf>) -> i32 {
     let endpoint = match McpEndpoint::read(&path) {
         Ok(Some(ep)) => ep,
         Ok(None) => {
-            eprintln!("querya-mcp: {APP_NOT_RUNNING} (endpoint: {})", path.display());
+            eprintln!(
+                "querya-mcp: {APP_NOT_RUNNING} (endpoint: {})",
+                path.display()
+            );
             return answer_unavailable().await;
         }
         Err(e) => {
-            eprintln!("querya-mcp: {APP_NOT_RUNNING} (endpoint: {}: {e})", path.display());
+            eprintln!(
+                "querya-mcp: {APP_NOT_RUNNING} (endpoint: {}: {e})",
+                path.display()
+            );
             return answer_unavailable().await;
         }
     };
@@ -184,7 +190,10 @@ mod tests {
                 let mut stdin = child.stdin.take().unwrap();
                 let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"shim-test","version":"0"}}}"#;
                 use tokio::io::AsyncWriteExt as _;
-                stdin.write_all(format!("{init}\n").as_bytes()).await.unwrap();
+                stdin
+                    .write_all(format!("{init}\n").as_bytes())
+                    .await
+                    .unwrap();
                 drop(stdin);
                 let out = child.wait_with_output().await.unwrap();
                 String::from_utf8_lossy(&out.stdout).into_owned()

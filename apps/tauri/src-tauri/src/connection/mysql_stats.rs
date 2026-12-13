@@ -52,16 +52,17 @@ pub fn fetch_overview(session: &MysqlSession) -> ConnectionResult<MySqlOverview>
     session.with_pool(|pool| {
         let pool = pool.clone();
         runtime::block_on_handed_off(async move {
-            let version: String =
-                sqlx::query_scalar("SELECT VERSION()")
-                    .fetch_one(&pool)
-                    .await
-                    .map_err(mysql_err)?;
+            let version: String = sqlx::query_scalar("SELECT VERSION()")
+                .fetch_one(&pool)
+                .await
+                .map_err(mysql_err)?;
 
             // SHOW replies carry the same VARBINARY risk as information_schema
             // (#2268): both columns decode through decode_text.
-            let status_rows =
-                sqlx::query("SHOW GLOBAL STATUS").fetch_all(&pool).await.map_err(mysql_err)?;
+            let status_rows = sqlx::query("SHOW GLOBAL STATUS")
+                .fetch_all(&pool)
+                .await
+                .map_err(mysql_err)?;
             let mut status: HashMap<String, i64> = HashMap::new();
             for row in status_rows {
                 let name = decode_text(&row, 0).map_err(mysql_err)?;
@@ -69,8 +70,10 @@ pub fn fetch_overview(session: &MysqlSession) -> ConnectionResult<MySqlOverview>
                 status.insert(name, value.trim().parse().unwrap_or(0));
             }
 
-            let var_rows =
-                sqlx::query("SHOW GLOBAL VARIABLES").fetch_all(&pool).await.map_err(mysql_err)?;
+            let var_rows = sqlx::query("SHOW GLOBAL VARIABLES")
+                .fetch_all(&pool)
+                .await
+                .map_err(mysql_err)?;
             let mut vars: HashMap<String, String> = HashMap::new();
             for row in var_rows {
                 let name = decode_text(&row, 0).map_err(mysql_err)?;
@@ -170,7 +173,7 @@ mod tests {
             Err(e) => {
                 eprintln!("skip mysql overview live test: {e}");
                 return;
-            },
+            }
         };
 
         // #2109 CI review: the schema list reads information_schema.TABLES

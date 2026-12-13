@@ -192,10 +192,7 @@ impl SqlObjectKind {
     }
 
     pub fn is_relation(self) -> bool {
-        matches!(
-            self,
-            Self::Table | Self::View | Self::MaterializedView
-        )
+        matches!(self, Self::Table | Self::View | Self::MaterializedView)
     }
 }
 
@@ -282,7 +279,10 @@ pub fn dec_segment(s: &str) -> String {
         // non-ASCII table name never matched its own rows again — #2268
         // review). '%' and ':' — the only escaped bytes — are ASCII, so
         // every non-escape position starts a char boundary.
-        let ch = s[i..].chars().next().expect("i < len leaves a non-empty slice");
+        let ch = s[i..]
+            .chars()
+            .next()
+            .expect("i < len leaves a non-empty slice");
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -553,20 +553,20 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
     if parts.len() == 3 {
         if let Some(tool) = DbToolKind::parse(parts[1]) {
             return Ok(ParsedObjectId::DbTool {
-                driver,
+                driver: driver.clone(),
                 tool,
                 database: dec_segment(parts[2]),
             });
         }
         if kind == SqlObjectKind::Database {
             return Ok(ParsedObjectId::Database {
-                driver,
+                driver: driver.clone(),
                 database: dec_segment(parts[2]),
             });
         }
         if kind == SqlObjectKind::Schemas {
             return Ok(ParsedObjectId::SchemasFolder {
-                driver,
+                driver: driver.clone(),
                 database: dec_segment(parts[2]),
             });
         }
@@ -578,14 +578,14 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
         let owned_db = database.map(dec_segment);
         match kind {
             SqlObjectKind::Schema if rest.len() == 1 => Some(ParsedObjectId::Schema {
-                driver,
+                driver: driver.clone(),
                 database: owned_db,
                 schema: dec_segment(rest[0]),
             }),
             SqlObjectKind::Folder if rest.len() == 2 => {
                 let folder = SchemaFolderKind::parse(rest[1])?;
                 Some(ParsedObjectId::Folder {
-                    driver,
+                    driver: driver.clone(),
                     database: owned_db,
                     schema: dec_segment(rest[0]),
                     folder,
@@ -595,7 +595,7 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
                 if rest.len() == 2 =>
             {
                 Some(ParsedObjectId::Relation {
-                    driver,
+                    driver: driver.clone(),
                     database: owned_db,
                     kind,
                     schema: dec_segment(rest[0]),
@@ -608,7 +608,7 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
                 if rest.len() == 3 =>
             {
                 Some(ParsedObjectId::Column {
-                    driver,
+                    driver: driver.clone(),
                     database: owned_db,
                     kind,
                     schema: dec_segment(rest[0]),
@@ -618,7 +618,7 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
             }
             // Legacy kind-less column ids: `driver:column:[db:]schema:table:column`.
             SqlObjectKind::Column if rest.len() == 3 => Some(ParsedObjectId::Column {
-                driver,
+                driver: driver.clone(),
                 database: owned_db,
                 kind: SqlObjectKind::Column,
                 schema: dec_segment(rest[0]),
@@ -632,7 +632,7 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
                 if rest.len() == 2 =>
             {
                 Some(ParsedObjectId::Named {
-                    driver,
+                    driver: driver.clone(),
                     database: owned_db,
                     kind,
                     schema: dec_segment(rest[0]),
@@ -641,7 +641,7 @@ pub fn parse_object_id(id: &str) -> ConnectionResult<ParsedObjectId> {
             }
             SqlObjectKind::Index | SqlObjectKind::Trigger if rest.len() == 3 => {
                 Some(ParsedObjectId::RelationChild {
-                    driver,
+                    driver: driver.clone(),
                     database: owned_db,
                     kind,
                     schema: dec_segment(rest[0]),
@@ -684,7 +684,13 @@ mod tests {
 
     #[test]
     fn round_trip_ids_with_colon_in_name() {
-        let id = relation_id(DriverKind::Sqlite, None, SqlObjectKind::Table, "main", "a:b");
+        let id = relation_id(
+            DriverKind::Sqlite,
+            None,
+            SqlObjectKind::Table,
+            "main",
+            "a:b",
+        );
         assert_eq!(id, "sqlite:table:main:a%3Ab");
         match parse_object_id(&id).unwrap() {
             ParsedObjectId::Relation { name, schema, .. } => {
@@ -713,7 +719,13 @@ mod tests {
         ] {
             assert_eq!(dec_segment(&enc_segment(name)), name, "round-trip {name:?}");
         }
-        let id = relation_id(DriverKind::Mysql, None, SqlObjectKind::Table, "shop", "таблица");
+        let id = relation_id(
+            DriverKind::Mysql,
+            None,
+            SqlObjectKind::Table,
+            "shop",
+            "таблица",
+        );
         match parse_object_id(&id).unwrap() {
             ParsedObjectId::Relation { name, schema, .. } => {
                 assert_eq!(name, "таблица");
@@ -725,8 +737,14 @@ mod tests {
 
     #[test]
     fn column_id_round_trip() {
-        let id =
-            column_id(DriverKind::Sqlite, None, SqlObjectKind::Table, "main", "users", "id");
+        let id = column_id(
+            DriverKind::Sqlite,
+            None,
+            SqlObjectKind::Table,
+            "main",
+            "users",
+            "id",
+        );
         assert_eq!(id, "sqlite:table:main:users:id");
         match parse_object_id(&id).unwrap() {
             ParsedObjectId::Column {
@@ -749,8 +767,12 @@ mod tests {
     /// segment sits right after the kind segment.
     #[test]
     fn folder_and_function_ids_round_trip() {
-        let fid =
-            folder_id(DriverKind::Postgres, Some("querya"), "shop", SchemaFolderKind::Functions);
+        let fid = folder_id(
+            DriverKind::Postgres,
+            Some("querya"),
+            "shop",
+            SchemaFolderKind::Functions,
+        );
         assert_eq!(fid, "postgres:folder:querya:shop:functions");
         match parse_object_id(&fid).unwrap() {
             ParsedObjectId::Folder {
@@ -775,7 +797,10 @@ mod tests {
         );
         match parse_object_id(&fn_id).unwrap() {
             ParsedObjectId::Named {
-                kind, name, database, ..
+                kind,
+                name,
+                database,
+                ..
             } => {
                 assert_eq!(kind, SqlObjectKind::Function);
                 assert_eq!(name, "total_orders");
@@ -937,7 +962,9 @@ mod tests {
         let sid = schema_id(DriverKind::Postgres, Some("querya"), "public");
         assert_eq!(sid, "postgres:schema:querya:public");
         match parse_object_id(&sid).unwrap() {
-            ParsedObjectId::Schema { database, schema, .. } => {
+            ParsedObjectId::Schema {
+                database, schema, ..
+            } => {
                 assert_eq!(database.as_deref(), Some("querya"));
                 assert_eq!(schema, "public");
             }
@@ -1001,7 +1028,10 @@ mod tests {
             "customers",
             "customers_pkey",
         );
-        assert_eq!(idx_id, "postgres:index:querya:shop:customers:customers_pkey");
+        assert_eq!(
+            idx_id,
+            "postgres:index:querya:shop:customers:customers_pkey"
+        );
         match parse_object_id(&idx_id).unwrap() {
             ParsedObjectId::RelationChild {
                 database,
@@ -1046,7 +1076,13 @@ mod tests {
     fn legacy_ids_keep_no_database() {
         let sid = schema_id(DriverKind::Sqlite, None, "main");
         assert_eq!(sid, "sqlite:schema:main");
-        let rid = relation_id(DriverKind::Mysql, None, SqlObjectKind::Table, "shop", "orders");
+        let rid = relation_id(
+            DriverKind::Mysql,
+            None,
+            SqlObjectKind::Table,
+            "shop",
+            "orders",
+        );
         assert_eq!(rid, "mysql:table:shop:orders");
         let cid = column_id(
             DriverKind::Sqlite,

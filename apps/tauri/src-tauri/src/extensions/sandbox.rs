@@ -52,10 +52,7 @@ pub fn sandbox_available() -> bool {
 /// Seatbelt (SBPL) string literal: a quote or backslash in a path must not
 /// end the string and change the rule (#1590 parity).
 fn seatbelt_string(value: &str) -> String {
-    format!(
-        "\"{}\"",
-        value.replace('\\', "\\\\").replace('"', "\\\"")
-    )
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Seatbelt profile allowing network + scratch RW only, denying the host
@@ -192,10 +189,7 @@ pub fn build_launch(
     }
     #[cfg(target_os = "macos")]
     {
-        let profile = seatbelt_profile(
-            &scratch,
-            spec.extension_root.as_deref(),
-        );
+        let profile = seatbelt_profile(&scratch, spec.extension_root.as_deref());
         let mut argv = vec!["-p".into(), profile];
         argv.push(exe.display().to_string());
         argv.extend(args.iter().cloned());
@@ -287,7 +281,11 @@ mod tests {
             // The plugin argv comes after the `--` separator, verbatim.
             let sep = argv.iter().position(|a| a == "--").expect("--");
             // The path is canonicalized (the sandbox chdirs into scratch).
-            assert!(argv[sep + 1].ends_with("querya-ext-test"), "{}", argv[sep + 1]);
+            assert!(
+                argv[sep + 1].ends_with("querya-ext-test"),
+                "{}",
+                argv[sep + 1]
+            );
             assert_eq!(&argv[sep + 2..], &["--flag".to_string(), "value".into()]);
         } else {
             // Direct launch: the plugin binary itself (canonicalized),
@@ -321,10 +319,7 @@ mod tests {
             "QUERYA_SANDBOX_SCRATCH".into(),
             "/tmp/querya_sandbox/test_1".into()
         )));
-        assert!(env.contains(&(
-            "QUERYA_SANDBOX_PLUGIN_ID".into(),
-            "querya.test".into()
-        )));
+        assert!(env.contains(&("QUERYA_SANDBOX_PLUGIN_ID".into(), "querya.test".into())));
         assert_eq!(env.len(), 2, "no parent secrets ride along");
     }
 

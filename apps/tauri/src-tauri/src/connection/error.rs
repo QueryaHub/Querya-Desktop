@@ -6,13 +6,28 @@ use std::fmt;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConnectionError {
-    NotFound { id: ConnectionId },
-    AlreadyConnected { id: ConnectionId },
-    Disconnected { id: ConnectionId },
-    InvalidConfig { message: String },
-    UnsupportedDriver { driver: DriverKind },
-    Io { message: String },
-    Driver { driver: DriverKind, message: String },
+    NotFound {
+        id: ConnectionId,
+    },
+    AlreadyConnected {
+        id: ConnectionId,
+    },
+    Disconnected {
+        id: ConnectionId,
+    },
+    InvalidConfig {
+        message: String,
+    },
+    UnsupportedDriver {
+        driver: DriverKind,
+    },
+    Io {
+        message: String,
+    },
+    Driver {
+        driver: DriverKind,
+        message: String,
+    },
     /// sqlparser / product SQL guard refusal (typed `rule` for UI branching).
     SqlGuard {
         rule: super::sql_guard::SqlGuardRule,
@@ -46,10 +61,7 @@ impl ConnectionError {
         }
     }
 
-    pub fn sql_guard(
-        rule: super::sql_guard::SqlGuardRule,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn sql_guard(rule: super::sql_guard::SqlGuardRule, message: impl Into<String>) -> Self {
         Self::SqlGuard {
             rule,
             message: message.into(),

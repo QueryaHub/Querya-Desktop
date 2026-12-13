@@ -117,9 +117,14 @@ mod tests {
     fn id_conventions_cover_the_sample_and_the_id_verbatim() {
         // The sample's manifest id resolves through the querya-ext- convention.
         let candidates = sidecar_candidates("querya.hello-panel");
-        assert!(candidates.iter().any(|c| c.starts_with("querya-ext-hello-panel")));
+        assert!(candidates
+            .iter()
+            .any(|c| c.starts_with("querya-ext-hello-panel")));
         // …and an id that IS a binary name resolves verbatim (echo's shape).
         let echo = sidecar_candidates("querya-ext-echo");
-        assert_eq!(echo.first().map(String::as_str), Some(sidecar_name("querya-ext-echo").as_str()));
+        assert_eq!(
+            echo.first().map(String::as_str),
+            Some(sidecar_name("querya-ext-echo").as_str())
+        );
     }
 }

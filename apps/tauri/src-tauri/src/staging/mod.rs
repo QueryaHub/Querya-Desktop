@@ -14,9 +14,7 @@ pub use apply::{
     apply_plan_mysql, apply_plan_postgres, apply_plan_sqlite, apply_staging_mysql,
     apply_staging_postgres, apply_staging_sqlite, ApplyError, ApplyResult,
 };
-pub use buffer::{
-    StagedCellStatus, StagedRowStatus, StagingBuffer, NULL_SENTINEL,
-};
+pub use buffer::{StagedCellStatus, StagedRowStatus, StagingBuffer, NULL_SENTINEL};
 pub use dml::{
     generate_plan, MutationType, SqlDialect, StagingColumnMeta, TableMutationPlan,
     TableMutationStatement,
