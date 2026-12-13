@@ -76,6 +76,7 @@ describe("ExtensionsSection (#2319)", () => {
       skipped: [
         { dir: "broken", reason: "manifest.json: expected `,` or `}`", source: "install" },
       ],
+      warnings: [],
     });
     vi.mocked(extMarketplaceList).mockReset().mockResolvedValue(CATALOG);
     vi.mocked(extInstallMarketplace).mockReset().mockResolvedValue(INSTALLED);
@@ -91,6 +92,30 @@ describe("ExtensionsSection (#2319)", () => {
     expect(wrapper.get("[data-testid='ext-skipped']").text()).toContain(
       "manifest.json",
     );
+  });
+
+  /// #2376: the non-dropping complaints render next to the drops — the
+  /// docs contract is the allowlist, so unknown fields/types/capabilities
+  /// stay visible instead of dying on the wire.
+  it("renders the scan warnings next to the skipped list (#2376)", async () => {
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [INSTALLED],
+      skipped: [],
+      warnings: [
+        {
+          dir: "foo-bar",
+          reason: "unknown manifest fields: futureField",
+          source: "install",
+        },
+      ],
+    });
+    const wrapper = section();
+    await flushPromises();
+    expect(wrapper.get("[data-testid='ext-warnings']").text()).toContain(
+      "futureField",
+    );
+    // No skips → the skipped block stays hidden.
+    expect(wrapper.find("[data-testid='ext-skipped']").exists()).toBe(false);
   });
 
   it("the marketplace tab installs one click, then rescans", async () => {
@@ -140,6 +165,7 @@ describe("ExtensionsSection (#2319)", () => {
     vi.mocked(extRegistryScan).mockResolvedValue({
       installed: [PANEL_EXT],
       skipped: [],
+      warnings: [],
     });
     const openPanel = vi.fn();
     const wrapper = section({ openPanel });
@@ -165,6 +191,7 @@ describe("ExtensionsSection (#2319)", () => {
     vi.mocked(extRegistryScan).mockResolvedValue({
       installed: [PANEL_EXT],
       skipped: [],
+      warnings: [],
     });
     const noCallback = section();
     await flushPromises();
