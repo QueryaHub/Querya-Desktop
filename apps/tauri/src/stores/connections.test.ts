@@ -633,6 +633,77 @@ describe("connections store — select ordering gates (#2109 review)", () => {
     first.resolve({ ...pgProfile });
     expect(await run1).toBe(false);
     expect(store.byId.get("pg1")?.connected).toBe(false);
+    // Round 5 finding 3: the un-mark resyncs the surface — the status
+    // bar stops claiming a live session (mirror of disconnect()'s finally).
+    expect(useShellStatusStore().statusMessage).toContain("Disconnected");
+  });
+
+  it("a dialog connect that loses the workspace race still goes live", async () => {
+    // Round 5 finding 1: generation-less runs keep their row, but the
+    // NAVIGATION stays with the newer select() — no workspace steal.
+    const store = useConnectionsStore();
+    const nav = useShellNavStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockResolvedValueOnce({ ...pgProfile })
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    await store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.connectPostgres({
+      name: "second", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.disconnect("pg1");
+    await store.disconnect("pg2");
+
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ ...pgProfile, id: "pg2", name: "second" });
+    const dialog = store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p",
+    });
+    await store.select("pg2");
+    first.resolve({ ...pgProfile });
+    await dialog;
+    expect(store.byId.get("pg1")?.connected).toBe(true); // row goes live
+    expect(nav.selectedConnectionId).toBe("pg2"); // workspace not stolen
+  });
+
+  it("the un-mark closes the winner's tunnel instead of orphaning it", async () => {
+    // Round 5 finding 2: on a same-id double connect the row can carry
+    // the WINNER's tunnel; nulling it without closing would orphan it.
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    const tunnel = (id: string) => ({
+      id,
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelOpen)
+      .mockResolvedValueOnce(tunnel("tFixture"))
+      .mockResolvedValueOnce(tunnel("tLoser"))
+      .mockResolvedValueOnce(tunnel("tWinner"))
+      .mockResolvedValue(tunnel("tFallback"));
+    await store.connectPostgres({
+      name: "prod", host: "db.example.com", port: 5432,
+      database: "app", user: "u", password: "p", ssh: sshForm,
+    });
+    await store.disconnect("pg1");
+
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(first.promise);
+    const run1 = store.select("pg1");
+    const run2 = store.select("pg1");
+    await run2;
+    first.resolve({ ...pgProfile });
+    expect(await run1).toBe(false);
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(sshTunnelClose).toHaveBeenCalledWith("tWinner");
   });
 
   it("a remove() during the bastion-form await still trips the delete gate", async () => {
