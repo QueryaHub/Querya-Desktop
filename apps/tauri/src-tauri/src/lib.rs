@@ -49,6 +49,7 @@ use commands::{
     ext_uninstall,
     ext_marketplace_list,
     ext_hello_panel_executable,
+    ext_extension_executable,
 };
 use updates::update_check;
 
@@ -187,6 +188,7 @@ pub fn run() {
     ext_uninstall,
     ext_marketplace_list,
             ext_hello_panel_executable,
+            ext_extension_executable,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
