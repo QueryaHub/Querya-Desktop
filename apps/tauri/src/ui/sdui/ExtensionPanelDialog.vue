@@ -4,7 +4,7 @@ import { useFocusTrap } from "../useFocusTrap";
 import {
   extHostCall,
   extHostStop,
-  mountHelloPanel,
+  mountExtensionPanel,
 } from "../../api/extensions";
 /** #2301: a mount failure may carry the child's stderr tail. */
 type MountFailure = Error & { stderrTail?: string[] };
@@ -18,7 +18,7 @@ import {
 import QueryaButton from "../QueryaButton.vue";
 import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean; extensionId: string }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
@@ -107,7 +107,10 @@ async function boot() {
   diagnostics.value = [];
   lastAction.value = null;
   try {
-    const mounted = await mountHelloPanel(`hello-panel-g${generation}`);
+    const mounted = await mountExtensionPanel(
+      props.extensionId,
+      `${props.extensionId}-g${generation}`,
+    );
     if (unmounted || generation !== bootGeneration) {
       // Replaced mid-mount or the component unmounted: the new boot (or
       // nobody) owns the dialog. Take this session down through the SAME
@@ -183,22 +186,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     v-if="open"
     ref="overlayRef"
     class="overlay q-modal-scrim"
-    data-testid="hello-panel-dialog"
+    data-testid="extension-panel-dialog"
     @click.self="emit('close')"
   >
     <div
       class="shell"
       role="dialog"
       aria-modal="true"
-      aria-label="Hello panel extension"
+      :aria-label="`Extension panel · ${props.extensionId}`"
     >
-      <h2 class="eyebrow">Extension · querya.hello-panel</h2>
+      <h2 class="eyebrow">Extension · {{ props.extensionId }}</h2>
       <p
         v-if="loading"
         class="status"
         role="status"
         aria-live="polite"
-        data-testid="hello-panel-loading"
+        data-testid="extension-panel-loading"
       >
         Starting extension…
       </p>
@@ -206,14 +209,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <p
           class="status status--error"
           role="alert"
-          data-testid="hello-panel-error"
+          data-testid="extension-panel-error"
         >
           {{ error }}
         </p>
         <pre
           v-if="stderrTail.length"
           class="stderr"
-          data-testid="hello-panel-stderr"
+          data-testid="extension-panel-stderr"
           >{{ stderrTail.join("\n") }}</pre
         >
       </template>
@@ -226,7 +229,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         v-if="diagnostics.length"
         class="diag"
         role="status"
-        data-testid="hello-panel-diagnostics"
+        data-testid="extension-panel-diagnostics"
       >
         {{ diagnosticsSummary }}
       </p>
@@ -235,7 +238,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         class="trace"
         role="status"
         aria-live="polite"
-        data-testid="hello-panel-last-action"
+        data-testid="extension-panel-last-action"
       >
         {{ lastAction }}
       </p>

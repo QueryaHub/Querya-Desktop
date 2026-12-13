@@ -55,11 +55,19 @@ const CATALOG: MarketplaceEntry[] = [
   },
 ];
 
-function section() {
+function section(props: Record<string, unknown> = {}) {
   const pinia = createPinia();
   setActivePinia(pinia);
-  return mount(ExtensionsSection, { global: { plugins: [pinia] } });
+  return mount(ExtensionsSection, { props, global: { plugins: [pinia] } });
 }
+
+/// #2374: an extension that declares sduiPanels gets the Open panel button.
+const PANEL_EXT: InstalledExtension = {
+  ...INSTALLED,
+  id: "querya.hello-panel",
+  name: "Hello Panel",
+  sduiPanels: true,
+};
 
 describe("ExtensionsSection (#2319)", () => {
   beforeEach(() => {
@@ -126,6 +134,43 @@ describe("ExtensionsSection (#2319)", () => {
     await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
     const alert = wrapper.get("[data-testid='ext-marketplace'] .msg--bad");
     expect(alert.text()).toContain("HTTP 503");
+  });
+
+  it("opens a panel for an sduiPanels extension (#2374)", async () => {
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [PANEL_EXT],
+      skipped: [],
+    });
+    const openPanel = vi.fn();
+    const wrapper = section({ openPanel });
+    await flushPromises();
+    const btn = wrapper.get(
+      "[data-testid='ext-open-panel-querya.hello-panel']",
+    );
+    expect(btn.text()).toBe("Open panel");
+    await btn.trigger("click");
+    expect(openPanel).toHaveBeenCalledWith("querya.hello-panel");
+  });
+
+  it("no Open panel without sduiPanels or without the callback (#2374)", async () => {
+    // INSTALLED (the default fixture) declares no panels → no button even
+    // with the callback wired.
+    const noPanels = section({ openPanel: vi.fn() });
+    await flushPromises();
+    expect(
+      noPanels.find("[data-testid='ext-open-panel-querya.old-ext']").exists(),
+    ).toBe(false);
+    // A panel extension WITHOUT the callback → the section renders the
+    // affordance nowhere (App owns the dialog; absent prop = absent entry).
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [PANEL_EXT],
+      skipped: [],
+    });
+    const noCallback = section();
+    await flushPromises();
+    expect(
+      noCallback.find("[data-testid='ext-open-panel-querya.hello-panel']").exists(),
+    ).toBe(false);
   });
 
   it("uninstall removes and rescans", async () => {
