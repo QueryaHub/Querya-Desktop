@@ -75,6 +75,27 @@ pub struct RegistryScan {
     pub skipped: Vec<RegistrySkip>,
 }
 
+/// True when `main`'s own segments walk back out of (or land on) the
+/// extension root: a `..` that pops the depth below zero, or a bare
+/// `.`/`..` with no file inside. Windows prefixes fall through as
+/// non-Normal and leave the depth at zero — rejected, like the root itself.
+fn main_escapes_root(main: &Path) -> bool {
+    let mut depth: i32 = 0;
+    for comp in main.components() {
+        match comp {
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
 /// Scan one directory for extensions. A missing directory is NOT an
 /// error — it is the first run (or a portable install without one).
 pub fn scan_directory(
@@ -146,6 +167,21 @@ pub fn scan_directory(
             skipped.push(RegistrySkip {
                 dir: name,
                 reason: "manifest declares no main entry point".to_owned(),
+                source,
+            });
+            continue;
+        }
+        // Containment (#2374 review): `main` is manifest-controlled, and
+        // the catalog is the SPAWN surface — a `main` that is absolute or
+        // walks back out of the extension root would spawn outside it.
+        // Lexical only (no symlink chase): the tree under the install root
+        // is the author's own, and the installer's zip-slip guard already
+        // contained the extracted archive at install time.
+        let main_path = Path::new(main);
+        if main_path.is_absolute() || main_escapes_root(main_path) {
+            skipped.push(RegistrySkip {
+                dir: name,
+                reason: format!("main escapes the extension root: {main}"),
                 source,
             });
             continue;
@@ -359,5 +395,43 @@ mod tests {
         if let Some(hello) = installed.iter().find(|e| e.id == "querya.hello-panel") {
             assert!(hello.sdui_panels);
         }
+    }
+
+    /// #2374 review: `main` is manifest-controlled and the catalog is the
+    /// SPAWN surface — an absolute path or a `..` walk-out may not leave
+    /// the extension root, and every drop carries its reason (M5 parity).
+    #[test]
+    fn an_absolute_or_escaping_main_is_skipped_with_a_reason() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-contain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Absolute main — the file exists (/bin/sh); containment is the gate.
+        let abs = dir.join("abs");
+        std::fs::create_dir_all(&abs).unwrap();
+        std::fs::write(
+            abs.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"q.abs","name":"Abs","version":"1.0.0","main":"/bin/sh"}"#,
+        )
+        .unwrap();
+        // `..` walks out of the root — the target file exists beside it.
+        let esc = dir.join("esc");
+        std::fs::create_dir_all(&esc).unwrap();
+        std::fs::write(
+            esc.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"q.esc","name":"Esc","version":"1.0.0","main":"../querya-ext-outside"}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("querya-ext-outside"), "x").unwrap();
+
+        let (installed, skipped) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert!(installed.is_empty(), "neither escape installs: {installed:?}");
+        assert_eq!(skipped.len(), 2);
+        assert!(
+            skipped
+                .iter()
+                .all(|s| s.reason.contains("escapes the extension root")),
+            "every drop carries the containment reason: {skipped:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1391,15 +1391,46 @@ pub fn mcp_shim_executable() -> Result<String, crate::mcp::McpError> {
 
 /// Spawn an extension process and run `system.handshake` (#1903).
 /// The extensions catalog: every binary the view may spawn (#2024 policy).
-/// Today that is the hello-panel sidecar — resolved through
-/// [`crate::extensions::paths::hello_panel_executable`], which itself honours
-/// `QUERYA_HELLO_PANEL_BIN`. New extensions join this list; validation keeps
-/// the spawn surface the catalog rather than the whole disk.
+/// Since #2374 the catalog IS the registry scan — every installed
+/// extension's manifest `main` executable (install dir first, dev catalog
+/// second; an install shadows the catalog copy) — plus the hello-panel
+/// sidecar fallback, which keeps the packaged shape working (the dev
+/// catalog directory is dev-only) and dev builds whose sidecar lives in
+/// `target/`. `QUERYA_HELLO_PANEL_BIN` stays the authoritative override for
+/// the sample. Validation keeps the spawn surface the catalog rather than
+/// the whole disk.
 fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
-    // #2310 M12: a broken QUERYA_HELLO_PANEL_BIN used to swallow its own
-    // error into an EMPTY catalog — every spawn then answered the opaque
-    // NotInCatalog. The message rides to the UI now.
-    crate::extensions::paths::hello_panel_executable().map(|p| vec![p])
+    let scan = crate::extensions::registry::scan(env!("CARGO_PKG_VERSION"));
+    let mut catalog: Vec<std::path::PathBuf> =
+        scan.installed.iter().map(|e| e.executable.clone()).collect();
+    match crate::extensions::paths::hello_panel_executable() {
+        Ok(path) => catalog.push(path),
+        // #2310 M12: a broken QUERYA_HELLO_PANEL_BIN used to swallow its
+        // own error into an EMPTY catalog — every spawn then answered the
+        // opaque NotInCatalog. The message rides to the UI when the env
+        // override is the only source of the sample; a healthy scan entry
+        // makes the sidecar's absence non-fatal.
+        Err(message) => {
+            let env_set = std::env::var_os(crate::extensions::paths::HELLO_ENV).is_some();
+            if env_set || catalog.is_empty() {
+                return Err(message);
+            }
+        }
+    }
+    // Canonical-path dedup: the tracked catalog ELF and the sidecar can be
+    // the same file in dev builds. Membership canonicalizes anyway — the
+    // dedup keeps the list honest, not the gate correct.
+    let mut seen: Vec<std::path::PathBuf> = Vec::new();
+    catalog.retain(|p| {
+        let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        if seen.contains(&canon) {
+            false
+        } else {
+            seen.push(canon);
+            true
+        }
+    });
+    Ok(catalog)
 }
 
 /// Canonical-path membership: a symlink to a catalog binary is the same
@@ -1471,6 +1502,22 @@ pub async fn ext_host_stop(
 #[tauri::command]
 pub fn ext_hello_panel_executable() -> Result<String, String> {
     crate::extensions::hello_panel_executable().map(|p| p.display().to_string())
+}
+
+/// Resolve one extension's executable by manifest id (#2374): the registry
+/// scan first (install shadows catalog — the scan's own rule), then the
+/// sidecar convention for the packaged shape, where the dev catalog does
+/// not exist and the binary rides beside the app. The UI mounts panels for
+/// ANY extension this resolves — no per-extension command per surface.
+#[tauri::command]
+pub fn ext_extension_executable(id: String) -> Result<String, String> {
+    let scan = crate::extensions::registry::scan(env!("CARGO_PKG_VERSION"));
+    if let Some(ext) = scan.installed.iter().find(|e| e.id == id) {
+        return Ok(ext.executable.display().to_string());
+    }
+    crate::extensions::paths::sidecar_for_extension(&id)
+        .map(|p| p.display().to_string())
+        .map_err(|message| format!("extension {id}: {message}"))
 }
 
 /// The installed-extension catalog (#2317): manifest.json IS the
@@ -1681,6 +1728,109 @@ mod tests {
         assert!(executable_in_catalog(&roundabout, std::slice::from_ref(&real)));
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir(&sub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn unique_temp_dir(prefix: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// #2374: the catalog IS the registry scan — an installed extension's
+    /// manifest `main` joins the spawn surface, and the sample keeps its
+    /// sidecar/catalog fallback.
+    #[test]
+    fn catalog_includes_installed_extensions() {
+        let dir = unique_temp_dir("querya-catalog-installed");
+        let ext = dir.join("probe");
+        std::fs::create_dir_all(&ext).unwrap();
+        std::fs::write(
+            ext.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"querya.probe","name":"Probe","version":"1.0.0","main":"querya-ext-probe","engines":{"querya_desktop":">=0.1.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(ext.join("querya-ext-probe"), b"#!/bin/sh\n").unwrap();
+
+        // The env knob is process-global: no other test in this module
+        // reads the install directory, and the restore keeps the leak
+        // inside this process.
+        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+        let result = extension_catalog();
+        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+
+        let catalog = result.expect("catalog");
+        assert!(
+            executable_in_catalog(&ext.join("querya-ext-probe"), &catalog),
+            "the installed manifest main must join the catalog: {catalog:?}"
+        );
+        assert!(
+            catalog.iter().any(|p| p
+                .file_name()
+                .map(|n| n.to_string_lossy().contains("hello-panel"))
+                .unwrap_or(false)),
+            "the hello-panel sample must stay spawnable: {catalog:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2374 done-when: one live test spawns an INSTALLED extension end to
+    /// end — echo through the host's handshake, a ping round-trip and a
+    /// clean stop.
+    #[tokio::test]
+    async fn catalog_gates_a_live_installed_extension() {
+        let echo = crate::extensions::paths::sidecar_executable("querya-ext-echo")
+            .expect("echo sidecar — tauri-ci builds the package's bins before cargo test");
+        let dir = unique_temp_dir("querya-catalog-live");
+        let ext = dir.join("echo");
+        std::fs::create_dir_all(&ext).unwrap();
+        // The containment rule (#2374 review) rejects an absolute `main`,
+        // so the sidecar COPIES into the extension tree — the way an
+        // install does — and the manifest points at the relative name.
+        std::fs::copy(&echo, ext.join("querya-ext-echo")).unwrap();
+        let manifest = serde_json::json!({
+            "manifestVersion": 1,
+            "id": "querya.ext-echo",
+            "name": "Echo",
+            "version": "1.0.0",
+            "main": "querya-ext-echo",
+            "engines": { "querya_desktop": ">=0.1.0" },
+        });
+        std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
+
+        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+        let catalog = extension_catalog().expect("catalog");
+        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+        let spawned = ext.join("querya-ext-echo");
+        assert!(executable_in_catalog(&spawned, &catalog));
+
+        let host = std::sync::Arc::new(crate::extensions::ExtensionHost::new());
+        host.start(
+            "live-echo".to_string(),
+            spawned.clone(),
+            Vec::new(),
+            serde_json::json!({ "pluginId": "querya.ext-echo" }),
+        )
+        .await
+        .expect("the installed echo session starts");
+        host.call("live-echo", "system.ping", None)
+            .await
+            .expect("echo answers system.ping");
+        let outcome = host.stop("live-echo").await.expect("echo stops");
+        assert!(
+            !matches!(
+                outcome,
+                crate::extensions::ExtensionStopOutcome::Killed
+            ),
+            "a clean extension shuts down on its own: {outcome:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
