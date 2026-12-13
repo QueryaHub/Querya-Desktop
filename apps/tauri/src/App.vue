@@ -136,7 +136,7 @@ async function runExtensionCommand(
   entry: PaletteCommandEntry,
 ) {
   try {
-    await extCommandExecute(connectionId, entry.commandId);
+    await extCommandExecute(connectionId, entry.extensionId, entry.commandId);
     // Success is silent (flutter parity) — the result rides the grid.
   } catch (err) {
     showToast(commandErrorText(entry, err));
@@ -152,6 +152,17 @@ async function onRunExtensionCommand(entry: PaletteCommandEntry) {
         "info",
       );
       return;
+    }
+    // Flutter's preferred-connection rule (resolveExtensionCommandTarget):
+    // when the SELECTED connection is live for the extension, execute on
+    // it directly — the picker is the fallback, not the default (#892).
+    const preferred = nav.selectedConnectionId;
+    if (preferred) {
+      const selected = targets.find((t) => t.connectionId === preferred);
+      if (selected) {
+        await runExtensionCommand(selected.connectionId, entry);
+        return;
+      }
     }
     if (targets.length === 1) {
       await runExtensionCommand(targets[0].connectionId, entry);
