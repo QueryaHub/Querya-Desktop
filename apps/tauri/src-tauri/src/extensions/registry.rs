@@ -39,8 +39,15 @@ pub struct InstalledExtension {
     pub publisher: Option<String>,
     /// The extension root — contains `manifest.json` and `main`.
     pub path: PathBuf,
-    /// The resolved executable (`path` + manifest `main`), verified a file.
+    /// The resolved executable (`path` + manifest `main`), verified a
+    /// file. A theme without `main` lands on the extension root — a
+    /// PLACEHOLDER, not a spawn target; consumers gate on `spawns`.
     pub executable: PathBuf,
+    /// Whether the extension ships a runnable entry point (#2376 review):
+    /// `main` exists → the catalog is its SPAWN surface. A theme installs
+    /// without one — the placeholder executable is not spawnable, and the
+    /// consumers gate on this flag instead of re-checking the type.
+    pub spawns: bool,
     /// `capabilities.sduiPanels` — the UI mounts panels for these.
     pub sdui_panels: bool,
     /// Palette contributions, validated by [`ExtensionManifest::parse`].
@@ -255,6 +262,27 @@ pub fn scan_directory(
             continue;
         }
 
+        // #2376 review: the sandbox policy gates the INSTALL (installer);
+        // the catalog scan surfaces the violations as a warning — a
+        // locally-dropped block the policy rejects stays visible where the
+        // drops are visible, never silently honoured.
+        if ext_type == Some("database_driver") {
+            let violations = match &manifest.sandbox {
+                Some(sandbox) => sandbox.policy_errors(),
+                None => vec![
+                    "no sandbox block — the policy requires one for database_driver installs"
+                        .to_owned(),
+                ],
+            };
+            if !violations.is_empty() {
+                warnings.push(RegistrySkip {
+                    dir: name.clone(),
+                    reason: format!("sandbox policy: {}", violations.join("; ")),
+                    source,
+                });
+            }
+        }
+
         let main = manifest.main.clone().unwrap_or_default();
         let main = main.trim();
         // The docs contract: `main` is for drivers and scripts — a theme
@@ -315,6 +343,7 @@ pub fn scan_directory(
             version: manifest.version.clone(),
             publisher: manifest.publisher.clone(),
             path,
+            spawns: !main.is_empty(),
             executable,
             sdui_panels,
             commands,
