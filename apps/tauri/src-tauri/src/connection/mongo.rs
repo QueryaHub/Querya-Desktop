@@ -546,7 +546,9 @@ fn bson_of(raw: &str) -> ConnectionResult<Bson> {
         ConnectionError::invalid_config(format!("mongo JSON must be Extended JSON: {e}"))
     })?;
     // Flutter `mongoFilterFromJson` parity: a pasted 24-char hex `_id` is
-    // an ObjectId, not a string that matches nothing.
+    // an ObjectId, not a string that matches nothing. Flutter wraps filters
+    // only; doing it here too keeps a typed `_id` from being stored as the
+    // string the user pasted.
     if let Bson::Document(document) = &mut bson {
         if let Some(Bson::String(id)) = document.get("_id") {
             if let Ok(oid) = ObjectId::parse_str(id) {
