@@ -8,18 +8,23 @@
 //! body so one test's dialog never answers another's query.
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dbTestConnection } from "../api/connection";
+import { dbTestConnection, profilesBastionForm } from "../api/connection";
 import { extRegistryScan, type InstalledExtension } from "../api/extensions";
+import type { SshTunnelForm } from "../api/sshTunnel";
+import type { LiveConnection } from "../stores/connections";
 import NewConnectionDialog from "./NewConnectionDialog.vue";
 
 vi.mock("../api/extensions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/extensions")>()),
   extRegistryScan: vi.fn(),
 }));
-// #2101: the Test Connection button's backend — the ephemeral round trip.
+/* #2101 + #2103: the Test Connection backend (the ephemeral round
+   trip) and the edit prefill's bastion rehydration (the real command
+   reads the keyring, the test feeds it). */
 vi.mock("../api/connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/connection")>()),
   dbTestConnection: vi.fn(),
+  profilesBastionForm: vi.fn(async () => null),
 }));
 
 const CLICKHOUSE_EXT: InstalledExtension = {
@@ -143,6 +148,180 @@ describe("NewConnectionDialog (#2395)", () => {
     expect(qMaybe('[data-driver-id="postgresql"]')).not.toBeNull();
   });
 });
+/* #2103: the edit dialog — the SAME form as a create, opened prefilled on
+   an existing connection. The Done-when contract: the context-menu Edit
+   opens the prefilled form and Save rides the one connect write path. */
+describe("NewConnectionDialog — edit mode (#2103)", () => {
+  const PG: LiveConnection = {
+    id: "pg1",
+    driver: "postgres",
+    name: "prod",
+    host: "db.example.com",
+    port: 6543,
+    database: "app",
+    user: "u",
+    folderId: "f1",
+    sshEnabled: false,
+    sslMode: "require",
+    connected: false,
+  };
+
+  // The dialog consumes the CONVERTED form (fromBastionPayload already
+  // ran inside the real profilesBastionForm) — the mock stands in for it.
+  const BASTION: SshTunnelForm = {
+    enabled: true,
+    host: "bastion.example.com",
+    port: 2222,
+    username: "su",
+    authType: "password",
+    password: "sp",
+    privateKeyPath: "",
+    passphrase: "",
+  };
+
+  async function openEditing(conn: LiveConnection | null) {
+    const wrapper = mount(NewConnectionDialog, {
+      props: { open: false, initial: conn },
+    });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    return wrapper;
+  }
+
+  /** The first input under a `<span>LABEL</span>` field label. */
+  function fieldInput(labelText: string): HTMLInputElement | null {
+    for (const l of Array.from(document.body.querySelectorAll("label"))) {
+      const span = l.querySelector(":scope > span");
+      if (span?.textContent?.trim() === labelText) {
+        return l.querySelector("input");
+      }
+    }
+    return null;
+  }
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it("opens the driver's form prefilled — no picker step, no Back", async () => {
+    await openEditing(PG);
+    // Straight into the postgres form with the row's values.
+    expect(q("#ncd-pg-title").textContent).toContain(
+      "Edit PostgreSQL Connection",
+    );
+    expect(fieldInput("Host")?.value).toBe("db.example.com");
+    expect(fieldInput("Port")?.value).toBe("6543");
+    expect(fieldInput("Database")?.value).toBe("app");
+    expect(fieldInput("User")?.value).toBe("u");
+    expect(fieldInput("Connection name")?.value).toBe("prod");
+    expect(q<HTMLInputElement>('[data-testid="ssl-mode"]').value).toBe(
+      "require",
+    );
+    // The secret never renders: the password field opens blank with the
+    // keep-the-saved hint.
+    expect(fieldInput("Password")?.value).toBe("");
+    expect(q("[data-testid='new-connection-dialog']").textContent).toContain(
+      "Leave the password blank to keep the saved one.",
+    );
+    // No driver-picker step to retreat to — the #2101 Test Connection
+    // button rides the edit form too (conservative merge: both survive).
+    const footerButtons = Array.from(
+      document.body.querySelectorAll("footer button"),
+    ).map((b) => b.textContent?.trim());
+    expect(footerButtons).toEqual(["Test Connection", "Cancel", "Save"]);
+  });
+
+  it("Save emits the connect event carrying the id and folder (#2103)", async () => {
+    const wrapper = await openEditing(PG);
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      driver: "postgresql",
+      name: "prod",
+      host: "db.example.com",
+      port: 6543,
+      database: "app",
+      user: "u",
+      password: "",
+      sslMode: "require",
+      id: "pg1",
+      folderId: "f1",
+    });
+  });
+
+  it("rehydrates the SSH bastion form from the persisted payload", async () => {
+    vi.mocked(profilesBastionForm).mockResolvedValue(BASTION);
+    await openEditing({ ...PG, sshEnabled: true });
+    expect(profilesBastionForm).toHaveBeenCalledWith("pg1");
+    const ssh = q('[data-testid="ssh-tunnel-section"]');
+    expect(
+      ssh.querySelector<HTMLInputElement>('.toggle input')?.checked,
+    ).toBe(true);
+    for (const l of Array.from(ssh.querySelectorAll("label"))) {
+      const span = l.querySelector(":scope > span");
+      const input = l.querySelector("input");
+      if (span?.textContent?.trim() === "Bastion host") {
+        expect(input?.value).toBe("bastion.example.com");
+      }
+      if (span?.textContent?.trim() === "SSH user") {
+        expect(input?.value).toBe("su");
+      }
+      if (span?.textContent?.trim() === "Port" && input?.type === "number") {
+        expect(input.value).toBe("2222");
+      }
+    }
+  });
+
+  it("an edit with SSH off sends an explicit disabled form (#2103)", async () => {
+    const wrapper = await openEditing({ ...PG, sshEnabled: true });
+    // Toggle the bastion off — the connect tri-state must not keep `true`.
+    q<HTMLInputElement>('[data-testid="ssh-tunnel-section"] .toggle input').click();
+    await flushPromises();
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<string, unknown>;
+    expect(payload?.ssh).toMatchObject({ enabled: false });
+  });
+
+  it("a failed bastion rehydration blocks the save until re-entered", async () => {
+    vi.mocked(profilesBastionForm).mockRejectedValue(new Error("keyring down"));
+    const wrapper = await openEditing({ ...PG, sshEnabled: true });
+    // The section shows ENABLED with an empty host/user — requireSshValid
+    // blocks the save instead of silently persisting "SSH off" (#2103
+    // review: a failed rehydration must not drop the persisted bastion).
+    const ssh = q('[data-testid="ssh-tunnel-section"]');
+    expect(ssh.querySelector<HTMLInputElement>(".toggle input")?.checked).toBe(
+      true,
+    );
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    expect(wrapper.emitted("connectPostgres")).toBeUndefined();
+    expect(q(".err").textContent).toContain(
+      "SSH bastion needs host, user, and password.",
+    );
+  });
+
+  it("prefills the sqlite form with the path and the read-only flag", async () => {
+    await openEditing({
+      id: "lite1",
+      driver: "sqlite",
+      name: "Local",
+      path: "/tmp/local.db",
+      readOnly: true,
+      folderId: null,
+    });
+    expect(q("#ncd-sqlite-title").textContent).toContain(
+      "Edit SQLite Connection",
+    );
+    expect(fieldInput("Database file path")?.value).toBe("/tmp/local.db");
+    expect(
+      q<HTMLInputElement>('label.switch input[type="checkbox"]')?.checked,
+    ).toBe(true);
+  });
+});
+
 /**
  * #2101: every built-in driver form carries Test Connection, and the
  * feedback banner shows the success line WITH the round-trip latency or
