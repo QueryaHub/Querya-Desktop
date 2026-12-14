@@ -1873,9 +1873,17 @@ pub async fn ext_driver_call(
 #[tauri::command]
 pub async fn ext_driver_stop(
     drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
     connection_id: String,
 ) -> Result<(), String> {
-    drivers.disconnect(&connection_id).await
+    drivers.disconnect(&connection_id).await?;
+    // #2396: the tree cache belongs to the registry, but a driver
+    // connection has no registry session — disconnect() cannot evict its
+    // tree inline, so the stop path evicts it here (the lazy
+    // dead-session eviction stays the backstop for a session that dies
+    // without a stop command).
+    registry.evict_object_tree(&ConnectionId::from(connection_id));
+    Ok(())
 }
 
 /// The UI's view of one connection's driver state.

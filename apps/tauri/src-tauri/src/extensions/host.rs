@@ -235,6 +235,9 @@ fn spawn_extension(
             // live as long as the runtime, so in practice "until the host
             // dies"), and the fork→prctl window is inherent to pre_exec.
             // Under bwrap, --die-with-parent is the real mechanism.
+            // prctl + PR_SET_PDEATHSIG are Linux-only — macOS's libc has
+            // neither, and the setsid above is the whole story there.
+            #[cfg(target_os = "linux")]
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -258,6 +261,12 @@ fn kill_group(pid: u32) {
         libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
     }
 }
+
+/// The Windows half of `kill_group`: no process-group primitive yet (the
+/// Job Object deferral, #2299 → #2380) — single-pid kill_on_drop at the
+/// spawn stays the documented fallback, and the call sites stay ungated.
+#[cfg(not(unix))]
+fn kill_group(_pid: u32) {}
 
 /// Take the three stdio pipes — a missing pipe is a protocol failure, and
 /// the caller cleans the scratch (the child is dropped: kill_on_drop).
