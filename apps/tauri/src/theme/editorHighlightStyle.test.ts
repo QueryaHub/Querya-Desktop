@@ -12,9 +12,11 @@ import {
   buildEditorHighlightStyle,
   currentEditorTheme,
   effectiveDark,
+  setEditorThemeSource,
 } from "./editorHighlightStyle";
 import { formatVsCodeColor } from "./parser/color";
 import {
+  editorCopyWith,
   queryaEditorDarkDefault,
   queryaEditorLightDefault,
 } from "./parser/editorTheme";
@@ -140,5 +142,36 @@ describe("effectiveDark / currentEditorTheme", () => {
     expect(currentEditorTheme()).toBe(
       effectiveDark() ? queryaEditorDarkDefault : queryaEditorLightDefault,
     );
+  });
+});
+
+describe("setEditorThemeSource (#2439 — the store's editor half)", () => {
+  const root = document.documentElement;
+  const original = root.getAttribute("data-theme");
+
+  afterEach(() => {
+    setEditorThemeSource(null);
+    if (original == null) root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", original);
+  });
+
+  it("the applied theme's folded tokens win over the preset pair", () => {
+    const custom = editorCopyWith(queryaEditorDarkDefault, {
+      keyword: 0xff00ff00,
+    });
+    setEditorThemeSource(custom);
+    expect(currentEditorTheme()).toBe(custom);
+    // The bridge paints the override, not the preset.
+    const style = buildEditorHighlightStyle(currentEditorTheme());
+    expect(colorFor(style, tags.keyword)).toBe("#00ff00");
+  });
+
+  it("null hands the runtime source back to the preset pair", () => {
+    setEditorThemeSource(queryaEditorDarkDefault);
+    setEditorThemeSource(null);
+    // data-theme is unset here → the effectiveDark rule (matchMedia stub:
+    // light) picks the preset, exactly as before the store slice.
+    root.removeAttribute("data-theme");
+    expect(currentEditorTheme()).toBe(queryaEditorLightDefault);
   });
 });
