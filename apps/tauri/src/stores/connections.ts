@@ -708,6 +708,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -733,7 +740,6 @@ export const useConnectionsStore = defineStore("connections", () => {
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
-      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
@@ -825,6 +831,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -851,7 +864,6 @@ export const useConnectionsStore = defineStore("connections", () => {
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
-      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
@@ -946,6 +958,13 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -990,7 +1009,6 @@ export const useConnectionsStore = defineStore("connections", () => {
               connectionString: opts.connectionString ?? null,
             });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
-      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
