@@ -65,6 +65,7 @@ const NewConnectionDialog = defineAsyncComponent(
   () => import("./ui/NewConnectionDialog.vue"),
 );
 import type {
+  ExtensionDriverConnectPayload,
   MongoConnectPayload,
   MysqlConnectPayload,
   PostgresConnectPayload,
@@ -259,6 +260,27 @@ async function onConnectPostgresFromDialog(payload: PostgresConnectPayload) {
       password: payload.password,
       ssh: payload.ssh,
       sslMode: payload.sslMode ?? null,
+      folderId: newConnectionFolderId.value,
+    });
+  } catch {
+    // status already set in store
+  }
+}
+
+async function onConnectDriverFromDialog(
+  payload: ExtensionDriverConnectPayload,
+) {
+  try {
+    await connections.connectExtensionDriver({
+      driverId: payload.driverId,
+      extensionId: payload.extensionId,
+      name: payload.name,
+      host: payload.host,
+      port: payload.port,
+      database: payload.database,
+      user: payload.user,
+      password: payload.password,
+      safeMode: payload.safeMode,
       folderId: newConnectionFolderId.value,
     });
   } catch {
@@ -603,6 +625,7 @@ onUnmounted(() => {
       @connect-mysql="onConnectMysqlFromDialog"
       @connect-redis="onConnectRedisFromDialog"
       @connect-mongo="onConnectMongoFromDialog"
+      @connect-driver="onConnectDriverFromDialog"
     />
   </div>
 </template>
