@@ -3,7 +3,13 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { EditorView, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import { Compartment, EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { syntaxHighlighting } from "@codemirror/language";
 import { sql } from "@codemirror/lang-sql";
+import {
+  buildEditorHighlightStyle,
+  currentEditorTheme,
+} from "../theme/editorHighlightStyle";
+import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +27,29 @@ const emit = defineEmits<{
 const host = ref<HTMLDivElement | null>(null);
 let view: EditorView | null = null;
 const editable = new Compartment();
+
+/* #2384: the syntax HighlightStyle lives in its own Compartment so a theme
+ * swap reconfigures it without rebuilding the view. */
+const syntax = new Compartment();
+function syntaxExtension() {
+  return syntaxHighlighting(buildEditorHighlightStyle(currentEditorTheme()));
+}
+
+/* #2384/#1358: the compartment swap is scheduled at the END of the theme
+ * fade window — withThemeFade publishes its duration as `--q-theme-dur` on
+ * the root before mutating `data-theme`, and #2288-style jank comes from
+ * doing view work per fade frame instead of once on the final frame. */
+let unsubTheme: (() => void) | null = null;
+let pendingSwap: number | undefined;
+function onThemeChange() {
+  const durMs =
+    parseFloat(document.documentElement.style.getPropertyValue("--q-theme-dur")) ||
+    0;
+  window.clearTimeout(pendingSwap);
+  pendingSwap = window.setTimeout(() => {
+    view?.dispatch({ effects: syntax.reconfigure(syntaxExtension()) });
+  }, durMs);
+}
 
 const theme = EditorView.theme({
   "&": {
@@ -84,6 +113,7 @@ onMounted(() => {
         history(),
         sql(),
         theme,
+        syntax.of(syntaxExtension()),
         // The CM6 textbox is otherwise unnamed; the placeholder vanishes
         // once the editor has content, so the label carries the hint too
         // (#2146).
@@ -109,6 +139,7 @@ onMounted(() => {
       ],
     }),
   });
+  unsubTheme = subscribeThemeChanges(onThemeChange);
 });
 
 watch(
@@ -138,6 +169,9 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  unsubTheme?.();
+  unsubTheme = null;
+  window.clearTimeout(pendingSwap);
   view?.destroy();
   view = null;
 });
