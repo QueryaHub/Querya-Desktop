@@ -33,6 +33,32 @@ export const QUERYA_ICONS = {
   /** Flutter `Icons.task_alt_rounded` — the parsed-row preview chip. */
   taskAlt: "task_alt",
 
+  // Palette commands (#2099) — Flutter QueryaCommand.icon parity
+  /** Flutter `Icons.add_rounded` (New Connection). */
+  add: "add",
+  /** Flutter `Icons.close_rounded` (Close Current Tab). */
+  close: "close",
+  /** Flutter `Icons.close_fullscreen_rounded` (Close Active Workspace). */
+  closeFullscreen: "close_fullscreen",
+  /** Flutter `Icons.link_off_rounded` (Disconnect). */
+  linkOff: "link_off",
+  /** Flutter `Icons.play_arrow_rounded` (Execute Query). */
+  playArrow: "play_arrow",
+  /** Flutter `Icons.add_box_outlined` (New Query Tab). */
+  addBox: "add_box",
+  /** Flutter `Icons.backspace_outlined` (Clear Editor). */
+  backspace: "backspace",
+  /** Flutter `Icons.download_rounded` (Save Export File). */
+  download: "download",
+  /** Flutter `Icons.save_outlined` (Apply Staged Edits). */
+  save: "save",
+  /** Flutter `Icons.contrast` (Toggle Dark/Light Theme). */
+  contrast: "contrast",
+  /** Flutter `Icons.system_update_alt_rounded` (Check for Updates). */
+  systemUpdateAlt: "system_update_alt",
+  /** Demo playground — Tauri-only entry, no Flutter counterpart. */
+  science: "science",
+
   // Connections / drivers (Material fallbacks; PNGs via QueryaDriverIcon)
   database: "storage",
   server: "dns",
