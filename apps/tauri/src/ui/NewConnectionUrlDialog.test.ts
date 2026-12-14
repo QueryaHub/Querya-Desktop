@@ -62,6 +62,9 @@ describe("NewConnectionUrlDialog (#2101)", () => {
       port: 6380,
       password: "p",
       useSSL: false,
+      // #2101 follow-up: the raw URI rides the create — the profile
+      // persists it whole (query parameters included).
+      connectionString: "redis://:p@cache.example.com:6380/2",
     });
     // Flutter: Navigator.pop after the gate accepted — the dialog closes.
     const updates = wrapper.emitted("update:open");

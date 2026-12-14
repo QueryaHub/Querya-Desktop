@@ -251,6 +251,20 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     });
   });
 
+  it("a host-mode edit carries the explicit URI clear marker (#2101 follow-up)", async () => {
+    const wrapper = await openEditing({
+      ...PG,
+      connectionString: "postgres://u@db.example.com:6543/app?replicaSet=rs0",
+    });
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<string, unknown>;
+    // The form has no URI field to re-enter it with — "" clears the
+    // persisted URI instead of resurrecting it (Flutter "do not
+    // resurrect a previous URI").
+    expect(payload?.connectionString).toBe("");
+  });
+
   it("the Test Connection rides the row id — the backend resolves the saved secret (#2103)", async () => {
     vi.mocked(dbTestConnection).mockResolvedValue({ ok: true, latencyMs: 5 });
     await openEditing(PG);

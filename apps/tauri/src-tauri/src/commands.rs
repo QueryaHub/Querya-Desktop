@@ -1,5 +1,5 @@
 use crate::connection::url_naming;
-use crate::connection::url_sanitize::{strip_userinfo, url_creds};
+use crate::connection::url_sanitize::{inject_uri_password_if_missing, strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
@@ -66,6 +66,26 @@ fn persist_bastion(
     Ok(())
 }
 
+/// #2101 follow-up: apply the from-URL URI tri-state to the profile —
+/// absent keeps the persisted URI (a reconnect must not wipe it), an
+/// explicit blank clears it (host-mode edit — Flutter "do not resurrect a
+/// previous URI"), a value replaces it with `effective_password` injected
+/// into the userinfo when the URI carries a user but no password
+/// (`injectUriPasswordIfMissing` parity).
+fn apply_connection_string(
+    profile: &mut ConnectionProfile,
+    raw: Option<String>,
+    effective_password: Option<&str>,
+) {
+    let Some(raw) = raw else { return };
+    let trimmed = raw.trim();
+    profile.connection_string = if trimmed.is_empty() {
+        None
+    } else {
+        Some(inject_uri_password_if_missing(trimmed, effective_password))
+    };
+}
+
 /// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +114,12 @@ pub struct ConnectPostgresRequest {
     /// keeps the persisted value.
     #[serde(default)]
     pub ssl_mode: Option<String>,
+    /// The raw URI of the from-URL intake (#2101 follow-up to #2406):
+    /// persisted verbatim so its query parameters (`replicaSet`,
+    /// `readPreference`, …) survive re-editing — Flutter `connectionString`
+    /// parity. Tri-state like `ssl_mode`: `None` keeps the persisted URI.
+    #[serde(default)]
+    pub connection_string: Option<String>,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -115,6 +141,11 @@ pub struct ConnectRedisRequest {
     /// TLS is a follow-up), the profile round-trip carries it.
     #[serde(default)]
     pub ssl_mode: Option<String>,
+    /// The from-URL intake's raw URI (#2101 follow-up to #2406); tri-state
+    /// like `ssl_mode` — absent keeps the persisted URI, an explicit blank
+    /// clears it (host-mode edit), a value replaces it.
+    #[serde(default)]
+    pub connection_string: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
     /// Ephemeral local-forward target when the connection runs through an SSH
@@ -144,6 +175,12 @@ pub struct ConnectMongoRequest {
     /// Canonical TLS mode (#2020), tri-state like ConnectRedisRequest's.
     #[serde(default)]
     pub ssl_mode: Option<String>,
+    /// The from-URL intake's raw URI (#2101 follow-up to #2406); the mongo
+    /// `replicaSet`/`readPreference` query parameters are exactly what the
+    /// decomposed fields cannot carry, so the URI rides the profile.
+    /// Tri-state — absent keeps the persisted URI, a blank clears it.
+    #[serde(default)]
+    pub connection_string: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
     /// Ephemeral local-forward target when the connection runs through an SSH
@@ -497,17 +534,38 @@ pub fn profiles_bastion_form(
     }))
 }
 
+/// SQLite save+connect args — bundled IPC args like the server drivers
+/// (keeps clippy under the too-many-arguments limit once `connection_string`
+/// joins, #2101 follow-up).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectSqliteRequest {
+    pub name: String,
+    pub path: String,
+    pub folder_id: Option<String>,
+    pub id: Option<String>,
+    pub read_only: Option<bool>,
+    /// The from-URL intake's raw URI (#2101 follow-up); tri-state like the
+    /// server commands — absent keeps, a blank clears (host-mode edit).
+    #[serde(default)]
+    pub connection_string: Option<String>,
+}
+
 /// Save (or update) a SQLite profile and open a live session under the same id.
 #[tauri::command]
 pub fn profiles_connect_sqlite(
-    name: String,
-    path: String,
-    folder_id: Option<String>,
-    id: Option<String>,
-    read_only: Option<bool>,
+    request: ConnectSqliteRequest,
     store: State<'_, ProfileStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
+    let ConnectSqliteRequest {
+        name,
+        path,
+        folder_id,
+        id,
+        read_only,
+        connection_string,
+    } = request;
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
@@ -543,6 +601,9 @@ pub fn profiles_connect_sqlite(
     // Review: an absent flag keeps the persisted value; only an explicit
     // Some(false) downgrades a read-only profile.
     profile.read_only = read_only.unwrap_or(profile.read_only);
+    // #2101 follow-up: the from-URL URI rides the profile; no injection —
+    // a sqlite URI carries no userinfo password (and no keyring here).
+    apply_connection_string(&mut profile, connection_string, None);
     profile.touch();
     store
         .upsert(&profile)
@@ -580,6 +641,7 @@ pub fn profiles_connect_postgres(
         ssh_enabled,
         ssh_bastion,
         ssl_mode,
+        connection_string,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -672,6 +734,13 @@ pub fn profiles_connect_postgres(
     if let Some(v) = ssl_mode {
         profile.ssl_mode = Some(v);
     }
+    // #2101 follow-up: the from-URL raw URI rides the profile — the
+    // effective password (typed / credential-derived / keyring-saved) gets
+    // injected into its userinfo; a blank clears it (host-mode edit).
+    let inject_pw = password
+        .clone()
+        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
+    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
     profile.touch();
     store
         .upsert(&profile)
@@ -730,6 +799,7 @@ pub fn profiles_connect_mysql(
         ssh_enabled,
         ssh_bastion,
         ssl_mode,
+        connection_string,
     } = request;
 
     // A pasted full URL persists without userinfo; its credentials fill the
@@ -814,6 +884,13 @@ pub fn profiles_connect_mysql(
     if let Some(v) = ssl_mode {
         profile.ssl_mode = Some(v);
     }
+    // #2101 follow-up: the from-URL raw URI rides the profile — the
+    // effective password (typed / credential-derived / keyring-saved) gets
+    // injected into its userinfo; a blank clears it (host-mode edit).
+    let inject_pw = password
+        .clone()
+        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
+    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
     profile.touch();
     store
         .upsert(&profile)
@@ -871,6 +948,7 @@ pub fn profiles_connect_redis(
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
+        connection_string,
     } = request;
 
     // A non-numeric index is a config error, not a silent db 0 (#2135).
@@ -969,6 +1047,13 @@ pub fn profiles_connect_redis(
     if let Some(v) = ssl_mode {
         profile.ssl_mode = Some(v);
     }
+    // #2101 follow-up: the from-URL raw URI rides the profile — the
+    // effective password (typed / credential-derived / keyring-saved) gets
+    // injected into its userinfo; a blank clears it (host-mode edit).
+    let inject_pw = password
+        .clone()
+        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
+    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
     profile.touch();
     store
         .upsert(&profile)
@@ -1026,6 +1111,7 @@ pub fn profiles_connect_mongo(
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
+        connection_string,
     } = request;
 
     let database = {
@@ -1125,6 +1211,13 @@ pub fn profiles_connect_mongo(
     if let Some(v) = ssl_mode {
         profile.ssl_mode = Some(v);
     }
+    // #2101 follow-up: the from-URL raw URI rides the profile — the
+    // effective password (typed / credential-derived / keyring-saved) gets
+    // injected into its userinfo; a blank clears it (host-mode edit).
+    let inject_pw = password
+        .clone()
+        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
+    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
     profile.touch();
     store
         .upsert(&profile)
