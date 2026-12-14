@@ -33,12 +33,17 @@ syntax highlighting via `TokenStyleResolver` → `HighlighterTheme` (issue #46).
 | `gitDecoration.untrackedResourceForeground` | `workbench.gitUntracked` |
 
 Implementation: `lib/core/theme/parser/vscode_color_map.dart`,
-`lib/core/theme/parser/querya_theme_from_vscode.dart`.
+`lib/core/theme/parser/querya_theme_from_vscode.dart` (Flutter) and the 1:1 TS
+port `apps/tauri/src/theme/parser/vscodeColorMap.ts` +
+`queryaThemeFromVsCode.ts` (Tauri, #2383) — the table above applies to both.
 
 ## Behavior
 
-- **`type`**: `"dark"` or `"light"` in the manifest selects brightness and
-  default fallback (`QueryaTheme.darkDefault` / `lightDefault`).
+- **`type`**: selects brightness and default fallback
+  (`QueryaTheme.darkDefault` / `lightDefault`) by the canonical rule (#2388,
+  `themeType.ts`): `isDark = type != 'light'` — only a literal `light`
+  (trimmed, case-insensitive) picks light; `dark`, `hc`, `hcLight` and a
+  **missing** `type` are all dark.
 - **Missing keys**: unchanged from the fallback theme.
 - **Unknown keys**: ignored; in debug builds a line is printed to the console.
 - **Invalid color values**: skipped for that key only.
@@ -51,6 +56,45 @@ Hex strings as in VS Code: `#RRGGBB`, `#RRGGBBAA`, `#RGB`, `#RGBA` (see
 ## JSONC
 
 Comments and trailing commas are stripped before parse (`stripJsonc`).
+
+## Tauri app (parser port)
+
+The Tauri app parses the same files with a **1:1 TS port** of `lib/core/theme/`
+— `apps/tauri/src/theme/parser/` (#2383): JSONC/color parsing, the same 17-key
+`vscodeColorMap.ts`, token-style resolution, `querya.theme.v1` manifest and
+`queryaThemeFromVsCode.ts`. The file-IO half is Rust: `src-tauri/src/themes/`
+commands `themes_list` / `themes_read` / `themes_copy` / `themes_install_url` /
+`themes_dir` (#2387).
+
+### Import-fidelity ceiling — scope, not a bug
+
+VS Code documents roughly **730** `colors` keys; Querya maps **17 of them**
+(the table above) — workbench chrome plus the editor surface is all the import
+targets. The ceiling is **scope**: the other ~713 keys were never "discovered
+broken". For visibility the pipeline reports **"N of 17 mapped"** per theme via
+`formatVsCodeColorMappingDiagnostic` (`VsCodeColorMappingDiagnostic`), and
+unknown / invalid keys surface through `onUnknownColorKey` / `onInvalidColorKey`.
+
+### Per-key fallback (ported behavior)
+
+| Case | Behavior |
+|------|----------|
+| Unknown key | Ignored; reported in the diagnostic (`unknownKeys`) and via `onUnknownColorKey` |
+| Invalid color value | Skipped for **that one key** (`onInvalidColorKey`); the rest still apply |
+| Missing key | Value from the dark/light preset selected by `type` is kept |
+| Missing/odd `type` | Canonical brightness rule (#2388): anything but literal `light` → dark |
+
+The one place Tauri reads **beyond** the picked file is the `"include"` chain
+below — a deliberate deviation from Flutter, not a fidelity gap.
+
+### Syntax highlighting (Tauri)
+
+Imported `tokenColors` fold via `applyTokenColorsToEditor` (color-only —
+`fontStyle` is dropped, same as Flutter) and reach CodeMirror 6 through
+`buildEditorHighlightStyle` (`apps/tauri/src/theme/editorHighlightStyle.ts`,
+#2384): a `HighlightStyle` swapped into the editor via a `Compartment` at the end
+of the theme fade. The Theme Studio (visual editor with `querya.theme.v1`
+export, #2390) is a **planned** slice, not landed yet.
 
 ## Include chains (Tauri)
 
