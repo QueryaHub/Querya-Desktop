@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
-import { useShellNavStore } from "../stores/shellNav";
+import { useShellNavStore, type SelectedObject } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useGridStagingStore } from "../stores/gridStaging";
@@ -14,6 +14,11 @@ import {
   dbObjectDdl,
   formatConnectionError,
 } from "../api/connection";
+import {
+  extDriverCapabilities,
+  extDriverObjectMetadata,
+  extDriverServerStats,
+} from "../api/extensions";
 import ResultViewPane from "./ResultViewPane.vue";
 import DdlDialog from "./DdlDialog.vue";
 import QueryaButton from "./QueryaButton.vue";
@@ -92,35 +97,154 @@ async function openDdl() {
   }
 }
 
+/** #2403: the recommended-methods fallback payload — one entry per
+ * RECOMMENDED method that answered (null = the driver rejected it or
+ * does not serve it). The shape is driver-defined JSON. */
+type FallbackData = {
+  capabilities: Record<string, unknown> | null;
+  stats: Record<string, unknown> | null;
+  metadata: Record<string, unknown> | null;
+};
+
+/** Non-blocking schema notice (#2403 — Flutter `schemaError` parity). */
+const schemaError = ref<string | null>(null);
+const fallback = ref<FallbackData | null>(null);
+
+/** #2403: the driver's payload bounds the render — the wire shape is
+ * driver-defined, so peak DOM/string allocation rides these constants
+ * instead of the response size (security review). */
+const MAX_FALLBACK_ENTRIES = 50;
+const MAX_FALLBACK_VALUE_CHARS = 256;
+
+const fallbackSections = computed(() => {
+  const f = fallback.value;
+  if (!f) return [];
+  const sections: { title: string; entries: [string, unknown][] }[] = [];
+  const push = (title: string, data: Record<string, unknown> | null) => {
+    if (!data) return;
+    const all = Object.entries(data);
+    const shown = all
+      .slice(0, MAX_FALLBACK_ENTRIES)
+      .map(([key, value]) => [truncateText(key), value] as [string, unknown]);
+    sections.push({
+      title:
+        all.length > shown.length ? `${title} · first ${shown.length}` : title,
+      entries: shown,
+    });
+  };
+  push("Capabilities", f.capabilities);
+  push("Server stats", f.stats);
+  push("Object metadata", f.metadata);
+  return sections;
+});
+
+function truncateText(text: string): string {
+  return text.length > MAX_FALLBACK_VALUE_CHARS
+    ? `${text.slice(0, MAX_FALLBACK_VALUE_CHARS)}…`
+    : text;
+}
+
+function formatFallbackValue(value: unknown): string {
+  if (value === null) return "—";
+  const text =
+    typeof value === "object" ? JSON.stringify(value) : String(value);
+  return truncateText(text);
+}
+
 async function resolvePrimaryKeys(
   connectionId: string,
   tableName: string,
   objectId?: string,
-): Promise<string[]> {
-  // No catch here (#2130): a failed describe/list propagates to
-  // loadTableData's handler, so the status bar names the real cause
-  // instead of the toolbar blaming a missing primary key. A genuinely
-  // PK-less schema still resolves to [] and keeps that wording.
-  if (objectId) {
-    const schema = await dbDescribeObject(connectionId, objectId);
-    return schema.primary_keys ?? [];
+): Promise<{ pks: string[]; error: string | null }> {
+  // #2403 (supersedes #2130's propagation): the schema error is
+  // non-blocking — Flutter ExtensionTableView.loadSchema parity. The
+  // describe ride'сит db.getTableSchema в режиме «err-is-answer»: a
+  // driver without the method answers an error, and the table still
+  // loads with PK=[] + the recommended-methods fallback below. The
+  // degraded [] vs a genuinely PK-less table is the notice's job (the
+  // schemaError state), exactly like Flutter's `_primaryKeys = const []`
+  // + `TableDataSchemaInfo(schemaError:)` degradation.
+  try {
+    const schema = objectId
+      ? await dbDescribeObject(connectionId, objectId)
+      : await dbListColumns(connectionId, tableName);
+    return { pks: schema.primary_keys ?? [], error: null };
+  } catch (err) {
+    return { pks: [], error: formatConnectionError(err) };
   }
-  const schema = await dbListColumns(connectionId, tableName);
-  return schema.primary_keys ?? [];
+}
+
+/// #2403: the UI-side recommended-methods fallbacks — each call is
+/// independent («по возможностям драйвера»): a driver that answers an
+/// error for a method simply renders no section for it. The wire shape
+/// is driver-defined `Value`, so a non-object answer (array/primitive)
+/// normalizes to no section rather than leaking Vue's v-for coercion.
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/// Serialized fallback queue — the resource bound for rapid re-triggers
+/// (tab round-trips, watch re-fires; security review r4): at most ONE
+/// batch runs at a time, and a queued batch whose generation was already
+/// superseded short-circuits at the entry check instead of paying the
+/// three round trips. Non-reactive: a dispatch gate, never rendered.
+let fallbackQueue: Promise<void> = Promise.resolve();
+
+function loadDriverFallback(obj: SelectedObject, gen: number) {
+  // The trailing catch keeps the chain alive: one rejected batch must
+  // not skip every queued step after it.
+  fallbackQueue = fallbackQueue
+    .then(() =>
+      query.generation === gen ? runDriverFallback(obj, gen) : undefined,
+    )
+    .catch(() => undefined);
+}
+
+async function runDriverFallback(obj: SelectedObject, gen: number) {
+  const [capabilities, stats, metadata] = await Promise.all([
+    extDriverCapabilities(obj.connectionId)
+      .then(asRecord)
+      .catch(() => null),
+    extDriverServerStats(obj.connectionId)
+      .then(asRecord)
+      .catch(() => null),
+    // nodeType: SelectedObject.kind IS the tree's mapped vocabulary —
+    // the driver's raw wire type is not carried past DriverObjectTree's
+    // map_node, and table/view pass through 1:1. A driver that rejects
+    // the mapping answers an error → no section (the contract's shape).
+    obj.objectId
+      ? extDriverObjectMetadata(
+          obj.connectionId,
+          obj.objectId,
+          obj.kind,
+        )
+          .then(asRecord)
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (query.generation !== gen) return; // a newer selection took over (#2033)
+  fallback.value = { capabilities, stats, metadata };
 }
 
 async function loadTableData() {
   const obj = selectedObject.value;
+  if (!obj) return;
+  // #2403: the load keys off the selection's connectionId — an
+  // extension-driver connection is not materialized into the connections
+  // store yet (fromProfile → null), so `conn` may be null here; it only
+  // enriches the mock branch and the sqlIdent dialect.
   const c = conn.value;
-  if (!obj || !c) return;
 
   query.reset();
   // This load's run token (#2033): reset() bumped `generation`, so a newer
   // selection invalidates every await continuation below.
   const gen = query.generation;
   staging.setTarget(null);
+  schemaError.value = null;
+  fallback.value = null;
 
-  if (c.mock) {
+  if (c?.mock) {
     const demo = findDemoObject(obj.name);
     if (!demo) {
       query.setSnapshot({ columns: [], rows: [] });
@@ -150,10 +274,20 @@ async function loadTableData() {
   query.running = true;
   status.setBusy(`Loading ${obj.name}…`);
   try {
-    const pks = await resolvePrimaryKeys(c.id, obj.name, obj.objectId);
+    const { pks, error: schemaErr } = await resolvePrimaryKeys(
+      obj.connectionId,
+      obj.name,
+      obj.objectId,
+    );
     if (query.generation !== gen) return; // a newer table took over (#2033)
+    schemaError.value = schemaErr;
+    // #2403: the describe error was the driver's answer — the fallback
+    // triggers as soon as the schema degradation is known, so a failing
+    // data query still renders the recommended-methods cards beside the
+    // error (loadDriverFallback re-checks the generation token).
+    if (schemaErr) void loadDriverFallback(obj, gen);
     staging.setTarget({
-      connectionId: c.id,
+      connectionId: obj.connectionId,
       tableName: obj.name,
       schema: obj.schema ?? null,
       // #2109: apply routes through the object's database (a sibling PG
@@ -161,15 +295,19 @@ async function loadTableData() {
       objectId: obj.objectId ?? null,
       primaryKeys: pks,
     });
-    const ident = (s: string) => sqlIdent(c.driver, s);
+    // shortcut: an unmaterialized driver connection loses the dialect
+    // (ANSI double quotes — clickhouse accepts them; a MySQL-family
+    // extension driver would need the backtick branch), upgrade when the
+    // store materialization lands (#2448).
+    const ident = (s: string) => sqlIdent(c?.driver ?? "", s);
     const sql =
-      (c.driver === "postgres" || c.driver === "mysql") && obj.schema
+      (c?.driver === "postgres" || c?.driver === "mysql") && obj.schema
         ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
         : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
     // #2109: the object id routes the preview to the selected database's
     // pool — without it a sibling-database table would query the
     // connection's own database and fail.
-    await dbExecuteQuery(c.id, sql, query.guardFeed(gen), {
+    await dbExecuteQuery(obj.connectionId, sql, query.guardFeed(gen), {
       objectId: obj.objectId ?? null,
     });
     if (query.generation !== gen) return; // stale stream finished late (#2033)
@@ -266,6 +404,38 @@ watch(
           <template v-if="columns.length"> · {{ columns.length }} cols</template>
         </template>
       </div>
+      <div
+        v-if="schemaError"
+        class="schema-note"
+        data-testid="schema-error"
+        role="status"
+      >
+        Schema unavailable · {{ schemaError }}
+      </div>
+      <section
+        v-if="fallbackSections.length"
+        class="driver-fallback"
+        data-testid="driver-fallback"
+        aria-label="Driver detail fallback"
+      >
+        <div
+          v-for="section in fallbackSections"
+          :key="section.title"
+          class="fallback-card"
+        >
+          <h2>{{ section.title }}</h2>
+          <dl>
+            <div
+              v-for="([key, value], index) in section.entries"
+              :key="`${key}-${index}`"
+              class="fallback-row"
+            >
+              <dt>{{ key }}</dt>
+              <dd>{{ formatFallbackValue(value) }}</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
       <div v-if="!error && columns.length" class="grid-host">
         <ResultViewPane @applied="onStagingApplied" />
       </div>
@@ -396,6 +566,64 @@ watch(
   color: var(--q-muted-foreground);
   font-family: var(--q-font-mono);
   margin-bottom: 6px;
+}
+
+/* #2403: the non-blocking schema notice + the recommended-methods
+ * fallback cards (capabilities/stats/metadata per driver capability). */
+.schema-note {
+  font-size: 11px;
+  font-family: var(--q-font-mono);
+  color: var(--q-muted-foreground);
+  border-left: 2px solid var(--q-border);
+  padding: 4px 8px;
+  margin-bottom: 8px;
+}
+
+.driver-fallback {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-bottom: 8px;
+}
+
+.fallback-card {
+  flex: 0 0 auto;
+  min-width: 180px;
+  max-width: 320px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-sm);
+  padding: 6px 10px;
+  background: var(--q-sidebar-bg);
+}
+
+.fallback-card h2 {
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--q-muted-foreground);
+}
+
+.fallback-row {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  font-family: var(--q-font-mono);
+}
+
+.fallback-row dt {
+  color: var(--q-muted-foreground);
+  flex: 0 0 auto;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+
+.fallback-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .grid-host {
