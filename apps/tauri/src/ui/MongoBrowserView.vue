@@ -55,9 +55,12 @@ const loadingCols = ref(false);
 const loadingDocs = ref(false);
 const error = ref<string | null>(null);
 
-/** The insert/edit dialog's state — `editing` null means an insert, a
- * number is the index of the document on this page. */
-const dialog = ref<{ open: boolean; editing: number | null }>({
+/** The insert/edit dialog's state. `editing` null means an insert; otherwise
+ * it is the SNAPSHOT taken when the editor opened — the document's own
+ * Extended-JSON text plus the filter that addresses it. Indexing the page at
+ * save time would let a refresh underneath retarget the write. */
+type EditSnapshot = { text: string; filter: string | null };
+const dialog = ref<{ open: boolean; editing: EditSnapshot | null }>({
   open: false,
   editing: null,
 });
@@ -103,10 +106,8 @@ const dialogHint = computed(() =>
 );
 /** The editor pre-fills from the server's own Extended-JSON text — a JS
  * round-trip would re-type an int64 and drop a long's low digits. */
-const dialogText = computed(() =>
-  dialog.value.editing === null
-    ? EMPTY_DOCUMENT
-    : (result.value?.documents[dialog.value.editing] ?? EMPTY_DOCUMENT),
+const dialogText = computed(
+  () => dialog.value.editing?.text ?? EMPTY_DOCUMENT,
 );
 
 /** The delete confirm's command preview (Flutter
@@ -274,8 +275,19 @@ function openInsert() {
 }
 
 function openEdit(index: number) {
+  const text = result.value?.documents[index];
+  if (text === undefined) return;
+  const doc = documents.value[index];
   dialogError.value = null;
-  dialog.value = { open: true, editing: index };
+  dialog.value = {
+    open: true,
+    editing: {
+      text,
+      // Keyed by the document's own `_id` — an empty filter would replace
+      // an arbitrary document (the views hide the action without one).
+      filter: doc?._id === undefined ? null : JSON.stringify({ _id: doc._id }),
+    },
+  };
 }
 
 async function saveDocument(text: string) {
@@ -287,15 +299,12 @@ async function saveDocument(text: string) {
     if (editing === null) {
       await mongoInsertDocument(id, selectedDb.value, selectedColl.value, text);
     } else {
-      // Keyed by the document's own `_id` — an empty filter would replace
-      // an arbitrary document (the views hide the action without one).
-      const doc = documents.value[editing];
       await mongoReplaceDocument(
         id,
         selectedDb.value,
         selectedColl.value,
         text,
-        doc?._id === undefined ? null : JSON.stringify({ _id: doc._id }),
+        editing.filter,
       );
     }
   } catch (err) {
