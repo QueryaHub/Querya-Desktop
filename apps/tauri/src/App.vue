@@ -11,8 +11,19 @@ import { usePreferencesStore } from "./stores/preferences";
 import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
 import { provideQueryaMotion } from "./motion";
-import { HELLO_PANEL_ID } from "./api/extensions";
-import { buildCoreCommands, type AppCommand } from "./commands/registry";
+import {
+  HELLO_PANEL_ID,
+  extPaletteCommands,
+  extCommandTargets,
+  extCommandExecute,
+  type PaletteCommandEntry,
+} from "./api/extensions";
+import {
+  buildCoreCommands,
+  buildExtensionCommands,
+  mergeCommands,
+  type AppCommand,
+} from "./commands/registry";
 import TitleBar from "./ui/TitleBar.vue";
 import ConnectionsPanel from "./ui/ConnectionsPanel.vue";
 import StatusBar from "./ui/StatusBar.vue";
@@ -27,6 +38,10 @@ const PreferencesDialog = defineAsyncComponent(
   () => import("./ui/PreferencesDialog.vue"),
 );
 const CommandPalette = defineAsyncComponent(() => import("./ui/CommandPalette.vue"));
+// #2379: the ambiguous-target picker (#892 parity) — renders on demand.
+const ConnectionPickerDialog = defineAsyncComponent(
+  () => import("./ui/ConnectionPickerDialog.vue"),
+);
 const QuickSwitcher = defineAsyncComponent(
   () => import("./ui/QuickSwitcher.vue"),
 );
@@ -68,6 +83,111 @@ const { surface } = storeToRefs(nav);
 
 const prefsOpen = ref(false);
 const paletteOpen = ref(false);
+
+// #2379: the palette contributions of the discovered extensions — the
+// sync surface. Reloaded on boot AND every palette open (the scan is
+// cheap; the palette is always fresh).
+const extensionCommands = ref<PaletteCommandEntry[]>([]);
+async function loadExtensionCommands() {
+  try {
+    extensionCommands.value = await extPaletteCommands();
+  } catch {
+    // A broken scan must not block the palette — core commands stay.
+  }
+}
+
+// #2379: command-result feedback — the flutter toast equivalent
+// (showAppToast): errors and the none-target hint show, success is silent.
+type AppToast = { id: number; text: string; variant: "info" | "error" };
+const toasts = ref<AppToast[]>([]);
+let toastSeq = 0;
+function showToast(text: string, variant: "info" | "error" = "error") {
+  const id = ++toastSeq;
+  toasts.value.push({ id, text, variant });
+  window.setTimeout(() => {
+    toasts.value = toasts.value.filter((toast) => toast.id !== id);
+  }, 4000);
+}
+
+// #2379: the ambiguous-target picker state (#892 parity).
+const pickerOpen = ref(false);
+const pickerTarget = ref<{
+  entry: PaletteCommandEntry;
+  candidates: { connectionId: string; name: string }[];
+} | null>(null);
+
+function connectionName(connectionId: string): string {
+  return connections.byId.get(connectionId)?.name ?? connectionId;
+}
+
+/// The flutter `_messageFor` parity: the failure class is named, the
+/// driver's message never swallowed.
+function commandErrorText(entry: PaletteCommandEntry, err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.includes("timed out")) return `“${entry.title}” timed out.`;
+  if (message.includes("died") || message.includes("crashed")) {
+    return `The extension plugin crashed while running “${entry.title}”.`;
+  }
+  return `“${entry.title}” failed: ${message}`;
+}
+
+async function runExtensionCommand(
+  connectionId: string,
+  entry: PaletteCommandEntry,
+) {
+  try {
+    await extCommandExecute(connectionId, entry.extensionId, entry.commandId);
+    // Success is silent (flutter parity) — the result rides the grid.
+  } catch (err) {
+    showToast(commandErrorText(entry, err));
+  }
+}
+
+async function onRunExtensionCommand(entry: PaletteCommandEntry) {
+  try {
+    const targets = await extCommandTargets(entry.extensionId);
+    if (targets.length === 0) {
+      showToast(
+        `Connect a ${entry.extensionName} session to run “${entry.title}”.`,
+        "info",
+      );
+      return;
+    }
+    // Flutter's preferred-connection rule (resolveExtensionCommandTarget):
+    // when the SELECTED connection is live for the extension, execute on
+    // it directly — the picker is the fallback, not the default (#892).
+    const preferred = nav.selectedConnectionId;
+    if (preferred) {
+      const selected = targets.find((t) => t.connectionId === preferred);
+      if (selected) {
+        await runExtensionCommand(selected.connectionId, entry);
+        return;
+      }
+    }
+    if (targets.length === 1) {
+      await runExtensionCommand(targets[0].connectionId, entry);
+      return;
+    }
+    // Ambiguous (#892): the picker over the live sessions.
+    pickerTarget.value = {
+      entry,
+      candidates: targets.map((target) => ({
+        connectionId: target.connectionId,
+        name: connectionName(target.connectionId),
+      })),
+    };
+    pickerOpen.value = true;
+  } catch {
+    showToast(`Could not run “${entry.title}”.`);
+  }
+}
+
+function onPickConnection(connectionId: string) {
+  const target = pickerTarget.value;
+  pickerOpen.value = false;
+  if (!target) return;
+  void runExtensionCommand(connectionId, target.entry);
+}
 const switcherOpen = ref(false);
 const tourOpen = ref(false);
 const aboutOpen = ref(false);
@@ -240,6 +360,7 @@ function onOpenPreferences() {
 
 function onOpenPalette() {
   paletteOpen.value = true;
+  void loadExtensionCommands();
 }
 
 function onOpenQuickSwitcher() {
@@ -300,7 +421,8 @@ const PgObjectView = defineAsyncComponent(
 );
 
 const commands = computed<AppCommand[]>(() =>
-  buildCoreCommands({
+  mergeCommands(
+    buildCoreCommands({
     openPreferences: onOpenPreferences,
     toggleSidebar: () => shell.toggleSidebar(),
     openTour: onOpenTour,
@@ -315,6 +437,8 @@ const commands = computed<AppCommand[]>(() =>
     checkUpdates: onCheckUpdates,
     goHome: onGoHome,
   }),
+    buildExtensionCommands(extensionCommands.value, onRunExtensionCommand),
+  ),
 );
 
 function onKeydown(e: KeyboardEvent) {
@@ -357,6 +481,7 @@ onMounted(async () => {
       `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
     );
     await connections.hydrate();
+    void loadExtensionCommands();
     if (preferences.state.checkUpdatesOnStartup) {
       void updates.runCheck(info.version);
     }
@@ -420,6 +545,30 @@ onUnmounted(() => {
       :commands="commands"
       @close="paletteOpen = false"
     />
+    <ConnectionPickerDialog
+      :open="pickerOpen"
+      :extension-name="pickerTarget?.entry.extensionName ?? ''"
+      :command-title="pickerTarget?.entry.title ?? ''"
+      :candidates="pickerTarget?.candidates ?? []"
+      @pick="onPickConnection"
+      @close="pickerOpen = false"
+    />
+    <!-- #2379: the flutter toast equivalent — command-result feedback. -->
+    <div
+      v-if="toasts.length"
+      class="toast-host"
+      data-testid="app-toasts"
+      aria-live="polite"
+    >
+      <div
+        v-for="toast in toasts"
+        :key="toast.id"
+        class="toast"
+        :class="`toast--${toast.variant}`"
+      >
+        {{ toast.text }}
+      </div>
+    </div>
     <QuickSwitcher :open="switcherOpen" @close="switcherOpen = false" />
     <WelcomeTourDialog
       :open="tourOpen"
@@ -459,6 +608,38 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* #2379: the toast host — bottom-center, above everything, auto-dismiss. */
+.toast-host {
+  position: fixed;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 2200;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: min(480px, 90vw);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  background: var(--q-surface, #fff);
+  color: var(--q-fg, #1a1a1a);
+  border: 1px solid var(--q-border, rgb(0 0 0 / 0.12));
+}
+
+.toast--error {
+  border-color: var(--q-danger, #d33);
+}
+
+.toast--info {
+  border-color: var(--q-accent, #36c);
+}
 .shell {
   height: 100%;
   min-height: 100%;

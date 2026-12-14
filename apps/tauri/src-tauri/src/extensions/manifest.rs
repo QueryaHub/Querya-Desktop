@@ -362,8 +362,24 @@ impl ExtensionManifest {
             // manifest carries non-prefixed ids (#2375).
             for command in &mut contributions.commands {
                 command.id = command.id.trim().to_owned();
+                // Blank-as-missing (#2379 review): a whitespace-only
+                // title/category is ABSENT, not Some("") — the palette
+                // sync's fallbacks key on it.
                 if let Some(title) = &mut command.title {
-                    *title = title.trim().to_owned();
+                    let trimmed = title.trim();
+                    command.title = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_owned())
+                    };
+                }
+                if let Some(category) = &mut command.category {
+                    let trimmed = category.trim();
+                    command.category = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_owned())
+                    };
                 }
                 command.aliases = command
                     .aliases
