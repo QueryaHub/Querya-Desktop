@@ -198,6 +198,9 @@ export async function profilesConnectPostgres(opts: {
   database: string;
   user: string;
   password?: string | null;
+  /** #2412: the edit form's explicit clear — a blank password plus
+   * this flag deletes the saved secret instead of keeping it. */
+  clearPassword?: boolean;
   folderId?: string | null;
   id?: string | null;
   tunnelHost?: string | null;
@@ -217,6 +220,7 @@ export async function profilesConnectPostgres(opts: {
       database: opts.database,
       user: opts.user,
       password: opts.password ?? null,
+      clearPassword: opts.clearPassword ?? false,
       folderId: opts.folderId ?? null,
       id: opts.id ?? null,
       tunnelHost: opts.tunnelHost ?? null,
@@ -237,6 +241,9 @@ export async function profilesConnectMysql(opts: {
   database: string;
   user: string;
   password?: string | null;
+  /** #2412: the edit form's explicit clear — a blank password plus
+   * this flag deletes the saved secret instead of keeping it. */
+  clearPassword?: boolean;
   folderId?: string | null;
   id?: string | null;
   tunnelHost?: string | null;
@@ -256,6 +263,7 @@ export async function profilesConnectMysql(opts: {
       database: opts.database,
       user: opts.user,
       password: opts.password ?? null,
+      clearPassword: opts.clearPassword ?? false,
       folderId: opts.folderId ?? null,
       id: opts.id ?? null,
       tunnelHost: opts.tunnelHost ?? null,

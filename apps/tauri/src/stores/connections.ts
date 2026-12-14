@@ -545,8 +545,10 @@ export const useConnectionsStore = defineStore("connections", () => {
    * mergeSecretsForConnectionUpdate) — the helper sends null, and the
    * connect command reads the keyring instead of overwriting it. The
    * blank test trims, mirroring Flutter's `password!.trim().isEmpty`:
-   * a whitespace-only secret counts as blank, and "clear the saved
-   * password" has no expressible form yet (no toggle in the form). */
+   * a whitespace-only secret counts as blank. "Clear the saved
+   * password" is expressible since #2412: the `clearPassword` flag
+   * (the form's remove-saved-password toggle) deletes the keyring
+   * secret instead of keeping it. */
   function effectivePassword(password?: string | null): string | null {
     return password != null && password.trim().length > 0 ? password : null;
   }
@@ -619,6 +621,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     user: string;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -641,6 +646,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     user: string;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -663,6 +671,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database?: string | null;
     username?: string | null;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
     /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
@@ -715,12 +726,14 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
+        clearPassword: opts.clearPassword ?? false,
         sslMode: opts.sslMode ?? null,
         connectionString: opts.connectionString ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
@@ -774,6 +787,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     username?: string | null;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     authSource?: string | null;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
@@ -827,6 +843,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: opts.database,
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
+        clearPassword: opts.clearPassword ?? false,
         authSource: opts.authSource ?? null,
         sslMode: opts.sslMode ?? null,
         connectionString: opts.connectionString ?? null,
@@ -834,6 +851,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         id: opts.id ?? null,
       });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,
@@ -889,6 +907,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       database: string;
       user: string;
       password?: string | null;
+      /** #2412: the edit form's explicit clear — deletes the saved
+       * secret instead of keeping it (Flutter removeSavedPassword). */
+      clearPassword?: boolean;
       folderId?: string | null;
       id?: string | null;
       ssh?: SshTunnelForm | null;
@@ -945,6 +966,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               database: opts.database,
               user: opts.user,
               password: effectivePassword(opts.password),
+              clearPassword: opts.clearPassword ?? false,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
@@ -961,12 +983,14 @@ export const useConnectionsStore = defineStore("connections", () => {
               database: opts.database,
               user: opts.user,
               password: effectivePassword(opts.password),
+              clearPassword: opts.clearPassword ?? false,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
               connectionString: opts.connectionString ?? null,
             });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
+      else if (opts.clearPassword) sessionPasswords.delete(profile.id);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
       const conn: LiveConnection = {
         id: profile.id,

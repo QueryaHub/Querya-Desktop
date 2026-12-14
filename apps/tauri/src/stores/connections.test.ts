@@ -761,7 +761,26 @@ describe("connections store — edit-save write path (#2103)", () => {
       id: "pg1",
     });
     expect(profilesConnectPostgres).toHaveBeenCalledWith(
-      expect.objectContaining({ password: null, id: "pg1" }),
+      expect.objectContaining({ password: null, clearPassword: false, id: "pg1" }),
+    );
+  });
+
+  /* #2412: the edit form's clear toggle — a blank password PLUS the
+     flag deletes the keyring secret instead of keeping it. */
+  it("a blank password with the clear flag deletes the saved secret", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "",
+      clearPassword: true,
+      id: "pg1",
+    });
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({ password: null, clearPassword: true, id: "pg1" }),
     );
   });
 

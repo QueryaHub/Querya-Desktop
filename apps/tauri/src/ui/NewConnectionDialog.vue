@@ -64,6 +64,10 @@ export type PostgresConnectPayload = EditFields & {
   database: string;
   user: string;
   password: string;
+  /// #2412: the edit form's "Remove the saved password" toggle — with a
+  /// blank field the save deletes the keyring secret instead of keeping
+  /// it (Flutter removeSavedPassword); a typed password still wins.
+  clearPassword?: boolean;
   ssh?: SshTunnelForm;
   /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
   sslMode?: string;
@@ -77,6 +81,10 @@ export type MysqlConnectPayload = EditFields & {
   database: string;
   user: string;
   password: string;
+  /// #2412: the edit form's "Remove the saved password" toggle — with a
+  /// blank field the save deletes the keyring secret instead of keeping
+  /// it (Flutter removeSavedPassword); a typed password still wins.
+  clearPassword?: boolean;
   ssh?: SshTunnelForm;
   /** Canonical TLS mode (#2020): prefer | require | verify-ca | verify-full | disable. */
   sslMode?: string;
@@ -90,6 +98,9 @@ export type RedisConnectPayload = EditFields & {
   database: string;
   username: string;
   password: string;
+  /// #2412: the edit form's "Remove the saved password" toggle — see
+  /// PostgresConnectPayload.clearPassword.
+  clearPassword?: boolean;
   ssh?: SshTunnelForm;
 };
 
@@ -101,6 +112,9 @@ export type MongoConnectPayload = EditFields & {
   database: string;
   username: string;
   password: string;
+  /// #2412: the edit form's "Remove the saved password" toggle — see
+  /// PostgresConnectPayload.clearPassword.
+  clearPassword?: boolean;
   authSource: string;
   ssh?: SshTunnelForm;
 };
@@ -238,6 +252,10 @@ const port = ref("5432");
 const database = ref("querya");
 const user = ref("querya");
 const password = ref("querya");
+/* #2412: "Remove the saved password" (#1311 parity) — a blank field
+   keeps the saved secret unless this is ticked, in which case the
+   edit-save deletes it from the keyring. Edit-only affordance. */
+const removeSavedPassword = ref(false);
 /** Canonical TLS mode for server drivers (#2020). */
 const sslMode = ref("prefer");
 const authSource = ref("admin");
@@ -339,7 +357,11 @@ async function runTest(
    before the probe (Flutter secretsForConnectionTest parity). A create
    carries nothing. */
 function testIdFields(): { id?: string } {
-  return props.initial ? { id: props.initial.id } : {};
+  // #2412: with the clear toggle ticked the probe runs WITHOUT the
+  // saved secret (Flutter useSavedPassword: !_removeSavedPassword) —
+  // the id only rides for the keyring resolution.
+  if (!props.initial || removeSavedPassword.value) return {};
+  return { id: props.initial.id };
 }
 
 function testSqlite() {
@@ -543,6 +565,7 @@ function reset() {
   database.value = "querya";
   user.value = "querya";
   password.value = "querya";
+  removeSavedPassword.value = false;
   sslMode.value = "prefer";
   authSource.value = "admin";
   ssh.value = emptySshTunnelForm();
@@ -844,6 +867,7 @@ function submitPostgres() {
     database: db,
     user: u,
     password: password.value,
+    clearPassword: removeSavedPassword.value,
     ssh: sshPayload(),
     sslMode: sslMode.value,
     ...editFields(),
@@ -882,6 +906,7 @@ function submitRedis() {
     database: dbOut,
     username: user.value.trim(),
     password: password.value,
+    clearPassword: removeSavedPassword.value,
     ssh: sshPayload(),
     ...editFields(),
   });
@@ -942,6 +967,7 @@ function submitMongo() {
     database: db,
     username: user.value.trim(),
     password: password.value,
+    clearPassword: removeSavedPassword.value,
     authSource: authSource.value.trim() || "admin",
     ssh: sshPayload(),
     ...editFields(),
@@ -973,6 +999,7 @@ function submitMysql() {
     database: db,
     user: u,
     password: password.value,
+    clearPassword: removeSavedPassword.value,
     ssh: sshPayload(),
     sslMode: sslMode.value,
     ...editFields(),
@@ -1314,6 +1341,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="editMode" class="hint-inline">
           Leave the password blank to keep the saved one.
         </p>
+        <!-- #2412: an explicit clear deletes the saved secret
+             (Flutter RemoveSavedPasswordOption, #1311). -->
+        <label v-if="editMode" class="switch">
+          <input
+            v-model="removeSavedPassword"
+            type="checkbox"
+            data-testid="ncd-clear-password"
+          />
+          <span>Remove the saved password</span>
+        </label>
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
@@ -1421,6 +1458,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="editMode" class="hint-inline">
           Leave the password blank to keep the saved one.
         </p>
+        <!-- #2412: an explicit clear deletes the saved secret
+             (Flutter RemoveSavedPasswordOption, #1311). -->
+        <label v-if="editMode" class="switch">
+          <input
+            v-model="removeSavedPassword"
+            type="checkbox"
+            data-testid="ncd-clear-password"
+          />
+          <span>Remove the saved password</span>
+        </label>
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
@@ -1520,6 +1567,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="editMode" class="hint-inline">
           Leave the password blank to keep the saved one.
         </p>
+        <!-- #2412: an explicit clear deletes the saved secret
+             (Flutter RemoveSavedPasswordOption, #1311). -->
+        <label v-if="editMode" class="switch">
+          <input
+            v-model="removeSavedPassword"
+            type="checkbox"
+            data-testid="ncd-clear-password"
+          />
+          <span>Remove the saved password</span>
+        </label>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
@@ -1604,6 +1661,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="editMode" class="hint-inline">
           Leave the password blank to keep the saved one.
         </p>
+        <!-- #2412: an explicit clear deletes the saved secret
+             (Flutter RemoveSavedPasswordOption, #1311). -->
+        <label v-if="editMode" class="switch">
+          <input
+            v-model="removeSavedPassword"
+            type="checkbox"
+            data-testid="ncd-clear-password"
+          />
+          <span>Remove the saved password</span>
+        </label>
         <label>
           Auth source
           <input v-model="authSource" type="text" autocomplete="off" />
