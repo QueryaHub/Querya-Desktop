@@ -5,10 +5,12 @@
 //! apply-in-transaction is #1889.
 
 use super::buffer::{StagingBuffer, NULL_SENTINEL};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Target SQL dialect for quoting / literals / transaction wrappers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SqlDialect {
     Postgres,
     Mysql,
@@ -16,7 +18,8 @@ pub enum SqlDialect {
 }
 
 /// Kind of generated statement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MutationType {
     Insert,
     Update,
@@ -24,7 +27,8 @@ pub enum MutationType {
 }
 
 /// One DML statement in a mutation plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TableMutationStatement {
     pub mutation_type: MutationType,
     pub sql: String,

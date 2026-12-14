@@ -11,7 +11,12 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { nextTick } from "vue";
-import type { ApplyResult, StagingApplyRequest } from "../api/staging";
+import type {
+  ApplyResult,
+  StagingApplyRequest,
+  StagingPreview,
+  StagingPreviewStatement,
+} from "../api/staging";
 import type {
   ColumnMeta,
   ConnectionProfile,
@@ -148,6 +153,142 @@ function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectN
 /** The streaming batch size — two batches prove the accumulate path. */
 const STREAM_BATCH = 2;
 
+/* ------------------------------------------------------------------ */
+/* #2087 — the DML preview wire: the stub generates statements in      */
+/* dml.rs's SQLite format, and the apply stub parses them back into    */
+/* the fixture. Both sides are the harness's, so the pair round-trips. */
+/* ------------------------------------------------------------------ */
+
+function lit(v: string): string {
+  if (v === "NULL") return "NULL";
+  if (/^-?\d+(\.\d+)?$/.test(v)) return v;
+  return `'${v.replace(/'/g, "''")}'`;
+}
+
+function decodeLit(s: string): unknown {
+  if (s === "NULL") return null;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+
+/** Split a SET-list on top-level commas (quoted values may hold commas). */
+function splitSetList(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === "'" || c === '"' || c === "`") {
+      quote = c;
+    } else if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth > 0) depth--;
+    } else if (c === "," && depth === 0) {
+      parts.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(list.slice(start));
+  return parts.map((p) => p.trim()).filter((p) => p.length > 0);
+}
+
+function planFor(
+  req: StagingApplyRequest,
+  rows: unknown[][],
+): StagingPreview["statements"] {
+  const q = (s: string) => `"${s}"`;
+  const pkCol = req.primaryKeys[0] ?? "";
+  const pkIdx = req.columns.indexOf(pkCol);
+  const baseline = (row: number): string[] => {
+    const delta = req.originalRowsDelta.find((d) => d.row === row);
+    return (delta?.values ?? rows[row] ?? []).map(String);
+  };
+  const statements: StagingPreviewStatement[] = [];
+  // UPDATE — one per modified row, dml.rs's grouping.
+  const byRow = new Map<number, { col: number; value: string }[]>();
+  for (const { row, col, value } of req.modifiedCells) {
+    let mods = byRow.get(row);
+    if (!mods) {
+      mods = [];
+      byRow.set(row, mods);
+    }
+    mods.push({ col, value });
+  }
+  for (const [row, mods] of [...byRow].sort((a, b) => a[0] - b[0])) {
+    if (req.deletedRowIndices.includes(row)) continue;
+    const orig = baseline(row);
+    const sets = mods
+      .map((m) => `${q(req.columns[m.col] ?? "")} = ${lit(m.value)}`)
+      .join(", ");
+    statements.push({
+      mutationType: "update",
+      sql: `UPDATE ${q(req.tableName)} SET ${sets} WHERE ${q(pkCol)} = ${lit(orig[pkIdx] ?? "")}`,
+      description: `Update row ${row + 1}`,
+    });
+  }
+  for (const inserted of req.insertedRows) {
+    statements.push({
+      mutationType: "insert",
+      sql: `INSERT INTO ${q(req.tableName)} (${req.columns.map(q).join(", ")}) VALUES (${inserted.map(lit).join(", ")})`,
+      description: "Insert new row",
+    });
+  }
+  for (const row of [...req.deletedRowIndices].sort((a, b) => a - b)) {
+    const orig = baseline(row);
+    statements.push({
+      mutationType: "delete",
+      sql: `DELETE FROM ${q(req.tableName)} WHERE ${q(pkCol)} = ${lit(orig[pkIdx] ?? "")}`,
+      description: `Delete row ${row + 1}`,
+    });
+  }
+  return statements;
+}
+
+/** Execute one generated statement against the fixture (#2087 apply stub). */
+function applyScriptStatement(t: FixtureTable, stmt: string): void {
+  const upd = /^UPDATE "(.+?)" SET (.+) WHERE "(.+?)" = (.+)$/.exec(stmt);
+  const del = /^DELETE FROM "(.+?)" WHERE "(.+?)" = (.+)$/.exec(stmt);
+  const ins = /^INSERT INTO "(.+?)" \((.+)\) VALUES \((.+)\)$/.exec(stmt);
+  if (upd) {
+    const [, table, setList, pkCol, pkVal] = upd;
+    if (table !== t.name) return;
+    const pkIdx = t.columns.findIndex((c) => c.name === pkCol);
+    const target = t.rows.findIndex(
+      (r) => decodeLit(String(r[pkIdx] ?? "")) === decodeLit(pkVal!),
+    );
+    if (target < 0) return;
+    for (const part of splitSetList(setList!)) {
+      const m = /^"(.+?)" = (.+)$/.exec(part.trim());
+      if (!m) continue;
+      const ci = t.columns.findIndex((c) => c.name === m[1]);
+      if (ci >= 0) t.rows[target]![ci] = decodeLit(m[2]!);
+    }
+  } else if (del) {
+    const [, table, pkCol, pkVal] = del;
+    if (table !== t.name) return;
+    const pkIdx = t.columns.findIndex((c) => c.name === pkCol);
+    const target = t.rows.findIndex(
+      (r) => decodeLit(String(r[pkIdx] ?? "")) === decodeLit(pkVal!),
+    );
+    if (target >= 0) t.rows.splice(target, 1);
+  } else if (ins) {
+    const [, table, colList, valList] = ins;
+    if (table !== t.name) return;
+    const row: unknown[] = t.columns.map(() => null);
+    const values = splitSetList(valList!);
+    splitSetList(colList).forEach((c, i) => {
+      const m = /^"(.+?)"$/.exec(c.trim());
+      const ci = m ? t.columns.findIndex((col) => col.name === m[1]) : -1;
+      if (ci >= 0 && i < values.length) row[ci] = decodeLit(values[i]!);
+    });
+    t.rows.push(row);
+  }
+}
+
 export type Backend = ReturnType<typeof createBackend>;
 
 export function createBackend() {
@@ -215,6 +356,18 @@ export function createBackend() {
           columns: t.columns,
           primary_keys: t.primaryKeys,
         };
+      }
+      // #2087: the workspace resolves a query target's PKs by NAME.
+      case "db_grid_schema": {
+        const t = tableOf(args.table as string);
+        if (!t) throw new Error(`e2e backend: no fixture table ${args.table}`);
+        const schema: TableSchema = {
+          table_name: t.name,
+          schema: (args.schema as string | null) ?? "main",
+          columns: t.columns,
+          primary_keys: t.primaryKeys,
+        };
+        return schema;
       }
       case "db_sqlite_overview": {
         const overview: SqliteOverview = {
@@ -293,10 +446,43 @@ export function createBackend() {
       }
 
       /* --- staging -------------------------------------------------- */
+      // #2087: the preview plan — statements in dml.rs's SQLite format,
+      // which the apply stub below parses back into the fixture.
+      case "db_preview_staging": {
+        const req = args.request as StagingApplyRequest;
+        const t = tableOf(req.tableName);
+        if (!t)
+          throw new Error(
+            `e2e backend: preview target ${req.tableName} not in fixture`,
+          );
+        const statements = planFor(req, t.rows);
+        const lines = ["BEGIN;"];
+        for (const s of statements) lines.push(`${s.sql};`);
+        lines.push("COMMIT;");
+        const preview: StagingPreview = {
+          dialect: "sqlite",
+          tableName: req.tableName,
+          schema: req.schema ?? null,
+          statements,
+          hasPrimaryKey: req.primaryKeys.length > 0,
+          transactionSql: `${lines.join("\n")}\n`,
+        };
+        return preview;
+      }
       case "db_apply_staging": {
         const req = args.request as StagingApplyRequest;
         const t = tableOf(req.tableName);
         if (!t) throw new Error(`e2e backend: apply target ${req.tableName} not in fixture`);
+        // #2087: the reviewed apply carries the dialog's (possibly edited)
+        // statements — they execute verbatim.
+        if (req.scriptStatements) {
+          let applied = 0;
+          for (const stmt of req.scriptStatements) {
+            applyScriptStatement(t, stmt);
+            applied += 1;
+          }
+          return { statementsApplied: applied } satisfies ApplyResult;
+        }
         let statements = 0;
         let rows = t.rows.map((r) => [...(r as unknown[])]);
         for (const { row, col, value } of req.modifiedCells) {

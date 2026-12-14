@@ -1,13 +1,18 @@
-//! IPC payload: rebuild a [`StagingBuffer`] from the frontend snapshot and apply.
+//! IPC payload: rebuild a [`StagingBuffer`] from the frontend snapshot,
+//! preview it as a DML plan, and apply — either the regenerated plan or
+//! the dialog's edited statements (#2087).
 
 use super::apply::{
-    apply_staging_mysql, apply_staging_postgres, apply_staging_sqlite, ApplyError, ApplyResult,
+    apply_script_mysql, apply_script_postgres, apply_script_sqlite, apply_staging_mysql,
+    apply_staging_postgres, apply_staging_sqlite, preview_staging_mysql, preview_staging_postgres,
+    preview_staging_sqlite, ApplyError, ApplyResult,
 };
+use super::dml::{SqlDialect, TableMutationPlan, TableMutationStatement};
 use super::StagingBuffer;
 use crate::connection::{
     runtime, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// One staged cell edit (JSON-friendly; Maps don't round-trip cleanly).
@@ -41,6 +46,11 @@ pub struct StagingApplyRequest {
     pub modified_cells: Vec<StagedCellEdit>,
     pub inserted_rows: Vec<Vec<String>>,
     pub deleted_row_indices: Vec<usize>,
+    /// #2087: the DML preview dialog's EDITED statements — when present the
+    /// apply executes THESE verbatim (one transaction) instead of
+    /// regenerating the plan from the buffer. Absent → the plan path.
+    #[serde(default)]
+    pub script_statements: Option<Vec<String>>,
 }
 
 /// One baseline row the apply plan reads (edited or deleted).
@@ -87,6 +97,11 @@ pub fn apply_staging_request(
         Some(oid) => registry.database_for_object(&id, oid)?,
         None => None,
     };
+    // #2087: the reviewed apply — the dialog's EDITED statements execute
+    // verbatim (one transaction); the buffer is not read.
+    if let Some(statements) = req.script_statements {
+        return apply_script_request(registry, &id, database.as_deref(), &statements);
+    }
     let mut buffer = req.into_buffer();
 
     let driver = registry
@@ -154,6 +169,141 @@ fn map_apply_error(err: ApplyError) -> ConnectionError {
     ConnectionError::io(err.to_string())
 }
 
+/// The DML preview dialog's plan payload (#2087) — camelCase over IPC.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagingPreview {
+    pub dialect: SqlDialect,
+    pub table_name: String,
+    pub schema: Option<String>,
+    pub statements: Vec<TableMutationStatement>,
+    pub has_primary_key: bool,
+    /// The BEGIN…COMMIT script the dialog pre-fills its editor with.
+    pub transaction_sql: String,
+}
+
+impl StagingPreview {
+    fn from_plan(plan: &TableMutationPlan) -> Self {
+        Self {
+            dialect: plan.dialect,
+            table_name: plan.table_name.clone(),
+            schema: plan.schema.clone(),
+            statements: plan.statements.clone(),
+            has_primary_key: plan.has_primary_key,
+            transaction_sql: plan.to_transaction_sql(),
+        }
+    }
+}
+
+/// Generate the preview plan WITHOUT applying (#2087) — the same request
+/// wire, database routing and typing guard as [`apply_staging_request`], so
+/// what the dialog shows is what a pristine confirm would apply.
+pub fn preview_staging_request(
+    registry: &ConnectionRegistry,
+    req: StagingApplyRequest,
+) -> Result<StagingPreview, ConnectionError> {
+    let id = req.connection_id.clone();
+    let table = req.table_name.clone();
+    let schema = req.schema.clone();
+    let database = match req.object_id.as_deref() {
+        Some(oid) => registry.database_for_object(&id, oid)?,
+        None => None,
+    };
+    let mut buffer = req.into_buffer();
+
+    let driver = registry
+        .driver_of(&id)
+        .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+
+    let plan = match driver {
+        DriverKind::Sqlite => registry.with_sqlite(&id, |s| {
+            s.with_connection(|conn| {
+                preview_staging_sqlite(conn, &mut buffer, &table, schema.as_deref())
+                    .map_err(map_apply_error)
+            })
+        }),
+        DriverKind::Postgres => registry.with_postgres(&id, |s| match database.as_deref() {
+            Some(db) => {
+                let session = s.clone_handle();
+                let db = db.to_owned();
+                let table = table.clone();
+                let schema = schema.clone();
+                runtime::block_on_handed_off(async move {
+                    let pool = session.pool_for(&db).await?;
+                    let mut buffer = buffer;
+                    preview_staging_postgres(&pool, &mut buffer, &table, schema.as_deref())
+                        .map_err(map_apply_error)
+                })
+            }
+            None => s.with_pool(|pool| {
+                preview_staging_postgres(pool, &mut buffer, &table, schema.as_deref())
+                    .map_err(map_apply_error)
+            }),
+        }),
+        DriverKind::Mysql => registry.with_mysql(&id, |s| {
+            s.with_pool(|pool| {
+                preview_staging_mysql(pool, &mut buffer, &table, schema.as_deref())
+                    .map_err(map_apply_error)
+            })
+        }),
+        DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Redis,
+        }),
+        DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Mongo,
+        }),
+        DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Extension(eid),
+        }),
+    }?;
+
+    Ok(StagingPreview::from_plan(&plan))
+}
+
+/// Route the dialog's statements to the connection's driver (#2087) — the
+/// same pool / database resolution the buffer apply rides.
+fn apply_script_request(
+    registry: &ConnectionRegistry,
+    id: &ConnectionId,
+    database: Option<&str>,
+    statements: &[String],
+) -> Result<ApplyResult, ConnectionError> {
+    let driver = registry
+        .driver_of(id)
+        .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+    match driver {
+        DriverKind::Sqlite => registry.with_sqlite(id, |s| {
+            s.with_connection(|conn| apply_script_sqlite(conn, statements).map_err(map_apply_error))
+        }),
+        DriverKind::Postgres => registry.with_postgres(id, |s| match database {
+            Some(db) => {
+                let session = s.clone_handle();
+                let db = db.to_owned();
+                let statements = statements.to_vec();
+                runtime::block_on_handed_off(async move {
+                    let pool = session.pool_for(&db).await?;
+                    apply_script_postgres(&pool, &statements).map_err(map_apply_error)
+                })
+            }
+            None => {
+                s.with_pool(|pool| apply_script_postgres(pool, statements).map_err(map_apply_error))
+            }
+        }),
+        DriverKind::Mysql => registry.with_mysql(id, |s| {
+            s.with_pool(|pool| apply_script_mysql(pool, statements).map_err(map_apply_error))
+        }),
+        DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Redis,
+        }),
+        DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Mongo,
+        }),
+        DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
+            driver: DriverKind::Extension(eid),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +343,7 @@ mod tests {
             }],
             inserted_rows: vec![],
             deleted_row_indices: vec![2],
+            script_statements: None,
         }
     }
 

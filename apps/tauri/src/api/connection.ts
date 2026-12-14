@@ -520,6 +520,19 @@ export async function dbListColumns(
   return invoke<TableSchema>("db_list_columns", { id, table });
 }
 
+/**
+ * #2087: table schema by NAME — the SQL workspace resolves a query's
+ * target table's primary keys without a tree selection. A `null` schema
+ * lets the driver apply its default (pg search_path, mysql DATABASE()).
+ */
+export async function dbGridSchema(
+  id: string,
+  schema: string | null,
+  table: string,
+): Promise<TableSchema> {
+  return invoke<TableSchema>("db_grid_schema", { id, schema, table });
+}
+
 /** Flutter `SqliteConnection.databaseOverview`. */
 export type SqliteOverview = {
   version: string;
