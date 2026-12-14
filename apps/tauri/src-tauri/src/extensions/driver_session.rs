@@ -180,6 +180,24 @@ impl DriverSessionManager {
             .unwrap_or_default()
     }
 
+    /// #2396: liveness for the registry's tree cache — a driver
+    /// connection's tree lives exactly as long as its session does; the
+    /// dead-session eviction (#2375) makes this flip to false.
+    pub fn is_alive(&self, connection_id: &str) -> bool {
+        self.lock()
+            .map(|m| m.contains_key(connection_id))
+            .unwrap_or(false)
+    }
+
+    /// The serving driver id (#2396) — pinned at tree construction so the
+    /// error mapping can name it even after an evict; `None` once gone.
+    pub fn driver_of(&self, connection_id: &str) -> Option<String> {
+        self.lock()
+            .ok()?
+            .get(connection_id)
+            .map(|s| s.driver_id.clone())
+    }
+
     pub fn status(&self, connection_id: &str) -> DriverStatus {
         let session = self.session(connection_id);
         DriverStatus {
