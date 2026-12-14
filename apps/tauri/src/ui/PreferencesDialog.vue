@@ -61,7 +61,10 @@ const props = defineProps<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+// The obscured gate covers the trap too (#2390 review): while the Studio
+// overlays this dialog, Tab belongs to the topmost trap — and the focus
+// restore bookkeeping records nothing for a dialog the user can't reach.
+useFocusTrap(() => props.open && !props.obscured, overlayRef);
 const emit = defineEmits<{
   close: [];
   /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
