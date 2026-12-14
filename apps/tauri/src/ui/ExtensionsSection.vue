@@ -6,7 +6,11 @@
 //! side already speaks.
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open as pickExtensionFile } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  extExtensionsDir,
+  extInstallArchive,
   extInstallMarketplace,
   extMarketplaceList,
   extRegistryScan,
@@ -118,6 +122,53 @@ async function uninstall(ext: InstalledExtension) {
   }
 }
 
+/// #2377: the sideload path — a local .zip/.qext through the SAME
+/// progress/error components as the marketplace install (the event
+/// payload is identical; install_archive emits it).
+const sideloadBusy = ref(false);
+async function sideload() {
+  if (sideloadBusy.value) return;
+  const selected = await pickExtensionFile({
+    title: "Sideload extension",
+    filters: [{ name: "Querya extension", extensions: ["zip", "qext"] }],
+    multiple: false,
+    directory: false,
+  });
+  if (!selected) return;
+  sideloadBusy.value = true;
+  busyId.value = "sideload";
+  resultMsg.value = null;
+  progress.value = null;
+  try {
+    await extInstallArchive(selected);
+    resultMsg.value = { ok: true, text: `Installed ${selected}.` };
+    await loadInstalled();
+  } catch (err) {
+    resultMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    busyId.value = null;
+    progress.value = null;
+    sideloadBusy.value = false;
+  }
+}
+
+/// #2377: reveal the install directory — the same resolution the scan
+/// uses; a fresh install creates it on first reveal.
+async function openExtensionsFolder() {
+  try {
+    const dir = await extExtensionsDir();
+    await revealItemInDir(dir);
+  } catch (err) {
+    resultMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 let unlisten: UnlistenFn | null = null;
 onMounted(async () => {
   unlisten = await listen<InstallProgress>("ext-install-progress", (event) => {
@@ -164,6 +215,33 @@ defineExpose({ loadInstalled, loadCatalog });
 
     <!-- INSTALLED -->
     <div v-if="tab === 'installed'" data-testid="ext-installed">
+      <div class="sideload-row">
+        <QueryaButton
+          variant="secondary"
+          size="sm"
+          :disabled="busyId !== null"
+          data-testid="ext-sideload"
+          @click="sideload()"
+        >
+          Sideload .zip/.qext…
+        </QueryaButton>
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          :disabled="busyId !== null"
+          data-testid="ext-open-folder"
+          @click="openExtensionsFolder()"
+        >
+          Open extensions folder
+        </QueryaButton>
+        <span
+          v-if="busyId === 'sideload' && progress"
+          class="prog"
+          data-testid="ext-progress"
+          role="status"
+          >{{ progress.phase }} {{ Math.round(progress.percent * 100) }}%</span
+        >
+      </div>
       <p v-if="installedError" class="msg msg--bad" role="alert">
         {{ installedError }}
       </p>
@@ -418,6 +496,13 @@ defineExpose({ loadInstalled, loadCatalog });
 .mono {
   font-family: var(--q-font-mono, ui-monospace, monospace);
   font-size: 11px;
+}
+
+.sideload-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .skipped ul {

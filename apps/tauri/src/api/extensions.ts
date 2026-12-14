@@ -164,6 +164,13 @@ export async function extCommandTargets(
   return invoke("ext_command_targets", { extensionId });
 }
 
+/// The install directory, created on first reveal (#2377): the same
+/// resolution the registry scan uses, so install and discovery never
+/// disagree about a location.
+export async function extExtensionsDir(): Promise<string> {
+  return invoke("ext_extensions_dir");
+}
+
 /// Execute one palette command on a connection's driver session (#2379).
 /// The owning extension rides along: the sink re-enforces the prefix
 /// gate and the ownership check the sync surface applied.
