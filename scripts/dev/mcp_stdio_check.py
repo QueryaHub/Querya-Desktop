@@ -88,8 +88,11 @@ def as_list(payload, key):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mcp", required=True, help="path to querya-mcp")
-    parser.add_argument("--connection", required=True, help="name of the shared fixture connection")
-    parser.add_argument("--unshared-id", type=int, required=True,
+    parser.add_argument("--connection", required=True,
+                        help="name or id of the shared fixture connection")
+    # str, not int: the Tauri server's connection ids are strings (its
+    # profile store uses TEXT ids); Flutter's _id() parses the numeric text.
+    parser.add_argument("--unshared-id", required=True,
                         help="id of a connection that exists but is not shared")
     args = parser.parse_args()
 
@@ -111,7 +114,10 @@ def main():
 
         is_error, text = client.tool("list_connections")
         connections = [] if is_error else as_list(text, "connections")
-        mine = [c for c in connections if c.get("name") == args.connection]
+        # Name or id: the Tauri server labels a sqlite connection by its
+        # database path, the Flutter one by the connection's name (#2372).
+        mine = [c for c in connections
+                if c.get("name") == args.connection or str(c.get("id")) == args.connection]
         check("list_connections shows only the shared connection",
               not is_error and len(connections) == 1 and len(mine) == 1,
               text[:300])
