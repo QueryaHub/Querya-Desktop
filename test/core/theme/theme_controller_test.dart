@@ -180,8 +180,6 @@ void main() {
     );
   });
 
-
-
   test('setThemeAnimationEnabled persists and reset clears', () async {
     final c = ThemeController.instance;
     await c.load();
@@ -220,14 +218,47 @@ void main() {
 
       expect(c.selectedThemeId, 'fixture-custom-dark');
       expect(c.selectedThemeLoadError, isNull);
-      expect(
-          c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
       expect(await AppSettings.instance.getSelectedThemeId(),
           'fixture-custom-dark');
       expect(
         await AppSettings.instance.getSelectedThemeSource(),
         'filesystem',
       );
+    });
+
+    test('setThemeById pins dark mode for hc themes (#2388)', () async {
+      final c = ThemeController.instance;
+      for (final type in ['hc', 'hcLight']) {
+        final id = 'rule-hc-$type';
+        await File(p.join(themesDir.path, '$id.json')).writeAsString('''
+{
+  "schema": "querya.theme.v1",
+  "id": "$id",
+  "name": "Rule $type",
+  "type": "$type",
+  "shadcn_colors": {},
+  "editor_colors": {}
+}
+''');
+      }
+      await c.load();
+
+      for (final type in ['hc', 'hcLight']) {
+        await c.setThemeById('rule-hc-$type');
+
+        expect(c.selectedThemeLoadError, isNull, reason: type);
+        expect(c.activeTheme.brightness, material.Brightness.dark,
+            reason: type);
+        // Registry scan → mode mapping: the canonical rule (type != 'light'
+        // => dark) pins the mode dark, and it persists.
+        expect(c.themeMode, material.ThemeMode.dark, reason: type);
+        expect(
+          await AppSettings.instance.getThemeMode(),
+          material.ThemeMode.dark,
+          reason: type,
+        );
+      }
     });
 
     test('previewThemeById does not change activeTheme', () async {
@@ -277,7 +308,8 @@ void main() {
       await c.load();
       await c.setThemeById('fixture-custom-dark');
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
-      await Directory(p.join(extDir.path, 'fixture-custom-dark')).delete(recursive: true);
+      await Directory(p.join(extDir.path, 'fixture-custom-dark'))
+          .delete(recursive: true);
 
       await c.load();
 
@@ -320,7 +352,8 @@ void main() {
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
       final themeExt = Directory(p.join(extDir.path, 'fixture-custom-dark'));
       await themeExt.create();
-      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json')).copy(p.join(themeExt.path, 'theme.json'));
+      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json'))
+          .copy(p.join(themeExt.path, 'theme.json'));
       await File(p.join(themeExt.path, 'manifest.json')).writeAsString('''{
         "schema": "querya.extension.v1",
         "id": "fixture-custom-dark",
@@ -334,8 +367,7 @@ void main() {
       await c.setThemeById('fixture-custom-dark');
 
       expect(c.selectedThemeLoadError, isNull);
-      expect(
-          c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
     });
 
     test('setPreset clears registry selection', () async {
@@ -441,7 +473,8 @@ void main() {
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
       final themeExt = Directory(p.join(extDir.path, 'fixture-custom-dark'));
       await themeExt.create();
-      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json')).copy(p.join(themeExt.path, 'theme.json'));
+      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json'))
+          .copy(p.join(themeExt.path, 'theme.json'));
       await File(p.join(themeExt.path, 'manifest.json')).writeAsString('''{
         "schema": "querya.extension.v1",
         "id": "fixture-custom-dark",
@@ -517,8 +550,7 @@ void main() {
         c.availableThemes.map((theme) => theme.id),
         contains('fixture-custom-dark'),
       );
-      expect(
-          c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
     });
   });
 

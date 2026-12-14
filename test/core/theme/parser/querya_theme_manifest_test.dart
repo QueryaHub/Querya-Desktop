@@ -164,6 +164,34 @@ void main() {
       );
     });
 
+    test('parses hc and hcLight under the canonical rule (#2388)', () {
+      QueryaThemeManifest parse(String type) =>
+          QueryaThemeManifest.fromJsonString('''
+{
+  "schema": "querya.theme.v1",
+  "id": "hc-fixture",
+  "name": "HC Fixture",
+  "type": "$type",
+  "shadcn_colors": {},
+  "editor_colors": {}
+}
+''');
+
+      final hc = parse('hc');
+      expect(hc.type, QueryaThemeType.hc);
+      expect(hc.isDark, isTrue);
+      expect(hc.isLight, isFalse);
+
+      final hcLight = parse('hcLight');
+      expect(hcLight.type, QueryaThemeType.hcLight);
+      // hcLight is not the literal `light` type — the canonical rule
+      // (type != 'light' => dark) keeps it dark.
+      expect(hcLight.isDark, isTrue);
+      expect(hcLight.isLight, isFalse);
+
+      expect(parse('HCLIGHT').type, QueryaThemeType.hcLight);
+    });
+
     test('throws on unsupported schema', () {
       const src = '''
 {
