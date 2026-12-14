@@ -25,8 +25,7 @@ import {
   themesCopy,
   themesDir,
   themesInstallUrl,
-  themesList,
-  type ThemeScan,
+  type ThemeEntry,
   type ThemesInstallProgress,
 } from "../api/themes";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -34,6 +33,8 @@ import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
+import { useThemeStore } from "../stores/theme";
+import { effectiveDark } from "../theme/editorHighlightStyle";
 import {
   allShortcuts,
   shortcutCategories,
@@ -75,14 +76,17 @@ async function openExtensionsFolder() {
   }
 }
 
-// ── Theme actions (#2387) ─────────────────────────────────────────────
+// ── Theme actions (#2387) + picker/store (#2439) ──────────────────────
 /// The Rust themes surface behind these buttons: the scan gate runs in
 /// Rust (every drop WITH its reason — the skips render next to the
 /// count, the extensions-section culture), the URL install carries the
 /// checksum field because the service contract REQUIRES one (argument
 /// or ?sha256= on the URL), and the progress rides the
 /// "themes-install-progress" event (the ext-install-progress shape).
-const themeScan = ref<ThemeScan | null>(null);
+/// The scan + the applied selection live in the theme store (#2439) —
+/// the dialog renders them and the apply rides the cross-fade gate.
+const themeStore = useThemeStore();
+const themeScan = computed(() => themeStore.scan);
 const themeError = ref<string | null>(null);
 const themeMsg = ref<{ ok: boolean; text: string } | null>(null);
 const themeBusy = ref(false);
@@ -93,12 +97,7 @@ const themeProgress = ref<ThemesInstallProgress | null>(null);
 let themesUnlisten: UnlistenFn | null = null;
 
 async function loadThemes() {
-  try {
-    themeScan.value = await themesList();
-    themeError.value = null;
-  } catch (err) {
-    themeError.value = err instanceof Error ? err.message : String(err);
-  }
+  await themeStore.refreshScan();
 }
 
 /// "Refresh themes" — the documented watcher fallback (#2387 decided
@@ -110,6 +109,26 @@ async function refreshThemes() {
   themeMsg.value = null;
   await loadThemes();
   themeBusy.value = false;
+}
+
+/// #2439: applying a scanned theme — the store loads it
+/// (loadThemeFromPath + themesRead), applies the workbench CSS vars +
+/// mode + repaint signal and the editor bridge tokens, and persists the
+/// selection; the fade gate is the dialog's (motion level + the animate
+/// preference), passed in as the duration. A load failure renders in the
+/// picker's selectionError voice.
+async function applyThemeEntry(entry: ThemeEntry) {
+  if (themeBusy.value) return;
+  themeBusy.value = true;
+  themeMsg.value = null;
+  try {
+    await themeStore.selectTheme(
+      entry,
+      themeFadeDuration(motion.level.value, prefs.state.animateThemeChanges),
+    );
+  } finally {
+    themeBusy.value = false;
+  }
 }
 
 /// "Import theme…" — the file picker into the themes dir (the copy
@@ -464,9 +483,33 @@ const sqliteTimeout = timeoutModel("sqliteTimeoutSec");
 function onThemeChange(e: Event) {
   const mode = (e.target as HTMLSelectElement).value as QueryaThemeMode;
   themeMode.value = mode;
+  const durMs = themeFadeDuration(
+    motion.level.value,
+    prefs.state.animateThemeChanges,
+  );
+  withThemeFade(durMs, () => {
+    applyTheme(mode);
+    // Flutter setThemeMode parity (#2439): an imported theme whose
+    // brightness no longer matches the mode falls back to the preset
+    // pair — `effectiveDark` reads the attr applyTheme just wrote (the
+    // #2388 rule; "system" resolves through matchMedia).
+    const applied = themeStore.appliedTheme;
+    if (applied != null && (applied.brightness === "dark") !== effectiveDark()) {
+      themeStore.clearSelection(durMs);
+    }
+  });
+}
+
+/// "Reset appearance" — Flutter `resetToDefaults` parity (#2439): the
+/// appearance preferences AND the theme selection reset (back to the
+/// preset pair, dark mode), while the scan survives.
+function onResetAppearance() {
+  prefs.resetAppearance();
+  themeStore.clearSelection();
+  themeMode.value = "dark";
   withThemeFade(
     themeFadeDuration(motion.level.value, prefs.state.animateThemeChanges),
-    () => applyTheme(mode),
+    () => applyTheme("dark"),
   );
 }
 
@@ -520,9 +563,9 @@ watch(
     mcpBusy.value = false;
     extFolderError.value = null;
     // C3: the theme-action session state resets with the dialog too —
-    // a stale scan, msg, error or in-flight form must not survive a
-    // close/reopen (#2387).
-    themeScan.value = null;
+    // a stale msg, error or in-flight form must not survive a
+    // close/reopen (#2387). The scan lives in the theme store (#2439)
+    // and re-runs on every open (loadThemes below).
     themeError.value = null;
     themeMsg.value = null;
     themeBusy.value = false;
@@ -674,6 +717,65 @@ onUnmounted(() => {
                 </select>
               </div>
             </div>
+            <!-- #2439: the theme picker — every scanned entry is a row
+                 (a theme never disappears mysteriously; the scan skips
+                 render with their reasons in Theme Actions below). Selecting
+                 applies via the theme store (loadThemeFromPath) and persists
+                 across sessions; the apply rides the cross-fade gate. -->
+            <div class="field-row">
+              <span class="field-label">Themes</span>
+              <div class="field-control">
+                <ul
+                  v-if="themeScan && themeScan.themes.length > 0"
+                  class="theme-list"
+                  data-testid="prefs-theme-list"
+                >
+                  <li v-for="t in themeScan.themes" :key="t.path">
+                    <button
+                      type="button"
+                      class="theme-row"
+                      :class="{ on: themeStore.selectedId === t.id }"
+                      :aria-pressed="themeStore.selectedId === t.id"
+                      :disabled="themeBusy"
+                      :data-testid="'prefs-theme-row-' + t.id"
+                      @click="applyThemeEntry(t)"
+                    >
+                      <span class="theme-row-name">{{ t.name }}</span>
+                      <span class="theme-row-badge">{{
+                        t.format === "queryaCustom" ? "Querya" : "VS Code"
+                      }}</span>
+                      <span class="theme-row-badge">{{
+                        t.isDark ? "Dark" : "Light"
+                      }}</span>
+                    </button>
+                  </li>
+                </ul>
+                <p
+                  v-else-if="themeScan"
+                  class="field-hint"
+                  data-testid="prefs-theme-empty"
+                >
+                  No themes in the themes folder yet — Import theme… or
+                  Install from URL… below.
+                </p>
+                <p
+                  v-if="themeStore.scanError"
+                  class="err"
+                  role="alert"
+                  data-testid="prefs-theme-scan-error"
+                >
+                  {{ themeStore.scanError }}
+                </p>
+                <p
+                  v-if="themeStore.selectionError"
+                  class="err"
+                  role="alert"
+                  data-testid="prefs-theme-selection-error"
+                >
+                  {{ themeStore.selectionError }}
+                </p>
+              </div>
+            </div>
             <div class="field-row field-row-scale">
               <span class="field-label">Interface scale</span>
               <div class="field-control">
@@ -754,7 +856,8 @@ onUnmounted(() => {
                 <QueryaButton
                   variant="secondary"
                   size="sm"
-                  @click="prefs.resetAppearance()"
+                  data-testid="prefs-reset-appearance"
+                  @click="onResetAppearance"
                 >
                   Reset appearance
                 </QueryaButton>
@@ -1530,6 +1633,67 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.4;
   color: var(--q-muted-foreground);
+}
+
+/* #2439: the theme picker rows — name + format/brightness badges; the
+   selected row carries the rail-tile .on culture (primary-tinted fill +
+   border). Rows live in a scroll box past a handful of themes. */
+.theme-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.theme-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-control);
+  background: transparent;
+  color: var(--q-foreground);
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theme-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--q-primary) 7%, transparent);
+}
+
+.theme-row.on {
+  border-color: color-mix(in srgb, var(--q-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+}
+
+.theme-row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.theme-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-row-badge {
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
 }
 
 .chips {
