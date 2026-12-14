@@ -25,10 +25,6 @@ export type MongoTreeRow = {
 /**
  * `documents` folded to visible rows: `expanded` holds the ids of the open
  * branches. A root document is open by default (Flutter expands `doc_$i`).
- *
- * shortcut: the row id is the key path joined with `/`, so two siblings
- * named `a/b` under one parent collide in the fold state; use a nested
- * id if a document ever carries such a key.
  */
 export function mongoTreeRows(
   documents: Record<string, unknown>[],
@@ -50,6 +46,14 @@ export function mongoTreeRows(
   return rows;
 }
 
+/**
+ * A row id must identify ONE row: a key containing the `/` separator (or a
+ * backslash) would otherwise collide with a sibling's path.
+ */
+function escapeSegment(label: string): string {
+  return label.split("\\").join("\\\\").split("/").join("\\/");
+}
+
 function walk(
   value: unknown,
   parentId: string,
@@ -61,7 +65,7 @@ function walk(
     ? value.map((item, i) => [String(i), item])
     : Object.entries(value as Record<string, unknown>);
   for (const [label, child] of entries) {
-    const id = `${parentId}/${label}`;
+    const id = `${parentId}/${escapeSegment(label)}`;
     const branch = mongoIsBranch(child);
     rows.push({
       id,

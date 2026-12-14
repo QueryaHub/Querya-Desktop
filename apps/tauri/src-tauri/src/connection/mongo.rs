@@ -516,10 +516,38 @@ fn urlencoding_user(s: &str) -> String {
 ///
 /// The text rides verbatim (`Vec<String>`, not inlined `RawValue`) so the
 /// editor can pre-fill from it: a JS re-serialisation of the parsed document
-/// would drop the digits of a long past 2^53 and re-type an int64 as int32.
+/// would re-type an int64 as int32.
 fn bson_to_ejson_text(bson: Bson) -> ConnectionResult<String> {
-    serde_json::to_string(&bson.into_relaxed_extjson())
+    serde_json::to_string(&relaxed_extjson(bson))
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+}
+
+/// Relaxed Extended JSON with **one deviation**: an Int64 keeps its
+/// `{"$numberLong": "…"}` tag instead of riding as a JSON number, because JS
+/// numbers are floats — a long past 2^53 would lose its low digits before the
+/// table / tree / JSON views ever saw it. Everything else is the driver's own
+/// relaxed writer (Decimal128, Binary, regex, ObjectId, dates, …).
+fn relaxed_extjson(bson: Bson) -> serde_json::Value {
+    match bson {
+        Bson::Document(document) => serde_json::Value::Object(
+            document
+                .into_iter()
+                .map(|(key, value)| (key, relaxed_extjson(value)))
+                .collect(),
+        ),
+        Bson::Array(values) => {
+            serde_json::Value::Array(values.into_iter().map(relaxed_extjson).collect())
+        }
+        Bson::Int64(value) => {
+            let mut tagged = serde_json::Map::new();
+            tagged.insert(
+                "$numberLong".to_owned(),
+                JsonValue::String(value.to_string()),
+            );
+            JsonValue::Object(tagged)
+        }
+        other => other.into_relaxed_extjson(),
+    }
 }
 
 /// #2090: Extended JSON (relaxed or canonical) → BSON — the direction the
@@ -686,8 +714,11 @@ mod tests {
             "{json}"
         );
         assert!(json.contains(r#""$date":"2025-08-26T10:30:00Z""#), "{json}");
-        // Relaxed EJSON: a long rides as a JSON number (documented shortcut).
-        assert!(json.contains("9223372036854775807"), "{json}");
+        // A long keeps its tag: a JS number would drop the low digits.
+        assert!(
+            json.contains(r#""$numberLong":"9223372036854775807""#),
+            "{json}"
+        );
     }
 
     /// #2090: a pasted 24-char hex `_id` is an ObjectId, not a string that
