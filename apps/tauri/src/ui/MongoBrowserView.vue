@@ -66,7 +66,9 @@ const dialog = ref<{ open: boolean; editing: EditSnapshot | null }>({
 });
 /** A failed write keeps the dialog open with the error inside it. */
 const dialogError = ref<string | null>(null);
-const deleteTarget = ref<number | null>(null);
+/** The delete confirm's SNAPSHOT (the filter addressing the document and
+ * the label its preview shows) — taken on the row click, like the editor's. */
+const deleteTarget = ref<{ filter: string; label: string } | null>(null);
 
 /** The page's documents, parsed once from the Extended-JSON text the server
  * wrote (#2090): the views read the parsed values, the editor the text. */
@@ -112,12 +114,10 @@ const dialogText = computed(
 
 /** The delete confirm's command preview (Flutter
  * `confirmDestructiveMongoAction` parity). */
-const deletePreview = computed(() => {
-  const id =
-    deleteTarget.value === null ? undefined : documents.value[deleteTarget.value]?._id;
-  const label = id === undefined ? "" : mongoCellText(id);
-  return `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${label} })`;
-});
+const deletePreview = computed(
+  () =>
+    `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${deleteTarget.value?.label ?? ""} })`,
+);
 
 async function loadDatabases() {
   const id = selectedConnectionId.value;
@@ -316,18 +316,26 @@ async function saveDocument(text: string) {
   await runFind();
 }
 
+function requestDelete(index: number) {
+  const doc = documents.value[index];
+  if (!doc) return;
+  deleteTarget.value = {
+    filter: JSON.stringify({ _id: doc._id }),
+    label: mongoCellText(doc._id),
+  };
+}
+
 async function confirmDelete() {
   const id = selectedConnectionId.value;
-  const index = deleteTarget.value;
+  const target = deleteTarget.value;
   deleteTarget.value = null;
-  const doc = index === null ? undefined : documents.value[index];
-  if (!id || !selectedDb.value || !selectedColl.value || !doc) return;
+  if (!id || !selectedDb.value || !selectedColl.value || !target) return;
   try {
     await mongoDeleteDocument(
       id,
       selectedDb.value,
       selectedColl.value,
-      JSON.stringify({ _id: doc._id }),
+      target.filter,
     );
   } catch (err) {
     error.value = formatConnectionError(err);
@@ -463,13 +471,13 @@ watch(
           v-if="viewMode === 'table'"
           :documents="documents"
           @edit="openEdit"
-          @delete="deleteTarget = $event"
+          @delete="requestDelete($event)"
         />
         <MongoDocumentsTree
           v-else-if="viewMode === 'tree'"
           :documents="documents"
           @edit="openEdit"
-          @delete="deleteTarget = $event"
+          @delete="requestDelete($event)"
         />
         <pre v-else class="docs" data-testid="mongo-documents">{{
           prettyDocs
