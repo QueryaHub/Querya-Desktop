@@ -1,6 +1,7 @@
 //! In-process MCP server (loopback + token) for Querya Desktop.
 
 mod endpoint;
+pub mod headless;
 mod host;
 pub mod paths;
 mod server;
