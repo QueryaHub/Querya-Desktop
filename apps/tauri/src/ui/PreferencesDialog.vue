@@ -527,9 +527,13 @@ watch(
   },
 );
 
+// The listen() promise resolves ASYNC — an unmount before it resolves
+// would leak the listener (onUnmounted already ran, themesUnlisten is
+// still null), so a late resolution tears itself down.
+let themesUnmounted = false;
 onMounted(async () => {
   window.addEventListener("keydown", onKey, true);
-  themesUnlisten = await listen<ThemesInstallProgress>(
+  const unlisten = await listen<ThemesInstallProgress>(
     "themes-install-progress",
     (event) => {
       // Progress only paints while an operation is in flight — a stray
@@ -538,9 +542,12 @@ onMounted(async () => {
       if (themeBusy.value) themeProgress.value = event.payload;
     },
   );
+  if (themesUnmounted) unlisten();
+  else themesUnlisten = unlisten;
 });
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey, true);
+  themesUnmounted = true;
   themesUnlisten?.();
   themesUnlisten = null;
 });

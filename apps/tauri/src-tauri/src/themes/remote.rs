@@ -37,9 +37,11 @@ pub fn policy_allows(url: &Url, allow_local: bool) -> bool {
     if host.is_empty() {
         return false;
     }
-    // The url crate brackets IPv6 hosts ([::1]) — strip for the checks.
+    // The url crate brackets IPv6 hosts ([::1]) — strip for the checks;
+    // the trailing dot of an FQDN form ("localhost.") is the resolver's
+    // root, not a different host.
     let host = host.trim_matches(|c| c == '[' || c == ']');
-    let host = host.to_lowercase();
+    let host = host.trim_end_matches('.').to_lowercase();
     if host == "localhost" || host == "0.0.0.0" || host == "::1" || host.ends_with(".local") {
         return allow_local;
     }
@@ -110,18 +112,29 @@ pub fn expected_checksum(sha256_arg: Option<&str>, url: &Url) -> Option<String> 
     normalize_sha256(sha256_arg.or(from_url.as_deref()))
 }
 
+/// The download result: the bytes AND the FINAL url after redirects —
+/// the trust policy re-checks it in `install_from_url` (a redirect may
+/// move the trust anchor).
+#[derive(Debug)]
+pub struct Downloaded {
+    pub bytes: Vec<u8>,
+    pub final_url: Url,
+}
+
 /// Download with one retry (M8): a blip fails the attempt, the backoff
 /// waits, the second failure is the error.
-pub async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+pub async fn download(client: &reqwest::Client, url: &str) -> Result<Downloaded, String> {
     let mut last = String::from("no attempt made");
     for attempt in 1..=DOWNLOAD_ATTEMPTS {
         match client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await {
             Ok(response) if response.status().is_success() => {
-                return response
+                let final_url = response.url().clone();
+                let bytes = response
                     .bytes()
                     .await
                     .map(|bytes| bytes.to_vec())
-                    .map_err(|e| format!("GET {url}: {e}"));
+                    .map_err(|e| format!("GET {url}: {e}"))?;
+                return Ok(Downloaded { bytes, final_url });
             }
             Ok(response) => last = format!("GET {url}: HTTP {}", response.status()),
             Err(e) => last = format!("GET {url}: {e}"),
@@ -161,7 +174,6 @@ fn verify_checksum(bytes: &[u8], expected: &str) -> Result<(), String> {
 /// timeout), the fail-closed SHA-256 verify, then the SAME import as the
 /// file picker.
 pub async fn install_from_url(
-    client: &reqwest::Client,
     url_text: &str,
     sha256_arg: Option<&str>,
     root: &Path,
@@ -182,10 +194,34 @@ pub async fn install_from_url(
          Add ?sha256= to the URL or pass a checksum.",
     )?;
 
+    // The client's own redirect policy keeps EVERY hop on the trusted
+    // scheme (a public https URL must not bounce the download to plain
+    // http), and the final url is re-checked against the full policy
+    // below — the gate and the action agree on where the bytes came
+    // from.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            // A redirect must not leave the trusted scheme: every hop
+            // stays https (the host policy re-checks the FINAL url
+            // after the download).
+            if attempt.url().scheme() == "https" {
+                attempt.follow()
+            } else {
+                let message = format!("redirect left https: {}", attempt.url());
+                attempt.error(message)
+            }
+        }))
+        .build()
+        .map_err(|e| format!("http client: {e}"))?;
+
     if let Some(cb) = on_progress {
         cb("download", 0.1);
     }
-    let bytes = download(client, trimmed).await?;
+    let downloaded = download(&client, trimmed).await?;
+    let Downloaded { bytes, final_url } = downloaded;
+    if !policy_allows(&final_url, cfg!(debug_assertions)) {
+        return Err("Only public HTTPS theme URLs are allowed.".to_owned());
+    }
     if bytes.is_empty() {
         return Err("Downloaded theme file is empty.".to_owned());
     }
@@ -198,9 +234,10 @@ pub async fn install_from_url(
     if let Some(cb) = on_progress {
         cb("install", 0.8);
     }
-    // The URL's last path segment is the file-name hint (the VS Code id/
-    // name fallback and the extension choice ride on it).
-    let file_name = url
+    // The FINAL url's last path segment is the file-name hint (the VS
+    // Code id/name fallback and the extension choice ride on it) — a
+    // redirect may have renamed the file.
+    let file_name = final_url
         .path_segments()
         .and_then(|mut segments| segments.next_back())
         .filter(|s| !s.is_empty())
@@ -240,9 +277,15 @@ mod tests {
         // 172.32 is NOT private (the 172.16/12 range ends at 31).
         assert!(policy_allows(&url("https://172.32.0.1/t.json"), false));
         assert!(policy_allows(&url("https://[::1]/t.json"), true));
+        // The FQDN trailing dot is the resolver's root — "localhost."
+        // is the same host as "localhost" (the allowlist and the
+        // resolver must not disagree on it).
+        assert!(policy_allows(&url("https://localhost./t.json"), true));
+        assert!(!policy_allows(&url("https://localhost./t.json"), false));
         // Public addresses pass in BOTH modes.
         assert!(policy_allows(&url("https://8.8.8.8/t.json"), false));
         assert!(policy_allows(&url("https://example.com/t.json"), false));
+        assert!(policy_allows(&url("https://example.com./t.json"), false));
     }
 
     #[test]
@@ -283,21 +326,19 @@ mod tests {
 
     #[tokio::test]
     async fn the_install_guards_fire_before_any_download() {
-        let client = reqwest::Client::new();
         let root = tmp_root("guards");
-        let err = install_from_url(&client, "   ", None, &root, None)
-            .await
-            .unwrap_err();
+        let err = install_from_url("   ", None, &root, None).await.unwrap_err();
         assert_eq!(err, "Theme URL is required.");
-        let err = install_from_url(&client, "not a url", None, &root, None)
+        let err = install_from_url("not a url", None, &root, None)
             .await
             .unwrap_err();
         assert_eq!(err, "Invalid theme URL.");
-        let err = install_from_url(&client, "http://e.test/t.json?sha256=abc", None, &root, None)
-            .await
-            .unwrap_err();
+        let err =
+            install_from_url("http://e.test/t.json?sha256=abc", None, &root, None)
+                .await
+                .unwrap_err();
         assert_eq!(err, "Only public HTTPS theme URLs are allowed.");
-        let err = install_from_url(&client, "https://e.test/t.json", None, &root, None)
+        let err = install_from_url("https://e.test/t.json", None, &root, None)
             .await
             .unwrap_err();
         assert!(err.contains("SHA256 checksum is required"), "{err}");
@@ -338,14 +379,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_download_returns_the_body() {
+    async fn the_download_returns_the_body_and_the_final_url() {
         let body = br#"{"name":"Remote"}"#.to_vec();
         let (port, server) = spawn_http_server(body.clone(), 200).await;
         let client = reqwest::Client::new();
-        let got = download(&client, &format!("http://127.0.0.1:{port}/t.json"))
-            .await
-            .expect("download");
-        assert_eq!(got, body);
+        let url = format!("http://127.0.0.1:{port}/t.json");
+        let downloaded = download(&client, &url).await.expect("download");
+        assert_eq!(downloaded.bytes, body);
+        assert_eq!(downloaded.final_url.as_str(), url);
         server.abort();
     }
 
@@ -368,12 +409,13 @@ mod tests {
         let body = r#"{"name":"Remote Theme","type":"dark","colors":{"a":"1"}}"#;
         let (port, server) = spawn_http_server(body.as_bytes().to_vec(), 200).await;
         let client = reqwest::Client::new();
-        let bytes = download(
+        let downloaded = download(
             &client,
             &format!("http://127.0.0.1:{port}/remote-theme.json"),
         )
         .await
         .expect("download");
+        let bytes = downloaded.bytes;
         let expected = sha256_hex(&bytes);
         verify_checksum(&bytes, &expected).expect("verify");
         let root = tmp_root("flow");
