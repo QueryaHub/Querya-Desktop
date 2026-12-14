@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   colorAlpha,
   colorFromArgb,
+  formatQueryaThemeColor,
   formatVsCodeColor,
   parseQueryaThemeColor,
   parseVsCodeColor,
@@ -85,6 +86,28 @@ describe("parseQueryaThemeColor", () => {
     expect(() => parseQueryaThemeColor("   ")).toThrow(
       "Invalid Querya theme color:    ",
     );
+  });
+});
+
+describe("formatQueryaThemeColor (#2390)", () => {
+  it("writes 6-digit for opaque colors", () => {
+    expect(formatQueryaThemeColor(0xff1e1e1e)).toBe("#1e1e1e");
+  });
+
+  it("writes alpha-FIRST 8-digit, the order parseQueryaThemeColor reads", () => {
+    expect(formatQueryaThemeColor(0x33006400)).toBe("#33006400");
+    // formatVsCodeColor's alpha-last output re-read through the Querya
+    // parser flips the channels — the Studio export must not use it.
+    expect(formatVsCodeColor(0x33006400)).toBe("#00640033");
+  });
+
+  it("every channel value round-trips through format and parse", () => {
+    for (let v = 0; v < 256; v++) {
+      const c = colorFromArgb(v ^ 0x33, v, 255 - v, v ^ 0x5a);
+      expect(parseQueryaThemeColor(formatQueryaThemeColor(c)), `v=${v}`).toBe(
+        c,
+      );
+    }
   });
 });
 

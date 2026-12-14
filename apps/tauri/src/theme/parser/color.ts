@@ -144,6 +144,25 @@ export function formatVsCodeColor(color: Color): string {
   return out;
 }
 
+/**
+ * Encodes a {@link Color} for the `querya.theme.v1` maps: `#RRGGBB` when
+ * opaque, else `#AARRGGBB` — the alpha-FIRST 8-digit order
+ * `parseQueryaThemeColor` reads. `formatVsCodeColor` writes alpha LAST
+ * (VS Code order), so re-reading its 8-digit output through the Querya
+ * parser flips the channels; the Studio export uses this writer to keep
+ * export → import identity (#2390).
+ */
+export function formatQueryaThemeColor(color: Color): string {
+  const alpha = colorAlpha(color);
+  if (alpha >= 0xff) return formatVsCodeColor(color);
+  let out = "#";
+  out += writeHexByte(alpha);
+  out += writeHexByte(colorRed(color));
+  out += writeHexByte(colorGreen(color));
+  out += writeHexByte(colorBlue(color));
+  return out;
+}
+
 function writeHexByte(value: number): string {
   return (
     HEX_CHARS[value >> 4] + (HEX_CHARS[value & 0xf] as string)
