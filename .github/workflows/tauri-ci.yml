@@ -85,13 +85,18 @@ jobs:
   rust:
     name: Rust (check + test)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45, not 30: apt may eat the full 25-min step cap on a bad mirror day,
+    # and the healthy path (apt ~1 min + check/clippy/test ~6 min) still
+    # leaves ample headroom.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Linux WebKit / Tauri deps
-        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
-        timeout-minutes: 15
+        # Raised 8 → 15 (run 49350287845: slow mirror, 25.7 MB webkit ~4 min),
+        # then 15 → 25 after a second ceiling hit (run 49369752313: apt was
+        # killed 3 s from finishing — slow mirror + large webkit2gtk unpack).
+        timeout-minutes: 25
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
