@@ -2,7 +2,7 @@
 //! with the failure reason visible next to the button.
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { extExtensionsDir } from "../api/extensions";
 import {
@@ -10,9 +10,11 @@ import {
   themesDir,
   themesInstallUrl,
   themesList,
+  themesRead,
   type ThemeEntry,
   type ThemesInstallProgress,
 } from "../api/themes";
+import { readFileSync } from "node:fs";
 import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -51,13 +53,15 @@ vi.mock("../api/extensions", () => ({
   extExtensionsDir: vi.fn(),
 }));
 
-// #2387: the themes wire — the dialog calls themesList on open (the
-// scan refresh), so every test in this file gets the mock.
+// #2387/#2439: the themes wire — the dialog calls themesList on open (the
+// scan refresh) and the theme store's selectTheme rides themesRead, so every
+// test in this file gets the mock.
 vi.mock("../api/themes", () => ({
   themesCopy: vi.fn(),
   themesDir: vi.fn(),
   themesInstallUrl: vi.fn(),
   themesList: vi.fn(),
+  themesRead: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -168,10 +172,12 @@ describe("PreferencesDialog theme actions (#2387)", () => {
 
   beforeEach(() => {
     setActivePinia(createPinia());
+    mem.clear();
     vi.mocked(themesCopy).mockReset();
     vi.mocked(themesDir).mockReset();
     vi.mocked(themesInstallUrl).mockReset();
     vi.mocked(themesList).mockReset();
+    vi.mocked(themesRead).mockReset();
     vi.mocked(pickThemeFile).mockReset();
     vi.mocked(revealItemInDir).mockReset();
     vi.mocked(listen).mockReset();
@@ -396,5 +402,133 @@ describe("PreferencesDialog theme actions (#2387)", () => {
     expect(wrapper.get("[data-testid='prefs-theme-scan']").text()).toContain(
       "1 theme",
     );
+  });
+});
+// ── Theme picker (#2439) ────────────────────────────────────────────────
+// The picker lists every scanned entry as a row; applying rides the theme
+// store (loadThemeFromPath + themesRead → CSS vars / data-theme / repaint
+// signal) and persists the selection. The store's DOM half is the real
+// thing here — only the themes wire is mocked.
+describe("PreferencesDialog theme picker (#2439)", () => {
+  const oneDarkRaw = readFileSync(
+    `${process.cwd()}/fixtures/themes/one_dark.json`,
+    "utf8",
+  );
+  const root = document.documentElement;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    mem.clear();
+    vi.mocked(themesList).mockReset();
+    vi.mocked(themesRead).mockReset();
+    root.removeAttribute("data-theme");
+    root.removeAttribute("data-palette");
+    root.style.removeProperty("--q-canvas");
+    root.style.removeProperty("--q-sidebar-bg");
+  });
+
+  afterEach(() => {
+    root.removeAttribute("data-theme");
+    root.removeAttribute("data-palette");
+    root.style.removeProperty("--q-canvas");
+    root.style.removeProperty("--q-sidebar-bg");
+  });
+
+  function entry(id: string): ThemeEntry {
+    return {
+      id,
+      name: `Theme ${id}`,
+      format: "vscode",
+      isDark: true,
+      contentHash: "811c9dc5",
+      fileName: `${id}.json`,
+      path: `/home/u/.querya/themes/${id}.json`,
+    };
+  }
+
+  /// Mount + select the Appearance category (the picker's home) + run the
+  /// scan — the mounted-with-open=true host never flips the open watch, so
+  /// the Refresh click is what loads the scan (the #2387 tests' pattern).
+  async function themeDialog() {
+    const wrapper = mount(TestHost, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    const appearance = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("Appearance"));
+    await appearance!.trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid='prefs-refresh-themes']").trigger("click");
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("lists every scanned theme with its format + brightness badges", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a"), entry("b")],
+      skipped: [],
+    });
+    const wrapper = await themeDialog();
+    const rows = wrapper.findAll("[data-testid^='prefs-theme-row-']");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.text()).toContain("Theme a");
+    expect(rows[0]!.text()).toContain("VS Code");
+    expect(rows[0]!.text()).toContain("Dark");
+  });
+
+  it("clicking a row applies through the store and persists the selection", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a")],
+      skipped: [],
+    });
+    vi.mocked(themesRead).mockResolvedValue(oneDarkRaw);
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-theme-row-a']").trigger("click");
+    await flushPromises();
+    // The apply rode loadThemeFromPath → themesRead for the entry's path.
+    expect(themesRead).toHaveBeenCalledWith("/home/u/.querya/themes/a.json");
+    // The workbench half: the sideBar.background var + the mode attr.
+    expect(root.style.getPropertyValue("--q-sidebar-bg")).toBe("#21252b");
+    expect(root.getAttribute("data-theme")).toBe("dark");
+    // The #2385 repaint signal names the applied palette.
+    expect(root.getAttribute("data-palette")).toBe("a");
+    // The selection persists (the store's storage key).
+    expect(mem.get("querya.theme.selected")).toContain('"id":"a"');
+    // The applied row is marked.
+    expect(wrapper.get("[data-testid='prefs-theme-row-a']").classes()).toContain(
+      "on",
+    );
+  });
+
+  it("a load failure renders the selectionError voice, nothing applies", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a")],
+      skipped: [],
+    });
+    vi.mocked(themesRead).mockRejectedValue(
+      new Error("theme file not found: /home/u/.querya/themes/a.json"),
+    );
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-theme-row-a']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='prefs-theme-selection-error']").text()).toContain(
+      "theme file not found",
+    );
+    expect(wrapper.get("[data-testid='prefs-theme-row-a']").classes()).not.toContain(
+      "on",
+    );
+    expect(root.style.getPropertyValue("--q-sidebar-bg")).toBe("");
+  });
+
+  it("the empty folder state names the import paths", async () => {
+    vi.mocked(themesList).mockResolvedValue({ themes: [], skipped: [] });
+    const wrapper = await themeDialog();
+    expect(wrapper.get("[data-testid='prefs-theme-empty']").text()).toContain(
+      "No themes",
+    );
+    expect(
+      wrapper.find("[data-testid^='prefs-theme-row-']").exists(),
+    ).toBe(false);
   });
 });
