@@ -1205,15 +1205,69 @@ fn run_connection_test(
     }
 }
 
+/// #2103: resolve the SAVED secret for an edit-mode Test Connection — the
+/// edit form never shows the stored password, so a blank field means "the
+/// saved one" (Flutter `secretsForConnectionTest`'s useSavedPassword).
+/// Without this the probe fails with *authentication failed* for a correct
+/// password. The id then drops either way: the probe session stays
+/// ephemeral, and a live session under the same id would collide
+/// (#2281 R7 — connect() rejects an existing id).
+fn apply_saved_test_secret(
+    config: &mut ConnectionConfig,
+    secrets: &SharedSecretStore,
+) -> Result<(), ConnectionError> {
+    let id = match config {
+        ConnectionConfig::Sqlite { .. } => return Ok(()),
+        ConnectionConfig::Postgres { id, .. } => id.clone(),
+        ConnectionConfig::Mysql { id, .. } => id.clone(),
+        ConnectionConfig::Redis { id, .. } => id.clone(),
+        ConnectionConfig::Mongo { id, .. } => id.clone(),
+    };
+    let Some(id) = id.filter(|s| !s.trim().is_empty()) else {
+        return Ok(());
+    };
+    let blank = match config {
+        ConnectionConfig::Postgres { password, .. } => password.is_none(),
+        ConnectionConfig::Mysql { password, .. } => password.is_none(),
+        ConnectionConfig::Redis { password, .. } => password.is_none(),
+        ConnectionConfig::Mongo { password, .. } => password.is_none(),
+        ConnectionConfig::Sqlite { .. } => false,
+    };
+    if blank {
+        let saved = secrets
+            .get_password(&id)
+            .map_err(|e| ConnectionError::io(format!("keyring read (test): {e}")))?;
+        if let Some(p) = saved {
+            match config {
+                ConnectionConfig::Postgres { password, .. } => *password = Some(p),
+                ConnectionConfig::Mysql { password, .. } => *password = Some(p),
+                ConnectionConfig::Redis { password, .. } => *password = Some(p),
+                ConnectionConfig::Mongo { password, .. } => *password = Some(p),
+                ConnectionConfig::Sqlite { .. } => {}
+            }
+        }
+    }
+    match config {
+        ConnectionConfig::Sqlite { id, .. } => *id = None,
+        ConnectionConfig::Postgres { id, .. } => *id = None,
+        ConnectionConfig::Mysql { id, .. } => *id = None,
+        ConnectionConfig::Redis { id, .. } => *id = None,
+        ConnectionConfig::Mongo { id, .. } => *id = None,
+    }
+    Ok(())
+}
+
 /// Async on purpose (the #2042 lesson): the probe is a network round trip,
 /// so it blocks a `tauri::async_runtime` worker, not the GTK main thread.
 /// The drivers enter their own runtime via `connection::runtime` — nothing
 /// nests the same runtime.
 #[tauri::command]
 pub async fn db_test_connection(
-    config: ConnectionConfig,
+    mut config: ConnectionConfig,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+    secrets: State<'_, SharedSecretStore>,
 ) -> Result<ConnectionTestOutcome, ConnectionError> {
+    apply_saved_test_secret(&mut config, &secrets)?;
     Ok(run_connection_test(config, &registry))
 }
 
@@ -2047,6 +2101,70 @@ mod tests {
         // paths, and the probe never touches the saved profiles.
         assert!(registry.list_sessions().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2103: the edit-mode Test Connection — a blank password + the row
+    /// id resolve the keyring secret before the probe, and the id drops so
+    /// the probe session stays ephemeral (#2281 R7). A typed password wins
+    /// untouched, and a create-mode config (no id) is a no-op.
+    #[test]
+    fn apply_saved_test_secret_resolves_the_keyring_slot() {
+        use crate::secrets::MemorySecretStore;
+        let secrets = MemorySecretStore::shared();
+        secrets.set_password("pg1", "saved").unwrap();
+
+        let mut edit = ConnectionConfig::Postgres {
+            host: "db.example.com".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "u".into(),
+            password: None,
+            id: Some("pg1".into()),
+            ssl_mode: None,
+        };
+        apply_saved_test_secret(&mut edit, &secrets).unwrap();
+        match &edit {
+            ConnectionConfig::Postgres { password, id, .. } => {
+                assert_eq!(password.as_deref(), Some("saved"));
+                assert!(id.is_none(), "the probe session stays ephemeral");
+            }
+            _ => panic!("wrong variant"),
+        }
+
+        let mut typed = ConnectionConfig::Postgres {
+            host: "db.example.com".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "u".into(),
+            password: Some("typed".into()),
+            id: Some("pg1".into()),
+            ssl_mode: None,
+        };
+        apply_saved_test_secret(&mut typed, &secrets).unwrap();
+        match &typed {
+            ConnectionConfig::Postgres { password, id, .. } => {
+                assert_eq!(password.as_deref(), Some("typed"));
+                assert!(id.is_none());
+            }
+            _ => panic!("wrong variant"),
+        }
+
+        let mut fresh = ConnectionConfig::Postgres {
+            host: "db.example.com".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "u".into(),
+            password: None,
+            id: None,
+            ssl_mode: None,
+        };
+        apply_saved_test_secret(&mut fresh, &secrets).unwrap();
+        match &fresh {
+            ConnectionConfig::Postgres { password, .. } => {
+                assert_eq!(password, &None);
+            }
+            _ => panic!("wrong variant"),
+        }
     }
 
     #[test]
