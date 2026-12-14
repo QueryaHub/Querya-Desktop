@@ -69,9 +69,10 @@ impl QueryaMcpServer {
         }
     }
 
-    /// Every table/view node under a connection: walk the object tree,
-    /// descending through the database/schema/folder levels (sqlite is
-    /// schema → tables, pg/mysql are database/schema → folder → tables).
+    /// Every table/view/matview node under a connection: walk the object
+    /// tree, descending through the intermediate levels (sqlite is
+    /// schema → tables; pg is database → "Schemas (N)" group → schema →
+    /// folder → tables; the Extension/Foreign-data tool rows are leaves).
     fn table_nodes(&self, id: &ConnectionId) -> Result<Vec<SqlObjectNode>, String> {
         if !self.registry.is_connected(id) {
             return Err(format!("connection not found or not connected: {id}"));
@@ -85,10 +86,13 @@ impl QueryaMcpServer {
                 .map_err(|e| e.to_string())?
             {
                 match node.kind {
-                    SqlObjectKind::Table | SqlObjectKind::View => out.push(node),
-                    SqlObjectKind::Database | SqlObjectKind::Schema | SqlObjectKind::Folder => {
-                        stack.push(Some(node.id))
-                    }
+                    SqlObjectKind::Table
+                    | SqlObjectKind::View
+                    | SqlObjectKind::MaterializedView => out.push(node),
+                    SqlObjectKind::Database
+                    | SqlObjectKind::Schema
+                    | SqlObjectKind::Schemas
+                    | SqlObjectKind::Folder => stack.push(Some(node.id)),
                     _ => {}
                 }
             }
@@ -109,6 +113,10 @@ struct TableArgs {
     connection_id: String,
     /// Table name from `list_tables`.
     table: String,
+    /// Schema from `list_tables` — disambiguates same-named relations
+    /// under several schemas (pg/mysql); omit to take the first match.
+    #[serde(default)]
+    schema: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -122,8 +130,15 @@ struct RunQueryArgs {
 #[derive(Debug, Serialize)]
 struct McpTableInfo {
     name: String,
-    /// `"view"` for views; tables omit the key (Flutter
-    /// `McpTableSummary.toJson` parity).
+    /// The schema the relation lives in when the tree knows one (sqlite:
+    /// `main`); lets `describe_table` resolve a same-named relation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
+    /// The pg database the relation belongs to (#2109 tree level).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
+    /// `"view"` / `"materialized_view"`; plain tables omit the key
+    /// (Flutter `McpTableSummary.toJson` parity).
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
 }
@@ -183,7 +198,7 @@ impl QueryaMcpServer {
     // Flutter-parity shapes — column counts, indexes, foreign keys — and
     // the remaining batch are #2097's).
     #[tool(
-        description = "List the tables and views of a connection (name; views carry \"kind\": \"view\")."
+        description = "List the tables, views and materialized views of a connection (name, schema, database; views carry \"kind\")."
     )]
     fn list_tables(
         &self,
@@ -195,22 +210,38 @@ impl QueryaMcpServer {
             .iter()
             .map(|n| McpTableInfo {
                 name: n.name.clone(),
-                kind: (n.kind == SqlObjectKind::View).then_some("view"),
+                schema: n.schema.clone(),
+                database: n.database.clone(),
+                kind: match n.kind {
+                    SqlObjectKind::View => Some("view"),
+                    SqlObjectKind::MaterializedView => Some("materialized_view"),
+                    _ => None,
+                },
             })
             .collect();
         ok_json(&serde_json::json!({ "tables": tables }))
     }
 
-    #[tool(description = "Columns (name, data type, nullability, primary key) of a table or view.")]
+    #[tool(
+        description = "Columns (name, data type, nullability, primary key) of a table, view or materialized view. Pass the schema from list_tables when the name exists under several schemas."
+    )]
     fn describe_table(
         &self,
         Parameters(args): Parameters<TableArgs>,
     ) -> Result<CallToolResult, String> {
         let id = ConnectionId::from(args.connection_id.trim());
         let nodes = self.table_nodes(&id)?;
+        let want_schema = args
+            .schema
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let node = nodes
             .iter()
-            .find(|n| n.name == args.table.trim())
+            .find(|n| {
+                n.name == args.table.trim()
+                    && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
+            })
             .ok_or_else(|| format!("table not found: {}", args.table.trim()))?;
         let schema = self
             .registry
@@ -593,6 +624,121 @@ mod tests {
         });
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2372 review: pg nests its schemas under a "Schemas (N)" group row
+    /// and can carry materialized views — the walk must descend through
+    /// both levels and collect matviews instead of dropping them. Two
+    /// same-named tables under two schemas prove the schema qualifier
+    /// `describe_table` takes. Skips without a live postgres.
+    #[test]
+    fn list_tables_walks_pg_levels_and_matviews() {
+        if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip pg walk test (QUERYA_SKIP_PG)");
+            return;
+        }
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+
+        let registry = Arc::new(ConnectionRegistry::new());
+        let id = ConnectionId::from("mcp-pg-walk");
+        match registry.connect(ConnectionConfig::Postgres {
+            host,
+            port,
+            database: database.clone(),
+            user,
+            password: Some(password),
+            id: Some(id.as_str().to_owned()),
+            ssl_mode: None,
+        }) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skip pg walk test: no live postgres on {database}: {e}");
+                return;
+            }
+        }
+
+        // The fixture: two tables named `widget` under two schemas plus a
+        // materialized view; dropped again below (best-effort).
+        for statement in [
+            "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
+            "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
+            "CREATE SCHEMA mcp_walk_a",
+            "CREATE SCHEMA mcp_walk_b",
+            "CREATE TABLE mcp_walk_a.widget (id INTEGER PRIMARY KEY, label TEXT)",
+            "CREATE TABLE mcp_walk_b.widget (id TEXT PRIMARY KEY)",
+            "CREATE MATERIALIZED VIEW mcp_walk_a.widget_counts AS SELECT count(*) AS total FROM mcp_walk_a.widget",
+        ] {
+            registry
+                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
+        }
+
+        let server = QueryaMcpServer::new(Arc::clone(&registry));
+        let text_of = |result: Result<CallToolResult, String>| -> String {
+            result
+                .expect("tool call")
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text(text) => text.text.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+
+        // The walk finds both widgets (schema-qualified) and the matview.
+        let listed = text_of(server.list_tables(Parameters(ConnectionArgs {
+            connection_id: id.as_str().to_owned(),
+        })));
+        let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
+        let tables = parsed["tables"].as_array().expect("tables array");
+        let widgets: Vec<_> = tables.iter().filter(|t| t["name"] == "widget").collect();
+        assert_eq!(widgets.len(), 2, "both widget tables: {listed}");
+        for schema in ["mcp_walk_a", "mcp_walk_b"] {
+            assert!(
+                widgets.iter().any(|t| t["schema"] == schema),
+                "{schema} qualifier missing: {listed}"
+            );
+        }
+        let matview = tables
+            .iter()
+            .find(|t| t["name"] == "widget_counts")
+            .expect("the materialized view is collected, not dropped");
+        assert_eq!(matview["kind"], "materialized_view");
+
+        // describe_table resolves a same-named table by its schema.
+        let described = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_walk_a".into()),
+        })));
+        assert!(
+            described.contains("label"),
+            "mcp_walk_a.widget columns: {described}"
+        );
+        let other = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_walk_b".into()),
+        })));
+        assert!(
+            !other.contains("label"),
+            "mcp_walk_b.widget has no label column: {other}"
+        );
+
+        for statement in [
+            "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
+            "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
+        ] {
+            let _ = registry.execute_query(&id, statement, None, true, false, None, |_| Ok(()));
+        }
     }
 
     /// #2027: oversized string cells are cut with the marker on a character
