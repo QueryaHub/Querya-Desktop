@@ -8,6 +8,7 @@ mod introspect;
 pub(crate) mod manager;
 pub(crate) mod mongo;
 pub(crate) mod mysql;
+mod mysql_erd;
 mod mysql_object_detail;
 mod mysql_object_tree;
 pub(crate) mod mysql_query;
