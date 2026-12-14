@@ -57,5 +57,12 @@ describe("compareVersions (#2378)", () => {
     expect(compareVersions("", "0.0.1")).toBe(-1);
     expect(compareVersions("not-a-version", "0.0.1")).toBe(-1);
     expect(compareVersions(undefined, undefined)).toBe(0);
+    // #2378 review: junk reads consistently — a partially-numeric
+    // segment is NOT a number ("3beta" is junk, not 3), and two junk
+    // versions agree on the lowest reading instead of inventing a
+    // pre-release boundary out of the dash.
+    expect(compareVersions("3beta", "3")).toBeLessThan(0);
+    expect(compareVersions("not-a-version", "not-b-version")).toBe(0);
+    expect(compareVersions("beta-1", "beta-2")).toBe(0);
   });
 });
