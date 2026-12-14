@@ -124,13 +124,15 @@ The **Demo Playground** (a bundled SQLite database) needs none of this.
 
 "Headless" means no display and no window. There are three levels, each one
 command and each runnable in a container or on a CI runner
-(tracked in [#1487](https://github.com/QueryaHub/Querya-Desktop/issues/1487)).
+(tracked in [#1487](https://github.com/QueryaHub/Querya-Desktop/issues/1487));
+L2 has a Tauri twin (`tauri_headless_app.sh`) for the Tauri track.
 
 | Level | What | Command |
 |-------|------|---------|
 | L0 | unit, widget, e2e and guard tests | `flutter test --exclude-tags=golden` |
 | L1 | an extension against a real database, no GUI | `querya-ext-tester ./ext --connect '{...}' --sandbox` (see *Testing an extension*) |
 | L2 | the real app under a virtual display, in portable mode | `scripts/dev/headless_app.sh` |
+| L2 (Tauri) | the Tauri app's release binary under a virtual display | `scripts/dev/tauri_headless_app.sh` |
 | L2 + MCP | the same, with the MCP server on and a client reading a fixture through `querya-mcp` | `scripts/dev/headless_mcp_check.sh --mcp PATH` |
 
 What each level needs from the database stack (start only that, by service name):
@@ -139,7 +141,7 @@ What each level needs from the database stack (start only that, by service name)
 |-------|------------|
 | L0 | none; the live MySQL test needs `docker compose --profile live-tests up -d --wait mysql-live` |
 | L1 | the database the extension talks to, e.g. `docker compose up -d --wait postgres` (or `clickhouse`, `redis`, `mongo`) |
-| L2, L2 + MCP | none: the fixture is a throw-away SQLite file |
+| L2, L2 (Tauri), L2 + MCP | none: the fixture is a throw-away SQLite file |
 
 L1 needs a tester built from 0.4.19 or newer: older ones exited 0 whatever the
 result.
@@ -177,6 +179,51 @@ Two more options let a script drive the running app:
   meanwhile; its exit code becomes the script's. The command gets
   `QUERYA_MCP_ENDPOINT` (this run's own endpoint file, so no other instance can
   answer), `QUERYA_HEADLESS_DB` and `QUERYA_HEADLESS_DATA`.
+
+### L2 (Tauri): `scripts/dev/tauri_headless_app.sh`
+
+The Tauri twin of L2: starts Xvfb on a free display and runs the **release
+binary** built by `cargo build --release` — `querya_desktop_tauri` plus the
+`querya-mcp`, `querya-ext-echo` and `querya-ext-hello-panel` sidecars, which
+the runtime resolves as siblings in `apps/tauri/src-tauri/target/release`.
+This proves the webkit2gtk/GTK runtime of the built app, the layer
+tauri-ci.yml never exercises. There is no portable mode: the data dir is
+throw-away via `XDG_DATA_HOME` / `XDG_RUNTIME_DIR` / `XDG_CACHE_HOME` pointed
+into the run's work dir (the profile database lands in
+`{data}/querya_desktop/querya.db`).
+
+```bash
+# in apps/tauri/src-tauri — --features custom-protocol embeds the frontend
+# and switches the webview off the dev server (a bare cargo build keeps the
+# dev cfg and opens the devUrl, which nothing serves here).
+cargo build --release --features custom-protocol
+scripts/dev/tauri_headless_app.sh          # picks target/release
+scripts/dev/tauri_headless_app.sh --binary DIR --screenshot out/shot.png --log out/app.log
+```
+
+The options mirror `headless_app.sh`: `--binary DIR` (`--bundle DIR` is the
+same thing), `--screenshot FILE`, `--wait SECONDS` (default 60),
+`--keep SECONDS`, `--log FILE`, `--keep-data`, `--seed-sql FILE` and
+`--run COMMAND` (which gets `QUERYA_MCP_ENDPOINT`, `QUERYA_HEADLESS_DB` and
+`QUERYA_HEADLESS_DATA`). Exit codes: 0 the app started, showed a window and
+stayed up (and `--run` succeeded); 1 it died or no window appeared in time
+(the last 40 lines of its output are printed); 2 a missing binary or tool. It
+needs the same tools as L2 — `xvfb`, `xdotool` or `xwininfo`, ImageMagick
+(`import`), `sqlite3` for `--seed-sql` — plus the webkit2gtk-4.1 runtime libs.
+Under a bare Xvfb the script sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; should
+the window come up blank anyway, `WEBKIT_DISABLE_COMPOSITING_MODE=1` and/or
+`LIBGL_ALWAYS_SOFTWARE=1` are the documented fallbacks (tauri#15936).
+
+The [Tauri headless smoke (L2)](../.github/workflows/tauri-headless-smoke.yml)
+workflow builds the release binary and runs the script (on changes to it or
+`apps/tauri/src-tauri/**`, weekly on Wednesdays, and on demand), keeping the
+screenshot and the log as an artifact.
+
+It runs the **raw release binary**, not the AppImage/deb: a container has no
+fuse2/mount handling, and bundling itself is already proven by tauri-ci's
+`package-linux`. A future bundle-level smoke can `dpkg -x` the deb (or extract
+the AppImage) and point `--binary` at the extracted directory — the sidecars
+must sit beside `querya_desktop_tauri` either way.
 
 ### L2 + MCP: `scripts/dev/headless_mcp_check.sh`
 
