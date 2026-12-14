@@ -70,29 +70,61 @@ impl QueryaMcpServer {
     }
 
     /// Every table/view/matview node of a connection — scoped to the
-    /// connection's own database on pg (run_query parity: an MCP call never
+    /// connection's own database (run_query parity: an MCP call never
     /// reaches another database), descending through the intermediate
     /// levels (sqlite is schema → tables; pg is database → "Schemas (N)"
-    /// group → schema → folder → tables; the Extension/Foreign-data tool
-    /// rows are leaves). A subtree that fails to list is skipped with a
-    /// note instead of poisoning the whole call (#2372 review) — and the
-    /// trees are the manager's per-connection cache, so after the first
-    /// pass the walk is in-memory.
+    /// group → schema → folder → tables; mysql is database-schema →
+    /// tables; the Extension/Foreign-data tool rows are leaves).
+    ///
+    /// Cost model (#2372 review): every `list_children` is one catalog
+    /// scan — the same lazy per-node cost the UI tree pays on expansion;
+    /// there is no provider-side cache that could go stale across Refresh.
+    /// A subtree that fails to list is skipped with a note instead of
+    /// poisoning the whole call; a failing ROOT reports, so a dead
+    /// connection errors instead of listing nothing.
     fn table_nodes(&self, id: &ConnectionId) -> Result<Vec<SqlObjectNode>, String> {
         if !self.registry.is_connected(id) {
             return Err(format!("connection not found or not connected: {id}"));
         }
-        // None on sqlite/mysql (no database dimension) and when the
-        // session is not a pg one.
+        // The database dimension exists on pg (Database nodes at the root,
+        // relations carry their database) and on mysql (the root Schema
+        // nodes ARE the server's databases); sqlite is a single file.
         let own_database = self
             .registry
             .with_postgres(id, |s| Ok(s.database().to_owned()))
+            .or_else(|_| {
+                self.registry
+                    .with_mysql(id, |s| Ok(s.database().to_owned()))
+            })
             .ok();
+        // The gate must not silently empty the listing: when the root does
+        // not expose the connection's database (a template db, a catalog
+        // hiccup), degrade to the unscoped walk with a note instead.
+        let own_database = match own_database {
+            Some(own) => {
+                let exposed = self
+                    .registry
+                    .list_children(id, None)
+                    .map(|roots| roots.iter().any(|node| node.name == own))
+                    .unwrap_or(true);
+                if exposed {
+                    Some(own)
+                } else {
+                    eprintln!(
+                        "mcp schema walk: {own} is not in the root listing — \
+                         listing every database"
+                    );
+                    None
+                }
+            }
+            None => None,
+        };
         let mut out = Vec::new();
         let mut stack: Vec<Option<String>> = vec![None];
         while let Some(parent) = stack.pop() {
             let children = match self.registry.list_children(id, parent.as_deref()) {
                 Ok(children) => children,
+                Err(e) if parent.is_none() => return Err(e.to_string()),
                 Err(e) => {
                     eprintln!("mcp schema walk: skipping {parent:?}: {e}");
                     continue;
@@ -103,17 +135,25 @@ impl QueryaMcpServer {
                     SqlObjectKind::Table
                     | SqlObjectKind::View
                     | SqlObjectKind::MaterializedView => {
-                        if own_database
-                            .as_deref()
-                            .is_none_or(|d| node.database.as_deref() == Some(d))
-                        {
+                        // The database filter applies where the tree
+                        // carries one (pg only); flat trees (sqlite/mysql)
+                        // were scoped at their root level already.
+                        let scoped = match node.database.as_deref() {
+                            Some(d) => own_database.as_deref().is_none_or(|own| d == own),
+                            None => true,
+                        };
+                        if scoped {
                             out.push(node);
                         }
                     }
-                    // The pg root lists every database the server exposes;
-                    // only the connection's own one is in scope.
-                    SqlObjectKind::Database if parent.is_none() => {
-                        if own_database.as_deref().is_none_or(|d| node.name == d) {
+                    // The root's top-level nodes are the scoping level:
+                    // pg's databases, mysql's per-database Schema rows.
+                    SqlObjectKind::Database | SqlObjectKind::Schema if parent.is_none() => {
+                        let keep = match own_database.as_deref() {
+                            Some(own) => node.name == own,
+                            None => true,
+                        };
+                        if keep {
                             stack.push(Some(node.id));
                         }
                     }
@@ -776,6 +816,113 @@ mod tests {
         ] {
             let _ = registry.execute_query(&id, statement, None, true, false, None, |_| Ok(()));
         }
+    }
+
+    /// #2372 review: the own-database gate covers mysql — its root Schema
+    /// nodes ARE the server's databases, so a foreign database's tables
+    /// never enter the listing (mysql relation nodes carry no database
+    /// field; the root gate is what scopes them). Skips without a live
+    /// mysql, like the other live tests.
+    #[test]
+    fn list_tables_scopes_mysql_to_the_own_database() {
+        if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
+            eprintln!("skip mysql walk test (QUERYA_SKIP_MYSQL)");
+            return;
+        }
+        let host = std::env::var("QUERYA_MYSQL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_MYSQL_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(3306);
+        let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+
+        let registry = Arc::new(ConnectionRegistry::new());
+        let id = ConnectionId::from("mcp-mysql-walk");
+        match registry.connect(ConnectionConfig::Mysql {
+            host,
+            port,
+            database: database.clone(),
+            user,
+            password: Some(password),
+            id: Some(id.as_str().to_owned()),
+            ssl_mode: None,
+        }) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skip mysql walk test: no live mysql: {e}");
+                return;
+            }
+        }
+
+        // The fixture lands in the connection's own database — the DDL
+        // runs on the session's pool, whose default schema that is.
+        for statement in [
+            "DROP TABLE IF EXISTS mcp_walk_widget",
+            "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
+        ] {
+            registry
+                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
+        }
+
+        let server = QueryaMcpServer::new(Arc::clone(&registry));
+        let listed = server
+            .list_tables(Parameters(ConnectionArgs {
+                connection_id: id.as_str().to_owned(),
+            }))
+            .expect("list_tables")
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text(text) => text.text.clone(),
+                _ => String::new(),
+            })
+            .collect::<String>();
+        let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
+        let tables = parsed["tables"].as_array().expect("tables array");
+        let widget = tables
+            .iter()
+            .find(|t| t["name"] == "mcp_walk_widget")
+            .expect("the own-database table is listed");
+        assert_eq!(widget["schema"], json!(database), "listing: {listed}");
+        for entry in tables {
+            assert_eq!(
+                entry["schema"],
+                json!(database),
+                "a foreign schema leaked into the listing: {listed}"
+            );
+        }
+
+        let described = server
+            .describe_table(Parameters(TableArgs {
+                connection_id: id.as_str().to_owned(),
+                table: "mcp_walk_widget".into(),
+                schema: Some(database.clone()),
+            }))
+            .expect("describe_table")
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text(text) => text.text.clone(),
+                _ => String::new(),
+            })
+            .collect::<String>();
+        assert!(
+            described.contains("label"),
+            "mcp_walk_widget columns: {described}"
+        );
+
+        let _ = registry.execute_query(
+            &id,
+            "DROP TABLE IF EXISTS mcp_walk_widget",
+            None,
+            true,
+            false,
+            None,
+            |_| Ok(()),
+        );
     }
 
     /// #2027: oversized string cells are cut with the marker on a character
