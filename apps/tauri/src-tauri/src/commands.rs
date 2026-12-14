@@ -1,6 +1,6 @@
 use crate::connection::url_naming;
 use crate::connection::url_sanitize::{
-    inject_uri_password_if_missing, strip_userinfo, url_creds, with_password,
+    inject_uri_password_if_missing, strip_userinfo, url_creds, with_password, without_password,
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
@@ -113,6 +113,9 @@ fn apply_connection_string(
     profile: &mut ConnectionProfile,
     raw: Option<String>,
     effective_password: Option<&str>,
+    // #2412: the keyring clear fired — a cleared secret must not
+    // survive in the persisted URI's userinfo.
+    clear: bool,
 ) {
     let password = effective_password.filter(|p| !p.trim().is_empty());
     match raw {
@@ -120,7 +123,12 @@ fn apply_connection_string(
             let Some(uri) = profile.connection_string.as_deref() else {
                 return;
             };
-            let Some(pw) = password else { return };
+            let Some(pw) = password else {
+                if clear {
+                    profile.connection_string = Some(without_password(uri));
+                }
+                return;
+            };
             // Any userinfo refreshes — user-bearing (`bob@`, `bob:old@`)
             // or Redis-style password-only (`:old@`); a userinfo-free URI
             // has nothing to anchor on and stays as typed. When both
@@ -145,6 +153,35 @@ fn apply_connection_string(
     }
 }
 
+/// #2412: the keyring merge with clear semantics — a typed password
+/// replaces the saved secret, an explicit clear deletes it (the
+/// edit-save must not resurrect a secret the user removed), and a
+/// blank without the clear keeps the saved one (#2103).
+fn merge_password(
+    secrets: &SharedSecretStore,
+    profile_id: &str,
+    password: Option<String>,
+    clear: bool,
+) -> Result<Option<String>, ConnectionError> {
+    match password {
+        Some(p) => {
+            secrets
+                .set_password(profile_id, &p)
+                .map_err(|e| ConnectionError::io(format!("keyring write: {e}")))?;
+            Ok(Some(p))
+        }
+        None if clear => {
+            secrets
+                .delete_password(profile_id)
+                .map_err(|e| ConnectionError::io(format!("keyring delete: {e}")))?;
+            Ok(None)
+        }
+        None => secrets
+            .get_password(profile_id)
+            .map_err(|e| ConnectionError::io(format!("keyring read: {e}"))),
+    }
+}
+
 /// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +192,11 @@ pub struct ConnectPostgresRequest {
     pub database: String,
     pub user: String,
     pub password: Option<String>,
+    /// #2412: the edit form's explicit clear — a blank password plus
+    /// this flag deletes the saved secret instead of keeping it
+    /// (Flutter `removeSavedPassword`; a typed password still wins).
+    #[serde(default)]
+    pub clear_password: bool,
     pub folder_id: Option<String>,
     pub id: Option<String>,
     /// Ephemeral local-forward target when the connection runs through an SSH
@@ -194,6 +236,9 @@ pub struct ConnectRedisRequest {
     pub database: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
+    #[serde(default)]
+    pub clear_password: bool,
     /// Canonical TLS mode (#2020), tri-state: `None` keeps the persisted
     /// value. #2101: the from-URL intake (`rediss://`, `?ssl=true`) threads
     /// it through — the redis/mongo sessions do not consume it yet (their
@@ -230,6 +275,9 @@ pub struct ConnectMongoRequest {
     pub database: String,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
+    #[serde(default)]
+    pub clear_password: bool,
     pub auth_source: Option<String>,
     /// Canonical TLS mode (#2020), tri-state like ConnectRedisRequest's.
     #[serde(default)]
@@ -679,7 +727,7 @@ pub fn profiles_connect_sqlite(
     profile.read_only = read_only.unwrap_or(profile.read_only);
     // #2101 follow-up: the from-URL URI rides the profile; no injection —
     // a sqlite URI carries no userinfo password (and no keyring here).
-    apply_connection_string(&mut profile, connection_string, None);
+    apply_connection_string(&mut profile, connection_string, None, false);
     profile.touch();
     store
         .upsert(&profile)
@@ -710,6 +758,7 @@ pub fn profiles_connect_postgres(
         database,
         user,
         password,
+        clear_password,
         folder_id,
         id,
         tunnel_host,
@@ -813,27 +862,29 @@ pub fn profiles_connect_postgres(
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
     // injected into its userinfo; a blank clears it (host-mode edit).
-    let inject_pw = password
-        .clone()
-        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    // A cleared secret has no effective password to inject (#2412).
+    let inject_pw = if clear_password && password.is_none() {
+        None
+    } else {
+        password
+            .clone()
+            .or_else(|| secrets.get_password(&profile.id).ok().flatten())
+    };
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
         .map_err(|e| ConnectionError::io(e.to_string()))?;
 
     // Resolve password: explicit form value wins; else OS keyring (#1878).
-    let password = match password {
-        Some(p) => {
-            secrets
-                .set_password(&profile.id, &p)
-                .map_err(|e| ConnectionError::io(format!("keyring write: {e}")))?;
-            Some(p)
-        }
-        None => secrets
-            .get_password(&profile.id)
-            .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
-    };
+    // #2412: the keyring merge with clear semantics — the edit-save
+    // must not resurrect a secret the user explicitly removed.
+    let password = merge_password(&secrets, &profile.id, password, clear_password)?;
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
@@ -868,6 +919,7 @@ pub fn profiles_connect_mysql(
         database,
         user,
         password,
+        clear_password,
         folder_id,
         id,
         tunnel_host,
@@ -963,26 +1015,28 @@ pub fn profiles_connect_mysql(
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
     // injected into its userinfo; a blank clears it (host-mode edit).
-    let inject_pw = password
-        .clone()
-        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    // A cleared secret has no effective password to inject (#2412).
+    let inject_pw = if clear_password && password.is_none() {
+        None
+    } else {
+        password
+            .clone()
+            .or_else(|| secrets.get_password(&profile.id).ok().flatten())
+    };
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
         .map_err(|e| ConnectionError::io(e.to_string()))?;
 
-    let password = match password {
-        Some(p) => {
-            secrets
-                .set_password(&profile.id, &p)
-                .map_err(|e| ConnectionError::io(format!("keyring write: {e}")))?;
-            Some(p)
-        }
-        None => secrets
-            .get_password(&profile.id)
-            .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
-    };
+    // #2412: the keyring merge with clear semantics — the edit-save
+    // must not resurrect a secret the user explicitly removed.
+    let password = merge_password(&secrets, &profile.id, password, clear_password)?;
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
@@ -1017,6 +1071,7 @@ pub fn profiles_connect_redis(
         database,
         username,
         password,
+        clear_password,
         ssl_mode,
         folder_id,
         id,
@@ -1126,26 +1181,28 @@ pub fn profiles_connect_redis(
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
     // injected into its userinfo; a blank clears it (host-mode edit).
-    let inject_pw = password
-        .clone()
-        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    // A cleared secret has no effective password to inject (#2412).
+    let inject_pw = if clear_password && password.is_none() {
+        None
+    } else {
+        password
+            .clone()
+            .or_else(|| secrets.get_password(&profile.id).ok().flatten())
+    };
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
         .map_err(|e| ConnectionError::io(e.to_string()))?;
 
-    let password = match password {
-        Some(p) => {
-            secrets
-                .set_password(&profile.id, &p)
-                .map_err(|e| ConnectionError::io(format!("keyring write: {e}")))?;
-            Some(p)
-        }
-        None => secrets
-            .get_password(&profile.id)
-            .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
-    };
+    // #2412: the keyring merge with clear semantics — the edit-save
+    // must not resurrect a secret the user explicitly removed.
+    let password = merge_password(&secrets, &profile.id, password, clear_password)?;
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
@@ -1182,6 +1239,7 @@ pub fn profiles_connect_mongo(
         database,
         username,
         password,
+        clear_password,
         auth_source,
         ssl_mode,
         folder_id,
@@ -1293,26 +1351,28 @@ pub fn profiles_connect_mongo(
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
     // injected into its userinfo; a blank clears it (host-mode edit).
-    let inject_pw = password
-        .clone()
-        .or_else(|| secrets.get_password(&profile.id).ok().flatten());
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    // A cleared secret has no effective password to inject (#2412).
+    let inject_pw = if clear_password && password.is_none() {
+        None
+    } else {
+        password
+            .clone()
+            .or_else(|| secrets.get_password(&profile.id).ok().flatten())
+    };
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
         .map_err(|e| ConnectionError::io(e.to_string()))?;
 
-    let password = match password {
-        Some(p) => {
-            secrets
-                .set_password(&profile.id, &p)
-                .map_err(|e| ConnectionError::io(format!("keyring write: {e}")))?;
-            Some(p)
-        }
-        None => secrets
-            .get_password(&profile.id)
-            .map_err(|e| ConnectionError::io(format!("keyring read: {e}")))?,
-    };
+    // #2412: the keyring merge with clear semantics — the edit-save
+    // must not resurrect a secret the user explicitly removed.
+    let password = merge_password(&secrets, &profile.id, password, clear_password)?;
 
     // An open SSH forward is the connect target; the profile keeps the real
     // remote host/port so reconnects can reopen the tunnel (#2029).
@@ -2388,6 +2448,44 @@ fn emit_themes_progress(app: &tauri::AppHandle, phase: &str, percent: f64) {
 mod tests {
     use super::*;
 
+    /// #2412: the keyring merge with clear semantics — the edit-save
+    /// must not resurrect a secret the user explicitly removed. Blank
+    /// without the clear keeps the saved one (#2103); a typed password
+    /// wins over the clear flag (Flutter "it replaces").
+    #[test]
+    fn merge_password_honors_the_clear_flag() {
+        use crate::secrets::MemorySecretStore;
+        let secrets = MemorySecretStore::shared();
+        secrets.set_password("pg1", "saved").unwrap();
+
+        // Blank + clear → the secret is deleted, and the returned
+        // effective password is None (the connect runs keyless).
+        let out = merge_password(&secrets, "pg1", None, true).unwrap();
+        assert_eq!(out, None);
+        assert_eq!(secrets.get_password("pg1").unwrap(), None);
+
+        // Blank WITHOUT the clear → the saved secret is kept (#2103).
+        secrets.set_password("pg1", "saved").unwrap();
+        let out = merge_password(&secrets, "pg1", None, false).unwrap();
+        assert_eq!(out.as_deref(), Some("saved"));
+        assert_eq!(
+            secrets.get_password("pg1").unwrap().as_deref(),
+            Some("saved")
+        );
+
+        // A typed password replaces it even with the flag set.
+        let out = merge_password(&secrets, "pg1", Some("typed".into()), true).unwrap();
+        assert_eq!(out.as_deref(), Some("typed"));
+        assert_eq!(
+            secrets.get_password("pg1").unwrap().as_deref(),
+            Some("typed")
+        );
+
+        // Blank + clear on a connection with NO secret is a no-op.
+        let out = merge_password(&secrets, "fresh", None, true).unwrap();
+        assert_eq!(out, None);
+    }
+
     /// #2418 security review: the keep branch (URI absent) refreshes the
     /// persisted URI's userinfo password to the effective one — a
     /// re-auth's keyring change must not leave the stale secret in the
@@ -2396,39 +2494,62 @@ mod tests {
     fn apply_connection_string_refreshes_a_stale_password() {
         let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
         p.connection_string = Some("mongodb://bob:old@h:27017/db?replicaSet=rs0".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
         );
         // No effective password → the URI is untouched.
-        apply_connection_string(&mut p, None, None);
+        apply_connection_string(&mut p, None, None, false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
         );
         // A userinfo-free URI stays as typed.
         p.connection_string = Some("mongodb://h:27017/db".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(p.connection_string.as_deref(), Some("mongodb://h:27017/db"));
         // #2418 review round 2: the Redis-style password-only userinfo
         // (`:old@`) refreshes too — and a user-bearing URI without a
         // password gains the effective one.
         p.connection_string = Some("redis://:old@h:6379/0".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("redis://:new@h:6379/0")
         );
         p.connection_string = Some("mongodb://bob@h:27017/db".into());
-        apply_connection_string(&mut p, None, Some("pw"));
+        apply_connection_string(&mut p, None, Some("pw"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:pw@h:27017/db")
         );
         // An explicit blank still clears (host-mode edit).
-        apply_connection_string(&mut p, Some("  ".into()), None);
+        apply_connection_string(&mut p, Some("  ".into()), None, false);
         assert_eq!(p.connection_string, None);
+    }
+
+    /// #2412: the clear flag on the keep branch — a deleted keyring
+    /// secret must not survive in the persisted URI's userinfo.
+    #[test]
+    fn apply_connection_string_strips_the_uri_password_on_clear() {
+        let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
+        p.connection_string = Some("mongodb://bob:old@h:27017/db?replicaSet=rs0".into());
+        // Clear with no effective password → the secret leaves the URI,
+        // the user and query parameters stay.
+        apply_connection_string(&mut p, None, None, true);
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("mongodb://bob@h:27017/db?replicaSet=rs0")
+        );
+        // Without the clear flag the URI is untouched (keep semantics).
+        let mut q = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
+        q.connection_string = Some("mongodb://bob:old@h:27017/db".into());
+        apply_connection_string(&mut q, None, None, false);
+        assert_eq!(
+            q.connection_string.as_deref(),
+            Some("mongodb://bob:old@h:27017/db")
+        );
     }
 
     /// #2101: Test Connection — the sqlite round trip opens, probes and

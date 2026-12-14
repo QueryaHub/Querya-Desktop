@@ -147,6 +147,29 @@ pub fn inject_uri_password_if_missing(uri: &str, password: Option<&str>) -> Stri
     with_password(uri, Some(user), password)
 }
 
+/// #2412: drop the userinfo password, keeping the user (`bob:pw@` →
+/// `bob@`); a password-only userinfo (`:pw@`, redis-style) loses the
+/// whole userinfo. A userinfo-free URI passes through unchanged — the
+/// keyring clear must not leave the secret in a persisted URI.
+pub fn without_password(raw: &str) -> String {
+    let Some((userinfo, host_and_tail)) = userinfo_and_tail(raw) else {
+        return raw.to_owned();
+    };
+    if userinfo.is_empty() {
+        return raw.to_owned();
+    }
+    let scheme_end = raw.find("://").expect("checked by is_url");
+    let kept = match userinfo.split_once(':') {
+        Some((user, _)) if !user.is_empty() => format!("{user}@"),
+        _ => String::new(),
+    };
+    format!(
+        "{}{kept}{}",
+        &raw[..scheme_end + "://".len()],
+        host_and_tail
+    )
+}
+
 /// Percent-encode everything outside the URL userinfo unreserved set.
 ///
 /// Existing valid `%XX` escapes pass through untouched — the keyring may
@@ -226,6 +249,20 @@ mod tests {
             strip_userinfo("mongodb+srv://u:p@cluster0.abc.mongodb.net/?retryWrites=true"),
             "mongodb+srv://cluster0.abc.mongodb.net/?retryWrites=true"
         );
+    }
+
+    /// #2412 — the clear must not leave the secret in the URI: drop the
+    /// password, keep the user; a password-only userinfo loses it all.
+    #[test]
+    fn without_password_drops_the_secret_keeps_the_user() {
+        assert_eq!(
+            without_password("postgres://bob:s3cret@db.example.com:5432/app?sslmode=require"),
+            "postgres://bob@db.example.com:5432/app?sslmode=require"
+        );
+        assert_eq!(without_password("redis://:pw@h:6379/2"), "redis://h:6379/2");
+        // Userinfo-free and bare hosts pass through.
+        assert_eq!(without_password("postgres://h/app"), "postgres://h/app");
+        assert_eq!(without_password("db.example.com"), "db.example.com");
     }
 
     #[test]
