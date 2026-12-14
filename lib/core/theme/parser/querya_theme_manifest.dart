@@ -8,6 +8,14 @@ const queryaThemeSchemaV1 = 'querya.theme.v1';
 enum QueryaThemeType {
   dark,
   light,
+
+  /// High-contrast variant; renders dark under the canonical brightness
+  /// rule (#2388) — only a literal `light` type selects the light side.
+  hc,
+
+  /// High-contrast light variant. `hcLight` is not the literal `light`
+  /// type, so it still renders dark under the canonical rule (#2388).
+  hcLight,
 }
 
 /// Parsed Querya custom theme manifest (`querya.theme.v1`).
@@ -44,7 +52,10 @@ class QueryaThemeManifest {
   final String? preview;
   final List<String> tags;
 
-  bool get isDark => type == QueryaThemeType.dark;
+  /// Canonical brightness rule (#2388): dark unless the type is the literal
+  /// `light` — `hc` and `hcLight` are dark. Mirrors [themeTypeIsDark] used by
+  /// the registry scan.
+  bool get isDark => type != QueryaThemeType.light;
   bool get isLight => type == QueryaThemeType.light;
 
   Map<String, dynamic> toJson() {
@@ -176,14 +187,21 @@ class QueryaThemeManifest {
   }
 
   static QueryaThemeType _parseType(String raw) {
+    // The raw value is lowercased, so the hc variants compare as `hc` and
+    // `hclight`; the vocabulary matches the registry scan's accepted set
+    // (#2388).
     switch (raw.toLowerCase()) {
       case 'dark':
         return QueryaThemeType.dark;
       case 'light':
         return QueryaThemeType.light;
+      case 'hc':
+        return QueryaThemeType.hc;
+      case 'hclight':
+        return QueryaThemeType.hcLight;
       default:
         throw QueryaThemeManifestParseException(
-            'Invalid type "$raw"; expected dark or light');
+            'Invalid type "$raw"; expected dark, light, hc or hcLight');
     }
   }
 

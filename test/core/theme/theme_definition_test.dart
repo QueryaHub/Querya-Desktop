@@ -69,6 +69,26 @@ void main() {
       expect(a, isNot(equals(c)));
     });
   });
+
+  group('themeTypeIsDark — canonical hc brightness rule (#2388)', () {
+    test('only the literal light type maps to light', () {
+      expect(themeTypeIsDark('light'), isFalse);
+      expect(themeTypeIsDark('LIGHT'), isFalse);
+      expect(themeTypeIsDark(' light '), isFalse);
+    });
+
+    test('dark, hc and hcLight all map to dark', () {
+      expect(themeTypeIsDark('dark'), isTrue);
+      expect(themeTypeIsDark('hc'), isTrue);
+      expect(themeTypeIsDark('hcLight'), isTrue);
+      expect(themeTypeIsDark('HCLIGHT'), isTrue);
+    });
+
+    test('a missing or empty type maps to dark', () {
+      expect(themeTypeIsDark(null), isTrue);
+      expect(themeTypeIsDark(''), isTrue);
+    });
+  });
 }
 
 ThemeDefinition _definition({
