@@ -1540,6 +1540,106 @@ pub fn ext_extension_executable(id: String) -> Result<String, String> {
         .map_err(|message| format!("extension {id}: {message}"))
 }
 
+/// One palette command contribution (#2379) — the sync surface: the
+/// scan's commands filtered by the palette prefix rule (#2376's
+/// `allowed_extension_command_id`), carrying the manifest's
+/// title/category/aliases and the owning extension's id/name. The
+/// flutter `ExtensionCommandSync` parity: category falls back to the
+/// extension name (the manifest's `category ?? manifest.name`), and the
+/// CORE registry owns collisions — the merge rule lives in the TS layer
+/// (the core commands are the core's own).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaletteCommandEntry {
+    pub extension_id: String,
+    pub extension_name: String,
+    pub command_id: String,
+    pub title: String,
+    pub category: String,
+    pub aliases: Vec<String>,
+}
+
+/// The palette contributions of every discovered extension (#2379) —
+/// the sync source. The scan's order (install → catalog, install
+/// shadowing catalog) IS the entry order; the TS merge resolves
+/// extension-vs-extension collisions last-wins, flutter registry parity.
+#[tauri::command]
+pub fn ext_palette_commands() -> Vec<PaletteCommandEntry> {
+    let scan = crate::extensions::registry::scan(env!("CARGO_PKG_VERSION"));
+    let mut out = Vec::new();
+    for ext in &scan.installed {
+        let name = ext.name.clone().unwrap_or_else(|| ext.id.clone());
+        for command in &ext.commands {
+            // The prefix rule gates the PALETTE (#2376): the parse keeps
+            // every command, the sync filters.
+            if !crate::extensions::manifest::allowed_extension_command_id(&command.id) {
+                continue;
+            }
+            out.push(PaletteCommandEntry {
+                extension_id: ext.id.clone(),
+                extension_name: name.clone(),
+                command_id: command.id.clone(),
+                title: command.title.clone().unwrap_or_else(|| command.id.clone()),
+                category: command.category.clone().unwrap_or_else(|| name.clone()),
+                aliases: command.aliases.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// The live driver sessions of one extension (#2379) — the target
+/// resolution surface. The flutter mapping lives in the app layer
+/// (resolveExtensionCommandTarget): none → the connect hint; the
+/// SELECTED connection among them → ready on it; exactly one → ready on
+/// it; several without the selection → the ambiguous picker (#892).
+#[tauri::command]
+pub async fn ext_command_targets(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    extension_id: String,
+) -> Result<Vec<crate::extensions::DriverSession>, String> {
+    Ok(drivers
+        .sessions()
+        .into_iter()
+        .filter(|s| s.extension_id == extension_id)
+        .collect())
+}
+
+/// Execute one palette command on the chosen connection's driver
+/// session (#2379) — the flutter `_executeOn` parity: `commands.execute`
+/// with the command id and the connection id.
+///
+/// The SINK enforces the gates the sync surface applied (#2379 review):
+/// the `ext.` prefix rule (#2376) and the owning extension's identity —
+/// a connection owned by another extension does not run the command.
+#[tauri::command]
+pub async fn ext_command_execute(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+    extension_id: String,
+    command_id: String,
+) -> Result<serde_json::Value, String> {
+    if !crate::extensions::manifest::allowed_extension_command_id(&command_id) {
+        return Err(format!(
+            "command {command_id:?} lacks the ext. prefix — the palette gate"
+        ));
+    }
+    let session = drivers
+        .sessions()
+        .into_iter()
+        .find(|s| s.connection_id == connection_id)
+        .ok_or_else(|| format!("no live driver session for connection {connection_id:?}"))?;
+    if session.extension_id != extension_id {
+        return Err(format!(
+            "connection {connection_id:?} is owned by {} — not {extension_id}",
+            session.extension_id
+        ));
+    }
+    drivers
+        .execute_command(&connection_id, &command_id, None, None)
+        .await
+}
+
 /// #2375: the two inputs every driver-session command needs — the saved
 /// profile and the keyring password.
 fn driver_inputs(
@@ -1884,6 +1984,82 @@ mod tests {
                 .unwrap_or(false)),
             "the hello-panel sample must stay spawnable: {catalog:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2379: the palette surface — every discovered extension's
+    /// contributions.commands, filtered by the palette prefix rule, with
+    /// the flutter sync's fallbacks: category = the manifest's category
+    /// or the extension name, title = the manifest's title or the id.
+    #[test]
+    fn palette_commands_carry_the_manifest_contracts() {
+        let dir = unique_temp_dir("querya-palette");
+        // ext a — a prefixed command with its own title/category/aliases.
+        let a = dir.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(
+            a.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"q.a","name":"Alpha","version":"1.0.0","type":"script","main":"querya-ext-a","contributions":{"commands":[{"id":"ext.a.run","title":"Run A","category":"Alpha Tools","aliases":["ra","run-a"]}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            a.join("querya-ext-a"),
+            b"#!/bin/sh
+",
+        )
+        .unwrap();
+        // ext b — an UNPREFIXED command: the palette gate drops it (#2376).
+        let b = dir.join("b");
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(
+            b.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"q.b","name":"Beta","version":"1.0.0","type":"script","main":"querya-ext-b","contributions":{"commands":[{"id":"b.run","title":"Run B"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            b.join("querya-ext-b"),
+            b"#!/bin/sh
+",
+        )
+        .unwrap();
+        // ext c — a command with NO title/category: the sync fallbacks.
+        let c = dir.join("c");
+        std::fs::create_dir_all(&c).unwrap();
+        std::fs::write(
+            c.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"q.c","name":"Gamma","version":"1.0.0","type":"script","main":"querya-ext-c","contributions":{"commands":[{"id":"ext.c.run"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            c.join("querya-ext-c"),
+            b"#!/bin/sh
+",
+        )
+        .unwrap();
+
+        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+        let all = ext_palette_commands();
+        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+
+        // The dev catalog's hello-panel joins the scan — the assertion
+        // scopes to the temp fixtures (the catalog entry is pinned by its
+        // own test).
+        let entries: Vec<_> = all
+            .into_iter()
+            .filter(|e| e.extension_id.starts_with("q."))
+            .collect();
+        // ext b's unprefixed command is gone; a and c survive.
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        let a_entry = entries.iter().find(|e| e.extension_id == "q.a").expect("a");
+        assert_eq!(a_entry.command_id, "ext.a.run");
+        assert_eq!(a_entry.title, "Run A");
+        assert_eq!(a_entry.category, "Alpha Tools");
+        assert_eq!(a_entry.aliases, ["ra", "run-a"]);
+        // The sync fallbacks: title = the id, category = the extension name.
+        let c_entry = entries.iter().find(|e| e.extension_id == "q.c").expect("c");
+        assert_eq!(c_entry.title, "ext.c.run");
+        assert_eq!(c_entry.category, "Gamma");
+        assert!(c_entry.aliases.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
