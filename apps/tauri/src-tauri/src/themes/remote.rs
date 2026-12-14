@@ -194,21 +194,21 @@ pub async fn install_from_url(
          Add ?sha256= to the URL or pass a checksum.",
     )?;
 
-    // The client's own redirect policy keeps EVERY hop on the trusted
-    // scheme (a public https URL must not bounce the download to plain
-    // http), and the final url is re-checked against the full policy
-    // below — the gate and the action agree on where the bytes came
-    // from.
+    // The client's own redirect policy re-checks EVERY hop against the
+    // FULL policy (scheme AND host): a public https URL must not bounce
+    // the download to plain http or — in a release build — to a
+    // private/loopback host. The final-url re-check below stays as
+    // defense in depth; the gate and the action agree on where the
+    // bytes came from.
+    let allow_local = cfg!(debug_assertions);
     let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            // A redirect must not leave the trusted scheme: every hop
-            // stays https (the host policy re-checks the FINAL url
-            // after the download).
-            if attempt.url().scheme() == "https" {
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            // Cloned out of the attempt: the error path moves it.
+            let url = attempt.url().clone();
+            if policy_allows(&url, allow_local) {
                 attempt.follow()
             } else {
-                let message = format!("redirect left https: {}", attempt.url());
-                attempt.error(message)
+                attempt.error(format!("redirect left the trust policy: {url}"))
             }
         }))
         .build()
