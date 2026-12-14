@@ -8,12 +8,18 @@
 //! body so one test's dialog never answers another's query.
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dbTestConnection } from "../api/connection";
 import { extRegistryScan, type InstalledExtension } from "../api/extensions";
 import NewConnectionDialog from "./NewConnectionDialog.vue";
 
 vi.mock("../api/extensions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/extensions")>()),
   extRegistryScan: vi.fn(),
+}));
+// #2101: the Test Connection button's backend — the ephemeral round trip.
+vi.mock("../api/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/connection")>()),
+  dbTestConnection: vi.fn(),
 }));
 
 const CLICKHOUSE_EXT: InstalledExtension = {
@@ -135,5 +141,96 @@ describe("NewConnectionDialog (#2395)", () => {
     await openDialog();
     expect(qMaybe('[data-driver-id="clickhouse"]')).toBeNull();
     expect(qMaybe('[data-driver-id="postgresql"]')).not.toBeNull();
+  });
+});
+/**
+ * #2101: every built-in driver form carries Test Connection, and the
+ * feedback banner shows the success line WITH the round-trip latency or
+ * the driver's error (the Flutter `_testResult` surface).
+ */
+describe("Test Connection (#2101)", () => {
+  const FORMS: [driverId: string, testId: string][] = [
+    ["postgresql", "ncd-pg-test"],
+    ["mysql", "ncd-mysql-test"],
+    ["sqlite", "ncd-sqlite-test"],
+    ["redis", "ncd-redis-test"],
+    ["mongodb", "ncd-mongo-test"],
+  ];
+
+  beforeEach(() => {
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [],
+      skipped: [],
+      warnings: [],
+    });
+    vi.mocked(dbTestConnection).mockResolvedValue({ ok: true, latencyMs: 12 });
+  });
+
+  /** Opens the dialog and walks a driver card to its form step. */
+  async function openForm(driverId: string) {
+    const wrapper = await openDialog();
+    q(`[data-driver-id="${driverId}"]`).click();
+    await flushPromises();
+    // The Next button re-enables on the next render tick.
+    q<HTMLButtonElement>("footer button:last-child").click();
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("offers the button on all five driver forms", async () => {
+    for (const [driverId, testId] of FORMS) {
+      const wrapper = await openForm(driverId);
+      expect(qMaybe(`[data-testid="${testId}"]`)).not.toBeNull();
+      wrapper.unmount();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("the PostgreSQL test rides the form fields and shows the latency", async () => {
+    const wrapper = await openForm("postgresql");
+    const button = q<HTMLButtonElement>('[data-testid="ncd-pg-test"]');
+    expect(button.disabled).toBe(false);
+    button.click();
+    await flushPromises();
+    expect(dbTestConnection).toHaveBeenCalledWith({
+      driver: "postgres",
+      host: "localhost",
+      port: 5432,
+      database: "querya",
+      user: "querya",
+      password: "querya",
+      ssl_mode: "prefer",
+    });
+    const banner = q('[data-testid="ncd-test-message"]');
+    expect(banner.textContent).toBe("Connection successful · 12 ms");
+    expect(banner.className).toContain("ok");
+    wrapper.unmount();
+  });
+
+  it("an error result surfaces the driver's text", async () => {
+    vi.mocked(dbTestConnection).mockResolvedValue({
+      ok: false,
+      latencyMs: 30,
+      error: "postgres error: connection refused",
+    });
+    const wrapper = await openForm("postgresql");
+    q<HTMLButtonElement>('[data-testid="ncd-pg-test"]').click();
+    await flushPromises();
+    const banner = q('[data-testid="ncd-test-message"]');
+    expect(banner.textContent).toBe("postgres error: connection refused");
+    expect(banner.className).toContain("err");
+    wrapper.unmount();
+  });
+
+  it("the gate matches Save minus the name", async () => {
+    // The sqlite form gates on the file path: the button sits disabled
+    // until a path exists.
+    const wrapper = await openForm("sqlite");
+    const button = q<HTMLButtonElement>('[data-testid="ncd-sqlite-test"]');
+    expect(button.disabled).toBe(true);
+    setInput(q('[data-testid="ncd-sqlite-path"], .path-row input'), "/tmp/x.db");
+    await flushPromises();
+    expect(button.disabled).toBe(false);
+    wrapper.unmount();
   });
 });
