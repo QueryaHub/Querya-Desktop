@@ -105,7 +105,11 @@ function selectRow(index: number) {
             :key="rowIndex"
             :class="{ selected: selected === rowIndex }"
             :data-testid="`mongo-row-${rowIndex}`"
+            tabindex="0"
+            :aria-selected="selected === rowIndex"
             @click="selectRow(rowIndex)"
+            @keydown.enter.prevent="selectRow(rowIndex)"
+            @keydown.space.prevent="selectRow(rowIndex)"
           >
             <td v-for="(cell, col) in row" :key="col">{{ cell }}</td>
           </tr>
@@ -194,6 +198,11 @@ function selectRow(index: number) {
 
 .grid tbody tr:hover {
   background: var(--q-tree-row-hover);
+}
+
+.grid tbody tr:focus-visible {
+  outline: 2px solid var(--q-primary);
+  outline-offset: -2px;
 }
 
 .grid tbody tr.selected {

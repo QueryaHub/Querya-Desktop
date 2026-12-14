@@ -110,6 +110,21 @@ describe("view modes (#2090)", () => {
     expect(table.get("[data-testid='mongo-col-_id']")).toBeTruthy();
   });
 
+  it("selects a row by keyboard, not only by click", async () => {
+    vi.mocked(mongoFind).mockResolvedValue(
+      findResult([{ a: 1 }, { a: 2 }, { a: 3 }]),
+    );
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    const row = wrapper.get("[data-testid='mongo-row-1']");
+    expect(row.attributes("tabindex")).toBe("0");
+    await row.trigger("keydown", { key: "Enter" });
+    expect(wrapper.get("[data-testid='mongo-table-rowbar']").text()).toContain(
+      "Row 2 selected",
+    );
+  });
+
   it("switches to the tree view and shows a type chip per leaf", async () => {
     const wrapper = await mountBrowser();
     await openCollection(wrapper);
