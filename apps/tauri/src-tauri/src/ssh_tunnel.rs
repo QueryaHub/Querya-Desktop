@@ -1,6 +1,7 @@
 //! Local SSH port forwarding via `russh` (`ssh -L` parity for SQL drivers).
 
 use russh::client::{self, Config};
+use russh::keys::agent::client::AgentClient;
 use russh::keys::known_hosts::{
     check_known_hosts, check_known_hosts_path, known_host_keys, known_host_keys_path,
     learn_known_hosts, learn_known_hosts_path,
@@ -20,6 +21,23 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+/// One ProxyJump hop of the chain (#2102): dialled through the previous
+/// hop's direct-tcpip channel and authenticated with its OWN credentials
+/// (per-hop keys/passwords).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshJumpHost {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub private_key_path: Option<String>,
+    #[serde(default)]
+    pub private_key_passphrase: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshTunnelOpenRequest {
@@ -36,6 +54,15 @@ pub struct SshTunnelOpenRequest {
     pub private_key_path: Option<String>,
     #[serde(default)]
     pub private_key_passphrase: Option<String>,
+    /// Authenticate the bastion through the local ssh-agent (#2102):
+    /// `$SSH_AUTH_SOCK` on unix, Pageant / the OpenSSH pipe on Windows.
+    #[serde(default)]
+    pub agent: bool,
+    /// Ordered ProxyJump chain dialled BEFORE the bastion (#2102) — hop i+1
+    /// rides hop i's direct-tcpip channel, so the tunnel reaches hosts only
+    /// the innermost hop can see.
+    #[serde(default)]
+    pub jump_hosts: Vec<SshJumpHost>,
     /// Target host as seen from the bastion (often a private IP / `localhost`).
     pub remote_host: String,
     pub remote_port: u16,
@@ -158,7 +185,10 @@ struct LiveTunnel {
     /// #2292 R14: wakes the accept loop on close — no idle polling.
     stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
-    session: Arc<client::Handle<ClientHandler>>,
+    /// The session chain (#2102): jump hosts first, the bastion LAST (the
+    /// relay opens its forwards on it). Every handle is kept alive so an
+    /// intermediate session outlives the channels it drives.
+    sessions: Vec<Arc<client::Handle<ClientHandler>>>,
 }
 
 /// In-memory tunnel registry managed by Tauri.
@@ -205,14 +235,17 @@ impl SshTunnelRegistry {
         live.stop.store(true, Ordering::SeqCst);
         live.stop_notify.notify_waiters();
         live.accept_task.abort();
-        let session = live.session;
+        let sessions = live.sessions;
         // Disconnect off the caller's thread so `close` is safe from inside
-        // `runtime::block_on` (nested block_on panics).
+        // `runtime::block_on` (nested block_on panics). The chain unwinds
+        // bastion-first — each intermediate session keeps its own channel.
         std::thread::spawn(move || {
             crate::connection::runtime::block_on(async move {
-                let _ = session
-                    .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
-                    .await;
+                for session in sessions {
+                    let _ = session
+                        .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
+                        .await;
+                }
             });
         });
         Ok(true)
@@ -240,6 +273,38 @@ fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
     if req.remote_port == 0 {
         return Err(SshTunnelError::invalid_config("remote port is 0"));
     }
+    for (i, hop) in req.jump_hosts.iter().enumerate() {
+        if hop.host.trim().is_empty() {
+            return Err(SshTunnelError::invalid_config(format!(
+                "jump host #{i} host is empty"
+            )));
+        }
+        if hop.port == 0 {
+            return Err(SshTunnelError::invalid_config(format!(
+                "jump host #{i} port is 0"
+            )));
+        }
+        if hop.username.trim().is_empty() {
+            return Err(SshTunnelError::invalid_config(format!(
+                "jump host #{i} username is empty"
+            )));
+        }
+        let has_password = hop
+            .password
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        let has_path = hop
+            .private_key_path
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        if !has_password && !has_path {
+            return Err(SshTunnelError::invalid_config(format!(
+                "jump host #{i} auth requires a password or private key"
+            )));
+        }
+    }
     let has_password = req
         .password
         .as_deref()
@@ -255,12 +320,41 @@ fn validate(req: &SshTunnelOpenRequest) -> Result<(), SshTunnelError> {
         .as_deref()
         .map(str::trim)
         .is_some_and(|s| !s.is_empty());
-    if !has_password && !has_pem && !has_path {
+    if !has_password && !has_pem && !has_path && !req.agent {
         return Err(SshTunnelError::invalid_config(
-            "SSH auth requires a password or private key",
+            "SSH auth requires a password, private key, or agent",
         ));
     }
     Ok(())
+}
+
+/// Dial one hop of the chain (#2102): the first over a fresh TCP socket,
+/// every later one through the previous session's direct-tcpip channel.
+async fn connect_hop(
+    config: &Arc<Config>,
+    prev: Option<&client::Handle<ClientHandler>>,
+    known_hosts: &Option<PathBuf>,
+    host: &str,
+    port: u16,
+) -> Result<client::Handle<ClientHandler>, SshTunnelError> {
+    let handler = ClientHandler {
+        known_hosts: known_hosts.clone(),
+        host: host.to_owned(),
+        port,
+    };
+    let session = match prev {
+        None => client::connect(config.clone(), (host, port), handler).await,
+        Some(prev) => {
+            let channel = prev
+                .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
+                .await
+                .map_err(|e| {
+                    SshTunnelError::connect(format!("SSH forward toward {host}:{port} failed: {e}"))
+                })?;
+            client::connect_stream(config.clone(), channel.into_stream(), handler).await
+        }
+    };
+    session.map_err(|e| SshTunnelError::connect(format!("SSH connect failed ({host}:{port}): {e}")))
 }
 
 async fn open_tunnel(
@@ -273,17 +367,39 @@ async fn open_tunnel(
         ..Default::default()
     });
 
-    let addrs = (request.bastion_host.trim().to_owned(), request.bastion_port);
-    let handler = ClientHandler {
-        known_hosts,
-        host: request.bastion_host.trim().to_owned(),
-        port: request.bastion_port,
-    };
-    let mut session = client::connect(config, addrs, handler)
-        .await
-        .map_err(|e| SshTunnelError::connect(format!("SSH connect failed: {e}")))?;
+    // #2102: dial the ProxyJump chain first — each hop through the previous
+    // session's direct-tcpip channel; the bastion is the final hop. The
+    // handles all stay alive in LiveTunnel::sessions.
+    let mut sessions: Vec<Arc<client::Handle<ClientHandler>>> = Vec::new();
+    for (i, hop) in request.jump_hosts.iter().enumerate() {
+        let host = hop.host.trim().to_owned();
+        let prev = sessions.last().cloned();
+        let mut session = connect_hop(&config, prev.as_deref(), &known_hosts, &host, hop.port)
+            .await
+            .map_err(|e| match e {
+                // Surface WHICH hop broke — the chain has no other context.
+                SshTunnelError::Connect { message } => SshTunnelError::Connect {
+                    message: format!("jump host #{i}: {message}"),
+                },
+                other => other,
+            })?;
+        authenticate_hop(&mut session, hop).await?;
+        sessions.push(Arc::new(session));
+    }
+
+    let bastion_host = request.bastion_host.trim().to_owned();
+    let prev = sessions.last().cloned();
+    let mut session = connect_hop(
+        &config,
+        prev.as_deref(),
+        &known_hosts,
+        &bastion_host,
+        request.bastion_port,
+    )
+    .await?;
 
     authenticate(&mut session, &request).await?;
+    sessions.push(Arc::new(session));
 
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -303,8 +419,8 @@ async fn open_tunnel(
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
-    let session = Arc::new(session);
-    let handle = Arc::clone(&session);
+    // The relay opens its forwards on the BASTION — the chain's last session.
+    let handle = Arc::clone(sessions.last().expect("the bastion session"));
     let remote_host = info.remote_host.clone();
     let remote_port = info.remote_port;
 
@@ -344,7 +460,7 @@ async fn open_tunnel(
         stop,
         stop_notify,
         accept_task,
-        session,
+        sessions,
     };
     Ok((info, live))
 }
@@ -354,32 +470,60 @@ async fn authenticate(
     request: &SshTunnelOpenRequest,
 ) -> Result<(), SshTunnelError> {
     let user = request.username.trim();
+    if request.agent {
+        return auth_agent(session, user).await;
+    }
+    auth_with_creds(
+        session,
+        user,
+        request.private_key_path.as_deref(),
+        request.private_key_pem.as_deref(),
+        request.private_key_passphrase.as_deref(),
+        request.password.as_deref(),
+    )
+    .await
+}
 
-    if let Some(path) = request
-        .private_key_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let key = load_secret_key(Path::new(path), request.private_key_passphrase.as_deref())
+/// One jump hop of the chain (#2102): its own credentials, key-path or
+/// password — a jump row carries no PEM (the form offers a key PATH only).
+async fn authenticate_hop(
+    session: &mut client::Handle<ClientHandler>,
+    hop: &SshJumpHost,
+) -> Result<(), SshTunnelError> {
+    auth_with_creds(
+        session,
+        hop.username.trim(),
+        hop.private_key_path.as_deref(),
+        None,
+        hop.private_key_passphrase.as_deref(),
+        hop.password.as_deref(),
+    )
+    .await
+}
+
+/// The credential ladder shared by the bastion and every jump hop (#2102):
+/// key path → key PEM → password, in that order.
+async fn auth_with_creds(
+    session: &mut client::Handle<ClientHandler>,
+    user: &str,
+    key_path: Option<&str>,
+    key_pem: Option<&str>,
+    passphrase: Option<&str>,
+    password: Option<&str>,
+) -> Result<(), SshTunnelError> {
+    if let Some(path) = key_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let key = load_secret_key(Path::new(path), passphrase)
             .map_err(|e| SshTunnelError::invalid_config(format!("load private key: {e}")))?;
         return auth_publickey(session, user, key).await;
     }
 
-    if let Some(pem) = request
-        .private_key_pem
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let key = decode_secret_key(pem, request.private_key_passphrase.as_deref())
+    if let Some(pem) = key_pem.map(str::trim).filter(|s| !s.is_empty()) {
+        let key = decode_secret_key(pem, passphrase)
             .map_err(|e| SshTunnelError::invalid_config(format!("parse private key: {e}")))?;
         return auth_publickey(session, user, key).await;
     }
 
-    let password = request
-        .password
-        .as_deref()
+    let password = password
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SshTunnelError::invalid_config("SSH password is empty"))?;
@@ -394,6 +538,75 @@ async fn authenticate(
         ));
     }
     Ok(())
+}
+
+/// Authenticate the bastion through the local ssh-agent (#2102):
+/// `$SSH_AUTH_SOCK` on unix, Pageant with the OpenSSH pipe as the fallback
+/// on Windows.
+async fn auth_agent(
+    session: &mut client::Handle<ClientHandler>,
+    user: &str,
+) -> Result<(), SshTunnelError> {
+    #[cfg(unix)]
+    {
+        let mut agent = AgentClient::connect_env().await.map_err(|e| {
+            SshTunnelError::invalid_config(format!("ssh-agent (SSH_AUTH_SOCK): {e}"))
+        })?;
+        auth_via_agent(session, user, &mut agent).await
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(mut agent) = AgentClient::connect_pageant().await {
+            return auth_via_agent(session, user, &mut agent).await;
+        }
+        let mut agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent")
+            .await
+            .map_err(|e| {
+                SshTunnelError::invalid_config(format!(
+                    "ssh-agent (pageant or the OpenSSH pipe): {e}"
+                ))
+            })?;
+        auth_via_agent(session, user, &mut agent).await
+    }
+}
+
+/// Offer every identity the agent holds, in turn, until one succeeds
+/// (#2102) — russh signs through the agent, the private keys never cross
+/// the wire.
+async fn auth_via_agent<S>(
+    session: &mut client::Handle<ClientHandler>,
+    user: &str,
+    agent: &mut AgentClient<S>,
+) -> Result<(), SshTunnelError>
+where
+    S: russh::keys::agent::client::AgentStream + Send + Unpin,
+{
+    let identities = agent
+        .request_identities()
+        .await
+        .map_err(|e| SshTunnelError::auth_failed(format!("ssh-agent identity list: {e}")))?;
+    if identities.is_empty() {
+        return Err(SshTunnelError::auth_failed(
+            "the ssh-agent holds no identities",
+        ));
+    }
+    let hash_alg = session
+        .best_supported_rsa_hash()
+        .await
+        .map_err(|e| SshTunnelError::auth_failed(format!("SSH key hash negotiate: {e}")))?
+        .flatten();
+    for identity in identities {
+        let auth = session
+            .authenticate_publickey_with(user, identity.public_key().into_owned(), hash_alg, agent)
+            .await
+            .map_err(|e| SshTunnelError::auth_failed(format!("ssh-agent auth failed: {e}")))?;
+        if auth.success() {
+            return Ok(());
+        }
+    }
+    Err(SshTunnelError::auth_failed(
+        "SSH public key authentication rejected",
+    ))
 }
 
 async fn auth_publickey(
@@ -490,22 +703,16 @@ mod tests {
     fn validate_rejects_empty_host() {
         let err = validate(&SshTunnelOpenRequest {
             bastion_host: " ".into(),
-            bastion_port: 22,
-            username: "u".into(),
-            password: Some("p".into()),
-            private_key_pem: None,
-            private_key_path: None,
-            private_key_passphrase: None,
-            remote_host: "db".into(),
-            remote_port: 5432,
+            ..base_request()
         })
         .unwrap_err();
         assert!(err.to_string().contains("bastion host"));
     }
 
-    #[test]
-    fn validate_requires_credentials() {
-        let err = validate(&SshTunnelOpenRequest {
+    /// The shared shape of the live tests — every case overrides the fields
+    /// it cares about (`..base_request()`).
+    fn base_request() -> SshTunnelOpenRequest {
+        SshTunnelOpenRequest {
             bastion_host: "bastion".into(),
             bastion_port: 22,
             username: "u".into(),
@@ -513,11 +720,61 @@ mod tests {
             private_key_pem: None,
             private_key_path: None,
             private_key_passphrase: None,
+            agent: false,
+            jump_hosts: Vec::new(),
             remote_host: "db".into(),
             remote_port: 5432,
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("password or private key"));
+        }
+    }
+
+    #[test]
+    fn validate_requires_credentials() {
+        let err = validate(&base_request()).unwrap_err();
+        assert!(err.to_string().contains("password, private key, or agent"));
+    }
+
+    #[test]
+    fn validate_accepts_agent_auth() {
+        let req = SshTunnelOpenRequest {
+            agent: true,
+            ..base_request()
+        };
+        validate(&req).expect("agent auth is a credential");
+    }
+
+    #[test]
+    fn validate_rejects_incomplete_jump_host() {
+        let req = SshTunnelOpenRequest {
+            password: Some("p".into()),
+            jump_hosts: vec![SshJumpHost {
+                host: "jump".into(),
+                port: 22,
+                username: " ".into(),
+                password: Some("p".into()),
+                private_key_path: None,
+                private_key_passphrase: None,
+            }],
+            ..base_request()
+        };
+        let err = validate(&req).unwrap_err();
+        assert!(err.to_string().contains("jump host #0"), "{err}");
+
+        // A jump without its own credential is rejected too — the per-hop
+        // keys/passwords never fall through to the bastion's.
+        let req = SshTunnelOpenRequest {
+            password: Some("p".into()),
+            jump_hosts: vec![SshJumpHost {
+                host: "jump".into(),
+                port: 22,
+                username: "su".into(),
+                password: None,
+                private_key_path: None,
+                private_key_passphrase: None,
+            }],
+            ..base_request()
+        };
+        let err = validate(&req).unwrap_err();
+        assert!(err.to_string().contains("jump host #0"), "{err}");
     }
 
     #[derive(Clone)]
@@ -535,6 +792,20 @@ mod tests {
 
         async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
             if user == "querya" && password == "tunnel" {
+                Ok(Auth::Accept)
+            } else {
+                Ok(Auth::reject())
+            }
+        }
+
+        /// The agent test signs with an arbitrary key — any `querya`
+        /// publickey auth is accepted (#2102).
+        async fn auth_publickey(
+            &mut self,
+            user: &str,
+            _key: russh::server::VerifiedPublicKey<'_>,
+        ) -> Result<Auth, Self::Error> {
+            if user == "querya" {
                 Ok(Auth::Accept)
             } else {
                 Ok(Auth::reject())
@@ -663,11 +934,9 @@ mod tests {
                     bastion_port,
                     username: "querya".into(),
                     password: Some("tunnel".into()),
-                    private_key_pem: None,
-                    private_key_path: None,
-                    private_key_passphrase: None,
                     remote_host: "127.0.0.1".into(),
                     remote_port: backend_port,
+                    ..base_request()
                 })
                 .await
                 .expect("open tunnel");
@@ -706,11 +975,9 @@ mod tests {
                     bastion_port,
                     username: "querya".into(),
                     password: Some("wrong".into()),
-                    private_key_pem: None,
-                    private_key_path: None,
-                    private_key_passphrase: None,
                     remote_host: "127.0.0.1".into(),
                     remote_port: 9,
+                    ..base_request()
                 })
                 .await
                 .unwrap_err();
@@ -740,11 +1007,9 @@ mod tests {
                 bastion_port,
                 username: "querya".into(),
                 password: Some("tunnel".into()),
-                private_key_pem: None,
-                private_key_path: None,
-                private_key_passphrase: None,
                 remote_host: "127.0.0.1".into(),
                 remote_port: backend_port,
+                ..base_request()
             };
 
             let first = registry
@@ -807,11 +1072,9 @@ mod tests {
                     bastion_port,
                     username: "querya".into(),
                     password: Some("tunnel".into()),
-                    private_key_pem: None,
-                    private_key_path: None,
-                    private_key_passphrase: None,
                     remote_host: "127.0.0.1".into(),
                     remote_port: backend_port,
+                    ..base_request()
                 })
                 .await
                 .expect_err("changed key must fail");
@@ -860,11 +1123,9 @@ mod tests {
                     bastion_port,
                     username: "querya".into(),
                     password: Some("tunnel".into()),
-                    private_key_pem: None,
-                    private_key_path: None,
-                    private_key_passphrase: None,
                     remote_host: "127.0.0.1".into(),
                     remote_port: backend_port,
+                    ..base_request()
                 })
                 .await
                 .expect_err("different-algorithm key must reject");
@@ -885,15 +1146,157 @@ mod tests {
 
     fn clone_request(r: &SshTunnelOpenRequest) -> SshTunnelOpenRequest {
         SshTunnelOpenRequest {
-            bastion_host: r.bastion_host.clone(),
-            bastion_port: r.bastion_port,
-            username: r.username.clone(),
-            password: r.password.clone(),
             private_key_pem: None,
             private_key_path: None,
             private_key_passphrase: None,
-            remote_host: r.remote_host.clone(),
-            remote_port: r.remote_port,
+            ..r.clone()
         }
+    }
+
+    /// #2102: a two-hop chain — jump → bastion → echo backend. The relay
+    /// opens its forward on the bastion, reached THROUGH the jump's
+    /// direct-tcpip channel.
+    #[test]
+    fn live_jump_chain_forward_echo() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            eprintln!("skip ssh live test (QUERYA_SKIP_SSH)");
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            let (jump_port, jump_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("chain");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let info = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    jump_hosts: vec![SshJumpHost {
+                        host: "127.0.0.1".into(),
+                        port: jump_port,
+                        username: "querya".into(),
+                        password: Some("tunnel".into()),
+                        private_key_path: None,
+                        private_key_passphrase: None,
+                    }],
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                    ..base_request()
+                })
+                .await
+                .expect("open chain tunnel");
+
+            let mut client = TcpStream::connect(("127.0.0.1", info.local_port))
+                .await
+                .expect("connect local forward");
+            client.write_all(b"ping-via-chain").await.unwrap();
+            let mut buf = [0u8; 32];
+            let n = tokio::time::timeout(Duration::from_secs(3), client.read(&mut buf))
+                .await
+                .expect("read timeout")
+                .expect("read");
+            assert_eq!(&buf[..n], b"ping-via-chain");
+
+            assert!(registry.close(&info.id).unwrap());
+            backend_task.abort();
+            bastion_task.abort();
+            jump_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    /// `russh::keys::agent::server::serve` wants a `futures_util::Stream`
+    /// of connections — `UnixListener` only implements the accept poll, so
+    /// the test bridges it.
+    struct UnixListenerStream(tokio::net::UnixListener);
+
+    impl futures_util::Stream for UnixListenerStream {
+        type Item = std::io::Result<tokio::net::UnixStream>;
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            match std::pin::Pin::new(&mut self.0).poll_accept(cx) {
+                std::task::Poll::Ready(Ok((stream, _origin))) => {
+                    std::task::Poll::Ready(Some(Ok(stream)))
+                }
+                std::task::Poll::Ready(Err(e)) => std::task::Poll::Ready(Some(Err(e))),
+                std::task::Poll::Pending => std::task::Poll::Pending,
+            }
+        }
+    }
+
+    /// #2102: the bastion authenticates through a local ssh-agent — the
+    /// agent server holds one Ed25519 identity, `SSH_AUTH_SOCK` points at it.
+    #[test]
+    #[cfg(unix)]
+    fn live_agent_auth() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let dir = std::env::temp_dir().join(format!(
+                "querya-agent-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let sock = dir.join("agent.sock");
+            let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+            let agent_task = tokio::spawn(russh::keys::agent::server::serve(
+                UnixListenerStream(listener),
+                (),
+            ));
+            // Seed the agent with one identity before the tunnel asks it.
+            let key =
+                russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+                    .unwrap();
+            let mut seed = AgentClient::connect_uds(&sock).await.unwrap();
+            seed.add_identity(&key, &[]).await.unwrap();
+            drop(seed);
+            std::env::set_var("SSH_AUTH_SOCK", &sock);
+
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("agent");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let info = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    agent: true,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                    ..base_request()
+                })
+                .await
+                .expect("open via agent");
+
+            let mut client = TcpStream::connect(("127.0.0.1", info.local_port))
+                .await
+                .expect("connect local forward");
+            client.write_all(b"ping-via-agent").await.unwrap();
+            let mut buf = [0u8; 32];
+            let n = tokio::time::timeout(Duration::from_secs(3), client.read(&mut buf))
+                .await
+                .expect("read timeout")
+                .expect("read");
+            assert_eq!(&buf[..n], b"ping-via-agent");
+
+            assert!(registry.close(&info.id).unwrap());
+            backend_task.abort();
+            bastion_task.abort();
+            agent_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 }

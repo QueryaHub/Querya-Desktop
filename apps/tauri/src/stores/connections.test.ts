@@ -90,6 +90,7 @@ const sshForm = {
   password: "sp",
   privateKeyPath: "",
   passphrase: "",
+  jumpHosts: [],
 };
 
 describe("connections store — SSH reconnect (#2029)", () => {
@@ -298,6 +299,7 @@ describe("connections store — SSH reconnect (#2029)", () => {
           authType: "password",
           keyPath: null,
           secret: "sp",
+          jumpHosts: [],
         },
       }),
     );

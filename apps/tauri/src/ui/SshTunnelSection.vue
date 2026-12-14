@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import {
+  emptySshJumpHost,
   sshFormIsValid,
   sshTunnelTest,
   type SshTunnelForm,
@@ -13,10 +14,21 @@ import QueryaButtonGroup from "./QueryaButtonGroup.vue";
 const form = defineModel<SshTunnelForm>({ required: true });
 
 /** Segment order of the auth-method control; index → `SshAuthType`. */
-const AUTH_TABS = ["password", "privateKey"] as const;
+const AUTH_TABS = ["password", "privateKey", "agent"] as const;
 
 function onAuthTabClick(index: number) {
   form.value.authType = AUTH_TABS[index] ?? form.value.authType;
+}
+
+/* #2102: the ProxyJump chain — rows of hop credentials dialled before the
+ * bastion. Each row carries its own password OR key path (a key path
+ * switches the row to key auth); `sshJumpHostIsValid` gates the form. */
+function addJumpHost() {
+  form.value.jumpHosts.push(emptySshJumpHost());
+}
+
+function removeJumpHost(index: number) {
+  form.value.jumpHosts.splice(index, 1);
 }
 
 const props = defineProps<{
@@ -126,6 +138,10 @@ async function onTest() {
             label: 'Private key',
             active: form.authType === 'privateKey',
           },
+          {
+            label: 'Agent',
+            active: form.authType === 'agent',
+          },
         ]"
         @click="onAuthTabClick"
       />
@@ -139,7 +155,7 @@ async function onTest() {
         />
       </label>
 
-      <template v-else>
+      <template v-else-if="form.authType === 'privateKey'">
         <label class="field">
           <span>Private key path</span>
           <div class="key-row">
@@ -163,6 +179,100 @@ async function onTest() {
           />
         </label>
       </template>
+
+      <div v-else class="agent-note" data-testid="ssh-agent-note">
+        Authenticates through the local SSH agent ($SSH_AUTH_SOCK; Pageant
+        or the OpenSSH pipe on Windows). The private keys never leave the
+        agent.
+      </div>
+
+      <div class="jumps" data-testid="ssh-jump-hosts">
+        <div class="jumps-head">
+          <span>Jump hosts (optional)</span>
+          <QueryaButton
+            variant="secondary"
+            size="sm"
+            data-testid="ssh-add-jump"
+            @click="addJumpHost"
+          >
+            Add jump host
+          </QueryaButton>
+        </div>
+        <div
+          v-for="(hop, i) in form.jumpHosts"
+          :key="i"
+          class="jump-row"
+          data-testid="ssh-jump-row"
+        >
+          <div class="jump-row-head">
+            <span>Jump {{ i + 1 }}</span>
+            <QueryaButton
+              variant="secondary"
+              size="sm"
+              data-testid="ssh-remove-jump"
+              @click="removeJumpHost(i)"
+            >
+              Remove
+            </QueryaButton>
+          </div>
+          <div class="row2">
+            <label class="field grow">
+              <span>Jump host</span>
+              <input
+                v-model="hop.host"
+                type="text"
+                spellcheck="false"
+                placeholder="jump.example.com"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field port">
+              <span>Port</span>
+              <input
+                v-model.number="hop.port"
+                type="number"
+                min="1"
+                max="65535"
+              />
+            </label>
+          </div>
+          <label class="field">
+            <span>SSH user</span>
+            <input
+              v-model="hop.username"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <span>SSH password</span>
+            <input
+              v-model="hop.password"
+              type="password"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <span>Private key path (switches the row to key auth)</span>
+            <input
+              v-model="hop.privateKeyPath"
+              type="text"
+              spellcheck="false"
+              placeholder="~/.ssh/id_ed25519"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <span>Key passphrase (optional)</span>
+            <input
+              v-model="hop.passphrase"
+              type="password"
+              autocomplete="off"
+            />
+          </label>
+        </div>
+      </div>
 
       <div class="test-row">
         <QueryaButton
@@ -254,6 +364,48 @@ async function onTest() {
 .key-row input {
   flex: 1;
   min-width: 0;
+}
+
+.agent-note {
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.jumps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jumps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.jump-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.jump-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--q-foreground);
 }
 
 .test-row {
