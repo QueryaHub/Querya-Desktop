@@ -45,7 +45,8 @@ jobs:
       - name: Install Linux dependencies (plugins)
         if: runner.environment == 'github-hosted'
         # A stuck package mirror used to hold a job for tens of minutes.
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           # A fresh runner image 403'd the base image's Microsoft repo
@@ -221,7 +222,8 @@ jobs:
       # whole Tauri dep graph — glib-sys and friends need the same system
       # libs tauri-ci installs (the first dogfood run died on glib-sys).
       - name: Install Linux dependencies (Tauri graph)
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           # A fresh runner image 403'd the base image's Microsoft repo
