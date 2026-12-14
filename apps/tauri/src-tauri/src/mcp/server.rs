@@ -1,8 +1,8 @@
 //! MCP tools: `list_connections` and `run_query` over the live ConnectionManager.
 
 use crate::connection::{
-    assert_read_only, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
+    assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
+    ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -89,38 +89,56 @@ impl QueryaMcpServer {
         // The database dimension exists on pg (Database nodes at the root,
         // relations carry their database) and on mysql (the root Schema
         // nodes ARE the server's databases); sqlite is a single file.
-        let own_database = self
+        // mysql compares its identifiers case-insensitively (the database
+        // collation), pg does not.
+        let (own_database, mysql_names) = match self
             .registry
             .with_postgres(id, |s| Ok(s.database().to_owned()))
-            .or_else(|_| {
-                self.registry
-                    .with_mysql(id, |s| Ok(s.database().to_owned()))
-            })
-            .ok();
-        // The gate must not silently empty the listing: when the root does
-        // not expose the connection's database (a template db, a catalog
-        // hiccup), degrade to the unscoped walk with a note instead.
-        let own_database = match own_database {
-            Some(own) => {
-                let exposed = self
-                    .registry
-                    .list_children(id, None)
-                    .map(|roots| roots.iter().any(|node| node.name == own))
-                    .unwrap_or(true);
-                if exposed {
-                    Some(own)
-                } else {
-                    eprintln!(
-                        "mcp schema walk: {own} is not in the root listing — \
-                         listing every database"
-                    );
-                    None
-                }
-            }
-            None => None,
+        {
+            Ok(database) => (Some(database), false),
+            Err(_) => match self
+                .registry
+                .with_mysql(id, |s| Ok(s.database().to_owned()))
+            {
+                Ok(database) => (Some(database), true),
+                Err(_) => (None, false),
+            },
         };
+        let same_db = |a: &str, b: &str| {
+            if mysql_names {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
+        // A root that does not expose the own database (pg hides template
+        // databases; a catalog hiccup can hide anything) descends into it
+        // by its node id directly — the trees list any database's
+        // children, exposed roots or not — instead of widening the walk to
+        // every database and silently losing the own one.
+        let mut direct_root: Option<String> = None;
+        if let Some(own) = own_database.as_deref() {
+            let roots = self
+                .registry
+                .list_children(id, None)
+                .map_err(|e| e.to_string())?;
+            if !roots.iter().any(|node| same_db(&node.name, own)) {
+                eprintln!(
+                    "mcp schema walk: {own} is not in the root listing — \
+                     descending into it directly"
+                );
+                direct_root = Some(if mysql_names {
+                    schema_id(DriverKind::Mysql, None, own)
+                } else {
+                    database_id(DriverKind::Postgres, own)
+                });
+            }
+        }
         let mut out = Vec::new();
         let mut stack: Vec<Option<String>> = vec![None];
+        if let Some(direct) = direct_root.clone() {
+            stack.push(Some(direct));
+        }
         while let Some(parent) = stack.pop() {
             let children = match self.registry.list_children(id, parent.as_deref()) {
                 Ok(children) => children,
@@ -147,13 +165,16 @@ impl QueryaMcpServer {
                         }
                     }
                     // The root's top-level nodes are the scoping level:
-                    // pg's databases, mysql's per-database Schema rows.
+                    // pg's databases, mysql's per-database Schema rows,
+                    // matched with the driver's own case semantics. With
+                    // a direct fallback the own database is reached by
+                    // its node id, and no root node is in scope.
                     SqlObjectKind::Database | SqlObjectKind::Schema if parent.is_none() => {
                         let keep = match own_database.as_deref() {
-                            Some(own) => node.name == own,
+                            Some(own) => same_db(&node.name, own),
                             None => true,
                         };
-                        if keep {
+                        if keep && direct_root.is_none() {
                             stack.push(Some(node.id));
                         }
                     }
