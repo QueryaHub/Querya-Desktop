@@ -441,7 +441,9 @@ mod tests {
     #[test]
     fn the_shipped_fixtures_scan_as_documented() {
         // The drift-checked fixtures are the scan contract's data (#2383):
-        // 13 themes load, the missing-id fixture drops WITH its reason.
+        // 15 themes load, the missing-id fixture drops WITH its reason.
+        // (dark_plus + its base are the #2386 include-chain fixtures —
+        // the chain resolves in the TS parser; the scan only sees files.)
         let dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/themes");
         let scan = scan_directory(&dir);
@@ -467,10 +469,12 @@ mod tests {
             "fixture-custom-minimal",
             "fixture-custom-jsonc",
             "fixture-invalid-color",
+            "dark_plus",
+            "dark_plus_base",
         ] {
             assert!(ids.contains(&expected), "fixture {expected} is missing: {ids:?}");
         }
-        assert_eq!(scan.themes.len(), 13, "{:?}", scan.skipped);
+        assert_eq!(scan.themes.len(), 15, "{:?}", scan.skipped);
         // The canonical brightness rule (#2388) on the light fixtures.
         assert!(!loaded.iter().any(|(id, dark)| *id == "light_subset" && *dark));
         assert!(!loaded.iter().any(|(id, dark)| *id == "fixture-custom-light" && *dark));
