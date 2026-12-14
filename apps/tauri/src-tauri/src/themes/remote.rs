@@ -59,7 +59,8 @@ fn ip_policy(ip: &std::net::IpAddr, allow_local: bool) -> bool {
             }
             // Private IPv4 (the Flutter _isPrivateIpv4 ranges).
             let [a, b, ..] = v4.octets();
-            let private = a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168);
+            let private =
+                a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168);
             !private || allow_local
         }
         std::net::IpAddr::V6(v6) => {
@@ -95,7 +96,12 @@ pub fn normalize_sha256(raw: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    Some(trimmed.chars().filter(|c| c.is_ascii_hexdigit()).collect())
+    Some(
+        trimmed
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .collect(),
+    )
 }
 
 /// The expected checksum: the explicit argument, else `?sha256=` on the
@@ -323,7 +329,9 @@ mod tests {
         // connection's ip — the release mode rejects the local shapes,
         // the debug mode relaxes exactly those.
         let v4 = |o: [u8; 4]| std::net::IpAddr::V4(std::net::Ipv4Addr::from(o));
-        let v6 = |segs: [u16; 8]| std::net::IpAddr::V6(std::net::Ipv6Addr::from(segs));
+        let v6 = |segs: [u16; 8]| {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::from(segs))
+        };
         assert!(!ip_policy(&v4([10, 0, 0, 1]), false));
         assert!(!ip_policy(&v4([172, 16, 0, 1]), false));
         assert!(!ip_policy(&v4([192, 168, 1, 1]), false));
@@ -343,10 +351,7 @@ mod tests {
 
     #[test]
     fn the_checksum_normalizes_like_the_flutter_service() {
-        assert_eq!(
-            normalize_sha256(Some("  AB*CD1234 ")).as_deref(),
-            Some("abcd1234")
-        );
+        assert_eq!(normalize_sha256(Some("  AB*CD1234 ")).as_deref(), Some("abcd1234"));
         assert_eq!(normalize_sha256(Some("   ")), None);
         assert_eq!(normalize_sha256(None), None);
         // Garbage without hex digits normalizes to "" — a mismatch later,
@@ -357,10 +362,7 @@ mod tests {
     #[test]
     fn the_argument_wins_over_the_url_query() {
         let u = url("https://e.test/t.json?sha256=abc123");
-        assert_eq!(
-            expected_checksum(Some("DEF456"), &u).as_deref(),
-            Some("def456")
-        );
+        assert_eq!(expected_checksum(Some("DEF456"), &u).as_deref(), Some("def456"));
         assert_eq!(expected_checksum(None, &u).as_deref(), Some("abc123"));
         let bare = url("https://e.test/t.json");
         assert_eq!(expected_checksum(None, &bare), None);
@@ -378,10 +380,7 @@ mod tests {
     #[test]
     fn a_checksum_mismatch_fails_closed() {
         let err = verify_checksum(b"{\"a\":1}", "deadbeef").unwrap_err();
-        assert!(
-            err.contains("Checksum mismatch. Theme was not installed."),
-            "{err}"
-        );
+        assert!(err.contains("Checksum mismatch. Theme was not installed."), "{err}");
         assert!(err.contains("deadbeef"), "{err}");
         assert!(verify_checksum(b"{\"a\":1}", "").is_err());
     }
@@ -389,17 +388,16 @@ mod tests {
     #[tokio::test]
     async fn the_install_guards_fire_before_any_download() {
         let root = tmp_root("guards");
-        let err = install_from_url("   ", None, &root, None)
-            .await
-            .unwrap_err();
+        let err = install_from_url("   ", None, &root, None).await.unwrap_err();
         assert_eq!(err, "Theme URL is required.");
         let err = install_from_url("not a url", None, &root, None)
             .await
             .unwrap_err();
         assert_eq!(err, "Invalid theme URL.");
-        let err = install_from_url("http://e.test/t.json?sha256=abc", None, &root, None)
-            .await
-            .unwrap_err();
+        let err =
+            install_from_url("http://e.test/t.json?sha256=abc", None, &root, None)
+                .await
+                .unwrap_err();
         assert_eq!(err, "Only public HTTPS theme URLs are allowed.");
         let err = install_from_url("https://e.test/t.json", None, &root, None)
             .await
@@ -412,7 +410,10 @@ mod tests {
 
     /// One HTTP body on a local listener — the download test's server
     /// (the policy is unit-tested above; the transport rides plain HTTP).
-    async fn spawn_http_server(body: Vec<u8>, status: u16) -> (u16, tokio::task::JoinHandle<()>) {
+    async fn spawn_http_server(
+        body: Vec<u8>,
+        status: u16,
+    ) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind");
@@ -479,7 +480,8 @@ mod tests {
         let expected = sha256_hex(&bytes);
         verify_checksum(&bytes, &expected).expect("verify");
         let root = tmp_root("flow");
-        let entry = import_theme_bytes(&root, &bytes, Some("remote-theme.json")).expect("import");
+        let entry = import_theme_bytes(&root, &bytes, Some("remote-theme.json"))
+            .expect("import");
         assert_eq!(entry.file_name, "remote-theme.json");
         assert_eq!(entry.name, "Remote Theme");
         assert!(entry.path.is_file());
