@@ -377,10 +377,14 @@ watch(
     search.value = "";
     shortcutChip.value = "All";
     themeMode.value = readStoredTheme();
-    // C3: stale MCP copy / live label must not survive a close-reopen.
+    // C3: stale MCP copy / live label must not survive a close-reopen —
+    // and neither does the extensions-folder failure (#2377 review: the
+    // dialog instance persists across close/reopen, only the overlay is
+    // v-if, so every session-scoped ref resets here).
     mcpMsg.value = null;
     mcpLive.value = null;
     mcpBusy.value = false;
+    extFolderError.value = null;
   },
 );
 
@@ -1183,6 +1187,15 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   margin: 10px 0 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
+}
+
+/* #2377 review: the .err convention is per-component (NewConnectionDialog
+   and friends each define it) — without a rule here the failure text
+   rendered as a bare UA <p> with flex margins inflating the button row. */
+.err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--q-destructive);
 }
 
 .chips {

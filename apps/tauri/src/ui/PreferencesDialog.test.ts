@@ -3,7 +3,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import { extExtensionsDir } from "../api/extensions";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { provideQueryaMotion } from "../motion";
@@ -84,6 +84,41 @@ describe("PreferencesDialog extensions folder (#2377)", () => {
     await flushPromises();
     expect(extExtensionsDir).toHaveBeenCalled();
     expect(revealItemInDir).toHaveBeenCalledWith("/home/u/.querya/extensions");
+  });
+
+  /// #2377 review: the dialog INSTANCE persists across close/reopen
+  /// (App renders it unconditionally; only the overlay is v-if) — the
+  /// C3 convention resets every session-scoped ref, the folder error
+  /// included.
+  it("the folder failure does not survive a close-reopen", async () => {
+    const open = ref(true);
+    const Host = defineComponent({
+      setup() {
+        provideQueryaMotion();
+        return () => h(PreferencesDialog, { open: open.value });
+      },
+    });
+    vi.mocked(extExtensionsDir).mockRejectedValue(new Error("no dir here"));
+    const wrapper = mount(Host, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const about = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("About"));
+    await about!.trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid='prefs-open-extensions-folder']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[role='alert']").text()).toContain("no dir here");
+    open.value = false;
+    await flushPromises();
+    open.value = true;
+    await flushPromises();
+    const aboutAgain = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("About"));
+    await aboutAgain!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[role='alert']").exists()).toBe(false);
   });
 
   it("shows the failure reason next to the button", async () => {
