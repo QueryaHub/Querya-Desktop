@@ -332,16 +332,16 @@ defineExpose({ loadInstalled, loadCatalog });
         The registry index is broken — no extensions array in the
         document.
       </p>
+      <!-- #2378 review: a MISSING schema must not collapse into
+           "empty" — the unknown reads explicitly. -->
       <p
-        v-else-if="
-          catalogStats && catalogStats.schema !== undefined && catalogStats.schema !== 1
-        "
+        v-else-if="catalogStats && catalogStats.schema !== 1"
         class="msg msg--bad"
         data-testid="ext-incompatible"
         role="alert"
       >
-        The registry uses index format {{ catalogStats.schema }}; this
-        Querya reads format 1.
+        The registry uses index format {{ catalogStats.schema ?? "unknown" }};
+        this Querya reads format 1.
       </p>
       <p v-else-if="!catalog.length" class="hint" data-testid="ext-empty">
         Nothing published for this platform yet.

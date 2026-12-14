@@ -12,8 +12,10 @@ export function compareVersions(a?: string, b?: string): number {
   const pa = parseVersion(a);
   const pb = parseVersion(b);
 
-  for (let i = 0; i < 3; i++) {
-    const diff = pa.core[i] - pb.core[i];
+  // The core is a variable-length numeric run (the old dot-split handled
+  // 2- and 4-segment versions — positionally, missing reads 0).
+  for (let i = 0; i < Math.max(pa.core.length, pb.core.length); i++) {
+    const diff = (pa.core[i] ?? 0) - (pb.core[i] ?? 0);
     if (diff !== 0) return diff;
   }
 
@@ -45,18 +47,26 @@ export function compareVersions(a?: string, b?: string): number {
   return 0;
 }
 
-type ParsedVersion = { core: [number, number, number]; pre: string | null };
+type ParsedVersion = { core: number[]; pre: string | null };
 
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-
+/// The core is the leading dot-separated numeric run of ANY length
+/// (2- and 4-segment versions keep their relative order — the old
+/// dot-split behaviour); the pre-release follows the first '-', build
+/// metadata a '+'. Malformed segments read 0 — the lowest, the old
+/// behavior's.
 function parseVersion(version?: string): ParsedVersion {
-  const match = (version ?? "").trim().match(VERSION_RE);
-  if (!match) {
-    // Missing or malformed — the lowest reading, the old behavior's.
-    return { core: [0, 0, 0], pre: null };
+  const text = (version ?? "").trim();
+  const separator = text.search(/[-+]/);
+  const coreText = separator === -1 ? text : text.slice(0, separator);
+  const core = coreText
+    .split(".")
+    .map((segment) => Number.parseInt(segment, 10) || 0);
+  let pre: string | null = null;
+  if (separator !== -1 && text[separator] === "-") {
+    const plus = text.indexOf("+", separator);
+    const preText =
+      plus === -1 ? text.slice(separator + 1) : text.slice(separator + 1, plus);
+    pre = preText || null;
   }
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    pre: match[4] ?? null,
-  };
+  return { core, pre };
 }

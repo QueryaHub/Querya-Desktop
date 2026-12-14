@@ -34,6 +34,17 @@ describe("compareVersions (#2378)", () => {
     expect(compareVersions("1.0.0-beta.1", "1.0.0-beta")).toBe(1);
   });
 
+  it("keeps the old tolerance for non-3-segment cores", () => {
+    // The strict semver regex collapsed 2- and 4-segment versions to
+    // 0.0.0 — the dot-split comparison they replace did not. The
+    // comparison returns the raw diff, so the sign is the contract.
+    expect(compareVersions("1.0", "1.0.0")).toBe(0);
+    expect(compareVersions("1.0.1", "1.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.0", "0.9.9")).toBeGreaterThan(0);
+    expect(compareVersions("1.2.3.4", "1.2.3")).toBeGreaterThan(0);
+    expect(compareVersions("1.2.3", "1.2.3.4")).toBeLessThan(0);
+  });
+
   it("ignores build metadata", () => {
     expect(compareVersions("1.0.0+build.7", "1.0.0")).toBe(0);
     expect(compareVersions("1.0.0+build.7", "1.0.0+build.8")).toBe(0);
