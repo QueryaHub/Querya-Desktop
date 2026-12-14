@@ -272,6 +272,12 @@ To convert a VS Code theme manually, map keys using
 [theme-import.md](theme-import.md) and place workbench values into `editor_colors`;
 derive shadcn tokens from your palette or leave `{}` to use preset defaults.
 
+VS Code themes that inherit via `"include"` (zero own colors, like Dark+)
+resolve their chain in the Tauri app — depth cap, cycle guard and
+base-merged-first documented under
+[Include chains](theme-import.md#include-chains-tauri). Flutter has no
+include handling and imports such themes nearly empty (the Tauri deviation).
+
 ## Installing custom themes
 
 1. Create a `.json` file with `"schema": "querya.theme.v1"` (see examples above).
