@@ -70,13 +70,19 @@ const ddlTitle = computed(() => {
 async function openDdl() {
   const c = conn.value;
   const objectId = selectedObject.value?.objectId;
+  const connectionId = c?.id;
   if (!c || !objectId || ddlLoading.value) return;
   ddlLoading.value = true;
   try {
     const ddl = await dbObjectDdl(c.id, objectId);
     // A selection that moved on mid-fetch owns its own DDL (#2033 pattern)
-    // — the stale text must not open under the new object's title.
-    if (selectedObject.value?.objectId !== objectId) return;
+    // — the stale text must not open under the new object's title. Both
+    // segments matter: two connections can carry the SAME object id
+    // (`sqlite:table:main:users` on two files).
+    const moved =
+      selectedObject.value?.objectId !== objectId ||
+      selectedObject.value?.connectionId !== connectionId;
+    if (moved) return;
     ddlText.value = ddl;
     ddlOpen.value = true;
   } catch (err) {
