@@ -214,6 +214,43 @@ mod tests {
         std::env::temp_dir().join(format!("querya_{prefix}_{}_{nanos}", std::process::id()))
     }
 
+    /// #2396 review round: the next failure reads in seconds. A single
+    /// wire call's own budget is the manifest's 600 s rpc timeout — round
+    /// 1 spent all of it on a stalled `db.getSchemaTree` without a word.
+    /// The watchdog runs the call on its own thread and fails at
+    /// `budget`, distinguishing "stalled" from the driver's own error;
+    /// a slow-but-alive success still announces itself past 30 s.
+    fn watchdog<T>(
+        label: &str,
+        budget: std::time::Duration,
+        call: impl FnOnce() -> ConnectionResult<T> + Send + 'static,
+    ) -> T
+    where
+        T: Send + 'static,
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        std::thread::spawn(move || {
+            let _ = tx.send(call());
+        });
+        match rx.recv_timeout(budget) {
+            Ok(Ok(value)) => {
+                let elapsed = started.elapsed();
+                if elapsed.as_secs() >= 30 {
+                    eprintln!("{label}: ok after {elapsed:?} — the container was slow");
+                }
+                value
+            }
+            Ok(Err(err)) => panic!("{label} after {:?}: {err:?}", started.elapsed()),
+            Err(_) => panic!(
+                "{label}: no answer within {:?} — the container or the \
+                 driver child stalled (round 1 read: a 600 s rpc timeout \
+                 with the child's response never read)",
+                budget
+            ),
+        }
+    }
+
     /// The id/name mapping: the driver's id passes through, the name
     /// falls back to the id's last segment, and an unknown type reads as
     /// a virtual group (#2396).
@@ -324,15 +361,31 @@ mod tests {
                 .await
                 .expect("live driver session");
 
+            // Readiness BEFORE the first RPC: the session is live and the
+            // status surface names it — a failure here is the connect
+            // half, not the tree half.
+            assert!(
+                drivers.is_alive("clickhouse-tree-live"),
+                "the session is live before the first tree call"
+            );
+            let status = drivers.status("clickhouse-tree-live");
+            assert!(
+                status.connected && status.session.is_some(),
+                "the status surface answers: {status:?}"
+            );
+
             // A driver connection has no registry session — the opener
             // must never fire on the tree path.
-            let registry = ConnectionRegistry::with_opener(|_cfg| {
+            let registry = Arc::new(ConnectionRegistry::with_opener(|_cfg| {
                 Err(ConnectionError::io(
                     "a driver connection has no registry session",
                 ))
-            });
+            }));
             registry.attach_driver_runtime(Arc::clone(&drivers));
             let cid = ConnectionId::from("clickhouse-tree-live");
+            // Fail-fast budget for the wire calls: the manifest's rpc
+            // timeout is 600 s — a stalled call reads in 2 min, not 10.
+            let budget = std::time::Duration::from_secs(120);
 
             // Build: the roots ARE the driver's schema-tree root, cached
             // per connection (#2281 parity — a repeat open hands back the
@@ -343,7 +396,11 @@ mod tests {
                 Arc::ptr_eq(&tree, &again),
                 "the cache hands back one provider"
             );
-            let roots = registry.list_children(&cid, None).expect("tree roots");
+            let reg_for_roots = Arc::clone(&registry);
+            let cid_for_roots = cid.clone();
+            let roots = watchdog("tree roots", budget, move || {
+                reg_for_roots.list_children(&cid_for_roots, None)
+            });
             assert!(!roots.is_empty(), "a live server has databases");
             assert!(
                 roots.iter().all(|n| !n.id.is_empty() && !n.name.is_empty()),
@@ -352,9 +409,11 @@ mod tests {
 
             // Expand: the driver's own ids round-trip through the registry.
             let first = roots[0].id.clone();
-            let children = registry
-                .list_children(&cid, Some(&first))
-                .expect("expand the first root");
+            let reg_for_expand = Arc::clone(&registry);
+            let cid_for_expand = cid.clone();
+            let children = watchdog("expand the first root", budget, move || {
+                reg_for_expand.list_children(&cid_for_expand, Some(&first))
+            });
             assert!(
                 children.iter().all(|n| !n.id.is_empty()),
                 "children parse into nodes: {children:?}"
