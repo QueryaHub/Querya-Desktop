@@ -2229,6 +2229,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
     Ok(root.display().to_string())
 }
 
+/// #2099: the palette's Save Export File — plugin-dialog hands the path,
+/// this is the file write.
+#[tauri::command]
+pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
+}
+
 /// Stop every live session of one extension before its directory swaps
 /// (#891 parity: a running child holds the executable open and the swap
 /// would fail on Windows' mandatory lock).
