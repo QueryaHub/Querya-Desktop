@@ -139,9 +139,12 @@ impl MongoSession {
         // #2090: pagination — a negative skip is the first page, not an error.
         let skip = skip.unwrap_or(0).max(0);
 
-        let filter = parse_document(filter_json, "filter")?;
+        // The filter is what the user typed in the explorer's box — a pasted
+        // 24-hex `_id` is an ObjectId there (the `find_and_count` pairing
+        // below wraps the same way, so the pager's total cannot disagree).
+        let filter = parse_document(filter_json, "filter", true)?;
         // An absent sort is an empty document — natural order, as before.
-        let sort = parse_document(sort_json, "sort")?;
+        let sort = parse_document(sort_json, "sort", false)?;
 
         self.with_client(|client| {
             let client = client.clone();
@@ -191,7 +194,7 @@ impl MongoSession {
         filter_json: Option<&str>,
     ) -> ConnectionResult<i64> {
         let (db, coll) = target(database, collection)?;
-        let filter = parse_document(filter_json, "filter")?;
+        let filter = parse_document(filter_json, "filter", true)?;
         self.with_client(|client| {
             let client = client.clone();
             let db = db.to_owned();
@@ -249,7 +252,9 @@ impl MongoSession {
         document_json: &str,
     ) -> ConnectionResult<u64> {
         let (db, coll) = target(database, collection)?;
-        let filter = parse_document(filter_json, "filter")?;
+        // The shell builds this filter from the document it read — the
+        // stored `_id` keeps its own type, no hex heuristic here.
+        let filter = parse_document(filter_json, "filter", false)?;
         let document = document_of(document_json)?;
         self.with_client(|client| {
             let client = client.clone();
@@ -276,7 +281,7 @@ impl MongoSession {
         filter_json: Option<&str>,
     ) -> ConnectionResult<u64> {
         let (db, coll) = target(database, collection)?;
-        let filter = parse_document(filter_json, "filter")?;
+        let filter = parse_document(filter_json, "filter", false)?;
         self.with_client(|client| {
             let client = client.clone();
             let db = db.to_owned();
@@ -358,8 +363,10 @@ pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), Connecti
 /// #2097: a JSON document argument → BSON; `None`/blank → the empty document.
 ///
 /// #2090: the parse goes through `bson_of`, so Extended JSON (`$oid`, `$date`,
-/// …) and a pasted 24-hex `_id` mean here what they mean in the explorer.
-fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> {
+/// …) means here what it means in the explorer. `wrap_hex_id` is the hex-`_id`
+/// heuristic for the filter the USER typed — a shell-built filter passes
+/// `false` and keeps the stored type.
+fn parse_document(json: Option<&str>, what: &str, wrap_hex_id: bool) -> ConnectionResult<Document> {
     match json.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => {
             let value: JsonValue = serde_json::from_str(raw).map_err(|e| {
@@ -369,7 +376,7 @@ fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> 
             // tools use, so `$where` and a 10 000-key document are refused here
             // too, not only on the agent-driven path.
             mongo_guard(&value, what)?;
-            bson_of_value(&value)?
+            bson_of_value(&value, wrap_hex_id)?
                 .as_document()
                 .cloned()
                 .ok_or_else(|| {
@@ -626,24 +633,27 @@ fn relaxed_extjson(bson: Bson) -> serde_json::Value {
 
 /// #2090: Extended JSON (relaxed or canonical) → BSON — the direction the
 /// editor's `$oid` / `$date` / `$binary` round trip needs.
-fn bson_of(raw: &str) -> ConnectionResult<Bson> {
+fn bson_of(raw: &str, wrap_hex_id: bool) -> ConnectionResult<Bson> {
     let value: JsonValue = serde_json::from_str(raw)
         .map_err(|e| ConnectionError::invalid_config(format!("invalid mongo JSON: {e}")))?;
-    bson_of_value(&value)
+    bson_of_value(&value, wrap_hex_id)
 }
 
-fn bson_of_value(value: &JsonValue) -> ConnectionResult<Bson> {
+fn bson_of_value(value: &JsonValue, wrap_hex_id: bool) -> ConnectionResult<Bson> {
     let mut bson = Bson::try_from(value.clone()).map_err(|e| {
         ConnectionError::invalid_config(format!("mongo JSON must be Extended JSON: {e}"))
     })?;
-    // Flutter `mongoFilterFromJson` parity: a pasted 24-char hex `_id` is
-    // an ObjectId, not a string that matches nothing. Flutter wraps filters
-    // only; doing it here too keeps a typed `_id` from being stored as the
-    // string the user pasted.
-    if let Bson::Document(document) = &mut bson {
-        if let Some(Bson::String(id)) = document.get("_id") {
-            if let Ok(oid) = ObjectId::parse_str(id) {
-                document.insert("_id", Bson::ObjectId(oid));
+    // Flutter `mongoFilterFromJson` parity: a pasted 24-char hex `_id` is an
+    // ObjectId, not a string that matches nothing. Only the FILTER the user
+    // types asks for it (`wrap_hex_id`): a filter or a document the shell
+    // built from a stored one must keep the stored type, or a document whose
+    // `_id` really is a string stops matching its own edit.
+    if wrap_hex_id {
+        if let Bson::Document(document) = &mut bson {
+            if let Some(Bson::String(id)) = document.get("_id") {
+                if let Ok(oid) = ObjectId::parse_str(id) {
+                    document.insert("_id", Bson::ObjectId(oid));
+                }
             }
         }
     }
@@ -652,7 +662,7 @@ fn bson_of_value(value: &JsonValue) -> ConnectionResult<Bson> {
 
 /// An inserted / replacement document: always required.
 fn document_of(raw: &str) -> ConnectionResult<Document> {
-    bson_of(raw)?
+    bson_of(raw, false)?
         .as_document()
         .cloned()
         .ok_or_else(|| ConnectionError::invalid_config("mongo document must be an object"))
@@ -837,7 +847,7 @@ mod tests {
     /// matches nothing — Flutter `mongoFilterFromJson` parity.
     #[test]
     fn filters_wrap_a_hex_id_and_keep_everything_else() {
-        let parse = |raw: Option<&str>| parse_document(raw, "filter");
+        let parse = |raw: Option<&str>| parse_document(raw, "filter", true);
         let wrapped = parse(Some(r#"{"_id":"507f1f77bcf86cd799439011"}"#)).unwrap();
         assert!(
             matches!(wrapped.get("_id"), Some(Bson::ObjectId(_))),
@@ -853,6 +863,26 @@ mod tests {
         assert!(parse(None).unwrap().is_empty());
         assert!(parse(Some(r#""nope""#)).is_err());
         assert!(parse(Some("{")).is_err());
+    }
+
+    /// #2090: the hex wrap is for the filter the USER typed. A filter the
+    /// shell built from a stored document must keep the stored type, or a
+    /// document whose `_id` is a 24-hex STRING stops matching its own edit.
+    #[test]
+    fn a_shell_filter_keeps_the_stored_id_type() {
+        let stored = r#"{"_id":"507f1f77bcf86cd799439011"}"#;
+        let wrapped = parse_document(Some(stored), "filter", true).unwrap();
+        assert!(matches!(wrapped.get("_id"), Some(Bson::ObjectId(_))));
+        let stored_filter = parse_document(Some(stored), "filter", false).unwrap();
+        assert!(
+            matches!(stored_filter.get("_id"), Some(Bson::String(_))),
+            "{stored_filter:?}"
+        );
+        // And an inserted document keeps what was typed, like Flutter.
+        assert!(matches!(
+            document_of(stored).unwrap().get("_id"),
+            Some(Bson::String(_))
+        ));
     }
 
     /// #2090: an inserted / replacement document must be an object.
