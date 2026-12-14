@@ -1591,6 +1591,20 @@ pub async fn db_describe_object(
     registry.describe_object(&id, &object_id)
 }
 
+/// Table/view DDL text (#2104 — the Flutter DDL dialog parity): sqlite
+/// reads `sqlite_master.sql`, mysql runs `SHOW CREATE`, postgres answers
+/// `pg_get_viewdef` (views) or an assembled CREATE TABLE (tables).
+/// Async on purpose (the #2042 lesson): the pg/mysql round trip must not
+/// freeze the window repaint like a sync command would.
+#[tauri::command]
+pub async fn db_object_ddl(
+    id: ConnectionId,
+    object_id: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<String, ConnectionError> {
+    registry.object_ddl(&id, &object_id)
+}
+
 /// Postgres function / sequence / index / trigger / type detail (or schema listing).
 #[tauri::command]
 pub async fn db_postgres_object_detail(

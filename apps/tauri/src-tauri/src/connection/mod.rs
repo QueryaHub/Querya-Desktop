@@ -12,6 +12,7 @@ mod mysql_object_detail;
 mod mysql_object_tree;
 pub(crate) mod mysql_query;
 mod mysql_stats;
+mod object_ddl;
 mod object_tree;
 pub(crate) mod postgres;
 mod postgres_erd;
