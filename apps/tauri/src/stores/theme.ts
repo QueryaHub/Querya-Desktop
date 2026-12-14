@@ -64,6 +64,16 @@ function readPersistedSelection(): PersistedSelection | null {
   return null;
 }
 
+/** The themes-root boundary the include chain is contained in (#2441):
+ * the Rust scan is FLAT (themes/registry.rs reads one directory, no
+ * nesting), so a scanned entry's own directory IS the themes root — the
+ * derivation the parser tests ride too. */
+function themesRootOf(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const i = norm.lastIndexOf("/");
+  return i > 0 ? norm.slice(0, i) : norm;
+}
+
 export const useThemeStore = defineStore("theme", () => {
   /** The whole scan — themes + skipped (the #2387 drop-reason contract). */
   const scan = ref<ThemeScan | null>(null);
@@ -152,7 +162,11 @@ export const useThemeStore = defineStore("theme", () => {
     entry: ThemeEntry,
     fadeMs = 0,
   ): Promise<ThemeLoadResult> {
-    const result = await loadThemeFromPath(entry.path, themesRead);
+    const result = await loadThemeFromPath(
+      entry.path,
+      themesRead,
+      themesRootOf(entry.path),
+    );
     if (!result.ok) {
       selectionError.value = result.message;
       return result;
@@ -235,7 +249,11 @@ export const useThemeStore = defineStore("theme", () => {
       selectionError.value = selectionFallbackMessage;
       return;
     }
-    const result = await loadThemeFromPath(entry.path, themesRead);
+    const result = await loadThemeFromPath(
+      entry.path,
+      themesRead,
+      themesRootOf(entry.path),
+    );
     if (!result.ok) {
       selectionError.value = selectionFallbackMessage;
       return;
