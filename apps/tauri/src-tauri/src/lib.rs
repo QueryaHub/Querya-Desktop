@@ -6,6 +6,8 @@ mod profiles;
 mod secrets;
 mod ssh_tunnel;
 mod staging;
+#[cfg(test)]
+mod test_runtime;
 mod updates;
 
 pub use connection::{
