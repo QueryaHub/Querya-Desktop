@@ -5,6 +5,8 @@ import QueryaButton from "./QueryaButton.vue";
 
 const emit = defineEmits<{
   newConnection: [];
+  /// #2101: the from-URL dialog (Flutter `empty_new_from_url`).
+  newConnectionFromUrl: [];
   openSqlite: [];
   launchDemo: [];
   openTour: [];
@@ -39,6 +41,14 @@ const recents = computed(() =>
         @click="emit('newConnection')"
       >
         New connection
+      </QueryaButton>
+      <QueryaButton
+        variant="secondary"
+        size="lg"
+        data-testid="hero-new-from-url"
+        @click="emit('newConnectionFromUrl')"
+      >
+        New from URL
       </QueryaButton>
       <QueryaButton
         variant="secondary"
