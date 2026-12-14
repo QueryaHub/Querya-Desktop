@@ -8,6 +8,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as pickExtensionFile } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type { IndexParseStats } from "../api/extensions";
 import {
   extExtensionsDir,
   extInstallArchive,
@@ -37,6 +38,10 @@ const warnings = ref<RegistrySkip[]>([]);
 const catalog = ref<MarketplaceEntry[]>([]);
 const installedError = ref<string | null>(null);
 const catalogError = ref<string | null>(null);
+/// #2378: the parse stats + the stale marker — the tab distinguishes
+/// empty from broken from incompatible instead of collapsing them.
+const catalogStats = ref<IndexParseStats | null>(null);
+const catalogStale = ref(false);
 const busyId = ref<string | null>(null);
 const progress = ref<InstallProgress | null>(null);
 const resultMsg = ref<{ ok: boolean; text: string } | null>(null);
@@ -55,27 +60,20 @@ async function loadInstalled() {
 
 async function loadCatalog() {
   try {
-    catalog.value = await extMarketplaceList();
+    const listing = await extMarketplaceList();
+    catalog.value = listing.entries;
+    catalogStats.value = listing.stats;
+    catalogStale.value = listing.stale;
     catalogError.value = null;
   } catch (err) {
     catalogError.value = err instanceof Error ? err.message : String(err);
   }
 }
 
-/** Simple x.y.z comparison — the index versions are release strings. */
-function compareVersions(a?: string, b?: string): number {
-  const parts = (v?: string) =>
-    (v ?? "")
-      .split(/[.+-]/)
-      .map((n) => Number.parseInt(n, 10) || 0);
-  const pa = parts(a);
-  const pb = parts(b);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
+// #2378: the version comparison moved to its own module — the
+// pre-release ordering (1.0.0-beta < 1.0.0) needs the semver rules and
+// its own test matrix.
+import { compareVersions } from "./versionCompare";
 
 /** The catalog entries whose version is NEWER than the installed one. */
 const updates = computed(() =>
@@ -320,10 +318,46 @@ defineExpose({ loadInstalled, loadCatalog });
       <p v-if="catalogError" class="msg msg--bad" role="alert">
         The catalog could not load: {{ catalogError }}
       </p>
-      <p v-else-if="!catalog.length" class="hint">
-        The registry index is empty — nothing published yet.
+      <template v-else>
+      <!-- #2378: a failed refresh keeps the last-good index — the stale
+           marker says so instead of the tab pretending it is fresh. The
+           marker rides ALONGSIDE the shape diagnostics: a stale cached
+           document can itself be broken/incompatible, and hiding that
+           behind the marker would re-create the original "one empty"
+           (#2378 review). -->
+      <p
+        v-if="catalogStale"
+        class="hint"
+        data-testid="ext-stale"
+        role="status"
+      >
+        Showing the last-good index — the refresh failed.
       </p>
-      <ul v-else class="cards">
+      <p v-if="catalogStats?.broken" class="msg msg--bad" data-testid="ext-broken" role="alert">
+        The registry index is broken — no extensions array in the
+        document.
+      </p>
+      <!-- #2378 review: a MISSING schema must not collapse into
+           "empty" — the unknown reads explicitly. -->
+      <p
+        v-else-if="catalogStats && catalogStats.schema !== 1"
+        class="msg msg--bad"
+        data-testid="ext-incompatible"
+        role="alert"
+      >
+        The registry uses index format {{ catalogStats.schema ?? "unknown" }};
+        this Querya reads format 1.
+      </p>
+      <p v-else-if="!catalog.length" class="hint" data-testid="ext-empty">
+        Nothing published for this platform yet.
+        <span v-if="catalogStats?.dropped.length" data-testid="ext-drops">
+          ({{ catalogStats.dropped.length }}
+          {{ catalogStats.dropped.length === 1 ? "entry" : "entries" }}
+          dropped: {{ catalogStats.dropped.join(" · ") }})</span
+        >
+      </p>
+      </template>
+      <ul v-if="catalog.length" class="cards">
         <li
           v-for="entry in catalog"
           :key="entry.id"
