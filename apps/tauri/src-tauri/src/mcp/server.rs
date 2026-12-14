@@ -69,26 +69,54 @@ impl QueryaMcpServer {
         }
     }
 
-    /// Every table/view/matview node under a connection: walk the object
-    /// tree, descending through the intermediate levels (sqlite is
-    /// schema → tables; pg is database → "Schemas (N)" group → schema →
-    /// folder → tables; the Extension/Foreign-data tool rows are leaves).
+    /// Every table/view/matview node of a connection — scoped to the
+    /// connection's own database on pg (run_query parity: an MCP call never
+    /// reaches another database), descending through the intermediate
+    /// levels (sqlite is schema → tables; pg is database → "Schemas (N)"
+    /// group → schema → folder → tables; the Extension/Foreign-data tool
+    /// rows are leaves). A subtree that fails to list is skipped with a
+    /// note instead of poisoning the whole call (#2372 review) — and the
+    /// trees are the manager's per-connection cache, so after the first
+    /// pass the walk is in-memory.
     fn table_nodes(&self, id: &ConnectionId) -> Result<Vec<SqlObjectNode>, String> {
         if !self.registry.is_connected(id) {
             return Err(format!("connection not found or not connected: {id}"));
         }
+        // None on sqlite/mysql (no database dimension) and when the
+        // session is not a pg one.
+        let own_database = self
+            .registry
+            .with_postgres(id, |s| Ok(s.database().to_owned()))
+            .ok();
         let mut out = Vec::new();
         let mut stack: Vec<Option<String>> = vec![None];
         while let Some(parent) = stack.pop() {
-            for node in self
-                .registry
-                .list_children(id, parent.as_deref())
-                .map_err(|e| e.to_string())?
-            {
+            let children = match self.registry.list_children(id, parent.as_deref()) {
+                Ok(children) => children,
+                Err(e) => {
+                    eprintln!("mcp schema walk: skipping {parent:?}: {e}");
+                    continue;
+                }
+            };
+            for node in children {
                 match node.kind {
                     SqlObjectKind::Table
                     | SqlObjectKind::View
-                    | SqlObjectKind::MaterializedView => out.push(node),
+                    | SqlObjectKind::MaterializedView => {
+                        if own_database
+                            .as_deref()
+                            .is_none_or(|d| node.database.as_deref() == Some(d))
+                        {
+                            out.push(node);
+                        }
+                    }
+                    // The pg root lists every database the server exposes;
+                    // only the connection's own one is in scope.
+                    SqlObjectKind::Database if parent.is_none() => {
+                        if own_database.as_deref().is_none_or(|d| node.name == d) {
+                            stack.push(Some(node.id));
+                        }
+                    }
                     SqlObjectKind::Database
                     | SqlObjectKind::Schema
                     | SqlObjectKind::Schemas
@@ -198,7 +226,7 @@ impl QueryaMcpServer {
     // Flutter-parity shapes — column counts, indexes, foreign keys — and
     // the remaining batch are #2097's).
     #[tool(
-        description = "List the tables, views and materialized views of a connection (name, schema, database; views carry \"kind\")."
+        description = "List the tables, views and materialized views of a connection's database (name, schema, database; views carry \"kind\")."
     )]
     fn list_tables(
         &self,
@@ -712,6 +740,15 @@ mod tests {
             .find(|t| t["name"] == "widget_counts")
             .expect("the materialized view is collected, not dropped");
         assert_eq!(matview["kind"], "materialized_view");
+        // The walk stays inside the connection's own database — a server
+        // exposing several databases never leaks the others' relations.
+        for entry in tables {
+            assert_eq!(
+                entry["database"],
+                json!(database),
+                "a foreign database leaked into the listing: {listed}"
+            );
+        }
 
         // describe_table resolves a same-named table by its schema.
         let described = text_of(server.describe_table(Parameters(TableArgs {
