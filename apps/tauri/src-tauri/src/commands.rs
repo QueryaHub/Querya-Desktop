@@ -1737,6 +1737,26 @@ fn extensions_root() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "no extensions directory (HOME and USERPROFILE are unset)".to_owned())
 }
 
+/// Store one connection's password in the keyring (#2395): the
+/// driver-dialog flow upserts the profile through `profiles_upsert` (which
+/// carries no secret) and saves the password separately — the same
+/// keyring slot the connect commands use.
+#[tauri::command]
+pub fn profiles_set_password(
+    id: String,
+    password: String,
+    secrets: State<'_, SharedSecretStore>,
+    store: State<'_, ProfileStore>,
+) -> Result<(), String> {
+    store
+        .get(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("unknown connection: {id}"))?;
+    secrets
+        .set_password(&id, &password)
+        .map_err(|e| e.to_string())
+}
+
 /// The install directory (#2377) — created on first reveal, so the
 /// "Open extensions folder" button works on a fresh install too. The
 /// same resolution the registry scan uses: install and discovery never

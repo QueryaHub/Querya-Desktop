@@ -100,7 +100,10 @@ export type TableSchema = {
 /** Flutter LocalDb connection row (non-secret fields only). */
 export type ConnectionProfile = {
   id: string;
-  driver: "sqlite" | "postgres" | "mysql" | "redis" | "mongo";
+  /// The built-in drivers, or an extension-contributed driver id
+  /// (#2375/#2395) — the union keeps autocomplete, `string & {}` widens
+  /// it without losing the literal hints.
+  driver: "sqlite" | "postgres" | "mysql" | "redis" | "mongo" | (string & {});
   name: string;
   path?: string | null;
   host?: string | null;
@@ -119,6 +122,13 @@ export type ConnectionProfile = {
   bastion_key_path?: string | null;
   /** Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` | `verify-full` | `disable`; absent = driver default. */
   ssl_mode?: string | null;
+  /// Extension driver (#2375): the manifest id of the contributing
+  /// extension — flutter ConnectionRow.extensionId parity.
+  extension_id?: string | null;
+  /// The driver's options bag — the JSON text flutter
+  /// ConnectionRow.driverOptions carries (safeMode, driver-specific
+  /// knobs); the driver session lifts safeMode/sslMode out of it.
+  driver_options?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -128,6 +138,16 @@ export type ConnectionProfile = {
 
 export async function profilesList(): Promise<ConnectionProfile[]> {
   return invoke<ConnectionProfile[]>("profiles_list");
+}
+
+/// Store one connection's password in the keyring (#2395): the
+/// driver-dialog flow upserts the profile through `profilesUpsert` (which
+/// carries no secret) and saves the password separately.
+export async function profilesSetPassword(
+  id: string,
+  password: string,
+): Promise<void> {
+  return invoke("profiles_set_password", { id, password });
 }
 
 export async function profilesUpsert(
