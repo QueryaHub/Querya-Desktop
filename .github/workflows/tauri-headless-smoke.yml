@@ -1,0 +1,97 @@
+name: Tauri headless smoke (L2)
+
+# Builds the Tauri release binary and runs it under Xvfb with
+# scripts/dev/tauri_headless_app.sh: it has to start, show a window and stay
+# up. That is the webkit2gtk/GTK runtime of the built app — the one layer
+# tauri-ci.yml never exercises today. The screenshot is kept as an artifact.
+# Not part of tauri-ci.yml: a release build takes minutes, so this runs when
+# the script or the Tauri sources change, weekly, and on demand.
+on:
+  pull_request:
+    paths:
+      - scripts/dev/tauri_headless_app.sh
+      - apps/tauri/src-tauri/**
+      - apps/tauri/src-tauri/tauri.conf.json
+      - .github/workflows/tauri-headless-smoke.yml
+  schedule:
+    # Wednesday 04:00 — headless-smoke.yml (Flutter L2) owns Tuesday's slot.
+    - cron: "0 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-headless-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Tauri app under Xvfb
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          # Build: the webkit2gtk-4.1 / Tauri dev set (mirrors tauri-ci.yml).
+          # Run: the webkit2gtk-4.1 runtime libs plus the headless-smoke
+          # tooling (xvfb, xdotool, imagemagick, sqlite3); screenshots render
+          # tofu without the fonts (same set as the devcontainer image).
+          sudo apt-get install -y \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-dev librsvg2-dev patchelf \
+            xvfb xdotool imagemagick sqlite3 fonts-dejavu-core
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: apps/tauri/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Install JS dependencies
+        working-directory: apps/tauri
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the frontend
+        # tauri.conf.json points frontendDist at ../dist — the release binary
+        # embeds whatever is there, so build it before cargo.
+        working-directory: apps/tauri
+        run: pnpm build
+
+      - name: Build the Tauri release binary
+        # --features custom-protocol: embeds the frontend and switches the
+        # webview off the dev server (a bare cargo build keeps the dev cfg).
+        working-directory: apps/tauri/src-tauri
+        run: cargo build --release --features custom-protocol
+
+      - name: Run the app headless
+        run: |
+          mkdir -p build/tauri-headless
+          scripts/dev/tauri_headless_app.sh \
+            --binary apps/tauri/src-tauri/target/release \
+            --screenshot build/tauri-headless/screenshot.png \
+            --log build/tauri-headless/app.log \
+            --wait 90 --keep 5
+
+      - name: Keep the screenshot and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-headless-smoke
+          path: build/tauri-headless/
+          if-no-files-found: ignore
+          retention-days: 14
