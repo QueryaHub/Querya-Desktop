@@ -155,40 +155,51 @@ pub fn parse_index_with_stats(
     doc: &Value,
     platform: &str,
 ) -> (Vec<MarketplaceEntry>, IndexParseStats) {
-    let mut stats = IndexParseStats::default();
-    stats.schema = doc.get("schema").and_then(Value::as_i64);
+    let schema = doc.get("schema").and_then(Value::as_i64);
     let Some(objects) = doc.get("extensions").and_then(Value::as_array) else {
-        stats.broken = true;
-        return (Vec::new(), stats);
+        return (
+            Vec::new(),
+            IndexParseStats {
+                schema,
+                broken: true,
+                ..Default::default()
+            },
+        );
     };
-    stats.parsed = objects.len();
-    if stats.schema != Some(SUPPORTED_SCHEMA) {
-        return (Vec::new(), stats);
+    let parsed = objects.len();
+    if schema != Some(SUPPORTED_SCHEMA) {
+        return (
+            Vec::new(),
+            IndexParseStats {
+                schema,
+                parsed,
+                ..Default::default()
+            },
+        );
     }
     let mut out = Vec::new();
+    let mut dropped: Vec<String> = Vec::new();
     for (index, entry) in objects.iter().enumerate() {
         let Some(id) = entry.get("id").and_then(Value::as_str) else {
-            stats.dropped.push(format!("#{index} — no id"));
+            dropped.push(format!("#{index} — no id"));
             continue;
         };
         if entry.get("yanked").and_then(Value::as_bool) == Some(true) {
-            stats.dropped.push(format!("{id} — yanked"));
+            dropped.push(format!("{id} — yanked"));
             continue;
         }
         let Some(build) = entry.get("platforms").and_then(|p| p.get(platform)) else {
-            stats
-                .dropped
-                .push(format!("{id} — no build for {platform}"));
+            dropped.push(format!("{id} — no build for {platform}"));
             continue;
         };
         let Some(download_url) = build.get("downloadUrl").and_then(Value::as_str) else {
-            stats.dropped.push(format!("{id} — no downloadUrl"));
+            dropped.push(format!("{id} — no downloadUrl"));
             continue;
         };
         let sha256 = match build.get("sha256").and_then(Value::as_str) {
             Some(sha) if !sha.trim().is_empty() => sha.trim().to_owned(),
             _ => {
-                stats.dropped.push(format!("{id} — no sha256"));
+                dropped.push(format!("{id} — no sha256"));
                 continue;
             }
         };
@@ -211,8 +222,17 @@ pub fn parse_index_with_stats(
             sha256,
         });
     }
-    stats.kept = out.len();
-    (out, stats)
+    let kept = out.len();
+    (
+        out,
+        IndexParseStats {
+            schema,
+            parsed,
+            kept,
+            dropped,
+            ..Default::default()
+        },
+    )
 }
 
 /// Download with one retry (M8): a blip fails the attempt, the backoff
