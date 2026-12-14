@@ -153,6 +153,7 @@ Future<void> _serveFullAuth(
   } catch (_) {
     // A protocol mismatch fails the test through connect()'s error instead.
   } finally {
+    await reader.close();
     socket.destroy();
   }
 }
@@ -174,6 +175,7 @@ Future<void> _serveFastAuth(
     await reader.drain();
   } catch (_) {
   } finally {
+    await reader.close();
     socket.destroy();
   }
 }
@@ -289,6 +291,10 @@ class _PacketReader {
       // The socket closing mid-read ends the drain.
     }
   }
+
+  /// Cancels the socket subscription — the serving functions call this in
+  /// their teardown so the reader never holds the stream open.
+  Future<void> close() => _subscription.cancel();
 }
 
 /// RSAES-OAEP with SHA-1 decryption — the mirror of the library's
