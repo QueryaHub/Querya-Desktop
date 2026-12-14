@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { reactive, watch } from "vue";
+import { onScopeDispose, reactive, watch } from "vue";
 import { useShellStatusStore } from "./shellStatus";
 
 const STORAGE_KEY = "querya.preferences.v1";
@@ -98,11 +98,27 @@ export const usePreferencesStore = defineStore("preferences", () => {
       if (persistTimer !== null) clearTimeout(persistTimer);
       persistTimer = setTimeout(() => {
         persistTimer = null;
+        // CI-flake guard: the timer can outlive the test environment
+        // (teardown deletes the localStorage global), and a bare reference
+        // then throws a ReferenceError vitest counts as unhandled. The
+        // guard only ever fires when the environment is already gone —
+        // in the browser localStorage is always defined here.
+        if (typeof localStorage === "undefined") return;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       }, 150);
     },
     { deep: true, immediate: true },
   );
+
+  // Cancel the pending write with the store's scope (pinia.dispose / HMR
+  // stop it). This does NOT cover tests that never dispose their pinia —
+  // there the leaked timer hits the guard above instead.
+  onScopeDispose(() => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+  });
 
   /* #2293 review: the debounced write dies with the tab — flush on
      pagehide so a flip inside the 150 ms window is not lost. */

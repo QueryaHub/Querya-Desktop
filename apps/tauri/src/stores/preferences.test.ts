@@ -1,5 +1,6 @@
-import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vitest";
+import { createPinia, disposePinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
 import { useShellStatusStore } from "./shellStatus";
 import { usePreferencesStore } from "./preferences";
 
@@ -41,5 +42,44 @@ describe("usePreferencesStore reset (#2131)", () => {
     expect(prefs.state.editorFontSize).toBe(15);
     expect(prefs.state.confirmDestructive).toBe(false);
     expect(prefs.state.checkUpdatesOnStartup).toBe(true);
+  });
+});
+
+// The debounce flake: the deferred write fired after the test environment
+// was torn down (localStorage gone) and vitest counted the ReferenceError
+// as an unhandled error. Both halves of the fix need a pin.
+describe("usePreferencesStore debounced persist teardown", () => {
+  beforeEach(() => {
+    mem.clear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("a disposed store cancels its pending write", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const prefs = usePreferencesStore(pinia);
+    prefs.state.editorFontSize = 42;
+    await nextTick(); // flush the watch → the 150 ms timer is pending
+    disposePinia(pinia); // stops the store scope → onScopeDispose clears it
+    vi.advanceTimersByTime(200);
+    expect(mem.has("querya.preferences.v1")).toBe(false);
+  });
+
+  it("a leaked timer whose environment is gone is a no-op, not a throw", async () => {
+    setActivePinia(createPinia());
+    const prefs = usePreferencesStore();
+    prefs.state.editorFontSize = 42;
+    await nextTick();
+    // Simulate the teardown: the global goes away with the environment.
+    const g = globalThis as Record<string, unknown>;
+    const stub = g.localStorage;
+    delete g.localStorage;
+    expect(() => vi.advanceTimersByTime(200)).not.toThrow();
+    g.localStorage = stub;
+    expect(mem.has("querya.preferences.v1")).toBe(false);
   });
 });
