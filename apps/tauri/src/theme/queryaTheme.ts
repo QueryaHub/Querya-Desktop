@@ -1,6 +1,7 @@
 export type QueryaThemeMode = "system" | "light" | "dark";
 
 const STORAGE_KEY = "querya.theme";
+const PALETTE_KEY = "querya.palette";
 
 export function readStoredTheme(): QueryaThemeMode {
   const raw = localStorage.getItem(STORAGE_KEY);
@@ -53,8 +54,32 @@ export function withThemeFade(
   }, durMs + 60);
 }
 
+/**
+ * Repaint signal for canvas consumers (#2385). The MutationObserver in
+ * `subscribeThemeChanges` watches `data-theme` only, so a palette override
+ * under the SAME mode (dark→dark) never repaints Glide/ECharts. Setting
+ * `data-palette` (the active palette's id — hash or slug) gives those
+ * consumers a second attribute to key on. `null`/`""` clears the attribute.
+ */
+export function applyPalette(id: string | null): void {
+  const root = document.documentElement;
+  if (id == null || id === "") {
+    root.removeAttribute("data-palette");
+    localStorage.removeItem(PALETTE_KEY);
+  } else {
+    root.setAttribute("data-palette", id);
+    localStorage.setItem(PALETTE_KEY, id);
+  }
+}
+
+export function readStoredPalette(): string | null {
+  return localStorage.getItem(PALETTE_KEY);
+}
+
 export function initTheme(): QueryaThemeMode {
   const mode = readStoredTheme();
   applyTheme(mode);
+  const palette = readStoredPalette();
+  if (palette != null) applyPalette(palette);
   return mode;
 }
