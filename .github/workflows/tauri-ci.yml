@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux WebKit / Tauri deps
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
         timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
@@ -203,6 +204,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux WebKit / bundler deps
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
         timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
