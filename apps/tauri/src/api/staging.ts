@@ -16,10 +16,32 @@ export type StagingApplyRequest = {
   modifiedCells: { row: number; col: number; value: string }[];
   insertedRows: string[][];
   deletedRowIndices: number[];
+  /** #2087: the DML preview dialog's EDITED statements — when present the
+   * apply executes THESE verbatim (one transaction) instead of
+   * regenerating the plan from the buffer. Absent → the plan path. */
+  scriptStatements?: string[];
 };
 
 export type ApplyResult = {
   statementsApplied: number;
+};
+
+/** One generated statement of a preview plan (#2087). */
+export type StagingPreviewStatement = {
+  mutationType: "insert" | "update" | "delete";
+  sql: string;
+  description: string;
+};
+
+/** The DML preview dialog's plan payload (#2087 — Rust `StagingPreview`). */
+export type StagingPreview = {
+  dialect: "postgres" | "mysql" | "sqlite";
+  tableName: string;
+  schema: string | null;
+  statements: StagingPreviewStatement[];
+  hasPrimaryKey: boolean;
+  /** The BEGIN…COMMIT script the dialog pre-fills its editor with. */
+  transactionSql: string;
 };
 
 /** Apply staged grid edits in one DB transaction. */
@@ -27,4 +49,11 @@ export async function dbApplyStaging(
   request: StagingApplyRequest,
 ): Promise<ApplyResult> {
   return invoke<ApplyResult>("db_apply_staging", { request });
+}
+
+/** Generate the apply's mutation plan WITHOUT applying (#2087 preview). */
+export async function dbPreviewStaging(
+  request: StagingApplyRequest,
+): Promise<StagingPreview> {
+  return invoke<StagingPreview>("db_preview_staging", { request });
 }

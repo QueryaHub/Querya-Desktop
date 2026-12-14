@@ -19,4 +19,6 @@ pub use dml::{
     generate_plan, MutationType, SqlDialect, StagingColumnMeta, TableMutationPlan,
     TableMutationStatement,
 };
-pub use ipc::{apply_staging_request, StagingApplyRequest};
+pub use ipc::{
+    apply_staging_request, preview_staging_request, StagingApplyRequest, StagingPreview,
+};

@@ -11,7 +11,10 @@ use crate::connection::{
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
-use crate::staging::{apply_staging_request, ApplyResult, StagingApplyRequest};
+use crate::staging::{
+    apply_staging_request, preview_staging_request, ApplyResult, StagingApplyRequest,
+    StagingPreview,
+};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
@@ -1816,6 +1819,31 @@ pub async fn db_apply_staging(
     apply_staging_request(&registry, request)
 }
 
+/// Generate the DML preview dialog's plan WITHOUT applying (#2087) — the
+/// dialog's confirm re-applies through `db_apply_staging`, carrying the
+/// (possibly edited) statements in `script_statements`. Async on purpose,
+/// like the apply: the pg/mysql column-type reads must not freeze the
+/// window repaint.
+#[tauri::command]
+pub async fn db_preview_staging(
+    request: StagingApplyRequest,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<StagingPreview, ConnectionError> {
+    preview_staging_request(&registry, request)
+}
+
+/// #2087: table schema by NAME — the SQL workspace resolves a query's
+/// target table's primary keys without a tree selection.
+#[tauri::command]
+pub async fn db_grid_schema(
+    id: ConnectionId,
+    schema: Option<String>,
+    table: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<TableSchema, ConnectionError> {
+    registry.grid_schema(&id, schema.as_deref(), &table)
+}
+
 /// Open a local SSH forward (`ssh -L`) for SQL drivers behind a bastion (#1894).
 #[tauri::command]
 pub fn ssh_tunnel_open(
@@ -2473,9 +2501,7 @@ pub async fn themes_install_url(
         &url,
         sha256.as_deref(),
         &root,
-        Some(&move |phase, percent| {
-            emit_themes_progress(&app_handle, phase, percent)
-        }),
+        Some(&move |phase, percent| emit_themes_progress(&app_handle, phase, percent)),
     )
     .await
 }

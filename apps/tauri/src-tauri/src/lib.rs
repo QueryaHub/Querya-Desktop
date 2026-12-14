@@ -8,8 +8,8 @@ mod ssh_tunnel;
 mod staging;
 #[cfg(test)]
 mod test_runtime;
-mod updates;
 pub mod themes;
+mod updates;
 
 pub use connection::{
     ColumnMeta, ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager,
@@ -38,23 +38,22 @@ pub use staging::{
 use commands::{
     db_apply_staging, db_connect_mongo, db_connect_mysql, db_connect_postgres, db_connect_redis,
     db_connect_sqlite, db_describe_object, db_disconnect, db_erd_schema, db_execute_query,
-    db_is_connected, db_list_children, db_list_columns, db_list_schemas, db_list_tables,
-    db_mysql_object_detail, db_mysql_overview, db_object_ddl, db_postgres_object_detail,
-    db_postgres_overview,
-    db_sqlite_overview, db_test_connection, ext_command_execute, ext_command_targets,
-    ext_driver_call, ext_driver_capabilities, ext_driver_object_metadata, ext_driver_server_stats,
-    ext_driver_start, ext_driver_status, ext_driver_stop, ext_driver_test,
-    ext_extension_executable, ext_extensions_dir, ext_hello_panel_executable, ext_host_call,
-    ext_host_start, ext_host_stderr_tail, ext_host_stop, ext_install_archive,
-    ext_install_marketplace, ext_marketplace_list, ext_palette_commands, ext_registry_scan,
-    ext_uninstall, mcp_shim_executable, mcp_start, mcp_status, mcp_stop, mongo_find,
-    mongo_list_collections, mongo_list_databases, mongo_ping, profiles_bastion_form,
-    profiles_connect_mongo, profiles_connect_mysql, profiles_connect_postgres,
-    profiles_connect_redis, profiles_connect_sqlite, profiles_delete, profiles_list,
-    profiles_set_password, profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping,
-    redis_read_key, redis_scan, redis_scan_page, redis_set, ssh_tunnel_close, ssh_tunnel_list,
-    ssh_tunnel_open, themes_copy, themes_dir, themes_install_url, themes_list, themes_read,
-    write_text_file,
+    db_grid_schema, db_is_connected, db_list_children, db_list_columns, db_list_schemas,
+    db_list_tables, db_mysql_object_detail, db_mysql_overview, db_object_ddl,
+    db_postgres_object_detail, db_postgres_overview, db_preview_staging, db_sqlite_overview,
+    db_test_connection, ext_command_execute, ext_command_targets, ext_driver_call,
+    ext_driver_capabilities, ext_driver_object_metadata, ext_driver_server_stats, ext_driver_start,
+    ext_driver_status, ext_driver_stop, ext_driver_test, ext_extension_executable,
+    ext_extensions_dir, ext_hello_panel_executable, ext_host_call, ext_host_start,
+    ext_host_stderr_tail, ext_host_stop, ext_install_archive, ext_install_marketplace,
+    ext_marketplace_list, ext_palette_commands, ext_registry_scan, ext_uninstall,
+    mcp_shim_executable, mcp_start, mcp_status, mcp_stop, mongo_find, mongo_list_collections,
+    mongo_list_databases, mongo_ping, profiles_bastion_form, profiles_connect_mongo,
+    profiles_connect_mysql, profiles_connect_postgres, profiles_connect_redis,
+    profiles_connect_sqlite, profiles_delete, profiles_list, profiles_set_password,
+    profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping, redis_read_key,
+    redis_scan, redis_scan_page, redis_set, ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open,
+    themes_copy, themes_dir, themes_install_url, themes_list, themes_read, write_text_file,
 };
 use updates::update_check;
 
@@ -186,6 +185,8 @@ pub fn run() {
             db_erd_schema,
             db_execute_query,
             db_apply_staging,
+            db_preview_staging,
+            db_grid_schema,
             redis_ping,
             redis_keyspace,
             redis_scan,
