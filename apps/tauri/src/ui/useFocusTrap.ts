@@ -23,15 +23,24 @@ function focusablesIn(root: HTMLElement): HTMLElement[] {
  * after focus drifted to `body`. Call from every dialog/palette/switcher:
  * `useFocusTrap(() => props.open, overlayRef)` with the overlay root bound
  * via `ref="overlayRef"`.
+ *
+ * `isSuspended` (#2390) hands Tab ownership to an overlay mounted OVER this
+ * one WITHOUT deactivating the trap: the window listener stays registered,
+ * the Tab handler no-ops, and `previous` / the focus bookkeeping survive —
+ * only a real close (isOpen false) restores focus. Gating `isOpen` itself
+ * would fire the close branch on obscure: the restore would steal focus
+ * from the overlay on top and the re-entry would land on items[0].
  */
 export function useFocusTrap(
   isOpen: () => boolean,
   overlayRef: Ref<HTMLElement | null>,
+  isSuspended?: () => boolean,
 ) {
   let previous: HTMLElement | null = null;
 
   function onKeydown(event: KeyboardEvent) {
     if (event.key !== "Tab" || !isOpen()) return;
+    if (isSuspended?.() === true) return;
     const root = overlayRef.value;
     if (!root) return;
     const items = focusablesIn(root);
