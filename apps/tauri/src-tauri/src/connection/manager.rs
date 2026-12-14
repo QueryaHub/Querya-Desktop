@@ -781,8 +781,25 @@ impl ConnectionRegistry {
                     )
                 })
             }),
-            DriverKind::Mysql => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Mysql,
+            // #2095: MySQL ids stay flat (#2109) — one pool serves the
+            // server, and the `schema` parameter names the database the
+            // catalog reads (a MySQL tree object's database — an ERD opened
+            // from a table previews THAT database); `None`, the
+            // workspace-level call, keeps the connection's own database.
+            DriverKind::Mysql => self.with_mysql(id, |s| {
+                s.with_pool(|pool| {
+                    let pool = pool.clone();
+                    let schema = schema.map(str::to_owned);
+                    let focus = focus.map(str::to_owned);
+                    runtime::block_on_handed_off(async move {
+                        super::mysql_erd::load_schema(
+                            &pool,
+                            schema.as_deref(),
+                            focus.as_deref(),
+                            depth,
+                        )
+                    })
+                })
             }),
             DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
                 driver: DriverKind::Redis,
