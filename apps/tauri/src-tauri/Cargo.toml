@@ -77,7 +77,9 @@ rust_decimal = { version = "1", features = ["serde"] }
 ipnetwork = "0.20"
 mac_address = "1.1"
 bit-vec = "0.6.3"
-redis = { version = "0.27", features = ["aio", "tokio-comp"] }
+# tokio-rustls-comp: `rediss://` session-layer TLS (#2415) — the rustls
+# backend matches sqlx (runtime-tokio-rustls) and mongodb's default.
+redis = { version = "0.27", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
 mongodb = "3.10.1"
 russh = { version = "0.65.1", features = ["default"] }
 rand = "0.10.4"

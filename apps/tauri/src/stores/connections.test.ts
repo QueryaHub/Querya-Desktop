@@ -43,6 +43,8 @@ import {
   profilesList,
   profilesUpsert,
 } from "../api/connection";
+import { profilesConnectMongo } from "../api/mongo";
+import { profilesConnectRedis } from "../api/redis";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
@@ -939,5 +941,71 @@ describe("connections store — URI round-trip (#2101 follow-up)", () => {
     const conn = fromProfile({ ...pgProfile, connection_string: URI });
     expect(conn?.connectionString).toBe(URI);
     expect(toProfile(conn!).connection_string).toBe(URI);
+  });
+});
+
+describe("connections store — session-layer TLS re-carried (#2415)", () => {
+  const redisProfile: ConnectionProfile = {
+    id: "r1",
+    driver: "redis",
+    name: "cache",
+    host: "cache.example.com",
+    port: 6379,
+    database_name: "0",
+    ssl_mode: "require",
+    sort_order: 0,
+    created_at: "0",
+    updated_at: "0",
+    read_only: false,
+  };
+  const mongoProfile: ConnectionProfile = {
+    ...redisProfile,
+    id: "m1",
+    driver: "mongo",
+    name: "docs",
+    port: 27017,
+    database_name: "app",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectRedis).mockResolvedValue({ ...redisProfile });
+    vi.mocked(profilesConnectMongo).mockResolvedValue({ ...mongoProfile });
+    vi.mocked(dbDisconnect).mockResolvedValue(undefined);
+  });
+
+  it("reconnect re-carries the row's ssl mode into the redis session", async () => {
+    const store = useConnectionsStore();
+    await store.connectRedis({
+      name: "cache",
+      host: "cache.example.com",
+      port: 6379,
+      database: "0",
+      sslMode: "require",
+    });
+    await store.disconnect("r1");
+    await store.ensureConnected("r1");
+    // The TLS intent survives disconnect → reconnect: the row's canonical
+    // mode rides the reconnect payload, not just the persisted profile.
+    expect(profilesConnectRedis).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sslMode: "require" }),
+    );
+  });
+
+  it("reconnect re-carries the row's ssl mode into the mongo session", async () => {
+    const store = useConnectionsStore();
+    await store.connectMongo({
+      name: "docs",
+      host: "docs.example.com",
+      port: 27017,
+      database: "app",
+      sslMode: "require",
+    });
+    await store.disconnect("m1");
+    await store.ensureConnected("m1");
+    expect(profilesConnectMongo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sslMode: "require" }),
+    );
   });
 });
