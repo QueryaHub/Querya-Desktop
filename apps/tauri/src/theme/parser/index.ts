@@ -35,6 +35,7 @@ export * from "./colorTokens";
 export * from "./contrast";
 export * from "./copyWith";
 export * from "./editorTheme";
+export * from "./includeChain";
 export * from "./jsonc";
 export * from "./queryaEditorThemeFromManifest";
 export * from "./queryaTheme";
