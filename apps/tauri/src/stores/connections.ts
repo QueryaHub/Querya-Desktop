@@ -545,8 +545,10 @@ export const useConnectionsStore = defineStore("connections", () => {
    * mergeSecretsForConnectionUpdate) — the helper sends null, and the
    * connect command reads the keyring instead of overwriting it. The
    * blank test trims, mirroring Flutter's `password!.trim().isEmpty`:
-   * a whitespace-only secret counts as blank, and "clear the saved
-   * password" has no expressible form yet (no toggle in the form). */
+   * a whitespace-only secret counts as blank. "Clear the saved
+   * password" is expressible since #2412: the `clearPassword` flag
+   * (the form's remove-saved-password toggle) deletes the keyring
+   * secret instead of keeping it. */
   function effectivePassword(password?: string | null): string | null {
     return password != null && password.trim().length > 0 ? password : null;
   }
@@ -619,6 +621,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     user: string;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -641,6 +646,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     user: string;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -663,6 +671,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database?: string | null;
     username?: string | null;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
     /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
@@ -697,6 +708,16 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -715,6 +736,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
+        clearPassword: opts.clearPassword ?? false,
         sslMode: opts.sslMode ?? null,
         connectionString: opts.connectionString ?? null,
         folderId: opts.folderId ?? null,
@@ -774,6 +796,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     database: string;
     username?: string | null;
     password?: string | null;
+    /** #2412: the edit form's explicit clear — deletes the saved
+     * secret instead of keeping it (Flutter removeSavedPassword). */
+    clearPassword?: boolean;
     authSource?: string | null;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
@@ -809,6 +834,16 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -827,6 +862,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: opts.database,
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
+        clearPassword: opts.clearPassword ?? false,
         authSource: opts.authSource ?? null,
         sslMode: opts.sslMode ?? null,
         connectionString: opts.connectionString ?? null,
@@ -889,6 +925,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       database: string;
       user: string;
       password?: string | null;
+      /** #2412: the edit form's explicit clear — deletes the saved
+       * secret instead of keeping it (Flutter removeSavedPassword). */
+      clearPassword?: boolean;
       folderId?: string | null;
       id?: string | null;
       ssh?: SshTunnelForm | null;
@@ -925,6 +964,16 @@ export const useConnectionsStore = defineStore("connections", () => {
     // mid-flight remove() or newer select() bumps — connectTailGate
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
+    // #2412 review: the session cache follows the REQUEST's intent —
+    // the command deletes the keyring secret before its own connect can
+    // fail, and a stale cache would resurrect the removed password on
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
+    if (opts.clearPassword && effectivePassword(opts.password) == null) {
+      if (opts.id) sessionPasswords.delete(opts.id);
+    }
     try {
       await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
@@ -945,6 +994,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               database: opts.database,
               user: opts.user,
               password: effectivePassword(opts.password),
+              clearPassword: opts.clearPassword ?? false,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
@@ -961,6 +1011,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               database: opts.database,
               user: opts.user,
               password: effectivePassword(opts.password),
+              clearPassword: opts.clearPassword ?? false,
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
