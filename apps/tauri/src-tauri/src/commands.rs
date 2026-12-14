@@ -442,14 +442,21 @@ pub async fn mongo_find(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MongoFindResult, ConnectionError> {
     registry.with_mongo(&id, |s| {
-<<<<<<< HEAD
-        s.find(&database, &collection, filter_json.as_deref(), None, limit)
-=======
-        s.find(&database, &collection, filter_json.as_deref(), limit, skip)
+        // The explorer pages in natural order — no sort input (the MCP
+        // `find_documents` tool is the sorted path, #2097).
+        s.find(
+            &database,
+            &collection,
+            filter_json.as_deref(),
+            None,
+            limit,
+            skip,
+        )
     })
 }
 
-/// #2090: the collection's match count — the explorer's pagination total.
+/// #2090: the collection's match count — the explorer's pagination total
+/// (the same session method the MCP `count_documents` tool uses, #2097).
 #[tauri::command]
 pub async fn mongo_count_documents(
     id: ConnectionId,
@@ -457,7 +464,7 @@ pub async fn mongo_count_documents(
     collection: String,
     filter_json: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<u64, ConnectionError> {
+) -> Result<i64, ConnectionError> {
     registry.with_mongo(&id, |s| {
         s.count(&database, &collection, filter_json.as_deref())
     })
@@ -508,7 +515,6 @@ pub async fn mongo_delete_document(
 ) -> Result<u64, ConnectionError> {
     registry.with_mongo(&id, |s| {
         s.delete_document(&database, &collection, filter_json.as_deref())
->>>>>>> 133c1acf (feat(tauri-mongo): document explorer — table/tree/JSON views, typed EJSON, paging, CRUD (#2090))
     })
 }
 
