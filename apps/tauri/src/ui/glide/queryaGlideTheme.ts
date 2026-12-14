@@ -147,13 +147,29 @@ export function buildQueryaGlideTheme(): Partial<Theme> {
   };
 }
 
-/** Fire when `data-theme` or OS color-scheme changes (token values update). */
+/**
+ * Fire when `data-theme`/`data-palette` or the OS color-scheme changes
+ * (token values update). `data-palette` is the same-mode repaint signal
+ * (#2385): a palette override that keeps the mode (dark→dark) leaves
+ * `data-theme` untouched, so the canvas consumers would never repaint
+ * without watching it too.
+ */
 export function subscribeThemeChanges(onChange: () => void): () => void {
   const root = document.documentElement;
   const mo = new MutationObserver((mutations) => {
-    if (mutations.some((m) => m.attributeName === "data-theme")) onChange();
+    if (
+      mutations.some(
+        (m) =>
+          m.attributeName === "data-theme" ||
+          m.attributeName === "data-palette",
+      )
+    )
+      onChange();
   });
-  mo.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  mo.observe(root, {
+    attributes: true,
+    attributeFilter: ["data-theme", "data-palette"],
+  });
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
   const onMq = () => onChange();
   mq.addEventListener("change", onMq);
