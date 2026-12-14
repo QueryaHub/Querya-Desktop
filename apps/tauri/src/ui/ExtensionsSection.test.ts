@@ -181,6 +181,20 @@ describe("ExtensionsSection (#2319)", () => {
     expect(wrapper.get("[data-testid='ext-incompatible']").text()).toContain("format 2");
   });
 
+  /// #2378 review: a MISSING schema must not collapse into "empty" —
+  /// the unknown reads explicitly.
+  it("reads a missing schema as unknown, not empty", async () => {
+    vi.mocked(extMarketplaceList).mockResolvedValue(
+      listing([], { parsed: 3, kept: 0, schema: undefined }),
+    );
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    expect(wrapper.get("[data-testid='ext-incompatible']").text()).toContain(
+      "unknown",
+    );
+  });
+
   it("keeps the drop reasons visible on an empty index", async () => {
     vi.mocked(extMarketplaceList).mockResolvedValue(
       listing([], {
