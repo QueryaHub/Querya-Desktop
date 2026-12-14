@@ -296,12 +296,9 @@ impl MongoSession {
 /// …) and a pasted 24-hex `_id` mean here what they mean in the explorer.
 fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> {
     match json.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => bson_of(raw)?
-            .as_document()
-            .cloned()
-            .ok_or_else(|| {
-                ConnectionError::invalid_config(format!("mongo {what} must be an object"))
-            }),
+        Some(raw) => bson_of(raw)?.as_document().cloned().ok_or_else(|| {
+            ConnectionError::invalid_config(format!("mongo {what} must be an object"))
+        }),
         None => Ok(Document::new()),
     }
 }
