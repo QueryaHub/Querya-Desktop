@@ -53,6 +53,11 @@ import ConnectionHome from "./ui/ConnectionHome.vue";
 const PreferencesDialog = defineAsyncComponent(
   () => import("./ui/PreferencesDialog.vue"),
 );
+// #2390: the Theme Studio dialog — App mounts it (dialog-over-dialog
+// z-index), the preferences Theme Studio card opens it.
+const ThemeStudioDialog = defineAsyncComponent(
+  () => import("./ui/ThemeStudioDialog.vue"),
+);
 const CommandPalette = defineAsyncComponent(() => import("./ui/CommandPalette.vue"));
 // #2379: the ambiguous-target picker (#892 parity) — renders on demand.
 const ConnectionPickerDialog = defineAsyncComponent(
@@ -110,6 +115,8 @@ const { surface } = storeToRefs(nav);
 
 const prefsOpen = ref(false);
 const paletteOpen = ref(false);
+/** #2390: the Theme Studio dialog mount. */
+const themeStudioOpen = ref(false);
 /** #2099: the rail section "Open Extension Manager" lands on. */
 const prefsInitialCategory = ref<string | undefined>(undefined);
 
@@ -882,6 +889,11 @@ onUnmounted(() => {
       :open-extension-panel="openExtensionPanel"
       :initial-category="prefsInitialCategory"
       @close="prefsOpen = false"
+      @open-theme-studio="themeStudioOpen = true"
+    />
+    <ThemeStudioDialog
+      :open="themeStudioOpen"
+      @close="themeStudioOpen = false"
     />
     <CommandPalette
       :open="paletteOpen"
