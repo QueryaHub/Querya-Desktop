@@ -433,9 +433,12 @@ mod tests {
 
             // The lazy backstop: a session that dies WITHOUT a stop command
             // leaves the cached tree until the next call errors — and that
-            // error evicts it.
+            // error evicts it. The password rides again: this reconnect is
+            // a REAL connect (the session was torn down), not the idempotent
+            // same-session return — clickhouse 403s a password-less one
+            // (CI round 3 read).
             drivers
-                .ensure_connected(&p, None)
+                .ensure_connected(&p, password.as_deref())
                 .await
                 .expect("reconnect for the dead-session probe");
             assert!(
