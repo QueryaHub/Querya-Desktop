@@ -826,8 +826,7 @@ impl QueryaMcpServer {
             .iter()
             .take(usize::try_from(limit).expect("u32 fits usize"))
         {
-            let parsed: serde_json::Value =
-                serde_json::from_str(raw).map_err(|e| e.to_string())?;
+            let parsed: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
             let shortened = shorten_mongo_value(&parsed);
             let size = serde_json::to_string(&shortened).map_or(0, |s| s.len());
             if !documents.is_empty() && total + size > MONGO_MAX_TOTAL_CHARS {
