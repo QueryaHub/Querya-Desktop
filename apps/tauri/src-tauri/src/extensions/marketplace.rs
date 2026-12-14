@@ -8,6 +8,7 @@
 //! install that the cache would have served.
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -41,6 +42,81 @@ pub struct MarketplaceEntry {
     pub sha256: String,
 }
 
+/// How the index document parsed (#2378): the tab distinguishes EMPTY
+/// (a real schema, zero kept) from BROKEN (the document itself failed)
+/// from INCOMPATIBLE (a foreign schema) — and the drop reasons stay
+/// visible instead of collapsing into "empty".
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexParseStats {
+    /// Entries the document carried.
+    pub parsed: usize,
+    /// Entries that survived the filter.
+    pub kept: usize,
+    /// One row per dropped entry — `{id or #index} — {reason}` (an
+    /// entry without an id drops as `#<index> — no id`).
+    pub dropped: Vec<String>,
+    /// The document's schema value, when it carried one.
+    pub schema: Option<i64>,
+    /// True when the document itself failed to parse into entries — the
+    /// index is BROKEN, not empty.
+    pub broken: bool,
+}
+
+/// The marketplace list surface (#2378): entries + the parse stats + the
+/// stale marker — a failed refresh keeps the LAST-GOOD index instead of
+/// emptying the tab.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceIndexListing {
+    pub entries: Vec<MarketplaceEntry>,
+    pub stats: IndexParseStats,
+    /// True when the fetch failed and the last-good index is shown.
+    pub stale: bool,
+}
+
+/// The last-good index document (#2378) — a successful fetch REPLACES
+/// it; a failed refresh falls back to it with the stale marker. The
+/// process lifetime is enough: the tab's empty state is per-session, and
+/// the cache exists to survive a single hiccup, not a restart.
+static LAST_GOOD_INDEX: Mutex<Option<Value>> = Mutex::new(None);
+
+/// Fetch the index document with one retry (M8 parity for the hop that
+/// fails MOST — the archive download already retried, the index hop did
+/// not, #2378). A successful fetch replaces the last-good document.
+pub async fn fetch_index(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let mut last = String::from("unknown error");
+    for attempt in 1..=DOWNLOAD_ATTEMPTS {
+        match client.get(url).send().await {
+            Ok(response) if response.status().is_success() => {
+                match response.json::<Value>().await {
+                    Ok(doc) => {
+                        *LAST_GOOD_INDEX.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(doc.clone());
+                        return Ok(doc);
+                    }
+                    Err(e) => last = format!("index is not JSON: {e}"),
+                }
+            }
+            Ok(response) => last = format!("HTTP {}", response.status()),
+            Err(e) => last = format!("GET {url}: {e}"),
+        }
+        if attempt < DOWNLOAD_ATTEMPTS {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    Err(format!("{last} (after {DOWNLOAD_ATTEMPTS} attempts)"))
+}
+
+/// The last-good index document, when a previous fetch stored one
+/// (#2378) — the failed-refresh fallback.
+pub fn last_good_index() -> Option<Value> {
+    LAST_GOOD_INDEX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 /// This machine's key in the index's `platforms` map (the same vocabulary
 /// the Flutter side uses: `<os>-<arch>` with darwin→macos and x64/arm64).
 pub fn platform_key() -> &'static str {
@@ -68,32 +144,53 @@ pub fn platform_key() -> &'static str {
 /// URL + checksum. One malformed entry never hides the rest (Flutter
 /// parity — the registry lists what it can).
 pub fn parse_index(doc: &Value, platform: &str) -> Vec<MarketplaceEntry> {
+    parse_index_with_stats(doc, platform).0
+}
+
+/// Parse with the stats (#2378): every drop carries its reason, and the
+/// document-level failures are distinguishable — a missing `extensions`
+/// array is BROKEN; a foreign schema is INCOMPATIBLE (the caller's
+/// error, surfaced through the empty list plus the schema row).
+pub fn parse_index_with_stats(
+    doc: &Value,
+    platform: &str,
+) -> (Vec<MarketplaceEntry>, IndexParseStats) {
+    let mut stats = IndexParseStats::default();
+    stats.schema = doc.get("schema").and_then(Value::as_i64);
     let Some(objects) = doc.get("extensions").and_then(Value::as_array) else {
-        return Vec::new();
+        stats.broken = true;
+        return (Vec::new(), stats);
     };
-    let schema = doc.get("schema").and_then(Value::as_i64);
-    if schema != Some(SUPPORTED_SCHEMA) {
-        // A foreign format is the caller's error — surfaced through the
-        // empty list plus a diagnostic row upstream.
-        return Vec::new();
+    stats.parsed = objects.len();
+    if stats.schema != Some(SUPPORTED_SCHEMA) {
+        return (Vec::new(), stats);
     }
     let mut out = Vec::new();
-    for entry in objects {
+    for (index, entry) in objects.iter().enumerate() {
         let Some(id) = entry.get("id").and_then(Value::as_str) else {
+            stats.dropped.push(format!("#{index} — no id"));
             continue;
         };
         if entry.get("yanked").and_then(Value::as_bool) == Some(true) {
+            stats.dropped.push(format!("{id} — yanked"));
             continue;
         }
         let Some(build) = entry.get("platforms").and_then(|p| p.get(platform)) else {
+            stats
+                .dropped
+                .push(format!("{id} — no build for {platform}"));
             continue;
         };
         let Some(download_url) = build.get("downloadUrl").and_then(Value::as_str) else {
+            stats.dropped.push(format!("{id} — no downloadUrl"));
             continue;
         };
         let sha256 = match build.get("sha256").and_then(Value::as_str) {
             Some(sha) if !sha.trim().is_empty() => sha.trim().to_owned(),
-            _ => continue,
+            _ => {
+                stats.dropped.push(format!("{id} — no sha256"));
+                continue;
+            }
         };
         out.push(MarketplaceEntry {
             id: id.to_owned(),
@@ -114,7 +211,8 @@ pub fn parse_index(doc: &Value, platform: &str) -> Vec<MarketplaceEntry> {
             sha256,
         });
     }
-    out
+    stats.kept = out.len();
+    (out, stats)
 }
 
 /// Download with one retry (M8): a blip fails the attempt, the backoff
@@ -223,6 +321,73 @@ fn report(on_progress: Option<super::installer::ProgressCb<'_>>, phase: &str, pe
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// #2378: every drop carries its reason — the tab distinguishes
+    /// empty from broken from incompatible, and the drops stay visible.
+    #[test]
+    fn the_parse_stats_carry_every_drop_reason() {
+        let doc = json!({
+            "schema": 1,
+            "extensions": [
+                {"id": "querya.good", "platforms": {"linux-x64": {"downloadUrl": "https://e.test/g.zip", "sha256": "abc"}}},
+                {"id": "querya.yanked", "yanked": true, "platforms": {"linux-x64": {"downloadUrl": "https://e.test/y.zip", "sha256": "d"}}},
+                {"id": "querya.other-platform", "platforms": {"windows-x64": {"downloadUrl": "https://e.test/o.zip", "sha256": "e"}}},
+                {"id": "querya.no-url", "platforms": {"linux-x64": {"sha256": "f"}}},
+                {"platforms": {"linux-x64": {"downloadUrl": "https://e.test/n.zip", "sha256": "1"}}},
+                {"id": "querya.no-sha", "platforms": {"linux-x64": {"downloadUrl": "https://e.test/s.zip", "sha256": " "}}}
+            ]
+        });
+        let (entries, stats) = parse_index_with_stats(&doc, "linux-x64");
+        assert_eq!(stats.parsed, 6);
+        assert_eq!(stats.kept, entries.len());
+        assert_eq!(stats.kept, 1);
+        assert!(stats.dropped.contains(&"querya.yanked — yanked".to_owned()));
+        assert!(stats
+            .dropped
+            .contains(&"querya.other-platform — no build for linux-x64".to_owned()));
+        assert!(stats
+            .dropped
+            .contains(&"querya.no-url — no downloadUrl".to_owned()));
+        assert!(stats.dropped.contains(&"#4 — no id".to_owned()));
+        assert!(stats
+            .dropped
+            .contains(&"querya.no-sha — no sha256".to_owned()));
+        assert!(!stats.broken);
+        assert_eq!(stats.schema, Some(1));
+    }
+
+    #[test]
+    fn broken_and_incompatible_documents_are_distinguishable() {
+        // BROKEN: the document carries no extensions array at all.
+        let broken = json!({"schema": 1});
+        let (_, stats) = parse_index_with_stats(&broken, "linux-x64");
+        assert!(stats.broken);
+        assert_eq!(stats.parsed, 0);
+        assert!(stats.dropped.is_empty());
+
+        // INCOMPATIBLE: a real document, a foreign schema.
+        let foreign = json!({"schema": 2, "extensions": [{"id": "q.x"}]});
+        let (entries, stats) = parse_index_with_stats(&foreign, "linux-x64");
+        assert!(!stats.broken);
+        assert_eq!(stats.schema, Some(2));
+        assert_eq!(stats.parsed, 1);
+        assert!(entries.is_empty());
+        assert!(stats.dropped.is_empty());
+    }
+
+    /// #2378: the last-good cache round-trips — a failed refresh falls
+    /// back to it (the static is module-private; the test owns it).
+    #[test]
+    fn the_last_good_cache_round_trips() {
+        let previous = last_good_index();
+        *LAST_GOOD_INDEX.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(json!({"schema": 1, "extensions": []}));
+        assert_eq!(
+            last_good_index(),
+            Some(json!({"schema": 1, "extensions": []}))
+        );
+        *LAST_GOOD_INDEX.lock().unwrap_or_else(|e| e.into_inner()) = previous;
+    }
 
     #[test]
     fn the_index_resolves_the_platform_build() {

@@ -1835,33 +1835,29 @@ pub async fn ext_install_marketplace(
 #[tauri::command]
 pub async fn ext_marketplace_list(
     index_url: Option<String>,
-) -> Result<Vec<crate::extensions::marketplace::MarketplaceEntry>, String> {
+) -> Result<crate::extensions::marketplace::MarketplaceIndexListing, String> {
+    use crate::extensions::marketplace::{
+        fetch_index, last_good_index, parse_index_with_stats, platform_key, MarketplaceIndexListing,
+    };
     let client = reqwest::Client::new();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("registry index: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("registry index: HTTP {}", response.status()));
-    }
-    let doc: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("registry index is not JSON: {e}"))?;
-    let entries = crate::extensions::marketplace::parse_index(
-        &doc,
-        crate::extensions::marketplace::platform_key(),
-    );
-    if entries.is_empty() && doc.get("schema").and_then(serde_json::Value::as_i64) != Some(1) {
-        return Err(format!(
-            "the registry uses index format {:?}; this Querya reads format 1",
-            doc.get("schema")
-        ));
-    }
-    Ok(entries)
+    // #2378: the index hop retries with the archive download, and a
+    // failed refresh falls back to the LAST-GOOD index with the stale
+    // marker instead of emptying the tab.
+    let (doc, stale) = match fetch_index(&client, &url).await {
+        Ok(doc) => (doc, false),
+        Err(fetch_err) => match last_good_index() {
+            Some(cached) => (cached, true),
+            None => return Err(fetch_err),
+        },
+    };
+    let (entries, stats) = parse_index_with_stats(&doc, platform_key());
+    Ok(MarketplaceIndexListing {
+        entries,
+        stats,
+        stale,
+    })
 }
 
 /// Remove one installed extension: the directory and its manifest go
