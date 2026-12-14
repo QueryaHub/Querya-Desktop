@@ -41,6 +41,10 @@ export type BuiltInDriverId =
 export type EditFields = {
   id?: string;
   folderId?: string | null;
+  /// #2101 follow-up: the edit form is host-mode — it never re-enters the
+  /// from-URL URI, so an edit carries the explicit `""` clear marker
+  /// (Flutter "do not resurrect a previous URI"). Absent = a create.
+  connectionString?: string;
 };
 
 export type SqliteConnectPayload = EditFields & {
@@ -185,7 +189,11 @@ const titleVerb = computed(() => (editMode.value ? "Edit" : "New"));
  * `profiles_connect_*` update the existing profile instead of creating. */
 function editFields(): EditFields {
   const c = props.initial;
-  return c ? { id: c.id, folderId: c.folderId ?? null } : {};
+  // The `""` clears the persisted URI on a host-mode edit — the form has
+  // no URI field to re-enter it with (#2101 follow-up).
+  return c
+    ? { id: c.id, folderId: c.folderId ?? null, connectionString: "" }
+    : {};
 }
 
 const overlayRef = ref<HTMLElement | null>(null);
