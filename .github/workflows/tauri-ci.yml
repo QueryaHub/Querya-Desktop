@@ -251,11 +251,21 @@ jobs:
           scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
           AFTER=$(stat -c%s "$TRIMMED")
           echo "AppImage: $BEFORE → $AFTER bytes"
-          # The encoder libs + duplicate soname chains are ~35 MB
-          # uncompressed; compression absorbs most of it, but the artifact
-          # must still come out smaller, never larger.
-          test "$AFTER" -lt "$BEFORE" || { echo "trim did not shrink the AppImage"; exit 1; }
-          mv "$TRIMMED" "$APPIMAGE"
+          # #2051's hard gate (the trimmed artifact must come out smaller,
+          # never larger) assumed ~35 MB of encoder-only libs in the bundle.
+          # Today's tree ships none (the delete step finds 0), what remains
+          # hard-linked compresses away, and the xz repack lands ~1 MB OVER
+          # the bundler's own artifact. The gate's INTENT survives as the
+          # replacement policy: the uploaded artifact is the SMALLER of the
+          # two, so a trim that stopped paying for itself can never inflate
+          # the release — and the echo keeps the margin visible if the
+          # encoder libs ever come back.
+          if [ "$AFTER" -lt "$BEFORE" ]; then
+            mv "$TRIMMED" "$APPIMAGE"
+          else
+            rm -f "$TRIMMED"
+            echo "trim did not shrink the AppImage — keeping the bundler's artifact"
+          fi
 
       - name: List bundle artifacts
         run: |
