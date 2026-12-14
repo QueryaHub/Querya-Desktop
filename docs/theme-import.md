@@ -52,6 +52,33 @@ Hex strings as in VS Code: `#RRGGBB`, `#RRGGBBAA`, `#RGB`, `#RGBA` (see
 
 Comments and trailing commas are stripped before parse (`stripJsonc`).
 
+## Include chains (Tauri)
+
+VS Code themes inherit from a base theme with `"include"` — a path relative
+to the *including* file, accepted as a string or an array of strings
+(later array entries override earlier ones). The Tauri app resolves the
+chain recursively; Flutter has **no** include handling, so a theme with zero
+own colors (Dark+) imports nearly empty there. This is a deliberate Tauri
+deviation: the single most likely "import looks broken" report of day one.
+
+- **Base merged first**: each layer is deep-merged under the one above it,
+  so the including theme's keys win. `colors` merges per key; arrays (like
+  `tokenColors`) and scalars are replaced wholesale — a child without
+  `tokenColors` keeps its base's.
+- **Depth cap**: at most **5** include hops (`INCLUDE_MAX_DEPTH`). A deeper
+  chain truncates with the nearest loaded base instead of walking forever.
+- **Cycle guard**: a file already on the chain ends resolution — the layers
+  merged so far are kept, so a mutual or self include loads instead of
+  hanging.
+- **Missing include**: a per-entry skip reason (`Include not found: "…"`),
+  never a crash — the same drop-reason culture as the registry scan (M5).
+
+Each layer is read through the Rust `themes_read` command; resolution itself
+is the TS loop `resolveThemeIncludes` (parser `includeChain.ts`), reached from
+the picker/store through `loadThemeFromPath`. Fixtures:
+`apps/tauri/fixtures/themes/dark_plus.json` + `dark_plus_base.json` — the
+zero-color child plus a base carrying the full 17-key palette.
+
 ## Preferences UI
 
 In **Preferences → Appearance**:
@@ -110,6 +137,7 @@ into the registry on load when present.
 |---------|----------------|------------|
 | Theme missing from picker after copy | Scan not run or file skipped as invalid | Click **Refresh themes**; verify `.json`/`.jsonc` and valid root object. Debug builds log skipped paths. |
 | Import fails immediately | Unsupported file or empty `colors` (VS Code) | Use VS Code theme JSON with a `colors` section, or Querya custom JSON per [theme-custom-json.md](theme-custom-json.md). |
+| Theme imports with preset colors | `include` chain base file missing or chain truncated | Copy the base `.json` next to the theme (the include path is relative to the including file); see [Include chains](#include-chains-tauri). |
 | JSONC import fails | Trailing commas/comments in strict JSON tool | Querya strips JSONC on import; ensure the file still has a single root object after stripping. |
 | *Selected theme failed to load. Using Querya Dark.* on startup | Selected file deleted or corrupted | Replace or remove the file; select a working theme. See [theme-custom-json.md](theme-custom-json.md#troubleshooting). |
 | Picker slow with many themes | Large registry list | Expected: picker uses `ListView.builder` and search; report regressions if opening Preferences lags with 50+ themes. |
