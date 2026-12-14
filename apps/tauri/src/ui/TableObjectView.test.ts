@@ -31,6 +31,11 @@ vi.mock("../api/extensions", () => ({
   extDriverObjectMetadata: vi.fn(),
 }));
 
+// The relations tab's vue-flow stack stays out of the queue test.
+vi.mock("./erd/ErdView.vue", () => ({
+  default: { name: "ErdView", render: () => null },
+}));
+
 const mem = new Map<string, string>();
 (globalThis as Record<string, unknown>).localStorage = {
   getItem: (k: string) => mem.get(k) ?? null,
@@ -176,6 +181,57 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(fb.text()).toContain("MergeTree");
     expect(fb.text()).toContain("Server stats");
     expect(fb.text()).not.toContain("Capabilities");
+  });
+
+  it("a re-triggered load still renders the card — the queue re-runs for the newer generation", async () => {
+    // The resource bound (security review r4): the fallback batches run
+    // SERIALIZED, and a re-trigger while one is in flight must not
+    // leave the card-less view — the queued batch re-runs for the
+    // newer generation once the stale one drains.
+    vi.mocked(dbDescribeObject).mockRejectedValue({
+      kind: "driver",
+      driver: "clickhouse",
+      message: "the driver does not serve db.getTableSchema",
+    });
+    // Assigned by the first extDriverServerStats call (batch 1); each
+    // call re-arms it, so the test resolves one batch at a time.
+    let statsGate!: (v: Record<string, unknown>) => void;
+    vi.mocked(extDriverServerStats).mockImplementation(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          statsGate = resolve;
+        }),
+    );
+    vi.mocked(extDriverCapabilities).mockResolvedValue({
+      supportsMutations: true,
+    });
+    vi.mocked(extDriverObjectMetadata).mockResolvedValue({
+      engine: "MergeTree",
+    });
+
+    const wrapper = await mountView();
+    // Batch 1 is in flight with its stats call pending.
+    await flushPromises();
+    expect(extDriverServerStats).toHaveBeenCalledOnce();
+
+    // The tab round-trip re-triggers the load (gen 2) — the queued
+    // batch waits for batch 1 to drain.
+    const nav = useShellNavStore();
+    nav.objectTab = "relations";
+    await flushPromises();
+    nav.objectTab = "data";
+    await flushPromises();
+    expect(extDriverServerStats).toHaveBeenCalledOnce(); // serialized — no second batch yet
+
+    statsGate({ serverVersion: "24.8.1" }); // batch 1 drains (stale → dropped)
+    await flushPromises();
+    expect(extDriverServerStats).toHaveBeenCalledTimes(2); // the queued batch runs
+    statsGate({ serverVersion: "24.8.1" }); // batch 2 drains
+    await flushPromises();
+
+    const fb = wrapper.get('[data-testid="driver-fallback"]');
+    expect(fb.text()).toContain("Server stats");
+    expect(fb.text()).toContain("MergeTree");
   });
 
   it("a served schema keeps the happy path — no notice, no fallback calls", async () => {
