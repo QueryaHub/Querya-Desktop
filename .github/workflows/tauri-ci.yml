@@ -170,8 +170,9 @@ jobs:
 
       - name: Start Redis for the live database tests
         # #2270: the keyspace/db-targeting live tests need a server; without
-        # one they skip and CI proves nothing (the MySQL step gates the same
-        # way). No seed: the tests write and delete their own keys.
+        # one they fail closed (#2373) and CI proves nothing (the MySQL step
+        # gates the same way). No seed: the tests write and delete their
+        # own keys.
         timeout-minutes: 3
         run: |
           docker run -d --name redis-live -p 6379:6379 redis:7-alpine
@@ -183,6 +184,36 @@ jobs:
             sleep 2
           done
           docker logs redis-live
+          exit 1
+
+      - name: Start MongoDB for the live tests
+        # #2373: the mongo live test (ping → list_databases → list_collections
+        # → find against the seeded querya db) needs a server; without one it
+        # skipped and CI proved nothing about the mongo path (the redis step
+        # gates the same way). Credentials mirror docker/docker-compose.yml's
+        # mongo service (querya/querya, auth source admin); the dev-stack init
+        # seed is mounted so the `users` collection the test asserts exists.
+        # The wait loop is an authed mongosh probe — the entrypoint's temporary
+        # auth-less server answers pings before the root user and the seed
+        # exist, and the seeded-count check fails until both are in place.
+        timeout-minutes: 5
+        run: |
+          docker run -d --name mongo-live -p 27017:27017 \
+            -e MONGO_INITDB_ROOT_USERNAME=querya \
+            -e MONGO_INITDB_ROOT_PASSWORD=querya \
+            -v "$GITHUB_WORKSPACE/docker/mongo/init:/docker-entrypoint-initdb.d:ro" \
+            mongo:7
+          for _ in $(seq 1 60); do
+            if docker exec mongo-live mongosh --quiet -u querya -p querya \
+                 --authenticationDatabase admin \
+                 --eval "db.getSiblingDB('querya').users.countDocuments({}) >= 1 || quit(1)" \
+                 >/dev/null 2>&1; then
+              echo "MongoDB is up and seeded"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs mongo-live
           exit 1
 
       - name: Start ClickHouse for the live driver tests

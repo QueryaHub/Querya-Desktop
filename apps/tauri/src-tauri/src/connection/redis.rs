@@ -789,6 +789,17 @@ mod tests {
         }
     }
 
+    /// Fail-closed live session (#2373): a connect error must fail the test
+    /// loudly — silent skips once hid the container-less CI run. The
+    /// QUERYA_SKIP_REDIS escape hatch for local runs without Docker is
+    /// checked by `skip_live()` before any test reaches this.
+    fn live_session() -> RedisSession {
+        match open_redis(live_params()) {
+            Ok(s) => s,
+            Err(e) => panic!("redis live test: connect failed: {e}"),
+        }
+    }
+
     #[test]
     fn open_rejects_empty_host() {
         let result = open_redis(RedisConnectParams {
@@ -865,13 +876,7 @@ mod tests {
         if skip_live() {
             return;
         }
-        let session = match open_redis(live_params()) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("skip redis live test (connect failed: {e})");
-                return;
-            }
-        };
+        let session = live_session();
         let rows = session.keyspace().unwrap();
         assert!(rows.len() >= 2, "keyspace rows: {rows:?}");
         assert_eq!(rows[0].db, 0);
@@ -946,13 +951,7 @@ mod tests {
         if skip_live() {
             return;
         }
-        let session = match open_redis(live_params()) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("skip redis live test (connect failed: {e})");
-                return;
-            }
-        };
+        let session = live_session();
         assert_eq!(session.ping().unwrap().to_uppercase(), "PONG");
 
         let key = format!("querya:test:{}", uuid::Uuid::new_v4());
@@ -1024,13 +1023,7 @@ mod tests {
         if skip_live() {
             return;
         }
-        let session = match open_redis(live_params()) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("skip redis live test (connect failed: {e})");
-                return;
-            }
-        };
+        let session = live_session();
         let str_key = format!("querya:pt:{}", uuid::Uuid::new_v4());
         session.set(None, &str_key, "v").unwrap();
         session
@@ -1093,13 +1086,7 @@ mod tests {
         if skip_live() {
             return;
         }
-        let session = match open_redis(live_params()) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("skip redis live test (connect failed: {e})");
-                return;
-            }
-        };
+        let session = live_session();
         let key = "querya:2278:hash";
         let setup: ConnectionResult<()> = session.with_connection(|c| {
             let _: () = redis::cmd("DEL")
