@@ -65,10 +65,15 @@ export function loadThemeFromRaw(
  * layer reads as a per-entry skip reason. This is what makes a zero-color
  * theme like Dark+ import with its base's full palette (Flutter has no
  * include handling and imports it nearly empty).
+ *
+ * `rootDir` is the themes root the chain is contained in (#2441): an
+ * include that resolves outside it is a per-entry skip reason, never a
+ * read of a file beyond the catalog.
  */
 export async function loadThemeFromPath(
   path: string,
   readFile: ThemeFileReader,
+  rootDir: string,
 ): Promise<ThemeLoadResult> {
   let raw: string;
   try {
@@ -85,7 +90,7 @@ export async function loadThemeFromPath(
         "Theme file could not be parsed (invalid JSON or missing required fields).",
     };
   }
-  const chain = await resolveThemeIncludes(path, raw, readFile);
+  const chain = await resolveThemeIncludes(path, raw, readFile, rootDir);
   if (!chain.ok) return { ok: false, message: chain.reason };
   const merged = scanThemeFile(chain.raw, { fileName }) ?? definition;
   return loadThemeFromRaw(chain.raw, merged);
