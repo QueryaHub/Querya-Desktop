@@ -318,17 +318,22 @@ defineExpose({ loadInstalled, loadCatalog });
       <p v-if="catalogError" class="msg msg--bad" role="alert">
         The catalog could not load: {{ catalogError }}
       </p>
+      <template v-else>
       <!-- #2378: a failed refresh keeps the last-good index — the stale
-           marker says so instead of the tab pretending it is fresh. -->
+           marker says so instead of the tab pretending it is fresh. The
+           marker rides ALONGSIDE the shape diagnostics: a stale cached
+           document can itself be broken/incompatible, and hiding that
+           behind the marker would re-create the original "one empty"
+           (#2378 review). -->
       <p
-        v-else-if="catalogStale"
+        v-if="catalogStale"
         class="hint"
         data-testid="ext-stale"
         role="status"
       >
         Showing the last-good index — the refresh failed.
       </p>
-      <p v-else-if="catalogStats?.broken" class="msg msg--bad" data-testid="ext-broken" role="alert">
+      <p v-if="catalogStats?.broken" class="msg msg--bad" data-testid="ext-broken" role="alert">
         The registry index is broken — no extensions array in the
         document.
       </p>
@@ -351,6 +356,7 @@ defineExpose({ loadInstalled, loadCatalog });
           dropped: {{ catalogStats.dropped.join(" · ") }})</span
         >
       </p>
+      </template>
       <ul v-if="catalog.length" class="cards">
         <li
           v-for="entry in catalog"
