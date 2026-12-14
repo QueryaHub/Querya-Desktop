@@ -2296,6 +2296,94 @@ pub async fn ext_uninstall(
     crate::extensions::installer::uninstall(&root, &id)
 }
 
+// ── Themes (#2387) ────────────────────────────────────────────────
+// The Rust surface behind the PreferencesDialog theme actions: the scan
+// gate (drops WITH reasons), the read (the #2386 include-chain and the
+// theme builder ride on it), the copy import and the HTTPS install.
+
+/// The themes root — the SAME resolution the scan uses (the extensions
+/// registry's shape: `QUERYA_THEMES_DIR` → `~/.querya/themes`), so
+/// import and discovery never disagree about a location.
+fn themes_root() -> Result<std::path::PathBuf, String> {
+    crate::themes::registry::themes_directory()
+        .ok_or_else(|| "no themes directory (HOME and USERPROFILE are unset)".to_owned())
+}
+
+/// The theme catalog (#2387): every `.json`/`.jsonc` theme under the
+/// themes directory, broken files skipped PER ENTRY with their reason
+/// (M5 culture). A missing directory is the first run — an empty scan,
+/// not an error.
+#[tauri::command]
+pub fn themes_list() -> crate::themes::registry::ThemeScan {
+    crate::themes::registry::themes_directory()
+        .map(|root| crate::themes::registry::scan_directory(&root))
+        .unwrap_or_default()
+}
+
+/// Read one theme file's raw content — the TS parser (#2383) and the
+/// include-chain resolution (#2386) ride on it. A missing file is an
+/// error the caller turns into a per-entry skip reason, never a crash.
+#[tauri::command]
+pub fn themes_read(path: String) -> Result<String, String> {
+    crate::themes::registry::read_theme_file(&path)
+}
+
+/// Import one picked theme file into the themes directory (#2387): the
+/// scan gate + slug naming + content-hash dedupe + id-collision suffixes
+/// (the `importThemeFile` contract).
+#[tauri::command]
+pub fn themes_copy(path: String) -> Result<crate::themes::registry::ThemeEntry, String> {
+    let source = std::path::PathBuf::from(&path);
+    let file_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    crate::themes::import::import_theme_file(&source, file_name.as_deref())
+}
+
+/// Install a theme from a remote URL (#2387): HTTPS policy, required
+/// SHA-256 (argument or `?sha256=`), one-retry download, fail-closed
+/// verify, then the SAME import as the picker. The progress rides the
+/// "themes-install-progress" event (the ext-install-progress shape).
+#[tauri::command]
+pub async fn themes_install_url(
+    app: tauri::AppHandle,
+    url: String,
+    sha256: Option<String>,
+) -> Result<crate::themes::registry::ThemeEntry, String> {
+    let root = themes_root()?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let app_handle = app.clone();
+    crate::themes::remote::install_from_url(
+        &url,
+        sha256.as_deref(),
+        &root,
+        Some(&move |phase, percent| {
+            emit_themes_progress(&app_handle, phase, percent)
+        }),
+    )
+    .await
+}
+
+/// The themes directory (#2387 done-when: the open-folder button) —
+/// created on first reveal, so the button works on a fresh install too.
+#[tauri::command]
+pub fn themes_dir() -> Result<String, String> {
+    let root = themes_root()?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    Ok(root.display().to_string())
+}
+
+fn emit_themes_progress(app: &tauri::AppHandle, phase: &str, percent: f64) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "themes-install-progress",
+        InstallProgress {
+            phase: phase.to_owned(),
+            percent,
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
