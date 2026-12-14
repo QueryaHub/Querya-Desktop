@@ -810,6 +810,8 @@ impl QueryaMcpServer {
                 args.filter.as_ref().map(ToString::to_string).as_deref(),
                 args.sort.as_ref().map(ToString::to_string).as_deref(),
                 Some(i64::from(limit) + 1),
+                // The MCP tool pages by limit only (#2090 added skip).
+                None,
             )
             .map_err(|e| e.to_string())?;
         let cut = found.documents.len() as u32 > limit;
@@ -825,7 +827,7 @@ impl QueryaMcpServer {
             .take(usize::try_from(limit).expect("u32 fits usize"))
         {
             let parsed: serde_json::Value =
-                serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+                serde_json::from_str(raw).map_err(|e| e.to_string())?;
             let shortened = shorten_mongo_value(&parsed);
             let size = serde_json::to_string(&shortened).map_or(0, |s| s.len());
             if !documents.is_empty() && total + size > MONGO_MAX_TOTAL_CHARS {
