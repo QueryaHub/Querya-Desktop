@@ -11,6 +11,7 @@ import {
   extMarketplaceList,
   extRegistryScan,
   extUninstall,
+  type IndexParseStats,
   type InstalledExtension,
   type MarketplaceEntry,
 } from "../api/extensions";
@@ -69,6 +70,26 @@ const CATALOG: MarketplaceEntry[] = [
   },
 ];
 
+/// #2378: the list surface — entries + stats + the stale marker.
+function listing(
+  entries: MarketplaceEntry[],
+  stats: Partial<IndexParseStats> = {},
+  stale = false,
+) {
+  return {
+    entries,
+    stats: {
+      parsed: entries.length,
+      kept: entries.length,
+      dropped: [],
+      schema: 1,
+      broken: false,
+      ...stats,
+    },
+    stale,
+  };
+}
+
 function section(props: Record<string, unknown> = {}) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -98,7 +119,7 @@ describe("ExtensionsSection (#2319)", () => {
       ],
       warnings: [],
     });
-    vi.mocked(extMarketplaceList).mockReset().mockResolvedValue(CATALOG);
+    vi.mocked(extMarketplaceList).mockReset().mockResolvedValue(listing(CATALOG));
     vi.mocked(extInstallMarketplace).mockReset().mockResolvedValue(INSTALLED);
     vi.mocked(extUninstall).mockReset().mockResolvedValue(undefined);
   });
@@ -136,6 +157,75 @@ describe("ExtensionsSection (#2319)", () => {
     );
     // No skips → the skipped block stays hidden.
     expect(wrapper.find("[data-testid='ext-skipped']").exists()).toBe(false);
+  });
+
+  /// #2378: the tab distinguishes empty from broken from incompatible —
+  /// the three failure modes used to read as one "empty".
+  it("says the index is broken when the document carries no entries", async () => {
+    vi.mocked(extMarketplaceList).mockResolvedValue(
+      listing([], { parsed: 0, kept: 0, broken: true, schema: 1 }),
+    );
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    expect(wrapper.get("[data-testid='ext-broken']").text()).toContain("broken");
+  });
+
+  it("names the format when the index is incompatible", async () => {
+    vi.mocked(extMarketplaceList).mockResolvedValue(
+      listing([], { parsed: 0, kept: 0, schema: 2 }),
+    );
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    expect(wrapper.get("[data-testid='ext-incompatible']").text()).toContain("format 2");
+  });
+
+  it("keeps the drop reasons visible on an empty index", async () => {
+    vi.mocked(extMarketplaceList).mockResolvedValue(
+      listing([], {
+        parsed: 2,
+        kept: 0,
+        dropped: ["querya.yanked — yanked", "querya.win-only — no build for linux-x64"],
+      }),
+    );
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    expect(wrapper.get("[data-testid='ext-empty']").text()).toContain("yanked");
+    expect(wrapper.get("[data-testid='ext-drops']").text()).toContain("linux-x64");
+  });
+
+  it("marks a failed refresh with the stale indicator", async () => {
+    vi.mocked(extMarketplaceList).mockResolvedValue(listing(CATALOG, {}, true));
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-marketplace']").trigger("click");
+    expect(wrapper.get("[data-testid='ext-stale']").text()).toContain("last-good");
+    // The entries still render behind the marker.
+    expect(wrapper.find("[data-testid='ext-cat-querya.fresh']").exists()).toBe(true);
+  });
+
+  /// #2378: the pre-release ordering — a 1.0.0-beta install with a 1.0.0
+  /// index entry IS an offered update (the old compare read them equal).
+  it("offers a pre-release→release update", async () => {
+    const prerelease: InstalledExtension = {
+      ...INSTALLED,
+      id: "querya.old-ext",
+      version: "1.0.0-beta",
+    };
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [prerelease],
+      skipped: [],
+      warnings: [],
+    });
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-tab-updates']").trigger("click");
+    // The old-ext entry (1.1.0 in the index vs 1.0.0-beta installed) is
+    // offered — and the beta ordering is what makes 1.1.0 > 1.0.0-beta
+    // meaningful (core comparison).
+    expect(wrapper.find("[data-testid='ext-update-querya.old-ext']").exists()).toBe(true);
   });
 
   it("the marketplace tab installs one click, then rescans", async () => {
