@@ -340,6 +340,28 @@ describe("document CRUD (#2090)", () => {
     expect(wrapper.find("[data-testid='mongo-table-edit']").exists()).toBe(false);
   });
 
+  it("reports a write that matched nothing", async () => {
+    // The document was deleted while the editor was open — the 0 must not
+    // read as a successful save.
+    vi.mocked(mongoReplaceDocument).mockResolvedValue(0);
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-row-0']").trigger("click");
+    await wrapper.get("[data-testid='mongo-table-edit']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='mongo-document-error']").text()).toContain(
+      "No document matched",
+    );
+    // The dialog stays open for a corrected retry.
+    expect(wrapper.find("[data-testid='mongo-document-dialog']").exists()).toBe(
+      true,
+    );
+  });
+
   it("deletes after the confirm dialog", async () => {
     vi.useFakeTimers();
     const wrapper = await mountBrowser();
