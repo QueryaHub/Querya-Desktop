@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::{strip_userinfo, with_password};
 use futures_util::TryStreamExt;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, oid::ObjectId, Bson, Document};
 use mongodb::options::{ClientOptions, FindOptions, Tls, TlsOptions};
 use mongodb::Client;
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,7 @@ impl MongoSession {
         filter_json: Option<&str>,
         sort_json: Option<&str>,
         limit: Option<i64>,
+        skip: Option<i64>,
     ) -> ConnectionResult<MongoFindResult> {
         let db = database.trim();
         let coll = collection.trim();
@@ -135,6 +136,8 @@ impl MongoSession {
         let limit = limit
             .unwrap_or(DEFAULT_FIND_LIMIT)
             .clamp(1, DEFAULT_FIND_LIMIT);
+        // #2090: pagination — a negative skip is the first page, not an error.
+        let skip = skip.unwrap_or(0).max(0);
 
         let filter = parse_document(filter_json, "filter")?;
         // An absent sort is an empty document — natural order, as before.
@@ -147,7 +150,11 @@ impl MongoSession {
             let db = db.to_owned();
             let coll = coll.to_owned();
             runtime::block_on_handed_off(async move {
-                let options = FindOptions::builder().limit(limit).sort(sort).build();
+                let options = FindOptions::builder()
+                    .limit(limit)
+                    .sort(sort)
+                    .skip(skip as u64)
+                    .build();
                 let mut cursor = client
                     .database(&db)
                     .collection::<Document>(&coll)
@@ -163,7 +170,7 @@ impl MongoSession {
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?
                 {
-                    let json = bson_document_to_json(&doc)?;
+                    let json = bson_to_ejson(Bson::Document(doc))?;
                     documents.push(json);
                 }
                 let truncated = documents.len() as i64 >= limit;
@@ -175,21 +182,16 @@ impl MongoSession {
         })
     }
 
-    /// #2097: count the documents matching `filter_json` (all of them
-    /// without it) — the `count_documents` MCP tool's backend.
+    /// Count the documents matching `filter_json` (all of them without it)
+    /// — the `count_documents` MCP tool's backend (#2097) and the explorer's
+    /// pagination total (#2090, Flutter `MongoDocumentsView._count` parity).
     pub fn count(
         &self,
         database: &str,
         collection: &str,
         filter_json: Option<&str>,
     ) -> ConnectionResult<i64> {
-        let db = database.trim();
-        let coll = collection.trim();
-        if db.is_empty() || coll.is_empty() {
-            return Err(ConnectionError::invalid_config(
-                "mongo database and collection are required",
-            ));
-        }
+        let (db, coll) = target(database, collection)?;
         let filter = parse_document(filter_json, "filter")?;
         self.with_client(|client| {
             let client = client.clone();
@@ -206,21 +208,116 @@ impl MongoSession {
             })
         })
     }
+
+    /// #2090: insert one document — returns the new `_id` as Extended JSON.
+    pub fn insert_document(
+        &self,
+        database: &str,
+        collection: &str,
+        document_json: &str,
+    ) -> ConnectionResult<String> {
+        let (db, coll) = target(database, collection)?;
+        let document = document_of(document_json)?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .insert_one(document)
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    .and_then(|r| bson_to_ejson(r.inserted_id).map(|raw| raw.get().to_owned()))
+            })
+        })
+    }
+
+    /// #2090: replace the document matching `filter_json` with
+    /// `document_json` — the edit path, Flutter
+    /// `mongoFullDocumentReplacement` (a whole-document `replaceOne`, so a
+    /// key the user dropped is dropped, not `$set`-merged).
+    pub fn replace_document(
+        &self,
+        database: &str,
+        collection: &str,
+        filter_json: Option<&str>,
+        document_json: &str,
+    ) -> ConnectionResult<u64> {
+        let (db, coll) = target(database, collection)?;
+        let filter = parse_document(filter_json, "filter")?;
+        let document = document_of(document_json)?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .replace_one(filter, document)
+                    .await
+                    .map(|r| r.modified_count)
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
+
+    /// #2090: delete one document matching `filter_json` — the row's
+    /// Delete action, Flutter `deleteOne({_id})` parity.
+    pub fn delete_document(
+        &self,
+        database: &str,
+        collection: &str,
+        filter_json: Option<&str>,
+    ) -> ConnectionResult<u64> {
+        let (db, coll) = target(database, collection)?;
+        let filter = parse_document(filter_json, "filter")?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .delete_one(filter)
+                    .await
+                    .map(|r| r.deleted_count)
+>>>>>>> 133c1acf (feat(tauri-mongo): document explorer — table/tree/JSON views, typed EJSON, paging, CRUD (#2090))
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
 }
 
 /// #2097: a JSON document argument → BSON; `None`/blank → the empty document.
+///
+/// #2090: the parse goes through `bson_of`, so Extended JSON (`$oid`, `$date`,
+/// …) and a pasted 24-hex `_id` mean here what they mean in the explorer.
 fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> {
     match json.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let v: JsonValue = serde_json::from_str(raw).map_err(|e| {
-                ConnectionError::invalid_config(format!("invalid mongo {what} JSON: {e}"))
-            })?;
-            mongodb::bson::to_document(&v).map_err(|e| {
-                ConnectionError::invalid_config(format!("mongo {what} must be an object: {e}"))
-            })
-        }
+        Some(raw) => bson_of(raw)?
+            .as_document()
+            .cloned()
+            .ok_or_else(|| {
+                ConnectionError::invalid_config(format!("mongo {what} must be an object"))
+            }),
         None => Ok(Document::new()),
     }
+}
+
+/// #2090: the shared db/collection guard for the CRUD commands.
+fn target<'a>(database: &'a str, collection: &'a str) -> ConnectionResult<(&'a str, &'a str)> {
+    let db = database.trim();
+    let coll = collection.trim();
+    if db.is_empty() || coll.is_empty() {
+        return Err(ConnectionError::invalid_config(
+            "mongo database and collection are required",
+        ));
+    }
+    Ok((db, coll))
 }
 
 impl ConnectionSession for MongoSession {
@@ -424,16 +521,54 @@ fn urlencoding_user(s: &str) -> String {
 
 /// #2292 R10: bson straight into the JSON string — no per-document Value
 /// tree between the driver and the wire.
-fn bson_document_to_json(doc: &Document) -> ConnectionResult<Box<serde_json::value::RawValue>> {
-    let s = serde_json::to_string(doc)
+///
+/// #2090: the JSON is **relaxed Extended JSON**, the wire shape the table /
+/// tree views read their BSON types from: an ObjectId is `{"$oid": …}`
+/// again instead of a bare hex string indistinguishable from a plain one
+/// (Flutter parity: `mongo_ejson.dart` + `mongo_value_display.dart`).
+///
+/// shortcut: Int64 rides as a JSON number, so a long past 2^53 loses its
+/// low digits once JS parses it; go canonical EJSON if long fidelity bites.
+fn bson_to_ejson(bson: Bson) -> ConnectionResult<Box<serde_json::value::RawValue>> {
+    let value = bson.into_relaxed_extjson();
+    let s = serde_json::to_string(&value)
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
     serde_json::value::RawValue::from_string(s)
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
 }
 
+/// #2090: Extended JSON (relaxed or canonical) → BSON — the direction the
+/// editor's `$oid` / `$date` / `$binary` round trip needs.
+fn bson_of(raw: &str) -> ConnectionResult<Bson> {
+    let value: JsonValue = serde_json::from_str(raw)
+        .map_err(|e| ConnectionError::invalid_config(format!("invalid mongo JSON: {e}")))?;
+    let mut bson = Bson::try_from(value).map_err(|e| {
+        ConnectionError::invalid_config(format!("mongo JSON must be Extended JSON: {e}"))
+    })?;
+    // Flutter `mongoFilterFromJson` parity: a pasted 24-char hex `_id` is
+    // an ObjectId, not a string that matches nothing.
+    if let Bson::Document(document) = &mut bson {
+        if let Some(Bson::String(id)) = document.get("_id") {
+            if let Ok(oid) = ObjectId::parse_str(id) {
+                document.insert("_id", Bson::ObjectId(oid));
+            }
+        }
+    }
+    Ok(bson)
+}
+
+/// An inserted / replacement document: always required.
+fn document_of(raw: &str) -> ConnectionResult<Document> {
+    bson_of(raw)?
+        .as_document()
+        .cloned()
+        .ok_or_else(|| ConnectionError::invalid_config("mongo document must be an object"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     fn skip_live() -> bool {
         if std::env::var_os("QUERYA_SKIP_MONGO").is_some() {
@@ -520,6 +655,85 @@ mod tests {
         }
     }
 
+    /// #2090: the wire is relaxed Extended JSON — every BSON type the
+    /// explorer renders carries its `$`-tag again instead of flattening into
+    /// the plain-JSON look-alike (Flutter `mongo_ejson.dart` parity).
+    /// Pure: no live server.
+    #[test]
+    fn documents_cross_the_wire_as_typed_ejson() {
+        let document = doc! {
+            "_id": ObjectId::parse_str("507f1f77bcf86cd799439011").unwrap(),
+            "oid_field": ObjectId::parse_str("507f1f77bcf86cd799439012").unwrap(),
+            "bin": mongodb::bson::Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: vec![0xde, 0xad, 0xbe, 0xef],
+            },
+            "regex": mongodb::bson::Regex {
+                pattern: "^querya".into(),
+                options: "i".into(),
+            },
+            "dec": mongodb::bson::Decimal128::from_str("12345678901234.5678").unwrap(),
+            "date": mongodb::bson::DateTime::parse_rfc3339_str("2025-08-26T10:30:00Z").unwrap(),
+            "long": 9_223_372_036_854_775_807i64,
+        };
+        let json = bson_to_ejson(Bson::Document(document)).unwrap();
+        let json = json.get();
+        assert!(
+            json.contains(r#""_id":{"$oid":"507f1f77bcf86cd799439011"}"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""$oid":"507f1f77bcf86cd799439012""#),
+            "{json}"
+        );
+        // Binary keeps its base64 payload AND its subtype.
+        assert!(
+            json.contains(r#""$binary":{"base64":"3q2+7w==","subType":"00"}"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""$regularExpression":{"pattern":"^querya","options":"i"}"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""$numberDecimal":"12345678901234.5678""#),
+            "{json}"
+        );
+        assert!(json.contains(r#""$date":"2025-08-26T10:30:00Z""#), "{json}");
+        // Relaxed EJSON: a long rides as a JSON number (documented shortcut).
+        assert!(json.contains("9223372036854775807"), "{json}");
+    }
+
+    /// #2090: a pasted 24-char hex `_id` is an ObjectId, not a string that
+    /// matches nothing — Flutter `mongoFilterFromJson` parity.
+    #[test]
+    fn filters_wrap_a_hex_id_and_keep_everything_else() {
+        let parse = |raw: Option<&str>| parse_document(raw, "filter");
+        let wrapped = parse(Some(r#"{"_id":"507f1f77bcf86cd799439011"}"#)).unwrap();
+        assert!(
+            matches!(wrapped.get("_id"), Some(Bson::ObjectId(_))),
+            "{wrapped:?}"
+        );
+        // An explicit `$oid` survives the same path, and a short string is
+        // left alone (it is a real string id).
+        let explicit = parse(Some(r#"{"_id":{"$oid":"507f1f77bcf86cd799439011"}}"#)).unwrap();
+        assert!(matches!(explicit.get("_id"), Some(Bson::ObjectId(_))));
+        let short = parse(Some(r#"{"_id":"abc"}"#)).unwrap();
+        assert!(matches!(short.get("_id"), Some(Bson::String(_))));
+        // No filter at all is the empty document; a non-object filter errors.
+        assert!(parse(None).unwrap().is_empty());
+        assert!(parse(Some(r#""nope""#)).is_err());
+        assert!(parse(Some("{")).is_err());
+    }
+
+    /// #2090: an inserted / replacement document must be an object.
+    #[test]
+    fn documents_must_be_objects() {
+        assert!(document_of(r#"{"a":1}"#).unwrap().contains_key("a"));
+        assert!(document_of(r#"[1,2]"#).is_err());
+        assert!(document_of("nope").is_err());
+    }
+
     #[test]
     fn live_ping_list_find() {
         if skip_live() {
@@ -542,9 +756,97 @@ mod tests {
             "expected users in {cols:?}"
         );
         let found = session
-            .find("querya", "users", None, None, Some(5))
+            .find("querya", "users", None, None, Some(5), None)
             .unwrap();
         assert!(!found.documents.is_empty(), "users should have docs");
+
+        live_pagination(&session);
+        live_typed_documents(&session);
+        live_document_crud(&session);
         session.disconnect().unwrap();
+    }
+
+    /// #2090: skip/limit paging over the 100 seeded `users` — a second page
+    /// is a different slice, and the count backs the pager's total.
+    fn live_pagination(session: &MongoSession) {
+        let total = session.count("querya", "users", None).unwrap();
+        assert_eq!(total, 100, "the seed inserts 100 users");
+        let first = session
+            .find("querya", "users", None, None, Some(10), Some(0))
+            .unwrap();
+        let second = session
+            .find("querya", "users", None, None, Some(10), Some(10))
+            .unwrap();
+        assert_eq!(first.documents.len(), 10);
+        assert_eq!(second.documents.len(), 10);
+        assert_ne!(
+            first.documents.iter().map(|d| d.get()).collect::<Vec<_>>(),
+            second.documents.iter().map(|d| d.get()).collect::<Vec<_>>(),
+            "skip must page"
+        );
+        // A past-the-end page is empty and untruncated.
+        let tail = session
+            .find("querya", "users", None, None, Some(10), Some(95))
+            .unwrap();
+        assert_eq!(tail.documents.len(), 5);
+        assert!(!tail.truncated);
+        // A filter reaches the count too.
+        let admins = session
+            .count("querya", "users", Some(r#"{"role":"admin"}"#))
+            .unwrap();
+        assert_eq!(admins, 20, "every 5th seeded user is an admin");
+    }
+
+    /// #2090: the seeded `types_showcase` document crosses the wire typed —
+    /// the ObjectId / Decimal / Binary / regex / date the explorer renders.
+    fn live_typed_documents(session: &MongoSession) {
+        let found = session
+            .find("querya", "types_showcase", None, None, Some(1), None)
+            .unwrap();
+        let json = found.documents.first().unwrap().get();
+        assert!(json.contains(r#""$oid":""#), "{json}");
+        assert!(
+            json.contains(r#""$numberDecimal":"12345678901234.5678""#),
+            "{json}"
+        );
+        assert!(json.contains(r#""$binary":{"base64""#), "{json}");
+        assert!(
+            json.contains(r#""$regularExpression":{"pattern":"^querya","options":"i"}"#),
+            "{json}"
+        );
+        assert!(json.contains(r#""$date":"2026-08-26T10:30:00Z""#), "{json}");
+    }
+
+    /// #2090: insert → replace → delete round trip on a scratch collection,
+    /// so the seeded ones stay untouched.
+    fn live_document_crud(session: &MongoSession) {
+        const COLL: &str = "explorer_probe";
+        let id = session
+            .insert_document(COLL, "probe", r#"{"name":"draft","score":1}"#)
+            .unwrap();
+        assert!(id.contains(r#""$oid""#), "{id}");
+        assert_eq!(session.count(COLL, "probe", None).unwrap(), 1);
+
+        // The edit path: a whole-document replace keyed by the inserted id —
+        // the pasted hex id is wrapped as an ObjectId on the way in.
+        let replaced = session
+            .replace_document(
+                COLL,
+                "probe",
+                Some(&format!(r#"{{"_id":{id}}}"#)),
+                r#"{"name":"done","score":2}"#,
+            )
+            .unwrap();
+        assert_eq!(replaced, 1);
+        let found = session.find(COLL, "probe", None, None, Some(10), None).unwrap();
+        let json = found.documents.first().unwrap().get();
+        assert!(json.contains(r#""name":"done""#), "{json}");
+        assert!(!json.contains("\"score\":1"), "{json}");
+
+        let deleted = session
+            .delete_document(COLL, "probe", Some(&format!(r#"{{"_id":{id}}}"#)))
+            .unwrap();
+        assert_eq!(deleted, 1);
+        assert_eq!(session.count(COLL, "probe", None).unwrap(), 0);
     }
 }

@@ -1,0 +1,297 @@
+//! #2090: the document explorer — the three view modes over find results,
+//! skip/limit pagination and the insert/edit/delete round trip, driven
+//! through the real component over a mocked invoke layer.
+import { createPinia, setActivePinia } from "pinia";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VueWrapper } from "@vue/test-utils";
+import {
+  mongoCountDocuments,
+  mongoDeleteDocument,
+  mongoFind,
+  mongoInsertDocument,
+  mongoListCollections,
+  mongoListDatabases,
+  mongoReplaceDocument,
+} from "../api/mongo";
+import MongoBrowserView from "./MongoBrowserView.vue";
+import { useConnectionsStore } from "../stores/connections";
+import { useShellNavStore } from "../stores/shellNav";
+import type { MongoFindResult } from "../api/mongo";
+
+vi.mock("../api/mongo", () => ({
+  mongoFind: vi.fn(),
+  mongoCountDocuments: vi.fn(),
+  mongoInsertDocument: vi.fn(),
+  mongoReplaceDocument: vi.fn(),
+  mongoDeleteDocument: vi.fn(),
+  mongoListDatabases: vi.fn(),
+  mongoListCollections: vi.fn(),
+}));
+
+/** The seeded `types_showcase` document as relaxed Extended JSON. */
+const TYPED_DOC = {
+  _id: { $oid: "507f1f77bcf86cd799439011" },
+  title: "Rich BSON Document 1",
+  col_decimal: { $numberDecimal: "12345678901234.5678" },
+  col_binary: { $binary: { base64: "3q2+7w==", subType: "00" } },
+  col_regex: { $regularExpression: { pattern: "^querya", options: "i" } },
+  col_date: { $date: "2026-08-26T10:30:00Z" },
+};
+
+function findResult(docs: unknown[], truncated = false): MongoFindResult {
+  return { documents: docs, truncated };
+}
+
+/** The live wrapper — every test unmounts it, so a stale watcher cannot
+ * leak its finds into the next test's call counts. */
+let current: VueWrapper | null = null;
+
+async function mountBrowser() {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const nav = useShellNavStore();
+  nav.selectedConnectionId = "c1";
+  const conns = useConnectionsStore();
+  conns.byId.set("c1", {
+    id: "c1",
+    name: "local mongo",
+    driver: "mongo",
+    host: "127.0.0.1",
+    port: 27017,
+    database: "querya",
+  });
+
+  vi.mocked(mongoListDatabases).mockResolvedValue(["querya", "admin"]);
+  vi.mocked(mongoListCollections).mockResolvedValue(["types_showcase", "users"]);
+  const wrapper = mount(MongoBrowserView, {
+    attachTo: document.body,
+    global: { plugins: [pinia] },
+  });
+  current = wrapper;
+  await flushPromises();
+  return wrapper;
+}
+
+async function openCollection(wrapper: Awaited<ReturnType<typeof mountBrowser>>) {
+  await wrapper.get("[data-testid='mongo-coll-types_showcase']").trigger("click");
+  await flushPromises();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(mongoFind).mockResolvedValue(findResult([TYPED_DOC]));
+  vi.mocked(mongoCountDocuments).mockResolvedValue(1);
+  vi.mocked(mongoInsertDocument).mockResolvedValue(
+    '{"$oid":"507f1f77bcf86cd799439099"}',
+  );
+  vi.mocked(mongoReplaceDocument).mockResolvedValue(1);
+  vi.mocked(mongoDeleteDocument).mockResolvedValue(1);
+});
+
+afterEach(() => {
+  current?.unmount();
+  current = null;
+  document.body.innerHTML = "";
+});
+
+describe("view modes (#2090)", () => {
+  it("renders typed cells in the table view", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    const table = wrapper.get("[data-testid='mongo-documents-table']");
+    expect(table.text()).toContain("507f1f77bcf86cd799439011");
+    expect(table.text()).toContain("12345678901234.5678");
+    expect(table.text()).toContain("Binary(0xdeadbeef)");
+    expect(table.text()).toContain("/^querya/i");
+    expect(table.text()).toContain("2026-08-26T10:30:00Z");
+    // `_id` leads the column order.
+    expect(table.get("[data-testid='mongo-col-_id']")).toBeTruthy();
+  });
+
+  it("switches to the tree view and shows a type chip per leaf", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    const treeMode = wrapper
+      .findAll("[data-testid='mongo-view-modes'] button")
+      .find((b) => b.text() === "Tree");
+    await treeMode!.trigger("click");
+    await flushPromises();
+
+    const tree = wrapper.get("[data-testid='mongo-tree']");
+    // The ObjectId leaf keeps its type, with the `oid` chip next to it.
+    expect(tree.text()).toContain("507f1f77bcf86cd799439011");
+    expect(tree.text()).toContain("oid");
+    expect(tree.text()).toContain("dec");
+  });
+
+  it("switches to the JSON view with the Extended JSON of the page", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    const jsonMode = wrapper
+      .findAll("[data-testid='mongo-view-modes'] button")
+      .find((b) => b.text() === "JSON");
+    await jsonMode!.trigger("click");
+    await flushPromises();
+
+    const pre = wrapper.get("[data-testid='mongo-documents']").text();
+    expect(pre).toContain('"$oid": "507f1f77bcf86cd799439011"');
+    expect(pre).toContain('"$numberDecimal": "12345678901234.5678"');
+  });
+});
+
+describe("pagination (#2090)", () => {
+  it("pages with skip/limit and reports the total from count_documents", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    expect(mongoFind).toHaveBeenCalledWith(
+      "c1",
+      expect.objectContaining({ skip: 0, limit: 50 }),
+    );
+    expect(mongoCountDocuments).toHaveBeenCalledWith("c1", "querya", "types_showcase", null);
+
+    // A full page keeps the Next button armed; the count turns it off.
+    vi.mocked(mongoFind).mockResolvedValue(
+      findResult([{ a: 1 }, { a: 2 }], true),
+    );
+    vi.mocked(mongoCountDocuments).mockResolvedValue(5);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("2");
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='mongo-page-indicator']").text()).toBe("1 / 3");
+    expect(wrapper.get("[data-testid='mongo-prev-page']").attributes("disabled")).toBeDefined();
+
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(mongoFind).toHaveBeenLastCalledWith(
+      "c1",
+      expect.objectContaining({ skip: 2, limit: 2 }),
+    );
+    expect(wrapper.get("[data-testid='mongo-page-indicator']").text()).toBe("2 / 3");
+
+    await wrapper.get("[data-testid='mongo-prev-page']").trigger("click");
+    await flushPromises();
+    expect(mongoFind).toHaveBeenLastCalledWith(
+      "c1",
+      expect.objectContaining({ skip: 0, limit: 2 }),
+    );
+  });
+
+  it("a filter resets to the first page", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper
+      .get<HTMLInputElement>("[data-testid='mongo-filter']")
+      .setValue('{"role":"admin"}');
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+
+    expect(mongoFind).toHaveBeenLastCalledWith(
+      "c1",
+      expect.objectContaining({ filterJson: '{"role":"admin"}', skip: 0 }),
+    );
+    expect(mongoCountDocuments).toHaveBeenLastCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      '{"role":"admin"}',
+    );
+  });
+});
+
+describe("document CRUD (#2090)", () => {
+  it("inserts a document from the dialog", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-add-document']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
+    const area = dialog.get<HTMLTextAreaElement>("[data-testid='mongo-document-text']");
+    await area.setValue('{"name":"draft","tags":["a"]}');
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(mongoInsertDocument).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      '{"name":"draft","tags":["a"]}',
+    );
+    // The save re-runs the find, so the new document lands on screen.
+    expect(mongoFind).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a document that is not an object", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-add-document']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
+    await dialog
+      .get<HTMLTextAreaElement>("[data-testid='mongo-document-text']")
+      .setValue("[1,2]");
+    await dialog.get("form").trigger("submit");
+
+    expect(wrapper.get("[data-testid='mongo-document-error']").text()).toContain(
+      "must be an object",
+    );
+    expect(mongoInsertDocument).not.toHaveBeenCalled();
+  });
+
+  it("edits the selected row with a whole-document replace", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-row-0']").trigger("click");
+    await wrapper.get("[data-testid='mongo-table-edit']").trigger("click");
+
+    const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
+    const area = dialog.get<HTMLTextAreaElement>("[data-testid='mongo-document-text']");
+    // The editor pre-fills the document's own EJSON.
+    expect(area.element.value).toContain('"$oid": "507f1f77bcf86cd799439011"');
+    await area.setValue('{"title":"edited"}');
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(mongoReplaceDocument).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      '{"title":"edited"}',
+      '{"_id":{"$oid":"507f1f77bcf86cd799439011"}}',
+    );
+  });
+
+  it("deletes after the confirm dialog", async () => {
+    vi.useFakeTimers();
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-row-0']").trigger("click");
+    await wrapper.get("[data-testid='mongo-table-delete']").trigger("click");
+
+    const confirm = wrapper.get("[data-testid='confirm-dialog']");
+    expect(confirm.get("[data-testid='confirm-preview']").text()).toBe(
+      "db.types_showcase.deleteOne({ _id: 507f1f77bcf86cd799439011 })",
+    );
+    // The destructive button arms after the 3s hold.
+    vi.advanceTimersByTime(3000);
+    await flushPromises();
+    await confirm.get("[data-testid='confirm-accept']").trigger("click");
+    await flushPromises();
+
+    expect(mongoDeleteDocument).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      '{"_id":{"$oid":"507f1f77bcf86cd799439011"}}',
+    );
+    vi.useRealTimers();
+  });
+});

@@ -1,19 +1,44 @@
 <script setup lang="ts">
+//! The Mongo workspace shell: a database/collection picker, a filter +
+//! skip/limit pager and the three document views (table / tree / JSON) with
+//! insert, edit and delete over them (#2090, Flutter `mongo_documents_view.dart`
+//! parity). The views themselves live in `./mongo/`.
 import { computed, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { formatConnectionError } from "../api/connection";
 import {
+  mongoCountDocuments,
+  mongoDeleteDocument,
   mongoFind,
+  mongoInsertDocument,
   mongoListCollections,
   mongoListDatabases,
+  mongoReplaceDocument,
   type MongoFindResult,
 } from "../api/mongo";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import QueryaButton from "./QueryaButton.vue";
+import QueryaButtonGroup from "./QueryaButtonGroup.vue";
+import MongoDocumentDialog from "./mongo/MongoDocumentDialog.vue";
+import MongoDocumentsTable from "./mongo/MongoDocumentsTable.vue";
+import MongoDocumentsTree from "./mongo/MongoDocumentsTree.vue";
+import { mongoCellText } from "./mongo/mongoValueDisplay";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
 const { selectedConnectionId } = storeToRefs(nav);
+
+type ViewMode = "table" | "tree" | "json";
+const VIEW_MODES: { label: string; mode: ViewMode }[] = [
+  { label: "Table", mode: "table" },
+  { label: "Tree", mode: "tree" },
+  { label: "JSON", mode: "json" },
+];
+/** The empty draft of the Add-Document dialog (Flutter
+ * `kDefaultDraftMongoDocument` parity). */
+const EMPTY_DOCUMENT = "{\n  \n}";
 
 const databases = ref<string[]>([]);
 const collections = ref<string[]>([]);
@@ -21,15 +46,66 @@ const selectedDb = ref<string>("");
 const selectedColl = ref<string | null>(null);
 const filterJson = ref("{}");
 const limit = ref(50);
+const skip = ref(0);
+const total = ref<number | null>(null);
 const result = ref<MongoFindResult | null>(null);
+const viewMode = ref<ViewMode>("table");
 const loadingDbs = ref(false);
 const loadingCols = ref(false);
 const loadingDocs = ref(false);
 const error = ref<string | null>(null);
 
+/** The insert/edit dialog's state — `editing` null means an insert. */
+const dialog = ref<{ open: boolean; editing: Record<string, unknown> | null }>(
+  { open: false, editing: null },
+);
+const deleteTarget = ref<Record<string, unknown> | null>(null);
+
+const documents = computed<Record<string, unknown>[]>(
+  () => (result.value?.documents ?? []) as Record<string, unknown>[],
+);
+
 const prettyDocs = computed(() => {
   if (!result.value) return "";
   return JSON.stringify(result.value.documents, null, 2);
+});
+
+const currentPage = computed(() => Math.floor(skip.value / limit.value) + 1);
+const totalPages = computed(() =>
+  total.value === null ? null : Math.max(1, Math.ceil(total.value / limit.value)),
+);
+const canPrev = computed(() => skip.value > 0);
+const canNext = computed(
+  () =>
+    total.value === null
+      ? documents.value.length >= limit.value
+      : skip.value + limit.value < total.value,
+);
+const firstShown = computed(() =>
+  documents.value.length === 0 ? skip.value : skip.value + 1,
+);
+const lastShown = computed(() => skip.value + documents.value.length);
+
+const dialogTitle = computed(() =>
+  dialog.value.editing ? "Edit document" : "Add document",
+);
+const dialogHint = computed(() =>
+  dialog.value.editing
+    ? `Replace this document in ${selectedDb.value}.${selectedColl.value}.`
+    : `Insert a new document into ${selectedDb.value}.${selectedColl.value}.`,
+);
+const dialogText = computed(() =>
+  dialog.value.editing
+    ? JSON.stringify(dialog.value.editing, null, 2)
+    : EMPTY_DOCUMENT,
+);
+
+/** The delete confirm's command preview (Flutter
+ * `confirmDestructiveMongoAction` parity). */
+const deletePreview = computed(() => {
+  const id = deleteTarget.value?._id;
+  const label = id === undefined ? "" : mongoCellText(id);
+  return `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${label} })`;
 });
 
 async function loadDatabases() {
@@ -73,6 +149,8 @@ async function loadCollections() {
   error.value = null;
   selectedColl.value = null;
   result.value = null;
+  total.value = null;
+  skip.value = 0;
   try {
     collections.value = (await mongoListCollections(id, selectedDb.value)).sort();
   } catch (err) {
@@ -85,12 +163,19 @@ async function loadCollections() {
 
 async function selectCollection(name: string) {
   selectedColl.value = name;
+  skip.value = 0;
   await runFind();
 }
 
 /* C45: a find in flight when the collection changes must not paint the
    new collection's name with the old collection's documents. */
 let findGen = 0;
+
+/** #2090: the filter actually sent — a blank `{}` means "no filter". */
+function activeFilter(): string | null {
+  const raw = filterJson.value.trim();
+  return raw && raw !== "{}" ? raw : null;
+}
 
 async function runFind() {
   const id = selectedConnectionId.value;
@@ -106,18 +191,22 @@ async function runFind() {
   }
 
   const gen = ++findGen;
+  const filter = activeFilter();
   loadingDocs.value = true;
   error.value = null;
   try {
-    const raw = filterJson.value.trim();
     const res = await mongoFind(id, {
       database: selectedDb.value,
       collection: selectedColl.value,
-      filterJson: raw && raw !== "{}" ? raw : null,
+      filterJson: filter,
       limit: limitN,
+      skip: skip.value,
     });
     if (gen !== findGen) return;
     result.value = res;
+    // The count is a second round trip and never blocks the page (#2090):
+    // the pager keeps its "N+" reading until it lands.
+    void loadTotal(filter, gen);
   } catch (err) {
     if (gen !== findGen) return;
     result.value = null;
@@ -125,6 +214,104 @@ async function runFind() {
   } finally {
     if (gen === findGen) loadingDocs.value = false;
   }
+}
+
+async function loadTotal(filter: string | null, gen: number) {
+  const id = selectedConnectionId.value;
+  if (!id || !selectedDb.value || !selectedColl.value) return;
+  try {
+    const count = await mongoCountDocuments(
+      id,
+      selectedDb.value,
+      selectedColl.value,
+      filter,
+    );
+    if (gen !== findGen) return;
+    total.value = count;
+  } catch {
+    total.value = null;
+  }
+}
+
+function goNextPage() {
+  if (!canNext.value) return;
+  skip.value += Number(limit.value) || 1;
+  void runFind();
+}
+
+function goPrevPage() {
+  if (!canPrev.value) return;
+  skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+  void runFind();
+}
+
+function applyFilter() {
+  skip.value = 0;
+  void runFind();
+}
+
+function clearFilter() {
+  filterJson.value = "{}";
+  skip.value = 0;
+  void runFind();
+}
+
+/* ── CRUD (#2090) ─────────────────────────────────────────────────── */
+
+function openInsert() {
+  dialog.value = { open: true, editing: null };
+}
+
+function openEdit(doc: Record<string, unknown>) {
+  dialog.value = { open: true, editing: doc };
+}
+
+async function saveDocument(text: string) {
+  const id = selectedConnectionId.value;
+  const editing = dialog.value.editing;
+  dialog.value = { open: false, editing: null };
+  if (!id || !selectedDb.value || !selectedColl.value) return;
+  try {
+    if (editing) {
+      await mongoReplaceDocument(
+        id,
+        selectedDb.value,
+        selectedColl.value,
+        text,
+        editing._id === undefined ? null : JSON.stringify({ _id: editing._id }),
+      );
+    } else {
+      await mongoInsertDocument(id, selectedDb.value, selectedColl.value, text);
+    }
+  } catch (err) {
+    error.value = formatConnectionError(err);
+    return;
+  }
+  await runFind();
+}
+
+async function confirmDelete() {
+  const id = selectedConnectionId.value;
+  const doc = deleteTarget.value;
+  deleteTarget.value = null;
+  if (!id || !selectedDb.value || !selectedColl.value || !doc) return;
+  try {
+    await mongoDeleteDocument(
+      id,
+      selectedDb.value,
+      selectedColl.value,
+      JSON.stringify({ _id: doc._id }),
+    );
+  } catch (err) {
+    error.value = formatConnectionError(err);
+    return;
+  }
+  // A delete on the last row leaves an empty page — step back one page so
+  // the user lands on documents instead of a blank pane.
+  if (documents.value.length === 1 && skip.value > 0) {
+    skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+  }
+  await runFind();
 }
 
 watch(
@@ -184,6 +371,7 @@ watch(
             data-testid="mongo-filter"
             spellcheck="false"
             placeholder="{}"
+            @keydown.enter="applyFilter"
           />
         </label>
         <label class="field inline narrow">
@@ -201,25 +389,118 @@ watch(
           class="run"
           data-testid="mongo-find"
           :disabled="!selectedColl || loadingDocs"
-          @click="runFind"
+          @click="applyFilter"
         >
           Find
         </button>
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          data-testid="mongo-clear-filter"
+          @click="clearFilter"
+        >
+          Clear
+        </QueryaButton>
+        <QueryaButtonGroup
+          :items="VIEW_MODES.map((m) => ({
+            label: m.label,
+            active: viewMode === m.mode,
+          }))"
+          size="sm"
+          aria-label="Document view"
+          data-testid="mongo-view-modes"
+          @click="viewMode = VIEW_MODES[$event].mode"
+        />
+        <QueryaButton
+          variant="primary"
+          size="sm"
+          :disabled="!selectedColl"
+          data-testid="mongo-add-document"
+          @click="openInsert"
+        >
+          Add document
+        </QueryaButton>
       </header>
 
       <p v-if="error" class="err" data-testid="mongo-error">{{ error }}</p>
       <p v-else-if="loadingDocs" class="muted">Loading documents…</p>
       <template v-else-if="result">
-        <p class="meta" data-testid="mongo-meta">
-          {{ result.documents.length }} document{{
-            result.documents.length === 1 ? "" : "s"
-          }}
-          <span v-if="result.truncated"> · truncated</span>
-        </p>
-        <pre class="docs" data-testid="mongo-documents">{{ prettyDocs }}</pre>
+        <div class="metabar">
+          <p class="meta" data-testid="mongo-meta">
+            {{ total === null ? `${documents.length}+` : total }} document{{
+              (total ?? documents.length) === 1 ? "" : "s"
+            }}
+            <span v-if="result.truncated"> · truncated</span>
+          </p>
+        </div>
+
+        <MongoDocumentsTable
+          v-if="viewMode === 'table'"
+          :documents="documents"
+          @edit="openEdit"
+          @delete="deleteTarget = $event"
+        />
+        <MongoDocumentsTree
+          v-else-if="viewMode === 'tree'"
+          :documents="documents"
+          @edit="openEdit"
+          @delete="deleteTarget = $event"
+        />
+        <pre v-else class="docs" data-testid="mongo-documents">{{
+          prettyDocs
+        }}</pre>
       </template>
       <p v-else class="muted">Pick a collection to load documents.</p>
+
+      <footer v-if="result" class="pager" data-testid="mongo-pager">
+        <span class="muted">
+          {{ firstShown }}–{{ lastShown }} of
+          {{ total === null ? "?" : total }}
+        </span>
+        <span class="spacer" />
+        <button
+          type="button"
+          class="page"
+          :disabled="!canPrev"
+          data-testid="mongo-prev-page"
+          @click="goPrevPage"
+        >
+          ‹ Prev
+        </button>
+        <span data-testid="mongo-page-indicator">
+          {{ currentPage }} / {{ totalPages ?? "?" }}
+        </span>
+        <button
+          type="button"
+          class="page"
+          :disabled="!canNext"
+          data-testid="mongo-next-page"
+          @click="goNextPage"
+        >
+          Next ›
+        </button>
+      </footer>
     </section>
+
+    <MongoDocumentDialog
+      :open="dialog.open"
+      :title="dialogTitle"
+      :hint="dialogHint"
+      :initial-text="dialogText"
+      :submit-label="dialog.editing ? 'Save document' : 'Insert document'"
+      @close="dialog = { open: false, editing: null }"
+      @submit="saveDocument"
+    />
+
+    <ConfirmDialog
+      :open="deleteTarget !== null"
+      title="Delete document"
+      message="The document is removed from the collection."
+      :preview="deletePreview"
+      confirm-label="Delete"
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
+    />
   </div>
 </template>
 
@@ -367,10 +648,45 @@ watch(
   cursor: not-allowed;
 }
 
+.metabar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .meta {
   margin: 0;
   font-size: 0.8rem;
   color: color-mix(in srgb, var(--q-foreground) 65%, transparent);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--q-border);
+  font-size: 0.8rem;
+}
+
+.spacer {
+  margin-left: auto;
+}
+
+.page {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--q-border);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  cursor: pointer;
+}
+
+.page:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .docs {
