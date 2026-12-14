@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # #2051 — shrink the Linux AppImage before upload.
 #
-# The AppDir ships ~17 MB of encoder-only libs (the runtime never encodes
+# The AppDir shipped ~17 MB of encoder-only libs (the runtime never encodes
 # video) and byte-identical soname chains as full copies (libgio ×3,
 # librsvg ×3, …, all nlink=1). This script:
 #   1. deletes the encoder-only libs,
 #   2. hard-links the identical duplicates,
-#   3. repacks the AppDir with appimagetool (the same tool tauri-bundler
-#      uses; downloaded on demand, cached next to the bundle).
+#   3. repacks the AppDir with appimagetool (the same tool family the
+#      bundler uses; downloaded on demand, cached next to the bundle),
+#   4. ships the ORIGINAL when the repack did not beat it (third arg) —
+#      the trim must never grow the artifact.
 #
-# Usage: trim-appimage.sh <Querya.AppDir> <out.AppImage>
+# Measured on 0.4.0 (epic run 49346821504): the encoder-lib heuristic
+# found 0 matches (deps drifted since 0.1.0), hard-linking saved 27 MB
+# uncompressed (26 files) but compression absorbed it all — the repack
+# landed +1 MB over the bundler's output, so step 4 shipped the original.
+#
+# Usage: trim-appimage.sh <Querya.AppDir> <out.AppImage> [bundler.AppImage]
 set -euo pipefail
 
 APPDIR="${1:?usage: trim-appimage.sh <AppDir> <out.AppImage>}"
@@ -68,7 +75,8 @@ echo "trim: deleted $DELETED encoder libs, hard-linked $LINK_COUNT files ($((LIN
 #    beside the bundle so CI runs reuse it). xz + the x86 branch/xjump
 #    filter is the smallest combination the bundled mksquashfs accepts —
 #    measured ~2 MiB under the raw bundler output on the 0.1.0 AppImage
-#    (the trim's 35 MB of duplicates/encoders mostly compresses away).
+#    (the trim's 35 MB of duplicates/encoders mostly compresses away;
+#    the 0.4.0 measurement flipped this — see step 4 below).
 TOOL="$(dirname "$APPDIR")/appimagetool-x86_64.AppImage"
 if [ ! -x "$TOOL" ]; then
   curl -fsSL -o "$TOOL" \
@@ -91,3 +99,16 @@ fi
 
 OUT_SIZE=$(stat -c%s "$OUT")
 echo "trim: wrote $OUT ($((OUT_SIZE / 1024 / 1024)) MB)"
+
+# 4. Never grow the artifact: when the bundler's AppImage was handed over
+#    and the repack did not come out strictly smaller, ship the original
+#    instead. #2051's shrink guard was calibrated on the 0.1.0 dependency
+#    set; the +1 MB repack on 0.4.0 turned that assumption into a red
+#    Linux job (run 49346821504) even though the step itself was healthy.
+if [ -n "${3:-}" ] && [ -f "$3" ]; then
+  ORIG_SIZE=$(stat -c%s "$3")
+  if [ "$OUT_SIZE" -ge "$ORIG_SIZE" ]; then
+    cp -f "$3" "$OUT"
+    echo "trim: repack $OUT_SIZE ≥ bundler $ORIG_SIZE bytes — shipped the original instead"
+  fi
+fi

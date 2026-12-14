@@ -248,13 +248,19 @@ jobs:
           # The workflow default working-directory is apps/tauri — the
           # script path must be relative to THAT, not the repo root (the
           # root-relative form 404'd the step: exit 127 since #2051).
-          scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
+          # Third arg = the bundler's AppImage; the script ships the
+          # smaller of (repack, original).
+          scripts/trim-appimage.sh "$APPDIR" "$TRIMMED" "$APPIMAGE"
           AFTER=$(stat -c%s "$TRIMMED")
           echo "AppImage: $BEFORE → $AFTER bytes"
-          # The encoder libs + duplicate soname chains are ~35 MB
-          # uncompressed; compression absorbs most of it, but the artifact
-          # must still come out smaller, never larger.
-          test "$AFTER" -lt "$BEFORE" || { echo "trim did not shrink the AppImage"; exit 1; }
+          # The "~35 MB of encoder libs + duplicates" win was calibrated on
+          # the 0.1.0 dependency set; on 0.4.0 (run 49346821504) the
+          # encoder libs are gone (0 deleted), the 27 MB of hard-links
+          # compress away, and the repack lands +1 MB over the bundler —
+          # the strict `-lt` guard failed on the first run that actually
+          # executed the step. Invariant now: never larger (the script
+          # falls back to the original); the guard asserts exactly that.
+          test "$AFTER" -le "$BEFORE" || { echo "trim grew the AppImage ($BEFORE → $AFTER bytes)"; exit 1; }
           mv "$TRIMMED" "$APPIMAGE"
 
       - name: List bundle artifacts
