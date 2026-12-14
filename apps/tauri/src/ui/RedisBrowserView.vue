@@ -14,6 +14,13 @@ import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
 import { useRedisDbStore } from "../stores/redisDb";
 import { QueryaIcon } from "./icons";
+import RedisCliConsole from "./RedisCliConsole.vue";
+import {
+  buildKeyTree,
+  collectFolderPrefixes,
+  flattenKeyTreeRows,
+  type KeyTreeRow,
+} from "./redisKeyTree";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -45,6 +52,88 @@ const stringEdit = ref("");
 const valueDirty = ref(false);
 const saving = ref(false);
 const loadingKey = ref(false);
+
+/* #2089: the tree view mode + the CLI console — Flutter parity for the
+   view-mode segmented control, the delimiter field and expand-all
+   (redis_keys_view.dart) and the RedisCliWorkspace body swap
+   (redis_explorer_view.dart). */
+const viewMode = ref<"flat" | "tree">("flat");
+const delimiter = ref(":");
+const expandedFolders = ref<Set<string>>(new Set());
+const showCli = ref(false);
+
+/** One rendered key-list row: a flat-mode scan meta, or a flattened
+ * tree folder/leaf — the windowing below is shared by both modes. */
+type BrowserRow =
+  | { kind: "meta"; id: string; meta: RedisKeyMeta }
+  | KeyTreeRow;
+
+const keyTree = computed(() => buildKeyTree(metas.value, delimiter.value));
+
+const keyRows = computed<BrowserRow[]>(() => {
+  if (viewMode.value === "flat") {
+    return metas.value.map((meta) => ({
+      kind: "meta" as const,
+      id: meta.key,
+      meta,
+    }));
+  }
+  return flattenKeyTreeRows(keyTree.value, expandedFolders.value);
+});
+
+const setViewMode = (mode: "flat" | "tree") => {
+  if (viewMode.value === mode) return;
+  viewMode.value = mode;
+  // Flutter parity (SegmentedButton's onSelectionChanged): entering
+  // tree mode with nothing expanded opens every folder once.
+  if (mode === "tree" && expandedFolders.value.size === 0) {
+    expandedFolders.value = collectFolderPrefixes(keyTree.value.rootFolders);
+  }
+};
+
+const toggleExpandAll = () => {
+  expandedFolders.value =
+    expandedFolders.value.size === 0
+      ? collectFolderPrefixes(keyTree.value.rootFolders)
+      : new Set<string>();
+};
+
+const toggleFolder = (id: string) => {
+  const next = new Set(expandedFolders.value);
+  if (!next.delete(id)) next.add(id);
+  expandedFolders.value = next;
+};
+
+/* ─── Breadcrumbs (Flutter _crumbs parity) ─────────────────────────────
+   `db{N}` › the selected key › `CLI Console` — the connection's name
+   already rides the ConnectionHome header, so the root crumb starts at
+   the db. Only the root crumb is clickable (the Flutter keys crumb). */
+type Crumb = { label: string; clickable: boolean };
+const crumbs = computed<Crumb[]>(() => {
+  const list: Crumb[] = [{ label: `db${activeDb.value}`, clickable: true }];
+  if (selectedKey.value) {
+    list.push({ label: selectedKey.value, clickable: false });
+  }
+  if (showCli.value) {
+    list.push({ label: "CLI Console", clickable: false });
+  }
+  return list;
+});
+
+function onRootCrumb() {
+  selectedKey.value = null;
+  view.value = null;
+  stringEdit.value = "";
+  showCli.value = false;
+}
+
+/* ─── CLI console inputs ─────────────────────────────────────────────── */
+const cliKeys = computed(() => metas.value.map((m) => m.key));
+const connLabel = computed(() => {
+  const id = selectedConnectionId.value;
+  const conn = id ? connections.byId.get(id) : undefined;
+  return conn && conn.driver === "redis" ? `${conn.host}:${conn.port}` : "";
+});
 
 const canSave = computed(
   () =>
@@ -134,9 +223,12 @@ async function loadKeys(reset: boolean) {
     // pixel offset — a sorted upsert landing ABOVE the viewport pushes
     // the content down under a fixed scrollTop, shifting the visible
     // rows. scrollTop += the distance the anchor moved; the scroll event
-    // re-syncs listTop.
+    // re-syncs listTop. The anchor is a row id (#2089: tree rows key on
+    // the folder prefix / leaf key, flat rows on the key).
     const anchorIdx = windowStart.value;
-    const anchorKey = keysListEl.value ? list[anchorIdx]?.key : undefined;
+    const anchorId = keysListEl.value
+      ? keyRows.value[anchorIdx]?.id
+      : undefined;
     // Page-level raw dedup — the old Map collapsed a key repeated inside
     // ONE page to its last occurrence; the per-key upsert would keep
     // both otherwise.
@@ -144,12 +236,18 @@ async function loadKeys(reset: boolean) {
     for (const m of page.metas) pageByKey.set(m.key, m);
     for (const m of pageByKey.values()) upsertSortedMeta(list, m);
     cursor.value = page.nextCursor;
-    if (keysListEl.value && anchorKey !== undefined && listHeight.value > 0) {
+    // #2089, Flutter _load parity: a tree scan that starts fully
+    // collapsed opens every folder once; later pages leave the user's
+    // expand/collapse alone (the set is non-empty by then).
+    if (viewMode.value === "tree" && expandedFolders.value.size === 0) {
+      expandedFolders.value = collectFolderPrefixes(keyTree.value.rootFolders);
+    }
+    if (keysListEl.value && anchorId !== undefined && listHeight.value > 0) {
       // #2291 review: compensate AFTER the list re-rendered — against
       // the stale layout the scroll distance would be wrong.
       await nextTick();
       if (gen !== loadGen) return;
-      const newIdx = list.findIndex((m) => m.key === anchorKey);
+      const newIdx = keyRows.value.findIndex((r) => r.id === anchorId);
       if (newIdx >= 0 && newIdx !== anchorIdx) {
         keysListEl.value.scrollTop += (newIdx - anchorIdx) * keyRowH.value;
       }
@@ -177,17 +275,17 @@ const windowStart = computed(() =>
 );
 const windowEnd = computed(() =>
   Math.min(
-    metas.value.length,
+    keyRows.value.length,
     Math.ceil((listTop.value + listHeight.value) / keyRowH.value) +
       KEY_OVERSCAN,
   ),
 );
-const visibleMetas = computed(() =>
-  metas.value.slice(windowStart.value, windowEnd.value),
+const visibleRows = computed(() =>
+  keyRows.value.slice(windowStart.value, windowEnd.value),
 );
 const padTopPx = computed(() => windowStart.value * keyRowH.value);
 const padBottomPx = computed(() =>
-  Math.max(0, (metas.value.length - windowEnd.value) * keyRowH.value),
+  Math.max(0, (keyRows.value.length - windowEnd.value) * keyRowH.value),
 );
 
 function onKeysScroll() {
@@ -302,6 +400,57 @@ onMounted(() => {
 
 <template>
   <div class="redis-browser" data-testid="redis-browser">
+    <!-- Breadcrumb bar (#2089, Flutter _BreadcrumbBar parity) — the nav
+         path plus the CLI console toggle; the connection's name already
+         rides the ConnectionHome header above. -->
+    <nav class="crumbs" data-testid="redis-crumbs" aria-label="Redis navigation">
+      <QueryaIcon name="redis" :size="16" class="crumb-ico" aria-hidden="true" />
+      <span class="crumb-list">
+        <template v-for="(crumb, i) in crumbs" :key="`${i}:${crumb.label}`">
+          <span v-if="i > 0" class="crumb-sep" aria-hidden="true">›</span>
+          <button
+            v-if="crumb.clickable"
+            type="button"
+            class="crumb crumb-link"
+            data-testid="redis-crumb-root"
+            @click="onRootCrumb"
+          >
+            {{ crumb.label }}
+          </button>
+          <span v-else class="crumb">{{ crumb.label }}</span>
+        </template>
+      </span>
+      <span class="crumb-spacer" />
+      <button
+        type="button"
+        class="crumb-toggle"
+        :class="{ active: showCli }"
+        :aria-pressed="showCli"
+        aria-label="Redis CLI Console"
+        title="Redis CLI Console"
+        data-testid="redis-cli-toggle"
+        @click="showCli = !showCli"
+      >
+        <QueryaIcon name="terminal" :size="16" />
+      </button>
+    </nav>
+
+    <!-- The CLI body swap (Flutter QueryaSwitchingBody index 2). The
+         key mirrors Flutter's ValueKey('cli_<id>_<db>'): a connection
+         or db switch remounts the console, so its history slot and
+         tracked db follow the target. -->
+    <div v-if="showCli" class="cli-host" data-testid="redis-cli-host">
+      <RedisCliConsole
+        :key="`${selectedConnectionId}:${activeDb}`"
+        :connection-id="selectedConnectionId ?? ''"
+        :db="activeDb"
+        :endpoint="connLabel"
+        :keys="cliKeys"
+        @close="showCli = false"
+      />
+    </div>
+
+    <div v-show="!showCli" class="browser-grid">
     <aside class="keys-pane">
       <div class="keys-toolbar">
         <input
@@ -319,6 +468,66 @@ onMounted(() => {
           @click="loadKeys(true)"
         >
           {{ loading ? "…" : "Scan" }}
+        </button>
+        <!-- View-mode segmented control (#2089, Flutter's Flat/Tree
+             SegmentedButton). -->
+        <span class="view-mode" role="group" aria-label="Key view mode">
+          <button
+            type="button"
+            class="btn mode"
+            :class="{ active: viewMode === 'flat' }"
+            :aria-pressed="viewMode === 'flat'"
+            data-testid="redis-mode-flat"
+            @click="setViewMode('flat')"
+          >
+            <QueryaIcon name="viewList" :size="12" />
+            Flat
+          </button>
+          <button
+            type="button"
+            class="btn mode"
+            :class="{ active: viewMode === 'tree' }"
+            :aria-pressed="viewMode === 'tree'"
+            data-testid="redis-mode-tree"
+            @click="setViewMode('tree')"
+          >
+            <QueryaIcon name="accountTree" :size="12" />
+            Tree
+          </button>
+        </span>
+      </div>
+      <!-- Tree-only controls (#2089): the delimiter field and the
+           expand/collapse-all toggle (Flutter's Sep: field + unfold
+           icon button). -->
+      <div
+        v-if="viewMode === 'tree'"
+        class="tree-toolbar"
+        data-testid="redis-tree-toolbar"
+      >
+        <label class="sep-label" for="redis-sep">Sep:</label>
+        <input
+          id="redis-sep"
+          v-model="delimiter"
+          class="sep-input"
+          data-testid="redis-delimiter"
+          aria-label="Key delimiter"
+        />
+        <button
+          type="button"
+          class="btn mode"
+          :aria-label="
+            expandedFolders.size === 0 ? 'Expand all folders' : 'Collapse all folders'
+          "
+          :title="
+            expandedFolders.size === 0 ? 'Expand all folders' : 'Collapse all folders'
+          "
+          data-testid="redis-expand-toggle"
+          @click="toggleExpandAll"
+        >
+          <QueryaIcon
+            :name="expandedFolders.size === 0 ? 'unfoldMore' : 'unfoldLess'"
+            :size="14"
+          />
         </button>
       </div>
       <!-- Flutter redis_keys_view.dart:585-608 — destructive banner:
@@ -372,19 +581,67 @@ onMounted(() => {
           :style="{ height: `${padTopPx}px` }"
           aria-hidden="true"
         />
-        <li v-for="m in visibleMetas" :key="m.key">
+        <li v-for="row in visibleRows" :key="row.id">
+          <!-- Tree folder row (#2089) — chevron + folder icon + name +
+               the subtree count badge (Flutter _FolderTile parity). -->
+          <button
+            v-if="row.kind === 'folder'"
+            type="button"
+            class="key-row tree-folder"
+            :style="{ paddingLeft: `${10 + row.depth * 16}px` }"
+            :aria-expanded="row.expanded"
+            data-testid="tree-folder-row"
+            @click="toggleFolder(row.id)"
+          >
+            <span
+              class="chev"
+              :class="{ open: row.expanded }"
+              aria-hidden="true"
+            >
+              <QueryaIcon name="chevronRight" :size="13" />
+            </span>
+            <QueryaIcon
+              :name="row.expanded ? 'folderOpen' : 'folder'"
+              :size="15"
+              class="folder-ico"
+            />
+            <span class="k-name folder-name">{{ row.folder.name }}</span>
+            <span class="k-count" data-testid="folder-count">
+              {{ row.folder.totalKeyCount }}
+              {{ row.folder.totalKeyCount === 1 ? "key" : "keys" }}
+            </span>
+          </button>
+          <!-- Tree leaf (#2089) — the key's last segment indented by
+               depth; the full key rides the title (Flutter _KeyTile's
+               displayName + Tooltip parity). -->
+          <button
+            v-else-if="row.kind === 'leaf'"
+            type="button"
+            class="key-row tree-leaf"
+            :style="{ paddingLeft: `${10 + row.depth * 16}px` }"
+            :class="{ active: selectedKey === row.leaf.meta.key }"
+            :aria-current="
+              selectedKey === row.leaf.meta.key ? 'true' : undefined
+            "
+            :title="row.leaf.meta.key"
+            @click="selectKey(row.leaf.meta.key)"
+          >
+            <span class="k-name">{{ row.leaf.name }}</span>
+            <span class="k-type">{{ row.leaf.meta.keyType }}</span>
+          </button>
           <!-- Real buttons, not clickable lis: the key list was
                keyboard-dead (#2144); Enter/Space now select, and the
                selected row announces itself via aria-current. -->
           <button
+            v-else
             type="button"
             class="key-row"
-            :class="{ active: selectedKey === m.key }"
-            :aria-current="selectedKey === m.key ? 'true' : undefined"
-            @click="selectKey(m.key)"
+            :class="{ active: selectedKey === row.meta.key }"
+            :aria-current="selectedKey === row.meta.key ? 'true' : undefined"
+            @click="selectKey(row.meta.key)"
           >
-            <span class="k-name">{{ m.key }}</span>
-            <span class="k-type">{{ m.keyType }}</span>
+            <span class="k-name">{{ row.meta.key }}</span>
+            <span class="k-type">{{ row.meta.keyType }}</span>
           </button>
         </li>
         <li
@@ -588,6 +845,7 @@ onMounted(() => {
       </template>
       <p v-else class="empty center">Select a key to view its value</p>
     </section>
+    </div>
   </div>
 </template>
 
@@ -595,11 +853,112 @@ onMounted(() => {
 .redis-browser {
   height: 100%;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--q-editor-bg);
+  color: var(--q-foreground);
+}
+
+/* The keys/value two-pane grid — #2089 moved it under the crumb bar;
+ * the CLI console replaces it while open. */
+.browser-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(200px, 300px) 1fr;
   gap: 0;
-  background: var(--q-editor-bg);
-  color: var(--q-foreground);
+}
+
+.cli-host {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Breadcrumb bar — Flutter _BreadcrumbBar: icon + crumbs, the CLI
+ * toggle at the right (active = primary@0.15 fill). */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--q-foreground) 5%, transparent);
+  border-bottom: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+}
+
+.crumb-ico {
+  color: var(--q-primary);
+}
+
+.crumb-list {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.crumb-sep {
+  padding: 0 5px;
+  color: var(--q-muted-foreground);
+  flex-shrink: 0;
+}
+
+.crumb {
+  max-width: 320px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-primary);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.crumb-link:hover {
+  background: color-mix(in srgb, var(--q-primary) 10%, transparent);
+}
+
+.crumb-spacer {
+  flex: 1;
+}
+
+.crumb-toggle {
+  appearance: none;
+  border: 0;
+  padding: 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.crumb-toggle:hover {
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+}
+
+.crumb-toggle.active {
+  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
+  color: var(--q-primary);
 }
 
 .keys-pane {
@@ -620,6 +979,100 @@ onMounted(() => {
   gap: 6px;
   padding: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* The Flat/Tree segmented control (#2089) — two quiet buttons; the
+ * active one carries the primary fill (Flutter SegmentedButton's
+ * selected segment). */
+.view-mode {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.btn.mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  opacity: 0.65;
+}
+
+.btn.mode:hover {
+  opacity: 0.9;
+}
+
+.btn.mode.active {
+  opacity: 1;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--q-primary) 18%, transparent);
+}
+
+/* Tree-only controls row: the delimiter field + expand/collapse-all. */
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 8px;
+  flex-shrink: 0;
+}
+
+.sep-label {
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.sep-input {
+  width: 36px;
+  font: inherit;
+  font-size: 12px;
+  font-family: var(--q-font-mono);
+  text-align: center;
+  padding: 3px 4px;
+  border-radius: 4px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+  background: var(--q-editor-bg);
+  color: var(--q-foreground);
+}
+
+/* Tree row chrome — the chevron rotates on expand (Flutter
+ * AnimatedRotation parity); rows stay uniform-height so the G11
+ * windowing math holds. */
+.chev {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--q-muted-foreground);
+  transition: transform 0.12s ease;
+}
+
+.chev.open {
+  transform: rotate(90deg);
+}
+
+.folder-ico {
+  flex-shrink: 0;
+  color: var(--q-primary);
+}
+
+.folder-name {
+  font-weight: 600;
+}
+
+/* The subtree count badge (Flutter _FolderTile's 'N keys' pill). */
+.k-count {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
 }
 
 .pattern {
