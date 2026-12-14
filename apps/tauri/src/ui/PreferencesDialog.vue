@@ -20,6 +20,8 @@ import {
   type McpStatus,
 } from "../api/mcp";
 import { formatConnectionError } from "../api/connection";
+import { extExtensionsDir } from "../api/extensions";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
 import {
@@ -43,6 +45,22 @@ const props = defineProps<{
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
+
+/// #2377: the extensions-folder button — the install directory is the
+/// SAME resolution the registry scan uses; a fresh install creates it on
+/// first reveal. The failure reason (no HOME and no USERPROFILE) shows
+/// next to the button instead of dying silently.
+const extFolderError = ref<string | null>(null);
+async function openExtensionsFolder() {
+  extFolderError.value = null;
+  try {
+    const dir = await extExtensionsDir();
+    await revealItemInDir(dir);
+  } catch (err) {
+    extFolderError.value =
+      err instanceof Error ? err.message : String(err);
+  }
+}
 
 type CategoryId =
   | "general"
@@ -815,9 +833,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               <QueryaButton variant="secondary" size="sm" disabled>
                 Open themes folder
               </QueryaButton>
-              <QueryaButton variant="secondary" size="sm" disabled>
+              <QueryaButton
+                variant="secondary"
+                size="sm"
+                data-testid="prefs-open-extensions-folder"
+                @click="openExtensionsFolder"
+              >
                 Open extensions folder
               </QueryaButton>
+              <p v-if="extFolderError" class="err" role="alert">
+                {{ extFolderError }}
+              </p>
             </div>
             <h2 class="sec-title" style="margin-top: 20px">
               Community &amp; Support
