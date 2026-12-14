@@ -115,11 +115,30 @@ export interface MarketplaceEntry {
   sha256: string;
 }
 
+/// How the index document parsed (#2378): the tab distinguishes empty
+/// from broken from incompatible — and the drop reasons stay visible.
+export type IndexParseStats = {
+  parsed: number;
+  kept: number;
+  dropped: string[];
+  schema?: number;
+  broken: boolean;
+};
+
+/// The marketplace list surface (#2378): entries + parse stats + the
+/// stale marker — a failed refresh keeps the last-good index instead of
+/// emptying the tab.
+export type MarketplaceIndexListing = {
+  entries: MarketplaceEntry[];
+  stats: IndexParseStats;
+  stale: boolean;
+};
+
 /// The marketplace catalog for the UI (#2319): every non-yanked entry
 /// with a platform build for this machine.
 export async function extMarketplaceList(
   indexUrl?: string,
-): Promise<MarketplaceEntry[]> {
+): Promise<MarketplaceIndexListing> {
   return invoke("ext_marketplace_list", { indexUrl: indexUrl ?? null });
 }
 
