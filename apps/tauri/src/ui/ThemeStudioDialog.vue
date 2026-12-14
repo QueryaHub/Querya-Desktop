@@ -5,7 +5,7 @@
  * with the store's apply-without-persist preview contract (#2439): every
  * edit debounces into `themeStore.previewTheme`, Done/close rides
  * `endPreview` (the pre-preview selection returns), and Export writes the
- * FULL-token v1 JSON through the save dialog + `themes_write`.
+ * FULL-token v1 JSON through the save dialog + `write_text_file` (#2099).
  *
  * The draft source follows the Flutter loader: a scanned queryaCustom entry
  * edits its manifest (full fidelity); everything else drafts from the
