@@ -270,7 +270,9 @@ class MysqlConnection with SshTunnelHost {
           databaseName: parsed.databaseName,
           securityContext: securityContext,
           sslVerifyCertificates: sslMode.verifyCertificates,
-          sslServerName: sslMode.verifyIdentity && parsed.host is String ? parsed.host : null,
+          sslServerName: sslMode.verifyIdentity && parsed.host is String
+              ? parsed.host
+              : null,
         );
         _conn = opened;
         await opened.connect(timeoutMs: connectTimeoutMs);
@@ -523,7 +525,8 @@ class MysqlConnection with SshTunnelHost {
         final pending = seam != null
             ? seam(sql, params, iterable, timeout)
             : c!.execute(sql, params, iterable);
-        final rs = timeout == null ? await pending : await pending.timeout(timeout);
+        final rs =
+            timeout == null ? await pending : await pending.timeout(timeout);
         _noteTransactionSql(sql);
         return rs;
       } on TimeoutException {
