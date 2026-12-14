@@ -73,9 +73,9 @@ const documents = computed<Record<string, unknown>[]>(() =>
   ),
 );
 
-const prettyDocs = computed(() =>
-  documents.value.map((doc) => JSON.stringify(doc, null, 2)).join(",\n"),
-);
+/** The JSON view: the page as one Extended-JSON array, pretty-printed —
+ * Flutter `mongoDocumentsToEjson` parity. */
+const prettyDocs = computed(() => JSON.stringify(documents.value, null, 2));
 
 const currentPage = computed(() => Math.floor(skip.value / limit.value) + 1);
 const totalPages = computed(() =>
