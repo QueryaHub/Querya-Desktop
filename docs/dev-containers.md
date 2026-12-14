@@ -134,6 +134,7 @@ L2 has a Tauri twin (`tauri_headless_app.sh`) for the Tauri track.
 | L2 | the real app under a virtual display, in portable mode | `scripts/dev/headless_app.sh` |
 | L2 (Tauri) | the Tauri app's release binary under a virtual display | `scripts/dev/tauri_headless_app.sh` |
 | L2 + MCP | the same, with the MCP server on and a client reading a fixture through `querya-mcp` | `scripts/dev/headless_mcp_check.sh --mcp PATH` |
+| L2 + MCP (Tauri) | the Tauri app's release binary with the MCP server auto-started (`QUERYA_HEADLESS_MCP=1`) and a client reading a fixture through the `querya-mcp` shim | `scripts/dev/tauri_headless_mcp_check.sh --mcp PATH` |
 
 What each level needs from the database stack (start only that, by service name):
 
@@ -244,6 +245,35 @@ The same step runs in the Headless smoke workflow.
 A window under Xvfb is all the MCP server needs, so there is no separate
 "headless Querya" mode: `querya-mcp` still needs a running Desktop, and the
 virtual display provides it.
+
+### L2 + MCP (Tauri): `scripts/dev/tauri_headless_mcp_check.sh`
+
+```bash
+# in apps/tauri/src-tauri — the shim is the build's own querya-mcp bin
+cargo build --release --features custom-protocol
+scripts/dev/tauri_headless_mcp_check.sh \
+  --mcp apps/tauri/src-tauri/target/release/querya-mcp \
+  --binary apps/tauri/src-tauri/target/release
+```
+
+The Tauri twin of `headless_mcp_check.sh` (#2372), with the same fixture, the
+same checks (`mcp_stdio_check.py`, matching a connection by name or id) and
+the same 0/1/2 exit codes. Two Tauri-side pieces make it work:
+
+- **Env-gated auto-start** (`QUERYA_HEADLESS_MCP=1`, read in the tauri
+  setup): the app starts its in-process MCP host — the endpoint file is
+  written before any client connects — and connects the shared fixture
+  connections itself. There is no Preferences toggle in a headless run, and
+  the gate is unset on a normal startup, so nothing else changes.
+- **A seed in the Tauri profile-store schema**: the connections table uses
+  TEXT ids and `driver`/`path` columns, and the fixture SQL creates the
+  `app_settings` table the auto-start hook reads (`mcp_read_connection_ids`
+  is the sharing list — Flutter `McpAccessStore` parity). The app's own
+  migrations do not create `app_settings`; without it nothing is shared.
+
+The MCP step runs in the [Tauri headless smoke
+workflow](../.github/workflows/tauri-headless-smoke.yml) after the plain L2
+step, keeping `mcp-app.log` next to the screenshot.
 
 ## Run the app in the container
 

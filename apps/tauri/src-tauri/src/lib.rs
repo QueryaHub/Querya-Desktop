@@ -131,6 +131,28 @@ pub fn run() {
                 .join()
                 .map_err(|_| std::io::Error::other("profile store thread panicked"))?
                 .map_err(|e| std::io::Error::other(format!("open profile store: {e}")))?;
+            // #2372: env-gated MCP auto-start for the headless L2 runs —
+            // the endpoint file is written before any client connects. The
+            // gate is unset on a normal startup, which never gets here.
+            // Best-effort: a failed auto-start leaves the dialog path
+            // (mcp_start) as the only way up, and the headless check
+            // fails on the client side.
+            if crate::mcp::headless::enabled() {
+                let registry = app.state::<std::sync::Arc<ConnectionRegistry>>();
+                let controller = app.state::<McpController>();
+                match crate::mcp::headless::auto_start(
+                    registry.inner(),
+                    controller.inner(),
+                    &store,
+                    None,
+                ) {
+                    Ok(McpStatus::Running { port, .. }) => {
+                        eprintln!("headless mcp: auto-started on port {port}")
+                    }
+                    Ok(other) => eprintln!("headless mcp: auto-start reported {other:?}"),
+                    Err(e) => eprintln!("headless mcp: auto-start failed: {e}"),
+                }
+            }
             app.manage(store);
             Ok(())
         })
