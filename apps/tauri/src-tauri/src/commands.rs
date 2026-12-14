@@ -2305,10 +2305,8 @@ pub async fn themes_install_url(
 ) -> Result<crate::themes::registry::ThemeEntry, String> {
     let root = themes_root()?;
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let client = reqwest::Client::new();
     let app_handle = app.clone();
     crate::themes::remote::install_from_url(
-        &client,
         &url,
         sha256.as_deref(),
         &root,
