@@ -3,7 +3,10 @@ import type { ConnectionProfile } from "./connection";
 import type { SshBastionPayload } from "./sshTunnel";
 
 export type MongoFindResult = {
-  documents: unknown[];
+  /** #2090: each document as the Extended-JSON TEXT the server wrote —
+   * the views parse it once, and the editor pre-fills from it verbatim (a
+   * JS round-trip would re-type an int64 and drop a long's low digits). */
+  documents: string[];
   truncated: boolean;
 };
 

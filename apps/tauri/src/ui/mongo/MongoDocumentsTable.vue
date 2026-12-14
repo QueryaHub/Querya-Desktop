@@ -11,9 +11,15 @@ import {
 } from "./mongoValueDisplay";
 
 const props = defineProps<{ documents: Record<string, unknown>[] }>();
+
+/** Own-key test: a parsed document carries Object.prototype in its chain. */
+const has = (doc: Record<string, unknown>, key: string) =>
+  Object.prototype.hasOwnProperty.call(doc, key);
+/** Both actions carry the row INDEX: the shell owns the page, so it can
+ * hand the editor the document's Extended-JSON text verbatim. */
 const emit = defineEmits<{
-  edit: [doc: Record<string, unknown>];
-  delete: [doc: Record<string, unknown>];
+  edit: [index: number];
+  delete: [index: number];
 }>();
 
 const selected = ref<number | null>(null);
@@ -22,18 +28,28 @@ const columns = computed(() => mongoColumns(props.documents));
 const columnTypes = computed(() =>
   columns.value.map((column) =>
     mongoColumnTypeName(
-      props.documents.map((doc) => doc[column]).filter((v) => v !== undefined),
+      props.documents
+        .map((doc) => (has(doc, column) ? doc[column] : undefined))
+        .filter((value) => value !== undefined),
     ),
   ),
 );
 const rows = computed(() =>
   props.documents.map((doc) =>
-    columns.value.map((column) => mongoCellText(doc[column], column in doc)),
+    columns.value.map((column) =>
+      mongoCellText(has(doc, column) ? doc[column] : undefined, has(doc, column)),
+    ),
   ),
 );
 
+const selectedIndex = computed(() => selected.value);
 const selectedDoc = computed(() =>
   selected.value === null ? null : (props.documents[selected.value] ?? null),
+);
+/** Edit/Delete key the document by `_id`; a document without one has no
+ * key-addressed action (an empty filter would hit an arbitrary row). */
+const keyed = computed(
+  () => selectedDoc.value !== null && selectedDoc.value._id !== undefined,
 );
 
 /* A refresh (a new page, an edit) invalidates the selection when the row it
@@ -62,22 +78,25 @@ function selectRow(index: number) {
             ({{ mongoCellText(selectedDoc._id) }})
           </span>
         </span>
-        <button
-          type="button"
-          class="act"
-          data-testid="mongo-table-edit"
-          @click="emit('edit', selectedDoc)"
-        >
-          Edit
-        </button>
-        <button
-          type="button"
-          class="act destructive"
-          data-testid="mongo-table-delete"
-          @click="emit('delete', selectedDoc)"
-        >
-          Delete
-        </button>
+        <template v-if="keyed">
+          <button
+            type="button"
+            class="act"
+            data-testid="mongo-table-edit"
+            @click="emit('edit', selectedIndex ?? 0)"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="act destructive"
+            data-testid="mongo-table-delete"
+            @click="emit('delete', selectedIndex ?? 0)"
+          >
+            Delete
+          </button>
+        </template>
+        <span v-else class="muted">No `_id` — the document has no key</span>
       </template>
       <span v-else class="muted">
         {{ documents.length }} row{{ documents.length === 1 ? "" : "s" }} ·

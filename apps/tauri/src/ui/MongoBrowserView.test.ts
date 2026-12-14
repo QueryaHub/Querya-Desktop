@@ -29,7 +29,8 @@ vi.mock("../api/mongo", () => ({
   mongoListCollections: vi.fn(),
 }));
 
-/** The seeded `types_showcase` document as relaxed Extended JSON. */
+/** The seeded `types_showcase` document as relaxed Extended JSON — the wire
+ * carries the TEXT the server wrote (#2090), so the fixture is that text. */
 const TYPED_DOC = {
   _id: { $oid: "507f1f77bcf86cd799439011" },
   title: "Rich BSON Document 1",
@@ -39,8 +40,11 @@ const TYPED_DOC = {
   col_date: { $date: "2026-08-26T10:30:00Z" },
 };
 
-function findResult(docs: unknown[], truncated = false): MongoFindResult {
-  return { documents: docs, truncated };
+function findResult(
+  docs: Record<string, unknown>[],
+  truncated = false,
+): MongoFindResult {
+  return { documents: docs.map((doc) => JSON.stringify(doc)), truncated };
 }
 
 /** The live wrapper — every test unmounts it, so a stale watcher cannot
@@ -268,8 +272,8 @@ describe("document CRUD (#2090)", () => {
 
     const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
     const area = dialog.get<HTMLTextAreaElement>("[data-testid='mongo-document-text']");
-    // The editor pre-fills the document's own EJSON.
-    expect(area.element.value).toContain('"$oid": "507f1f77bcf86cd799439011"');
+    // The editor pre-fills the document's own Extended JSON, verbatim.
+    expect(area.element.value).toContain('{"_id":{"$oid":"507f1f77bcf86cd799439011"}');
     await area.setValue('{"title":"edited"}');
     await dialog.get("form").trigger("submit");
     await flushPromises();
@@ -281,6 +285,59 @@ describe("document CRUD (#2090)", () => {
       '{"title":"edited"}',
       '{"_id":{"$oid":"507f1f77bcf86cd799439011"}}',
     );
+  });
+
+  it("pre-fills the editor with the server's Extended JSON, verbatim", async () => {
+    // A long past 2^53 and an int64 must survive the edit round trip — the
+    // editor edits the server's own text, not a JS round-trip of it.
+    const long = '{"_id":{"$oid":"507f1f77bcf86cd799439011"},"n":{"$numberLong":"9223372036854775807"}}';
+    vi.mocked(mongoFind).mockResolvedValue({ documents: [long], truncated: false });
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-row-0']").trigger("click");
+    await wrapper.get("[data-testid='mongo-table-edit']").trigger("click");
+    const area = wrapper.get<HTMLTextAreaElement>(
+      "[data-testid='mongo-document-text']",
+    );
+    expect(area.element.value).toBe(long);
+  });
+
+  it("keeps the dialog open, with the error, when the write fails", async () => {
+    vi.mocked(mongoInsertDocument).mockRejectedValue(new Error("write concern failed"));
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-add-document']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-document-dialog']");
+    await dialog
+      .get<HTMLTextAreaElement>("[data-testid='mongo-document-text']")
+      .setValue('{"name":"draft"}');
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='mongo-document-error']").text()).toContain(
+      "write concern failed",
+    );
+    // The typed text survives for a corrected retry.
+    expect(
+      dialog.get<HTMLTextAreaElement>("[data-testid='mongo-document-text']")
+        .element.value,
+    ).toBe('{"name":"draft"}');
+  });
+
+  it("offers no Edit/Delete for a document without an _id", async () => {
+    vi.mocked(mongoFind).mockResolvedValue(
+      findResult([{ name: "orphan" }]),
+    );
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    await wrapper.get("[data-testid='mongo-row-0']").trigger("click");
+    expect(wrapper.get("[data-testid='mongo-table-rowbar']").text()).toContain(
+      "No `_id`",
+    );
+    expect(wrapper.find("[data-testid='mongo-table-edit']").exists()).toBe(false);
   });
 
   it("deletes after the confirm dialog", async () => {

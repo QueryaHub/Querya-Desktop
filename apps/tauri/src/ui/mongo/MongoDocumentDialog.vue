@@ -4,7 +4,7 @@
 //! serves both: the editor pre-fills it with the document's own EJSON, and
 //! `$oid` / `$date` / `$binary` tags round-trip through
 //! `Bson::try_from` on the Rust side.
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import QueryaButton from "../QueryaButton.vue";
 
@@ -15,8 +15,11 @@ const props = withDefaults(
     hint: string;
     initialText: string;
     submitLabel: string;
+    /** A failed write, reported by the parent — the dialog stays open so
+     * the typed text survives, so the error belongs here, not behind it. */
+    error?: string | null;
   }>(),
-  {},
+  { error: null },
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
@@ -24,7 +27,11 @@ useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: []; submit: [text: string] }>();
 
 const text = ref("");
-const error = ref<string | null>(null);
+/** Inline validation error — the parent's write error rides `props.error`. */
+const validationError = ref<string | null>(null);
+/** Whichever error is live: the dialog's own validation wins while typing,
+ * the parent's write error shows once it lands. */
+const visibleError = computed(() => validationError.value ?? props.error);
 const area = ref<HTMLTextAreaElement | null>(null);
 
 watch(
@@ -32,7 +39,7 @@ watch(
   async (open) => {
     if (!open) return;
     text.value = props.initialText;
-    error.value = null;
+    validationError.value = null;
     await nextTick();
     area.value?.focus();
   },
@@ -41,18 +48,18 @@ watch(
 function submit() {
   const trimmed = text.value.trim();
   if (!trimmed) {
-    error.value = "Document cannot be empty";
+    validationError.value = "Document cannot be empty";
     return;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch (e) {
-    error.value = `Invalid EJSON syntax: ${e instanceof Error ? e.message : String(e)}`;
+    validationError.value = `Invalid EJSON syntax: ${e instanceof Error ? e.message : String(e)}`;
     return;
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    error.value = "Document JSON must be an object";
+    validationError.value = "Document JSON must be an object";
     return;
   }
   emit("submit", trimmed);
@@ -98,8 +105,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             data-testid="mongo-document-text"
           />
         </label>
-        <p v-if="error" class="err" data-testid="mongo-document-error">
-          {{ error }}
+        <p v-if="visibleError" class="err" data-testid="mongo-document-error">
+          {{ visibleError }}
         </p>
         <footer>
           <QueryaButton variant="ghost" size="lg" @click="emit('close')">
