@@ -1,0 +1,600 @@
+//! UI e2e harness (#2111) — the Tauri twin of the Flutter `test/e2e` helpers:
+//! the REAL App.vue mounts in jsdom over a fake Tauri runtime whose invoke
+//! router serves an ISOLATED fixture catalog (the stub-driver counterpart).
+//! Nothing here talks to Rust; the contract under test is the frontend's own
+//! wiring — stores, components, invoke payloads — end to end through the DOM.
+//!
+//! The suite drives the real UI (clicks on rendered buttons, real stores);
+//! the only boundary a test cannot cross in jsdom is glide's canvas painting,
+//! which the unit suites (gridDamage / gridSorting / columnWidths) own.
+
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
+import { nextTick } from "vue";
+import type { ApplyResult, StagingApplyRequest } from "../api/staging";
+import type {
+  ColumnMeta,
+  ConnectionProfile,
+  SqlObjectNode,
+  SqliteOverview,
+  TableSchema,
+} from "../api/connection";
+import type { QueryEvent } from "../api/query";
+
+/* ------------------------------------------------------------------ */
+/* Fixture catalog — the isolated "database" behind the fake backend.  */
+/* ------------------------------------------------------------------ */
+
+export type FixtureTable = {
+  name: string;
+  kind: "table" | "view";
+  columns: ColumnMeta[];
+  primaryKeys: string[];
+  rows: unknown[][];
+};
+
+function cols(
+  defs: [name: string, type: string, pk?: boolean][],
+): ColumnMeta[] {
+  return defs.map(([name, data_type, is_primary_key]) => ({
+    name,
+    data_type,
+    is_primary_key: is_primary_key ?? false,
+    is_nullable: !is_primary_key,
+  }));
+}
+
+function fixtureCatalog(): FixtureTable[] {
+  return [
+    {
+      name: "customers",
+      kind: "table",
+      columns: cols([
+        ["id", "INTEGER", true],
+        ["name", "TEXT"],
+        ["email", "TEXT"],
+      ]),
+      primaryKeys: ["id"],
+      rows: [
+        [1, "ada", "ada@ex.com"],
+        [2, "bob", "bob@ex.com"],
+        [3, "cara", "cara@ex.com"],
+      ],
+    },
+    {
+      name: "orders",
+      kind: "table",
+      columns: cols([
+        ["id", "INTEGER", true],
+        ["customer_id", "INTEGER"],
+        ["total", "REAL"],
+      ]),
+      primaryKeys: ["id"],
+      rows: [
+        [10, 1, 44.5],
+        [11, 2, 12.5],
+      ],
+    },
+    {
+      name: "customer_spending",
+      kind: "view",
+      columns: cols([
+        ["name", "TEXT"],
+        ["spent", "REAL"],
+      ]),
+      primaryKeys: [],
+      rows: [
+        ["ada", 44.5],
+        ["bob", 12.5],
+      ],
+    },
+  ];
+}
+
+export const FIXTURE_PROFILE: ConnectionProfile = {
+  id: "e2e-conn",
+  driver: "sqlite",
+  name: "shop",
+  path: "/fixtures/shop.db",
+  sort_order: 0,
+  created_at: "0",
+  updated_at: "0",
+  read_only: false,
+};
+
+/* ------------------------------------------------------------------ */
+/* The fake backend: invoke router + call log over the fixture catalog. */
+/* ------------------------------------------------------------------ */
+
+export type BackendCall = { cmd: string; args: Record<string, unknown> };
+
+const SCHEMA_ID = "sqlite:schema:main";
+
+function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectNode[] {
+  if (parentId == null) {
+    return [
+      {
+        id: SCHEMA_ID,
+        name: "main",
+        kind: "schema",
+        schema: "main",
+        parent_id: null,
+        expandable: true,
+      },
+    ];
+  }
+  if (parentId === SCHEMA_ID) {
+    return catalog.map((t) => ({
+      id: `sqlite:${t.kind}:main:${t.name}`,
+      name: t.name,
+      kind: t.kind,
+      schema: "main",
+      parent_id: parentId,
+      expandable: true,
+    }));
+  }
+  const table = catalog.find((t) => parentId === `sqlite:${t.kind}:main:${t.name}`);
+  if (!table) return [];
+  return table.columns.map((c) => ({
+    id: `sqlite:column:main:${table.name}:${c.name}`,
+    name: c.name,
+    kind: "column" as const,
+    schema: "main",
+    parent_id: parentId,
+    expandable: false,
+  }));
+}
+
+/** The streaming batch size — two batches prove the accumulate path. */
+const STREAM_BATCH = 2;
+
+export type Backend = ReturnType<typeof createBackend>;
+
+export function createBackend() {
+  const calls: BackendCall[] = [];
+  const catalog = fixtureCatalog();
+
+  function tableOf(name: string): FixtureTable | undefined {
+    return catalog.find((t) => t.name === name);
+  }
+
+  async function invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+    calls.push({ cmd, args });
+    switch (cmd) {
+      /* --- boot --------------------------------------------------- */
+      case "app_info":
+        return { name: "Querya", stack: "tauri", version: "0.4.0-e2e", os: "linux" };
+      case "host_platform":
+        return "linux";
+      case "update_check":
+        return null; // describeUpdate → up-to-date
+      case "ext_palette_commands":
+        return [];
+      case "ext_registry_scan":
+        return [];
+
+      /* --- profiles ------------------------------------------------ */
+      case "profiles_list":
+        return [FIXTURE_PROFILE];
+      case "profiles_connect_sqlite":
+        return FIXTURE_PROFILE;
+      case "db_disconnect":
+        return undefined;
+
+      /* --- the event system behind ExtensionsSection's listen() ------ */
+      case "plugin:event|listen":
+        return "e2e-event"; // the unlisten handle
+      case "plugin:event|unlisten":
+      case "plugin:event|emit":
+        return undefined;
+      /* --- TitleBar's window chrome probes ---------------------------- */
+      case "plugin:window|is_maximized":
+        return false;
+
+      /* --- schema / browse ------------------------------------------ */
+      case "db_list_children":
+        return treeNodes(catalog, (args.parentId as string | null) ?? null);
+      case "db_list_columns": {
+        const t = tableOf(args.table as string);
+        if (!t) throw new Error(`e2e backend: no fixture table ${args.table}`);
+        const schema: TableSchema = {
+          table_name: t.name,
+          schema: "main",
+          columns: t.columns,
+          primary_keys: t.primaryKeys,
+        };
+        return schema;
+      }
+      case "db_describe_object": {
+        const name = String(args.objectId).split(":").pop();
+        const t = tableOf(name ?? "");
+        if (!t) throw new Error(`e2e backend: no fixture object ${args.objectId}`);
+        return {
+          table_name: t.name,
+          schema: "main",
+          columns: t.columns,
+          primary_keys: t.primaryKeys,
+        };
+      }
+      case "db_sqlite_overview": {
+        const overview: SqliteOverview = {
+          version: "3.45.0",
+          page_count: 8,
+          page_size: 4096,
+          journal_mode: "delete",
+          table_count: catalog.filter((t) => t.kind === "table").length,
+          file_size_bytes: 32768,
+        };
+        return overview;
+      }
+
+      /* --- query ---------------------------------------------------- */
+      case "db_execute_query": {
+        const sql = (args.sql as string).trim();
+        const channel = args.onEvent as { onmessage?: ((ev: QueryEvent) => void) | null };
+        const emit = (ev: QueryEvent) => channel.onmessage?.(ev);
+        const done = (rowCount: number, affected: number | null = null) =>
+          emit({
+            type: "done",
+            row_count: rowCount,
+            truncated: false,
+            affected_rows: affected,
+            elapsed_ms: 1,
+          });
+        if (/sqlite_master/i.test(sql)) {
+          const names = catalog.map((t) => [t.name, t.kind] as [string, string]);
+          emit({ type: "columns", names: ["name", "type"] });
+          done(names.length);
+          return undefined;
+        }
+        // Any SELECT … FROM <table>: `*` projects every column, a column
+        // list projects those. Identifiers may be quoted (sqlIdent).
+        const select = /^select\s+(.+?)\s+from\s+["`]?(\w+)["`]?/i.exec(sql);
+        if (select) {
+          const t = tableOf(select[2]!);
+          if (!t) {
+            emit({
+              type: "error",
+              error: {
+                kind: "driver",
+                driver: "sqlite",
+                message: `no such table: ${select[2]}`,
+              },
+            });
+            return undefined;
+          }
+          const wanted =
+            select[1]!.trim() === "*"
+              ? t.columns.map((c) => c.name)
+              : select[1]!
+                  .split(",")
+                  .map((c) => c.trim().replace(/^["`]|["`]$/g, ""));
+          const project = (row: unknown[]) =>
+            wanted.map((name) => {
+              const idx = t.columns.findIndex((c) => c.name === name);
+              return idx >= 0 ? row[idx] : null;
+            });
+          emit({ type: "columns", names: wanted });
+          const projected = t.rows.map(project);
+          for (let i = 0; i < projected.length; i += STREAM_BATCH) {
+            emit({
+              type: "rows",
+              rows: projected.slice(i, i + STREAM_BATCH),
+              offset: i,
+            });
+          }
+          done(projected.length);
+          return undefined;
+        }
+        // Any other statement: an affected-rows write shape (no columns).
+        const write = /^(update|delete\s+from|insert\s+into)\b/i.exec(sql);
+        done(0, write ? 1 : 0);
+        return undefined;
+      }
+
+      /* --- staging -------------------------------------------------- */
+      case "db_apply_staging": {
+        const req = args.request as StagingApplyRequest;
+        const t = tableOf(req.tableName);
+        if (!t) throw new Error(`e2e backend: apply target ${req.tableName} not in fixture`);
+        let statements = 0;
+        let rows = t.rows.map((r) => [...(r as unknown[])]);
+        for (const { row, col, value } of req.modifiedCells) {
+          rows[row]![col] = value;
+          statements += 1;
+        }
+        for (const row of [...req.deletedRowIndices].sort((a, b) => b - a)) {
+          rows.splice(row, 1);
+          statements += 1;
+        }
+        for (const inserted of req.insertedRows) {
+          rows.push(inserted);
+          statements += 1;
+        }
+        t.rows = rows;
+        return { statementsApplied: statements } satisfies ApplyResult;
+      }
+
+      default:
+        // Fail loud: a new component touching a command the harness does
+        // not serve is a harness gap, not a silent undefined.
+        throw new Error(`e2e backend: unhandled invoke "${cmd}"`);
+    }
+  }
+
+  function callsFor(cmd: string): BackendCall[] {
+    return calls.filter((c) => c.cmd === cmd);
+  }
+
+  return { invoke, calls, callsFor, catalog, tableOf };
+}
+
+/* The module the whole frontend imports its runtime from. `fakeTauriCore`
+   is what the test file feeds to vi.mock("@tauri-apps/api/core"). */
+let backend = createBackend();
+
+/** transformCallback id registry — the stub's only state. */
+const callbacks = new Map<unknown, string>();
+
+export function getBackend(): Backend {
+  return backend;
+}
+
+export function resetBackend(): Backend {
+  backend = createBackend();
+  return backend;
+}
+
+export function fakeTauriCore() {
+  return {
+    invoke: (cmd: string, args?: Record<string, unknown>) =>
+      getBackend().invoke(cmd, args ?? {}),
+    // The real Channel hands Rust-side events to `onmessage`; the backend
+    // emits through the very object it receives as the `onEvent` arg.
+    Channel: class FakeChannel {
+      onmessage: ((ev: unknown) => void) | null = null;
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* jsdom stubs — the APIs a bare jsdom lacks that the UI touches.      */
+/* ------------------------------------------------------------------ */
+
+function fake2dContext(canvas: HTMLCanvasElement) {
+  const target: Record<string, unknown> = {
+    canvas,
+    measureText: (text: string) => ({
+      width: (text?.length ?? 0) * 7,
+      actualBoundingBoxAscent: 8,
+      actualBoundingBoxDescent: 2,
+    }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    createPattern: () => null,
+    getLineDash: () => [],
+    isPointInPath: () => false,
+    isPointInStroke: () => false,
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+      width: w,
+      height: h,
+    }),
+  };
+  return new Proxy(target, {
+    get: (t, p) => (p in t ? t[p as string] : () => undefined),
+    set: (t, p, v) => {
+      t[p as string] = v;
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+export function installDomStubs() {
+  // index.html ships the portal div glide's overlay editor renders into —
+  // the jsdom mount has no index.html, so create it.
+  if (!document.getElementById("portal")) {
+    const portal = document.createElement("div");
+    portal.id = "portal";
+    document.body.append(portal);
+  }
+  // The webview's runtime object. "@tauri-apps/api/event" (and anything
+  // else reaching past the mocked "@tauri-apps/api/core" module — pnpm
+  // hands the package's internal relative imports a separate module
+  // instance) reads window.__TAURI_INTERNALS__ directly: transformCallback,
+  // and the plugin:event|* invokes behind listen()/unlisten().
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    invoke: (cmd: string, args?: Record<string, unknown>) =>
+      getBackend().invoke(cmd, args ?? {}),
+    transformCallback: (callback: unknown, _once?: boolean) => {
+      // The backend never evals the id (no real Rust side); handing it
+      // back untouched is enough for listen()'s plugin:event|listen call.
+      callbacks.set(callback, (callbacks.size + 1).toString());
+      return callbacks.get(callback)!;
+    },
+  };
+  // The event plugin's own internals — _unlisten() reads unregisterListener
+  // off window when the listener's component unmounts (the real webview
+  // injects it; jsdom has neither).
+  (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => undefined,
+    registerListener: () => undefined,
+  };
+  // The shell/folders/preferences stores read localStorage at setup —
+  // the ConnectionsPanel.test.ts precedent supplies an in-memory stand-in
+  // when the environment has none.
+  if (typeof (globalThis as { localStorage?: unknown }).localStorage === "undefined") {
+    const mem = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, String(v)),
+      removeItem: (k: string) => void mem.delete(k),
+      clear: () => mem.clear(),
+      key: (i: number) => [...mem.keys()][i] ?? null,
+      get length() {
+        return mem.size;
+      },
+    };
+    (globalThis as Record<string, unknown>).localStorage = stub;
+  }
+  if (typeof window.ResizeObserver !== "function") {
+    // Functional: glide's InfiniteScroller gates its canvas on a measured
+    // size (useResizeDetector), so a never-firing stub would render no grid.
+    window.ResizeObserver = class {
+      callback: (entries: unknown[], observer: unknown) => void;
+      constructor(callback: (entries: unknown[], observer: unknown) => void) {
+        this.callback = callback;
+      }
+      observe(target: unknown) {
+        const rect = {
+          width: 640,
+          height: 480,
+          top: 0,
+          left: 0,
+          right: 640,
+          bottom: 480,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+        queueMicrotask(() =>
+          this.callback(
+            [
+              {
+                target,
+                contentRect: rect,
+                borderBoxSize: [{ inlineSize: 640, blockSize: 480 }],
+                contentBoxSize: [{ inlineSize: 640, blockSize: 480 }],
+                intersectionRatio: 1,
+              },
+            ],
+            this,
+          ),
+        );
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof window.ResizeObserver;
+  }
+  if (typeof window.matchMedia !== "function") {
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  }
+  // glide paints through a 2d context jsdom does not have.
+  // `function` + `this`: glide calls getContext as a method on its canvases.
+  HTMLCanvasElement.prototype.getContext = function getContext(
+    this: HTMLCanvasElement,
+    kind: string,
+  ) {
+    return kind === "2d" ? fake2dContext(this) : null;
+  } as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  // jsdom reports zero box sizes; glide's scroller renders no canvas until
+  // clientWidth/Height are non-zero (the InfiniteScroller gate), and its
+  // mouse mapping divides by getBoundingClientRect().width — a zero rect
+  // makes every click land at x = Infinity.
+  for (const [prop, value] of [
+    ["clientWidth", 640],
+    ["clientHeight", 480],
+    ["offsetWidth", 640],
+    ["offsetHeight", 480],
+  ] as const) {
+    Object.defineProperty(window.HTMLElement.prototype, prop, {
+      configurable: true,
+      get() {
+        return value;
+      },
+    });
+  }
+  // CodeMirror's text measurement calls Range.getClientRects — jsdom has no
+  // Range implementation of it (the measure runs in an rAF after the test).
+  const rangeProto = window.Range?.prototype as
+    | { getClientRects?: () => unknown }
+    | undefined;
+  if (rangeProto && typeof rangeProto.getClientRects !== "function") {
+    rangeProto.getClientRects = () => [];
+  }
+  // jsdom lacks element scrolling — glide's focus/scrollIntoView paths call it.
+  for (const fn of ["scrollTo", "scrollBy", "scrollIntoView"] as const) {
+    (window.Element.prototype as unknown as Record<string, unknown>)[fn] = () => undefined;
+  }
+  window.Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+    return {
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 480,
+      width: 640,
+      height: 480,
+      toJSON: () => ({}),
+    } as DOMRect;
+  };
+  // The destructive-run confirmation (queryResult.run) and the tab-close guard.
+  window.confirm = () => true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mount + settle helpers.                                             */
+/* ------------------------------------------------------------------ */
+
+export type E2eApp = {
+  wrapper: ReturnType<typeof mount>;
+  pinia: Pinia;
+  backend: Backend;
+  /** flushPromises + nextTick — one settle round for promise chains. */
+  settle: () => Promise<void>;
+  /** Poll `cond` until truthy (real timers — React/rAF paths included). */
+  until: (cond: () => unknown, what?: string, timeoutMs?: number) => Promise<void>;
+  byTestId: (testId: string) => HTMLElement | null;
+  allByTestId: (testId: string) => HTMLElement[];
+};
+
+export async function mountE2eApp(): Promise<E2eApp> {
+  installDomStubs();
+  const backend = resetBackend();
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const { default: App } = await import("../App.vue");
+  const wrapper = mount(App, {
+    global: { plugins: [pinia] },
+    attachTo: document.body,
+  });
+
+  const settle = async () => {
+    await flushPromises();
+    await nextTick();
+    await flushPromises();
+  };
+
+  const until: E2eApp["until"] = async (cond, what = "condition", timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      await settle();
+      let ok = false;
+      try {
+        ok = Boolean(cond());
+      } catch {
+        ok = false;
+      }
+      if (ok) return;
+      if (Date.now() > deadline) throw new Error(`e2e: timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  const byTestId = (testId: string) =>
+    document.body.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  const allByTestId = (testId: string) =>
+    Array.from(document.body.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`));
+
+  return { wrapper, pinia, backend, settle, until, byTestId, allByTestId };
+}
