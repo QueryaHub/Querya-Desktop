@@ -10,11 +10,26 @@ use crate::connection::{
     SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
-use crate::secrets::{bastion_account, SharedSecretStore};
+use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
 use crate::staging::{apply_staging_request, ApplyResult, StagingApplyRequest};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
+
+/// One jump hop of the persisted chain (#2102) — the same secret-slot
+/// convention as the bastion: `key_path` present means key auth and
+/// `secret` carries the passphrase, otherwise `secret` is the password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshJumpPayload {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    #[serde(default)]
+    pub key_path: Option<String>,
+    #[serde(default)]
+    pub secret: Option<String>,
+}
 
 /// Bastion form for persistence (#2150): the non-secret half lands in the
 /// profile columns; `secret` carries the password (password auth) or the
@@ -26,12 +41,17 @@ pub struct SshBastionForm {
     pub host: String,
     pub port: u16,
     pub username: String,
-    /// `password` | `privateKey` — the frontend authType vocabulary.
+    /// `password` | `privateKey` | `agent` — the frontend authType vocabulary.
     pub auth_type: String,
     #[serde(default)]
     pub key_path: Option<String>,
     #[serde(default)]
     pub secret: Option<String>,
+    /// ProxyJump chain dialled before the bastion (#2102). The whole list
+    /// (secrets included) rides the `{id}.bastion.jumps` keyring slot as
+    /// JSON — an ordered list with per-hop secrets has no column shape.
+    #[serde(default)]
+    pub jump_hosts: Vec<SshJumpPayload>,
 }
 
 /// Persist the bastion form: non-secret half onto the profile, secret into
@@ -64,6 +84,18 @@ fn persist_bastion(
         None => {
             let _ = secrets.delete_password(&slot);
         }
+    }
+    // #2102: the jump chain (per-hop secrets included) rides its own slot
+    // as JSON — an empty list clears it, like the secret slot above.
+    let jumps_slot = bastion_jumps_account(&profile.id);
+    if form.jump_hosts.is_empty() {
+        let _ = secrets.delete_password(&jumps_slot);
+    } else {
+        let json = serde_json::to_string(&form.jump_hosts)
+            .map_err(|e| ConnectionError::io(format!("jump hosts encode: {e}")))?;
+        secrets
+            .set_password(&jumps_slot, &json)
+            .map_err(|e| ConnectionError::io(format!("keyring write (jumps): {e}")))?;
     }
     Ok(())
 }
@@ -515,13 +547,14 @@ pub fn profiles_delete(
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<bool, ProfileStoreError> {
     // Best-effort secret cleanup — profile row is source of truth for "gone".
-    // Both slots: the DB password and the bastion secret (#2150). A failed
-    // delete is logged, not swallowed silently (#2135): an orphaned keyring
-    // entry otherwise surfaces only at the next login on that slot.
+    // Every slot: the DB password, the bastion secret (#2150) and the jump
+    // chain (#2102). A failed delete is logged, not swallowed silently
+    // (#2135): an orphaned keyring entry otherwise surfaces only at the
+    // next login on that slot.
     // The log is stderr (same idiom as ssh_tunnel.rs) — in a packaged GUI it
     // usually lands nowhere, but routing it through a real sink is deferred
     // to the logging-epic decision on tauri-plugin-log vs a dedicated sink.
-    for slot in [id.clone(), bastion_account(&id)] {
+    for slot in [id.clone(), bastion_account(&id), bastion_jumps_account(&id)] {
         if let Err(e) = secrets.delete_password(&slot) {
             eprintln!("keyring delete (profile {slot}): {e}");
         }
@@ -550,6 +583,19 @@ pub fn profiles_bastion_form(
     let secret = secrets
         .get_password(&bastion_account(&id))
         .map_err(|e| ConnectionError::io(format!("keyring read (bastion): {e}")))?;
+    // #2102: the jump chain round-trips from its JSON slot; an unreadable
+    // slot degrades to "no jumps" (logged) rather than failing the
+    // reconstruction — the bastion form alone still reopens the tunnel.
+    let jump_hosts = match secrets
+        .get_password(&bastion_jumps_account(&id))
+        .map_err(|e| ConnectionError::io(format!("keyring read (jumps): {e}")))?
+    {
+        Some(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+            eprintln!("keyring read (jumps): decode failed: {e}");
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
     Ok(Some(SshBastionForm {
         host: host.to_owned(),
         port: profile.bastion_port.unwrap_or(22).max(1) as u16,
@@ -560,6 +606,7 @@ pub fn profiles_bastion_form(
             .unwrap_or_else(|| "password".to_owned()),
         key_path: profile.bastion_key_path.clone(),
         secret,
+        jump_hosts,
     }))
 }
 
