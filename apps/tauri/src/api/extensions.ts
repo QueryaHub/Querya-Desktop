@@ -121,7 +121,9 @@ export type IndexParseStats = {
   parsed: number;
   kept: number;
   dropped: string[];
-  schema?: number;
+  /// The Rust `Option<i64>` serialises as `null` — the wire shape is
+  /// nullable, not optional (#2378 review).
+  schema: number | null;
   broken: boolean;
 };
 
