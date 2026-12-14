@@ -178,6 +178,31 @@ describe("theme store — selectTheme applies + persists", () => {
     expect(reopened.selectedId).toBe("querya_custom_dark");
   });
 
+  it("a read-only storage write degrades — the apply still paints (#2439 review)", async () => {
+    vi.mocked(themesRead).mockImplementation(fixtureReader());
+    const store = newStore();
+    const originalSet = localStorage.setItem;
+    const originalRemove = localStorage.removeItem;
+    localStorage.setItem = () => {
+      throw new Error("quota exceeded");
+    };
+    localStorage.removeItem = () => {
+      throw new Error("quota exceeded");
+    };
+    try {
+      const result = await store.selectTheme(entry("querya_custom_dark"));
+      expect(result.ok).toBe(true);
+      expect(store.selectedId).toBe("querya_custom_dark");
+      // The DOM half is not storage-dependent — it paints regardless.
+      expect(root.style.getPropertyValue("--q-canvas")).toBe("#09090b");
+      expect(root.getAttribute("data-theme")).toBe("dark");
+      expect(root.getAttribute("data-palette")).toBe("querya_custom_dark");
+    } finally {
+      localStorage.setItem = originalSet;
+      localStorage.removeItem = originalRemove;
+    }
+  });
+
   it("the #2441 containment rides through: an include outside the root skips the entry", async () => {
     vi.mocked(themesRead).mockImplementation(async (path: string) => {
       const base = path.split("/").pop() ?? path;
