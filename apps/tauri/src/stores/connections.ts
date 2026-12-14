@@ -47,6 +47,10 @@ type LiveConnectionBase = {
   sshRemotePort?: number | null;
   /** Persisted profile flag (#2029): host/port hold the remote target. */
   sshEnabled?: boolean;
+  /** The from-URL intake's raw URI (#2101 follow-up) — carried so the
+   * round-tripping callers (toProfile → folder moves) do not drop the
+   * persisted URI, the Flutter `connectionString` parity. */
+  connectionString?: string | null;
 };
 
 /**
@@ -190,6 +194,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       path,
       readOnly: p.read_only === true,
       folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
       sshEnabled: false,
       connected,
     };
@@ -211,6 +216,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       database,
       user,
       folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -230,6 +236,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       database: p.database_name?.trim() || "0",
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -249,6 +256,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       database: p.database_name?.trim() || "querya",
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -267,6 +275,9 @@ export function toProfile(conn: LiveConnection): ConnectionProfile {
     id: conn.id,
     name: conn.name,
     folder_id: conn.folderId ?? null,
+    // The raw URI rides the round trip like ssl_mode does — a folder move
+    // must not drop the persisted URI (#2101 follow-up).
+    connection_string: conn.connectionString ?? null,
     sort_order: 0,
     created_at: now,
     updated_at: now,
@@ -547,6 +558,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       name?: string;
       id?: string | null;
       readOnly?: boolean;
+      /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+       * persisted URI, `""` clears it (host-mode edit). */
+      connectionString?: string | null;
       /** #2109 review: the initiating select() generation — see connectEntryGates. */
       initiatingGen?: number;
       /** #2109 review: the delete epoch at the initiating run's entry. */
@@ -566,6 +580,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         folderId: opts?.folderId ?? null,
         id: opts?.id ?? null,
         readOnly: opts?.readOnly ?? false,
+        connectionString: opts?.connectionString ?? null,
       });
       const conn: LiveConnection = {
         id: profile.id,
@@ -573,6 +588,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         name: profile.name,
         path: profile.path ?? path,
         folderId: profile.folder_id ?? opts?.folderId ?? null,
+        connectionString: profile.connection_string ?? null,
         connected: true,
       };
       // #2109 review (security round): the gate closes this run's
@@ -607,6 +623,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     id?: string | null;
     ssh?: SshTunnelForm | null;
     sslMode?: string | null;
+    /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+     * persisted URI, `""` clears it (host-mode edit). */
+    connectionString?: string | null;
     /** #2109 review: the initiating select() generation — see connectEntryGates. */
     initiatingGen?: number;
     /** #2109 review: the delete epoch at the initiating run's entry. */
@@ -626,6 +645,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     id?: string | null;
     ssh?: SshTunnelForm | null;
     sslMode?: string | null;
+    /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+     * persisted URI, `""` clears it (host-mode edit). */
+    connectionString?: string | null;
     /** #2109 review: the initiating select() generation — see connectEntryGates. */
     initiatingGen?: number;
     /** #2109 review: the delete epoch at the initiating run's entry. */
@@ -643,6 +665,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     password?: string | null;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
+    /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+     * persisted URI, `""` clears it (host-mode edit). */
+    connectionString?: string | null;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -691,6 +716,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
         sslMode: opts.sslMode ?? null,
+        connectionString: opts.connectionString ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
@@ -705,6 +731,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: profile.database_name ?? opts.database ?? "0",
         user: profile.username ?? opts.username ?? undefined,
         folderId: profile.folder_id ?? opts.folderId ?? null,
+        connectionString: profile.connection_string ?? null,
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
@@ -750,6 +777,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     authSource?: string | null;
     /** #2101: canonical TLS mode; absent keeps the persisted one. */
     sslMode?: string | null;
+    /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+     * persisted URI, `""` clears it (host-mode edit). */
+    connectionString?: string | null;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -799,6 +829,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         password: effectivePassword(opts.password),
         authSource: opts.authSource ?? null,
         sslMode: opts.sslMode ?? null,
+        connectionString: opts.connectionString ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
@@ -813,6 +844,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: profile.database_name ?? opts.database,
         user: profile.username ?? opts.username ?? undefined,
         folderId: profile.folder_id ?? opts.folderId ?? null,
+        connectionString: profile.connection_string ?? null,
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
@@ -861,6 +893,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       id?: string | null;
       ssh?: SshTunnelForm | null;
       sslMode?: string | null;
+      /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+       * persisted URI, `""` clears it (host-mode edit). */
+      connectionString?: string | null;
       /** #2109 review: the initiating select() generation — see connectEntryGates. */
       initiatingGen?: number;
       /** #2109 review: the delete epoch at the initiating run's entry. */
@@ -913,6 +948,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
+              connectionString: opts.connectionString ?? null,
             })
           : await profilesConnectMysql({
               name,
@@ -928,6 +964,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
+              connectionString: opts.connectionString ?? null,
             });
       if (opts.password) sessionPasswords.set(profile.id, opts.password);
       sessionSshForms.set(profile.id, opts.ssh ?? null);
@@ -940,6 +977,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: profile.database_name ?? opts.database,
         user: profile.username ?? opts.user,
         folderId: profile.folder_id ?? opts.folderId ?? null,
+        connectionString: profile.connection_string ?? null,
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,

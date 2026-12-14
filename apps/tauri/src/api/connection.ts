@@ -129,6 +129,12 @@ export type ConnectionProfile = {
   /// ConnectionRow.driverOptions carries (safeMode, driver-specific
   /// knobs); the driver session lifts safeMode/sslMode out of it.
   driver_options?: string | null;
+  /// The raw URI of the from-URL intake (#2101 follow-up to #2406): the
+  /// Flutter `ConnectionRow.connectionString` parity — the URI's query
+  /// parameters (`replicaSet`, `readPreference`, …) survive because the
+  /// decomposed fields cannot carry them. Absent when the profile was
+  /// never created from a URI (or a host-mode edit cleared it).
+  connection_string?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -168,13 +174,19 @@ export async function profilesConnectSqlite(opts: {
   id?: string | null;
   /** Open the file read-only (audit C1). */
   readOnly?: boolean;
+  /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+   * persisted URI, `""` clears it (host-mode edit), a value replaces it. */
+  connectionString?: string | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_sqlite", {
-    name: opts.name,
-    path: opts.path,
-    folderId: opts.folderId ?? null,
-    id: opts.id ?? null,
-    readOnly: opts.readOnly ?? false,
+    request: {
+      name: opts.name,
+      path: opts.path,
+      folderId: opts.folderId ?? null,
+      id: opts.id ?? null,
+      readOnly: opts.readOnly ?? false,
+      connectionString: opts.connectionString ?? null,
+    },
   });
 }
 
@@ -193,6 +205,9 @@ export async function profilesConnectPostgres(opts: {
   sshEnabled?: boolean;
   sshBastion?: SshBastionPayload | null;
   sslMode?: string | null;
+  /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+   * persisted URI, `""` clears it (host-mode edit), a value replaces it. */
+  connectionString?: string | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_postgres", {
     request: {
@@ -209,6 +224,7 @@ export async function profilesConnectPostgres(opts: {
       sshEnabled: opts.sshEnabled ?? null,
       sshBastion: opts.sshBastion ?? null,
       sslMode: opts.sslMode ?? null,
+      connectionString: opts.connectionString ?? null,
     },
   });
 }
@@ -228,6 +244,9 @@ export async function profilesConnectMysql(opts: {
   sshEnabled?: boolean;
   sshBastion?: SshBastionPayload | null;
   sslMode?: string | null;
+  /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+   * persisted URI, `""` clears it (host-mode edit), a value replaces it. */
+  connectionString?: string | null;
 }): Promise<ConnectionProfile> {
   return invoke<ConnectionProfile>("profiles_connect_mysql", {
     request: {
@@ -244,6 +263,7 @@ export async function profilesConnectMysql(opts: {
       sshEnabled: opts.sshEnabled ?? null,
       sshBastion: opts.sshBastion ?? null,
       sslMode: opts.sslMode ?? null,
+      connectionString: opts.connectionString ?? null,
     },
   });
 }
