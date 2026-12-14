@@ -17,6 +17,14 @@ pub fn bastion_account(profile_id: &str) -> String {
     format!("querya.tauri.v1.conn.{profile_id}.bastion")
 }
 
+/// Keyring slot for the persisted jump-host chain (#2102) — a JSON array
+/// of the per-hop entries (non-secret fields + each hop's secret). The
+/// chain lives here instead of profile columns: it is an ordered list, and
+/// every entry may carry a secret.
+pub fn bastion_jumps_account(profile_id: &str) -> String {
+    format!("querya.tauri.v1.conn.{profile_id}.bastion.jumps")
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SecretError {
