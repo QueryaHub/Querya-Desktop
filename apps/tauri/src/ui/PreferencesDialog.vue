@@ -58,7 +58,12 @@ const props = defineProps<{
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
+   * z-index), like the extension panel delegation (#2374). */
+  "open-theme-studio": [];
+}>();
 
 /// #2377: the extensions-folder button — the install directory is the
 /// SAME resolution the registry scan uses; a fresh install creates it on
@@ -818,7 +823,12 @@ onUnmounted(() => {
               <p class="card-body">
                 Fine-tune workbench and syntax highlight colors with live preview.
               </p>
-              <QueryaButton variant="secondary" size="sm" disabled>
+              <QueryaButton
+                variant="secondary"
+                size="sm"
+                data-testid="prefs-open-theme-studio"
+                @click="emit('open-theme-studio')"
+              >
                 Edit theme colors…
               </QueryaButton>
             </div>
