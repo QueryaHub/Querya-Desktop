@@ -321,8 +321,12 @@ mod tests {
             return;
         }
 
+        // `enable_all` matters: reqwest's connect timer panics under a
+        // timers-disabled context (round 2 read: "A Tokio 1.x context was
+        // found, but timers are disabled").
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .enable_all()
             .build()
             .expect("test runtime");
         rt.block_on(async move {
