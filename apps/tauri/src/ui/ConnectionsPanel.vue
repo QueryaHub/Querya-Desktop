@@ -23,6 +23,9 @@ const emit = defineEmits<{
   /// #2103: context-menu Edit — the app opens the shared dialog prefilled
   /// for the row (Flutter promptEditConnection).
   editConnection: [connectionId: string];
+  /// #2101: the from-URL dialog — a folder's menu keeps the folder scope
+  /// (the C18 rule the new-connection item follows).
+  newConnectionFromUrl: [folderId?: string];
   newFolder: [];
 }>();
 
@@ -138,6 +141,7 @@ const ctxItems = computed<CtxItem[]>(() => {
   if (t.type === "folder") {
     return [
       { id: "new-connection", label: "New Connection" },
+      { id: "new-connection-url", label: "New Connection from URL" },
       { id: "remove-folder", label: "Remove folder" },
     ];
   }
@@ -171,6 +175,7 @@ const ctxItems = computed<CtxItem[]>(() => {
       label: "Create",
       children: [
         { id: "new-connection", label: "New Connection" },
+        { id: "new-connection-url", label: "New Connection from URL" },
         { id: "new-folder", label: "New Folder" },
       ],
     },
@@ -324,6 +329,8 @@ function onCtxSelect(id: string) {
     emit("newConnection", t.type === "folder" ? t.folderId : undefined);
   else if (id === "edit" && t.type === "connection")
     emit("editConnection", t.connectionId);
+  else if (id === "new-connection-url")
+    emit("newConnectionFromUrl", t.type === "folder" ? t.folderId : undefined);
   else if (id === "new-folder") emit("newFolder");
   else if (id === "remove-folder" && t.type === "folder") {
     connections.detachFolder(t.folderId);

@@ -1,10 +1,11 @@
+use crate::connection::url_naming;
 use crate::connection::url_sanitize::{strip_userinfo, url_creds};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail,
-    PostgresOverview, RedisDbKeyspace, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode,
-    SqliteOverview, TableSchema,
+    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
+    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisKeyMeta, RedisKeyView,
+    RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind, SqlObjectKind,
+    SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, SharedSecretStore};
@@ -598,10 +599,12 @@ pub fn profiles_connect_postgres(
         None => None,
     };
 
+    // #2101: an unnamed connection takes the #1257 name — the pasted URL's
+    // host:port when the host field carries one, the fields format otherwise.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{user}@{stored_host}/{database}")
+            url_naming::default_connection_name(&DriverKind::Postgres, &host, port, &database)
         } else {
             t.to_owned()
         }
@@ -739,10 +742,11 @@ pub fn profiles_connect_mysql(
         None => None,
     };
 
+    // #2101: the #1257 name — see profiles_connect_postgres.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{user}@{stored_host}/{database}")
+            url_naming::default_connection_name(&DriverKind::Mysql, &host, port, &database)
         } else {
             t.to_owned()
         }
@@ -872,10 +876,11 @@ pub fn profiles_connect_redis(
     let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
 
+    // #2101: the #1257 name — see profiles_connect_postgres.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{stored_host}:{port}/{db}")
+            url_naming::default_connection_name(&DriverKind::Redis, &host, port, &db.to_string())
         } else {
             t.to_owned()
         }
@@ -1008,10 +1013,11 @@ pub fn profiles_connect_mongo(
     let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
 
+    // #2101: the #1257 name — see profiles_connect_postgres.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            format!("{stored_host}:{port}/{database}")
+            url_naming::default_connection_name(&DriverKind::Mongo, &host, port, &database)
         } else {
             t.to_owned()
         }
@@ -1109,6 +1115,106 @@ pub fn db_is_connected(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> bool {
     registry.is_connected(&id)
+}
+
+/// #2101: the Test Connection outcome — the feedback surface's input.
+/// `ok` with the round-trip `latency_ms`, or the driver's `error` text.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestOutcome {
+    pub ok: bool,
+    pub latency_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The probe per driver — the Flutter `testConnection` shape (connect →
+/// probe → disconnect): SQLite/PG/MySQL run `SELECT 1`, Redis and Mongo
+/// PING. The session is ephemeral: a fresh id, torn down on every path.
+fn probe_session(id: &ConnectionId, registry: &ConnectionRegistry) -> ConnectionResult<()> {
+    match registry.driver_of(id) {
+        Some(DriverKind::Sqlite) => registry.with_sqlite(id, |s| {
+            s.with_connection(|c| {
+                c.query_row("SELECT 1", [], |_| Ok(()))?;
+                Ok(())
+            })
+        }),
+        Some(DriverKind::Postgres) => registry.with_postgres(id, |s| {
+            s.with_pool(|pool| {
+                let pool = pool.clone();
+                crate::connection::runtime::block_on_handed_off(async move {
+                    sqlx::query("SELECT 1").execute(&pool).await.map_err(|e| {
+                        ConnectionError::driver(DriverKind::Postgres, e.to_string())
+                    })?;
+                    Ok(())
+                })
+            })
+        }),
+        Some(DriverKind::Mysql) => registry.with_mysql(id, |s| {
+            s.with_pool(|pool| {
+                let pool = pool.clone();
+                crate::connection::runtime::block_on_handed_off(async move {
+                    sqlx::query("SELECT 1")
+                        .execute(&pool)
+                        .await
+                        .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
+                    Ok(())
+                })
+            })
+        }),
+        Some(DriverKind::Redis) => registry.with_redis(id, |s| s.ping().map(|_| ())),
+        Some(DriverKind::Mongo) => registry.with_mongo(id, |s| s.ping().map(|_| ())),
+        None => Err(ConnectionError::io("probe: the session vanished")),
+        Some(other) => Err(ConnectionError::UnsupportedDriver { driver: other }),
+    }
+}
+
+/// The ephemeral open → probe → close round trip behind Test Connection
+/// (#2101). The latency covers connect + probe; the profile store and the
+/// registry's live sessions are untouched — the session gets a fresh id
+/// and is disconnected on every path, probe success or failure.
+fn run_connection_test(
+    config: ConnectionConfig,
+    registry: &ConnectionRegistry,
+) -> ConnectionTestOutcome {
+    let started = std::time::Instant::now();
+    let id = match registry.connect(config) {
+        Ok(id) => id,
+        Err(e) => {
+            return ConnectionTestOutcome {
+                ok: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error: Some(e.to_string()),
+            };
+        }
+    };
+    let probe = probe_session(&id, registry);
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let _ = registry.disconnect(&id);
+    match probe {
+        Ok(()) => ConnectionTestOutcome {
+            ok: true,
+            latency_ms,
+            error: None,
+        },
+        Err(e) => ConnectionTestOutcome {
+            ok: false,
+            latency_ms,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+/// Async on purpose (the #2042 lesson): the probe is a network round trip,
+/// so it blocks a `tauri::async_runtime` worker, not the GTK main thread.
+/// The drivers enter their own runtime via `connection::runtime` — nothing
+/// nests the same runtime.
+#[tauri::command]
+pub async fn db_test_connection(
+    config: ConnectionConfig,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<ConnectionTestOutcome, ConnectionError> {
+    Ok(run_connection_test(config, &registry))
 }
 
 /// Async on purpose (the #2042 lesson, R1a): a sync command runs inline on
@@ -1906,6 +2012,42 @@ pub async fn ext_uninstall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2101: Test Connection — the sqlite round trip opens, probes and
+    /// tears down: a good file succeeds with a latency, a bad path fails
+    /// with the driver's text, and neither leaves a session behind.
+    #[test]
+    fn db_test_connection_sqlite_round_trip() {
+        let registry = ConnectionRegistry::new();
+        let dir = unique_temp_dir("querya-test-conn");
+        let good = run_connection_test(
+            ConnectionConfig::Sqlite {
+                path: dir.join("test.db").to_string_lossy().into_owned(),
+                id: None,
+                read_only: false,
+            },
+            &registry,
+        );
+        assert!(good.ok, "expected success, got {:?}", good.error);
+        let bad = run_connection_test(
+            ConnectionConfig::Sqlite {
+                path: dir
+                    .join("missing")
+                    .join("nope.db")
+                    .to_string_lossy()
+                    .into_owned(),
+                id: None,
+                read_only: false,
+            },
+            &registry,
+        );
+        assert!(!bad.ok);
+        assert!(bad.error.is_some());
+        // The registry holds neither session — the tear-down runs on both
+        // paths, and the probe never touches the saved profiles.
+        assert!(registry.list_sessions().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn catalog_membership_rejects_foreign_paths() {

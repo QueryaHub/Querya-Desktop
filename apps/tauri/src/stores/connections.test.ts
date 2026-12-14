@@ -838,4 +838,36 @@ describe("connections store — edit-save write path (#2103)", () => {
     expect(dbDisconnect).toHaveBeenCalledWith("pg1");
     expect(store.byId.get("pg1")?.connected).toBe(false);
   });
+
+  it("an edit that turns the bastion off persists sshEnabled false (#2103)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    expect(store.byId.get("pg1")?.sshEnabled).toBe(true);
+
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: { ...sshForm, enabled: false },
+      id: "pg1",
+    });
+
+    // The explicit disabled form wins over the row's stale flag — the
+    // re-connect must not reopen a tunnel the user just removed.
+    expect(profilesConnectPostgres).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sshEnabled: false }),
+    );
+    expect(store.byId.get("pg1")?.sshEnabled).toBe(false);
+  });
 });

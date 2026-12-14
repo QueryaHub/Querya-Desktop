@@ -26,6 +26,12 @@ export const QUERYA_ICONS = {
   sparkles: "auto_awesome",
   layout: "dashboard",
   error: "error_outline",
+  /** Flutter `Icons.link_rounded` — the from-URL dialog's idle glyph. */
+  link: "link",
+  /** Flutter `Icons.check_circle_outline_rounded` — a parsed URI. */
+  checkCircle: "check_circle",
+  /** Flutter `Icons.task_alt_rounded` — the parsed-row preview chip. */
+  taskAlt: "task_alt",
 
   // Connections / drivers (Material fallbacks; PNGs via QueryaDriverIcon)
   database: "storage",

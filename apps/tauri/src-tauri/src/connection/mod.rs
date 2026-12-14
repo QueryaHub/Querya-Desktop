@@ -30,6 +30,7 @@ mod sqlite_introspect;
 mod sqlite_object_tree;
 pub(crate) mod sqlite_query;
 pub(crate) mod ssl;
+pub(crate) mod url_naming;
 pub(crate) mod url_sanitize;
 
 /// Statement / execution timeout for streaming queries (#2022).
@@ -71,7 +72,7 @@ pub(crate) fn with_query_timeout_env<T>(secs: &str, f: impl FnOnce() -> T) -> T 
 }
 
 pub use erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
-pub use error::ConnectionError;
+pub use error::{ConnectionError, ConnectionResult};
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
