@@ -82,7 +82,9 @@ function listing(
       parsed: entries.length,
       kept: entries.length,
       dropped: [],
-      schema: 1,
+      // Realistic default: entries exist only under schema 1 — the
+      // missing-schema test passes null explicitly.
+      schema: 1 as number | null,
       broken: false,
       ...stats,
     },
@@ -185,7 +187,7 @@ describe("ExtensionsSection (#2319)", () => {
   /// the unknown reads explicitly.
   it("reads a missing schema as unknown, not empty", async () => {
     vi.mocked(extMarketplaceList).mockResolvedValue(
-      listing([], { parsed: 3, kept: 0, schema: undefined }),
+      listing([], { parsed: 3, kept: 0, schema: null }),
     );
     const wrapper = section();
     await flushPromises();
@@ -221,7 +223,9 @@ describe("ExtensionsSection (#2319)", () => {
   });
 
   /// #2378: the pre-release ordering — a 1.0.0-beta install with a 1.0.0
-  /// index entry IS an offered update (the old compare read them equal).
+  /// index entry IS an offered update (the old compare read them EQUAL:
+  /// the discriminating pair is the same core; the 1.1.0 fixture entry
+  /// would pass with the old comparator too).
   it("offers a pre-release→release update", async () => {
     const prerelease: InstalledExtension = {
       ...INSTALLED,
@@ -233,12 +237,13 @@ describe("ExtensionsSection (#2319)", () => {
       skipped: [],
       warnings: [],
     });
+    const sameCoreCatalog: MarketplaceEntry[] = CATALOG.map((entry) =>
+      entry.id === "querya.old-ext" ? { ...entry, version: "1.0.0" } : entry,
+    );
+    vi.mocked(extMarketplaceList).mockResolvedValue(listing(sameCoreCatalog));
     const wrapper = section();
     await flushPromises();
     await wrapper.get("[data-testid='ext-tab-updates']").trigger("click");
-    // The old-ext entry (1.1.0 in the index vs 1.0.0-beta installed) is
-    // offered — and the beta ordering is what makes 1.1.0 > 1.0.0-beta
-    // meaningful (core comparison).
     expect(wrapper.find("[data-testid='ext-update-querya.old-ext']").exists()).toBe(true);
   });
 
