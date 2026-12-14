@@ -1,6 +1,6 @@
 use crate::connection::url_naming;
 use crate::connection::url_sanitize::{
-    inject_uri_password_if_missing, strip_userinfo, url_creds, with_password,
+    inject_uri_password_if_missing, strip_userinfo, url_creds, with_password, without_password,
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
@@ -113,6 +113,9 @@ fn apply_connection_string(
     profile: &mut ConnectionProfile,
     raw: Option<String>,
     effective_password: Option<&str>,
+    // #2412: the keyring clear fired — a cleared secret must not
+    // survive in the persisted URI's userinfo.
+    clear: bool,
 ) {
     let password = effective_password.filter(|p| !p.trim().is_empty());
     match raw {
@@ -120,7 +123,12 @@ fn apply_connection_string(
             let Some(uri) = profile.connection_string.as_deref() else {
                 return;
             };
-            let Some(pw) = password else { return };
+            let Some(pw) = password else {
+                if clear {
+                    profile.connection_string = Some(without_password(uri));
+                }
+                return;
+            };
             // Any userinfo refreshes — user-bearing (`bob@`, `bob:old@`)
             // or Redis-style password-only (`:old@`); a userinfo-free URI
             // has nothing to anchor on and stays as typed. When both
@@ -719,7 +727,7 @@ pub fn profiles_connect_sqlite(
     profile.read_only = read_only.unwrap_or(profile.read_only);
     // #2101 follow-up: the from-URL URI rides the profile; no injection —
     // a sqlite URI carries no userinfo password (and no keyring here).
-    apply_connection_string(&mut profile, connection_string, None);
+    apply_connection_string(&mut profile, connection_string, None, false);
     profile.touch();
     store
         .upsert(&profile)
@@ -862,7 +870,12 @@ pub fn profiles_connect_postgres(
             .clone()
             .or_else(|| secrets.get_password(&profile.id).ok().flatten())
     };
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
@@ -1010,7 +1023,12 @@ pub fn profiles_connect_mysql(
             .clone()
             .or_else(|| secrets.get_password(&profile.id).ok().flatten())
     };
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
@@ -1171,7 +1189,12 @@ pub fn profiles_connect_redis(
             .clone()
             .or_else(|| secrets.get_password(&profile.id).ok().flatten())
     };
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
@@ -1336,7 +1359,12 @@ pub fn profiles_connect_mongo(
             .clone()
             .or_else(|| secrets.get_password(&profile.id).ok().flatten())
     };
-    apply_connection_string(&mut profile, connection_string, inject_pw.as_deref());
+    apply_connection_string(
+        &mut profile,
+        connection_string,
+        inject_pw.as_deref(),
+        clear_password,
+    );
     profile.touch();
     store
         .upsert(&profile)
@@ -2466,39 +2494,62 @@ mod tests {
     fn apply_connection_string_refreshes_a_stale_password() {
         let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
         p.connection_string = Some("mongodb://bob:old@h:27017/db?replicaSet=rs0".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
         );
         // No effective password → the URI is untouched.
-        apply_connection_string(&mut p, None, None);
+        apply_connection_string(&mut p, None, None, false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
         );
         // A userinfo-free URI stays as typed.
         p.connection_string = Some("mongodb://h:27017/db".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(p.connection_string.as_deref(), Some("mongodb://h:27017/db"));
         // #2418 review round 2: the Redis-style password-only userinfo
         // (`:old@`) refreshes too — and a user-bearing URI without a
         // password gains the effective one.
         p.connection_string = Some("redis://:old@h:6379/0".into());
-        apply_connection_string(&mut p, None, Some("new"));
+        apply_connection_string(&mut p, None, Some("new"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("redis://:new@h:6379/0")
         );
         p.connection_string = Some("mongodb://bob@h:27017/db".into());
-        apply_connection_string(&mut p, None, Some("pw"));
+        apply_connection_string(&mut p, None, Some("pw"), false);
         assert_eq!(
             p.connection_string.as_deref(),
             Some("mongodb://bob:pw@h:27017/db")
         );
         // An explicit blank still clears (host-mode edit).
-        apply_connection_string(&mut p, Some("  ".into()), None);
+        apply_connection_string(&mut p, Some("  ".into()), None, false);
         assert_eq!(p.connection_string, None);
+    }
+
+    /// #2412: the clear flag on the keep branch — a deleted keyring
+    /// secret must not survive in the persisted URI's userinfo.
+    #[test]
+    fn apply_connection_string_strips_the_uri_password_on_clear() {
+        let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
+        p.connection_string = Some("mongodb://bob:old@h:27017/db?replicaSet=rs0".into());
+        // Clear with no effective password → the secret leaves the URI,
+        // the user and query parameters stay.
+        apply_connection_string(&mut p, None, None, true);
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("mongodb://bob@h:27017/db?replicaSet=rs0")
+        );
+        // Without the clear flag the URI is untouched (keep semantics).
+        let mut q = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
+        q.connection_string = Some("mongodb://bob:old@h:27017/db".into());
+        apply_connection_string(&mut q, None, None, false);
+        assert_eq!(
+            q.connection_string.as_deref(),
+            Some("mongodb://bob:old@h:27017/db")
+        );
     }
 
     /// #2101: Test Connection — the sqlite round trip opens, probes and
