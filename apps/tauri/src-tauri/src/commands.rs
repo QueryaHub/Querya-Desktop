@@ -109,6 +109,12 @@ pub struct ConnectRedisRequest {
     pub database: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Canonical TLS mode (#2020), tri-state: `None` keeps the persisted
+    /// value. #2101: the from-URL intake (`rediss://`, `?ssl=true`) threads
+    /// it through — the redis/mongo sessions do not consume it yet (their
+    /// TLS is a follow-up), the profile round-trip carries it.
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
     /// Ephemeral local-forward target when the connection runs through an SSH
@@ -135,6 +141,9 @@ pub struct ConnectMongoRequest {
     pub username: Option<String>,
     pub password: Option<String>,
     pub auth_source: Option<String>,
+    /// Canonical TLS mode (#2020), tri-state like ConnectRedisRequest's.
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
     pub folder_id: Option<String>,
     pub id: Option<String>,
     /// Ephemeral local-forward target when the connection runs through an SSH
@@ -601,10 +610,17 @@ pub fn profiles_connect_postgres(
 
     // #2101: an unnamed connection takes the #1257 name — the pasted URL's
     // host:port when the host field carries one, the fields format otherwise.
+    // The name is computed from the STRIPPED host: it must agree with the
+    // host column the profile persists (the userinfo carries no identity).
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            url_naming::default_connection_name(&DriverKind::Postgres, &host, port, &database)
+            url_naming::default_connection_name(
+                &DriverKind::Postgres,
+                &stored_host,
+                port,
+                &database,
+            )
         } else {
             t.to_owned()
         }
@@ -746,7 +762,7 @@ pub fn profiles_connect_mysql(
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            url_naming::default_connection_name(&DriverKind::Mysql, &host, port, &database)
+            url_naming::default_connection_name(&DriverKind::Mysql, &stored_host, port, &database)
         } else {
             t.to_owned()
         }
@@ -848,6 +864,7 @@ pub fn profiles_connect_redis(
         database,
         username,
         password,
+        ssl_mode,
         folder_id,
         id,
         tunnel_host,
@@ -876,11 +893,31 @@ pub fn profiles_connect_redis(
     let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
 
+    // Tri-state like ssh_enabled (#2029 review): absent keeps whatever the
+    // profile persists; blank counts as absent.
+    let ssl_mode = ssl_mode
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    // #2101: validate AND normalize BEFORE persisting (the pg/mysql shape,
+    // #2020 review) — the profile lands via upsert below.
+    let ssl_mode = match ssl_mode.as_deref() {
+        Some(raw) => Some(
+            crate::connection::ssl::check_canonical(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
+
     // #2101: the #1257 name — see profiles_connect_postgres.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            url_naming::default_connection_name(&DriverKind::Redis, &host, port, &db.to_string())
+            url_naming::default_connection_name(
+                &DriverKind::Redis,
+                &stored_host,
+                port,
+                &db.to_string(),
+            )
         } else {
             t.to_owned()
         }
@@ -929,6 +966,9 @@ pub fn profiles_connect_redis(
         profile.ssh_enabled = v;
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
+    if let Some(v) = ssl_mode {
+        profile.ssl_mode = Some(v);
+    }
     profile.touch();
     store
         .upsert(&profile)
@@ -979,6 +1019,7 @@ pub fn profiles_connect_mongo(
         username,
         password,
         auth_source,
+        ssl_mode,
         folder_id,
         id,
         tunnel_host,
@@ -1013,11 +1054,26 @@ pub fn profiles_connect_mongo(
     let user = user.or_else(|| creds.as_ref().and_then(|c| c.0.clone()));
     let password = password.or_else(|| creds.as_ref().and_then(|c| c.1.clone()));
 
+    // Tri-state like ssh_enabled (#2029 review): absent keeps whatever the
+    // profile persists; blank counts as absent.
+    let ssl_mode = ssl_mode
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    // #2101: validate AND normalize BEFORE persisting (the pg/mysql shape,
+    // #2020 review) — the profile lands via upsert below.
+    let ssl_mode = match ssl_mode.as_deref() {
+        Some(raw) => Some(
+            crate::connection::ssl::check_canonical(raw)
+                .map_err(ConnectionError::invalid_config)?,
+        ),
+        None => None,
+    };
+
     // #2101: the #1257 name — see profiles_connect_postgres.
     let display_name = {
         let t = name.trim();
         if t.is_empty() {
-            url_naming::default_connection_name(&DriverKind::Mongo, &host, port, &database)
+            url_naming::default_connection_name(&DriverKind::Mongo, &stored_host, port, &database)
         } else {
             t.to_owned()
         }
@@ -1066,6 +1122,9 @@ pub fn profiles_connect_mongo(
         profile.ssh_enabled = v;
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
+    if let Some(v) = ssl_mode {
+        profile.ssl_mode = Some(v);
+    }
     profile.touch();
     store
         .upsert(&profile)
