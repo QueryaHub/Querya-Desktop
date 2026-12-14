@@ -1,4 +1,12 @@
-//! App-data SQLite for connection metadata (no passwords / connection strings).
+//! App-data SQLite for connection metadata — the DB password never lands
+//! here (keyring, #1878); the from-URL intake's raw URI does (#2101
+//! follow-up): `connection_string` carries it so query parameters like a
+//! mongo `replicaSet` survive re-editing, the Flutter `connectionString`
+//! parity. Accepted exposure (#2418 security review): the raw URI may
+//! carry userinfo, so a secret rides the app-data file — Flutter holds
+//! the same raw URI in its (encrypted) secrets store, the keyring slot
+//! stays what the drivers consume, and the connect commands refresh the
+//! URI's password to the effective one so the column cannot go stale.
 
 use crate::connection::DriverKind;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -72,6 +80,18 @@ pub struct ConnectionProfile {
     /// before `db.connect` (#2375).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver_options: Option<String>,
+    /// The raw URI the from-URL intake carried (#2101 follow-up to #2406):
+    /// the Flutter `ConnectionRow.connectionString` parity. The parse
+    /// decomposes the URI into host/port/… columns, but query parameters
+    /// outside the mapping (`replicaSet`, `readPreference`,
+    /// `application_name`, `connectTimeout`) live only here — persisting
+    /// them keeps a `mongodb://…?replicaSet=rs0` URI alive. The upsert
+    /// writes it like Flutter's `updateConnection`: a profile without the
+    /// URI clears the column (host-mode edit — "do not resurrect a
+    /// previous URI"), so every round-tripping caller (the connect
+    /// commands' loaded profile, LiveConnection → toProfile) carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_string: Option<String>,
 }
 
 impl ConnectionProfile {
@@ -91,6 +111,7 @@ impl ConnectionProfile {
             read_only: false,
             extension_id: None,
             driver_options: None,
+            connection_string: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -125,6 +146,7 @@ impl ConnectionProfile {
             read_only: false,
             extension_id: None,
             driver_options: None,
+            connection_string: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -159,6 +181,7 @@ impl ConnectionProfile {
             read_only: false,
             extension_id: None,
             driver_options: None,
+            connection_string: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -194,6 +217,7 @@ impl ConnectionProfile {
             read_only: false,
             extension_id: None,
             driver_options: None,
+            connection_string: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -229,6 +253,7 @@ impl ConnectionProfile {
             read_only: false,
             extension_id: None,
             driver_options: None,
+            connection_string: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -331,7 +356,8 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode, read_only, extension_id, driver_options
+                    ssl_mode, read_only, extension_id, driver_options,
+                    connection_string
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -349,7 +375,8 @@ impl ProfileStore {
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
-                    ssl_mode, read_only, extension_id, driver_options
+                    ssl_mode, read_only, extension_id, driver_options,
+                    connection_string
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -358,7 +385,11 @@ impl ProfileStore {
         .map_err(Into::into)
     }
 
-    /// Insert or replace. Never writes password / connection_string columns.
+    /// Insert or replace. Never writes the password column (the keyring
+    /// owns it, #1878); `connection_string` rides the profile and the
+    /// write is plain `excluded` — like Flutter's `updateConnection`, a
+    /// profile without the URI clears it (host-mode edit), and every
+    /// round-tripping caller carries it.
     pub fn upsert(&self, profile: &ConnectionProfile) -> Result<(), ProfileStoreError> {
         if profile.id.trim().is_empty() {
             return Err(ProfileStoreError::Invalid {
@@ -383,7 +414,7 @@ impl ProfileStore {
                 ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18, ?19,
                 ?20, ?21, ?22,
-                NULL, NULL
+                NULL, ?23
              )
              ON CONFLICT(id) DO UPDATE SET
                 driver = excluded.driver,
@@ -410,7 +441,13 @@ impl ProfileStore {
                 extension_id = excluded.extension_id,
                 driver_options = excluded.driver_options,
                 password = NULL,
-                connection_string = NULL",
+                -- Plain excluded, the Flutter `updateConnection` semantics
+                -- (#2101 follow-up): a profile without the URI clears the
+                -- column (host-mode edit — do not resurrect a previous URI).
+                -- The callers that must keep it carry it: the connect
+                -- commands' loaded profile and the LiveConnection →
+                -- toProfile round trip.
+                connection_string = excluded.connection_string",
             params![
                 profile.id,
                 profile.driver,
@@ -434,6 +471,7 @@ impl ProfileStore {
                 profile.read_only,
                 profile.extension_id,
                 profile.driver_options,
+                profile.connection_string,
             ],
         )?;
         Ok(())
@@ -479,8 +517,13 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                -- Reserved for schema parity with Flutter; always NULL (secrets → keyring).
+                -- Reserved for schema parity with Flutter; always NULL
+                -- (the password rides the keyring, #1878).
                 password TEXT,
+                -- The raw URI of the from-URL intake (#2101 follow-up to
+                -- #2406): Flutter `ConnectionRow.connectionString` parity —
+                -- the URI's query parameters (`replicaSet`, `readPreference`)
+                -- survive re-editing instead of evaporating into the fields.
                 connection_string TEXT,
                 -- SSH bastion flag (#2029): host/port hold the remote target.
                 ssh_enabled INTEGER NOT NULL DEFAULT 0,
@@ -649,6 +692,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         read_only: row.get(19)?,
         extension_id: row.get(20)?,
         driver_options: row.get(21)?,
+        connection_string: row.get(22)?,
     })
 }
 
@@ -714,6 +758,39 @@ mod tests {
         assert!(store.delete(&p.id).unwrap());
         assert!(store.list().unwrap().is_empty());
         assert!(!store.delete(&p.id).unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2101 follow-up: the from-URL raw URI persists whole — query
+    /// parameters included — and an upsert without one clears the column
+    /// (the Flutter `updateConnection` host-mode-edit semantics).
+    #[test]
+    fn connection_string_round_trip_and_clear() {
+        let (store, path) = temp_store();
+        let uri = "mongodb://bob:p%40ss@h:27017/app?replicaSet=rs0&readPreference=secondary";
+        let mut p =
+            ConnectionProfile::new_mongo("Mongo: h:27017", "h", 27017, "app", Some("bob".into()));
+        p.connection_string = Some(uri.into());
+        store.upsert(&p).unwrap();
+
+        // The read-back: get and list return the URI whole.
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got.connection_string.as_deref(), Some(uri));
+        assert_eq!(
+            store.list().unwrap()[0].connection_string.as_deref(),
+            Some(uri)
+        );
+
+        // A host-mode save clears: the upsert without the URI must not
+        // resurrect it ("do not resurrect a previous URI").
+        let mut edited = got.clone();
+        edited.connection_string = None;
+        edited.name = "renamed".into();
+        store.upsert(&edited).unwrap();
+        let got2 = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got2.name, "renamed");
+        assert_eq!(got2.connection_string, None);
+
         let _ = std::fs::remove_file(&path);
     }
 

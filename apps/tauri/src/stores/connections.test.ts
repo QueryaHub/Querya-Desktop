@@ -871,3 +871,73 @@ describe("connections store — edit-save write path (#2103)", () => {
     expect(store.byId.get("pg1")?.sshEnabled).toBe(false);
   });
 });
+
+/* #2101 follow-up (item 24): the from-URL raw URI rides the profile —
+   the connect commands write it, a reconnect without it keeps the
+   persisted one, and the folder-move round trip carries it. */
+describe("connections store — URI round-trip (#2101 follow-up)", () => {
+  const URI = "postgres://u:p@db.example.com:5432/app?application_name=querya";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({
+      ...pgProfile,
+      connection_string: URI,
+    });
+  });
+
+  it("forwards the from-URL URI to the connect command", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      connectionString: URI,
+    });
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionString: URI }),
+    );
+  });
+
+  it("a reconnect without the URI keeps the persisted one (null)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionString: null }),
+    );
+  });
+
+  it("keeps the raw URI across folder-style upserts", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      connectionString: URI,
+    });
+    await store.moveToFolder("pg1", "folder-1");
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pg1", connection_string: URI }),
+    );
+  });
+
+  it("round-trips the URI through fromProfile/toProfile", () => {
+    const conn = fromProfile({ ...pgProfile, connection_string: URI });
+    expect(conn?.connectionString).toBe(URI);
+    expect(toProfile(conn!).connection_string).toBe(URI);
+  });
+});
