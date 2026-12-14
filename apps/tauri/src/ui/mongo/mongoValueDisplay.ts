@@ -2,7 +2,7 @@
 //! `mongo_value_display.dart` (#1826) plus the table view's cell formatter
 //! (`mongo_documents_table_view.dart`).
 //!
-//! The wire is **relaxed Extended JSON** (Rust `bson_to_ejson`, #2090): a BSON
+//! The wire is **relaxed Extended JSON** (Rust `bson_to_ejson_text`, #2090): a BSON
 //! type arrives as its `$`-tagged shape, so an ObjectId is
 //! `{"$oid": "…"}` and not the bare hex string that reads like a plain one.
 //! Everything here reads that shape.
