@@ -11,10 +11,10 @@ import {
 /**
  * #2101: the New-connection-from-URL dialog — the Flutter
  * `new_connection_url_dialog.dart` port. Paste a database URI, watch the
- * parse preview (`TYPE • canonical name`, the #1257 naming rules) and
- * create the connection; a refused save keeps the dialog's error surface
- * and the typed URL (#1758 parity: Create re-runs the parse, the input
- * survives because the dialog only closes on emit).
+ * parse preview (`TYPE • canonical name`, the #1257 naming rules); Create
+ * emits the parsed row and the dialog closes — the store's connect helper
+ * surfaces its own failures in the status bar, the same dismiss-first
+ * contract the NewConnectionDialog forms follow.
  */
 const open = defineModel<boolean>("open", { required: true });
 const overlayRef = ref<HTMLElement | null>(null);
