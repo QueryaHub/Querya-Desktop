@@ -41,6 +41,24 @@ describe("VsCodeThemeManifest", () => {
     expect(m.tokenColors[1].scopes).toEqual(["keyword", "storage.type"]);
   });
 
+  it("drops semanticHighlighting — no LSP renderer exists (#2384)", () => {
+    const src = `{
+  "name": "Semantic",
+  "type": "dark",
+  "semanticHighlighting": true,
+  "colors": { "editor.background": "#1e1e1e" },
+  "tokenColors": [
+    { "scope": "keyword", "settings": { "foreground": "#569CD6" } }
+  ]
+}`;
+    const m = VsCodeThemeManifest.fromJsonString(src);
+    // The flag has no manifest field (matching the Dart parser) and the rest
+    // of the theme survives the drop.
+    expect(Object.keys(m)).not.toContain("semanticHighlighting");
+    expect(m.tokenColors).toHaveLength(1);
+    expect(m.isDark).toBe(true);
+  });
+
   it("throws on invalid JSON", () => {
     expect(() => VsCodeThemeManifest.fromJsonString("{ not json }")).toThrow(
       VsCodeThemeParseException,
