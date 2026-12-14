@@ -237,6 +237,10 @@ impl MongoSession {
     /// `document_json` — the edit path, Flutter
     /// `mongoFullDocumentReplacement` (a whole-document `replaceOne`, so a
     /// key the user dropped is dropped, not `$set`-merged).
+    ///
+    /// Returns the documents the filter MATCHED, not the ones it modified:
+    /// `modified_count` is 0 for a byte-identical replace too, so it cannot
+    /// tell "nothing was there" from "nothing changed".
     pub fn replace_document(
         &self,
         database: &str,
@@ -257,7 +261,7 @@ impl MongoSession {
                     .collection::<Document>(&coll)
                     .replace_one(filter, document)
                     .await
-                    .map(|r| r.modified_count)
+                    .map(|r| r.matched_count)
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
             })
         })
@@ -290,15 +294,88 @@ impl MongoSession {
     }
 }
 
+const MONGO_BANNED_OPERATORS: [&str; 3] = ["$where", "$function", "$accumulator"];
+const MONGO_MAX_DEPTH: usize = 12;
+const MONGO_MAX_KEYS: usize = 500;
+
+/// Flutter `McpMongoGuard.refusal` parity: server-side JavaScript, documents
+/// nested past [`MONGO_MAX_DEPTH`] and beyond [`MONGO_MAX_KEYS`] fields are
+/// refused before the query document reaches the server.
+pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), ConnectionError> {
+    if !value.is_object() {
+        return Err(ConnectionError::invalid_config(format!(
+            "{what} must be a JSON object."
+        )));
+    }
+    fn walk(
+        value: &serde_json::Value,
+        depth: usize,
+        keys: &mut usize,
+        what: &str,
+    ) -> Result<(), ConnectionError> {
+        if depth > MONGO_MAX_DEPTH {
+            return Err(ConnectionError::invalid_config(format!(
+                "{what} is nested more than {MONGO_MAX_DEPTH} levels deep."
+            )));
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, inner) in map {
+                    *keys += 1;
+                    if *keys > MONGO_MAX_KEYS {
+                        return Err(ConnectionError::invalid_config(format!(
+                            "{what} has more than {MONGO_MAX_KEYS} fields."
+                        )));
+                    }
+                    if MONGO_BANNED_OPERATORS.contains(&key.as_str()) {
+                        return Err(ConnectionError::invalid_config(format!(
+                            "{key} runs JavaScript on the server and is not allowed. \
+                             Use plain comparison operators ($eq, $gt, $in, ...)."
+                        )));
+                    }
+                    walk(inner, depth + 1, keys, what)?;
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    // A huge `$in` list is as heavy as as many keys.
+                    *keys += 1;
+                    if *keys > MONGO_MAX_KEYS {
+                        return Err(ConnectionError::invalid_config(format!(
+                            "{what} has more than {MONGO_MAX_KEYS} fields or list items."
+                        )));
+                    }
+                    walk(item, depth + 1, keys, what)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(value, 0, &mut 0, what)
+}
+
 /// #2097: a JSON document argument → BSON; `None`/blank → the empty document.
 ///
 /// #2090: the parse goes through `bson_of`, so Extended JSON (`$oid`, `$date`,
 /// …) and a pasted 24-hex `_id` mean here what they mean in the explorer.
 fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> {
     match json.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => bson_of(raw)?.as_document().cloned().ok_or_else(|| {
-            ConnectionError::invalid_config(format!("mongo {what} must be an object"))
-        }),
+        Some(raw) => {
+            let value: JsonValue = serde_json::from_str(raw).map_err(|e| {
+                ConnectionError::invalid_config(format!("invalid mongo {what} JSON: {e}"))
+            })?;
+            // #2090: the explorer's filter goes through the same gate the MCP
+            // tools use, so `$where` and a 10 000-key document are refused here
+            // too, not only on the agent-driven path.
+            mongo_guard(&value, what)?;
+            bson_of_value(&value)?
+                .as_document()
+                .cloned()
+                .ok_or_else(|| {
+                    ConnectionError::invalid_config(format!("mongo {what} must be an object"))
+                })
+        }
         None => Ok(Document::new()),
     }
 }
@@ -552,7 +629,11 @@ fn relaxed_extjson(bson: Bson) -> serde_json::Value {
 fn bson_of(raw: &str) -> ConnectionResult<Bson> {
     let value: JsonValue = serde_json::from_str(raw)
         .map_err(|e| ConnectionError::invalid_config(format!("invalid mongo JSON: {e}")))?;
-    let mut bson = Bson::try_from(value).map_err(|e| {
+    bson_of_value(&value)
+}
+
+fn bson_of_value(value: &JsonValue) -> ConnectionResult<Bson> {
+    let mut bson = Bson::try_from(value.clone()).map_err(|e| {
         ConnectionError::invalid_config(format!("mongo JSON must be Extended JSON: {e}"))
     })?;
     // Flutter `mongoFilterFromJson` parity: a pasted 24-char hex `_id` is
@@ -580,6 +661,7 @@ fn document_of(raw: &str) -> ConnectionResult<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::str::FromStr;
 
     fn skip_live() -> bool {
@@ -604,6 +686,39 @@ mod tests {
             id: None,
             ssl_mode: None,
         }
+    }
+
+    /// #2097: the Mongo guard refusals — server-side JavaScript, a filter
+    /// nested past the depth cap, a document with too many fields, and a
+    /// non-object at the top. Pure: no live server.
+    #[test]
+    fn mongo_guard_refuses_js_depth_and_size() {
+        let refusal = mongo_guard(&json!({ "$where": "this.age > 21" }), "filter")
+            .expect_err("a $where filter is refused")
+            .to_string();
+        assert!(refusal.contains("JavaScript"), "{refusal}");
+
+        // 13 levels of nesting: deeper than MONGO_MAX_DEPTH.
+        let mut deep = json!({ "leaf": 1 });
+        for _ in 0..=MONGO_MAX_DEPTH {
+            deep = json!({ "level": deep });
+        }
+        let refusal = mongo_guard(&deep, "sort")
+            .expect_err("the deep filter is refused")
+            .to_string();
+        assert!(refusal.contains("nested more than"), "{refusal}");
+
+        let mut wide = serde_json::Map::new();
+        for i in 0..=(MONGO_MAX_KEYS) {
+            wide.insert(format!("field_{i}"), json!(i));
+        }
+        let refusal = mongo_guard(&serde_json::Value::Object(wide), "filter")
+            .expect_err("the wide filter is refused")
+            .to_string();
+        assert!(refusal.contains("more than 500 fields"), "{refusal}");
+
+        assert!(mongo_guard(&json!(5), "filter").is_err(), "not an object");
+        assert!(mongo_guard(&json!({ "age": { "$gt": 21 } }), "filter").is_ok());
     }
 
     /// #2026: the database segment and authSource are percent-encoded like

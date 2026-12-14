@@ -240,7 +240,8 @@ async function loadTotal(filter: string | null, gen: number) {
     if (gen !== findGen) return;
     total.value = count;
   } catch {
-    total.value = null;
+    // A stale count must not clear the total of a newer find.
+    if (gen === findGen) total.value = null;
   }
 }
 
@@ -299,13 +300,19 @@ async function saveDocument(text: string) {
     if (editing === null) {
       await mongoInsertDocument(id, selectedDb.value, selectedColl.value, text);
     } else {
-      await mongoReplaceDocument(
+      const matched = await mongoReplaceDocument(
         id,
         selectedDb.value,
         selectedColl.value,
         text,
         editing.filter,
       );
+      // Nothing matched: the document was deleted (or edited elsewhere)
+      // while this dialog was open.
+      if (matched === 0) {
+        dialogError.value = "No document matched — it may have been deleted";
+        return;
+      }
     }
   } catch (err) {
     // The dialog stays open: the typed text survives a failed write.
@@ -331,12 +338,16 @@ async function confirmDelete() {
   deleteTarget.value = null;
   if (!id || !selectedDb.value || !selectedColl.value || !target) return;
   try {
-    await mongoDeleteDocument(
+    const deleted = await mongoDeleteDocument(
       id,
       selectedDb.value,
       selectedColl.value,
       target.filter,
     );
+    if (deleted === 0) {
+      error.value = "No document matched — the page may have changed";
+      return;
+    }
   } catch (err) {
     error.value = formatConnectionError(err);
     return;
