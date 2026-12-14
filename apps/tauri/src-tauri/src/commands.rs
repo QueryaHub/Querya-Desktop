@@ -441,7 +441,7 @@ pub async fn mongo_find(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MongoFindResult, ConnectionError> {
     registry.with_mongo(&id, |s| {
-        s.find(&database, &collection, filter_json.as_deref(), limit)
+        s.find(&database, &collection, filter_json.as_deref(), None, limit)
     })
 }
 
