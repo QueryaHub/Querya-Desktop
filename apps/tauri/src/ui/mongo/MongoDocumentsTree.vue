@@ -8,9 +8,11 @@ import { computed, ref, watch } from "vue";
 import { mongoTreeRows, type MongoTreeRow } from "./mongoTreeRows";
 
 const props = defineProps<{ documents: Record<string, unknown>[] }>();
+/** Both actions carry the document INDEX — the shell owns the page and
+ * hands the editor the document's Extended-JSON text verbatim. */
 const emit = defineEmits<{
-  edit: [doc: Record<string, unknown>];
-  delete: [doc: Record<string, unknown>];
+  edit: [index: number];
+  delete: [index: number];
 }>();
 
 /** Every root document starts expanded (Flutter `doc_$i`). */
@@ -35,14 +37,10 @@ function toggle(row: MongoTreeRow) {
   selected.value = row.id;
 }
 
-function editDocument(docIndex: number) {
-  const doc = props.documents[docIndex];
-  if (doc) emit("edit", doc);
-}
-
-function deleteDocument(docIndex: number) {
-  const doc = props.documents[docIndex];
-  if (doc) emit("delete", doc);
+/** Edit/Delete key the document by `_id`; without one there is no
+ * key-addressed action (an empty filter would hit an arbitrary document). */
+function keyed(docIndex: number): boolean {
+  return props.documents[docIndex]?._id !== undefined;
 }
 </script>
 
@@ -68,12 +66,12 @@ function deleteDocument(docIndex: number) {
             <span class="chip">{{ row.chip }}</span>
           </template>
         </button>
-        <template v-if="row.branch && row.depth === 0">
+        <template v-if="row.branch && row.depth === 0 && keyed(row.docIndex)">
           <button
             type="button"
             class="edit"
             :data-testid="`mongo-tree-edit-${row.docIndex}`"
-            @click="editDocument(row.docIndex)"
+            @click="emit('edit', row.docIndex)"
           >
             Edit
           </button>
@@ -81,7 +79,7 @@ function deleteDocument(docIndex: number) {
             type="button"
             class="edit destructive"
             :data-testid="`mongo-tree-delete-${row.docIndex}`"
-            @click="deleteDocument(row.docIndex)"
+            @click="emit('delete', row.docIndex)"
           >
             Delete
           </button>

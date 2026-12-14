@@ -8,8 +8,8 @@ mod ssh_tunnel;
 mod staging;
 #[cfg(test)]
 mod test_runtime;
-mod updates;
 pub mod themes;
+mod updates;
 
 pub use connection::{
     ColumnMeta, ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager,

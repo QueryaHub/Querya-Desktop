@@ -40,10 +40,7 @@ fn pg_quoted(ident: &str) -> String {
 /// SQLite: the stored `sqlite_master.sql` — the exact DDL Flutter shows.
 /// A missing or NULL entry answers Flutter's fallback comment instead of
 /// an error: the dialog is a viewer, not a gate.
-pub fn sqlite_object_ddl(
-    conn: &rusqlite::Connection,
-    object_id: &str,
-) -> ConnectionResult<String> {
+pub fn sqlite_object_ddl(conn: &rusqlite::Connection, object_id: &str) -> ConnectionResult<String> {
     let ParsedObjectId::Relation { name, .. } = parse_object_id(object_id)? else {
         return Err(ConnectionError::invalid_config(
             "object ddl requires a table or view id",
@@ -95,20 +92,16 @@ pub fn mysql_object_ddl(session: &MysqlSession, object_id: &str) -> ConnectionRe
             .fetch_all(&pool)
             .await
             .map_err(mysql_err)?;
-            let row =
-                rows.first()
-                    .ok_or_else(|| mysql_err(format!("SHOW CREATE {kind_word} returned no row")))?;
-            decode_text(row, 1)
-                .map_err(|e| mysql_err(format!("SHOW CREATE {kind_word}: {e}")))
+            let row = rows
+                .first()
+                .ok_or_else(|| mysql_err(format!("SHOW CREATE {kind_word} returned no row")))?;
+            decode_text(row, 1).map_err(|e| mysql_err(format!("SHOW CREATE {kind_word}: {e}")))
         })
     })
 }
 
 /// Postgres: views via `pg_get_viewdef`, tables assembled from the catalog.
-pub fn postgres_object_ddl(
-    session: &PostgresSession,
-    object_id: &str,
-) -> ConnectionResult<String> {
+pub fn postgres_object_ddl(session: &PostgresSession, object_id: &str) -> ConnectionResult<String> {
     let ParsedObjectId::Relation {
         database,
         kind,
@@ -127,10 +120,7 @@ pub fn postgres_object_ddl(
     let session = session.clone_handle();
     runtime::block_on_handed_off(async move {
         let pool = session.pool_for(&db).await?;
-        if matches!(
-            kind,
-            SqlObjectKind::View | SqlObjectKind::MaterializedView
-        ) {
+        if matches!(kind, SqlObjectKind::View | SqlObjectKind::MaterializedView) {
             let keyword = if kind == SqlObjectKind::MaterializedView {
                 "MATERIALIZED VIEW"
             } else {
@@ -365,7 +355,9 @@ mod tests {
 
     #[test]
     fn live_pg_table_and_view_ddl() {
-        let Some(session) = live_pg_session() else { return };
+        let Some(session) = live_pg_session() else {
+            return;
+        };
         let table = "querya_ddl_live";
         let view = "querya_ddl_live_v";
         let db = session.database().to_owned();
@@ -457,7 +449,9 @@ mod tests {
 
     #[test]
     fn live_mysql_table_ddl() {
-        let Some(session) = live_mysql_session() else { return };
+        let Some(session) = live_mysql_session() else {
+            return;
+        };
         let table = "querya_ddl_live";
         let db = session.database().to_owned();
 
@@ -479,8 +473,7 @@ mod tests {
             })
             .expect("seed");
 
-        let table_id =
-            relation_id(DriverKind::Mysql, None, SqlObjectKind::Table, &db, table);
+        let table_id = relation_id(DriverKind::Mysql, None, SqlObjectKind::Table, &db, table);
         let ddl = mysql_object_ddl(&session, &table_id).expect("table ddl");
         assert!(ddl.contains("CREATE TABLE"), "{ddl}");
         assert!(ddl.contains("`id` int"), "{ddl}");

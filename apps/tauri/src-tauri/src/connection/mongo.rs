@@ -170,8 +170,7 @@ impl MongoSession {
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?
                 {
-                    let json = bson_to_ejson(Bson::Document(doc))?;
-                    documents.push(json);
+                    documents.push(bson_to_ejson_text(Bson::Document(doc))?);
                 }
                 let truncated = documents.len() as i64 >= limit;
                 Ok(MongoFindResult {
@@ -229,7 +228,7 @@ impl MongoSession {
                     .insert_one(document)
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
-                    .and_then(|r| bson_to_ejson(r.inserted_id).map(|raw| raw.get().to_owned()))
+                    .and_then(|r| bson_to_ejson_text(r.inserted_id))
             })
         })
     }
@@ -285,7 +284,6 @@ impl MongoSession {
                     .delete_one(filter)
                     .await
                     .map(|r| r.deleted_count)
->>>>>>> 133c1acf (feat(tauri-mongo): document explorer — table/tree/JSON views, typed EJSON, paging, CRUD (#2090))
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
             })
         })
@@ -372,28 +370,17 @@ fn tls_option(ssl_mode: Option<&str>) -> Option<Tls> {
     })
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MongoFindResult {
     /// #2292 R10: each document as pre-serialized JSON — the Value tree
     /// the old path built per document (and re-serialized over the wire)
     /// is gone (#2043 pattern).
-    pub documents: Vec<Box<serde_json::value::RawValue>>,
+    ///
+    /// #2090: the text itself, so the editor can pre-fill the document the
+    /// server wrote instead of a JS round-trip of it.
+    pub documents: Vec<String>,
     pub truncated: bool,
-}
-
-/// #2292 R10: Box<RawValue> has no derived equality — compare the raw
-/// JSON text instead.
-impl PartialEq for MongoFindResult {
-    fn eq(&self, other: &Self) -> bool {
-        self.truncated == other.truncated
-            && self.documents.len() == other.documents.len()
-            && self
-                .documents
-                .iter()
-                .zip(&other.documents)
-                .all(|(a, b)| a.get() == b.get())
-    }
 }
 
 /// Open a Mongo client and smoke with ping.
@@ -527,13 +514,11 @@ fn urlencoding_user(s: &str) -> String {
 /// again instead of a bare hex string indistinguishable from a plain one
 /// (Flutter parity: `mongo_ejson.dart` + `mongo_value_display.dart`).
 ///
-/// shortcut: Int64 rides as a JSON number, so a long past 2^53 loses its
-/// low digits once JS parses it; go canonical EJSON if long fidelity bites.
-fn bson_to_ejson(bson: Bson) -> ConnectionResult<Box<serde_json::value::RawValue>> {
-    let value = bson.into_relaxed_extjson();
-    let s = serde_json::to_string(&value)
-        .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
-    serde_json::value::RawValue::from_string(s)
+/// The text rides verbatim (`Vec<String>`, not inlined `RawValue`) so the
+/// editor can pre-fill from it: a JS re-serialisation of the parsed document
+/// would drop the digits of a long past 2^53 and re-type an int64 as int32.
+fn bson_to_ejson_text(bson: Bson) -> ConnectionResult<String> {
+    serde_json::to_string(&bson.into_relaxed_extjson())
         .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
 }
 
@@ -678,8 +663,7 @@ mod tests {
             "date": mongodb::bson::DateTime::parse_rfc3339_str("2025-08-26T10:30:00Z").unwrap(),
             "long": 9_223_372_036_854_775_807i64,
         };
-        let json = bson_to_ejson(Bson::Document(document)).unwrap();
-        let json = json.get();
+        let json = bson_to_ejson_text(Bson::Document(document)).unwrap();
         assert!(
             json.contains(r#""_id":{"$oid":"507f1f77bcf86cd799439011"}"#),
             "{json}"
@@ -781,11 +765,7 @@ mod tests {
             .unwrap();
         assert_eq!(first.documents.len(), 10);
         assert_eq!(second.documents.len(), 10);
-        assert_ne!(
-            first.documents.iter().map(|d| d.get()).collect::<Vec<_>>(),
-            second.documents.iter().map(|d| d.get()).collect::<Vec<_>>(),
-            "skip must page"
-        );
+        assert_ne!(first.documents, second.documents, "skip must page");
         // A past-the-end page is empty and untruncated.
         let tail = session
             .find("querya", "users", None, None, Some(10), Some(95))
@@ -805,7 +785,7 @@ mod tests {
         let found = session
             .find("querya", "types_showcase", None, None, Some(1), None)
             .unwrap();
-        let json = found.documents.first().unwrap().get();
+        let json = &found.documents[0];
         assert!(json.contains(r#""$oid":""#), "{json}");
         assert!(
             json.contains(r#""$numberDecimal":"12345678901234.5678""#),
@@ -840,8 +820,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(replaced, 1);
-        let found = session.find(COLL, "probe", None, None, Some(10), None).unwrap();
-        let json = found.documents.first().unwrap().get();
+        let found = session
+            .find(COLL, "probe", None, None, Some(10), None)
+            .unwrap();
+        let json = &found.documents[0];
         assert!(json.contains(r#""name":"done""#), "{json}");
         assert!(!json.contains("\"score\":1"), "{json}");
 

@@ -2540,9 +2540,7 @@ pub async fn themes_install_url(
         &url,
         sha256.as_deref(),
         &root,
-        Some(&move |phase, percent| {
-            emit_themes_progress(&app_handle, phase, percent)
-        }),
+        Some(&move |phase, percent| emit_themes_progress(&app_handle, phase, percent)),
     )
     .await
 }

@@ -55,20 +55,27 @@ const loadingCols = ref(false);
 const loadingDocs = ref(false);
 const error = ref<string | null>(null);
 
-/** The insert/edit dialog's state — `editing` null means an insert. */
-const dialog = ref<{ open: boolean; editing: Record<string, unknown> | null }>(
-  { open: false, editing: null },
-);
-const deleteTarget = ref<Record<string, unknown> | null>(null);
-
-const documents = computed<Record<string, unknown>[]>(
-  () => (result.value?.documents ?? []) as Record<string, unknown>[],
-);
-
-const prettyDocs = computed(() => {
-  if (!result.value) return "";
-  return JSON.stringify(result.value.documents, null, 2);
+/** The insert/edit dialog's state — `editing` null means an insert, a
+ * number is the index of the document on this page. */
+const dialog = ref<{ open: boolean; editing: number | null }>({
+  open: false,
+  editing: null,
 });
+/** A failed write keeps the dialog open with the error inside it. */
+const dialogError = ref<string | null>(null);
+const deleteTarget = ref<number | null>(null);
+
+/** The page's documents, parsed once from the Extended-JSON text the server
+ * wrote (#2090): the views read the parsed values, the editor the text. */
+const documents = computed<Record<string, unknown>[]>(() =>
+  (result.value?.documents ?? []).map((raw) =>
+    JSON.parse(raw) as Record<string, unknown>,
+  ),
+);
+
+const prettyDocs = computed(() =>
+  documents.value.map((doc) => JSON.stringify(doc, null, 2)).join(",\n"),
+);
 
 const currentPage = computed(() => Math.floor(skip.value / limit.value) + 1);
 const totalPages = computed(() =>
@@ -87,23 +94,26 @@ const firstShown = computed(() =>
 const lastShown = computed(() => skip.value + documents.value.length);
 
 const dialogTitle = computed(() =>
-  dialog.value.editing ? "Edit document" : "Add document",
+  dialog.value.editing === null ? "Add document" : "Edit document",
 );
 const dialogHint = computed(() =>
-  dialog.value.editing
-    ? `Replace this document in ${selectedDb.value}.${selectedColl.value}.`
-    : `Insert a new document into ${selectedDb.value}.${selectedColl.value}.`,
+  dialog.value.editing === null
+    ? `Insert a new document into ${selectedDb.value}.${selectedColl.value}.`
+    : `Replace this document in ${selectedDb.value}.${selectedColl.value}.`,
 );
+/** The editor pre-fills from the server's own Extended-JSON text — a JS
+ * round-trip would re-type an int64 and drop a long's low digits. */
 const dialogText = computed(() =>
-  dialog.value.editing
-    ? JSON.stringify(dialog.value.editing, null, 2)
-    : EMPTY_DOCUMENT,
+  dialog.value.editing === null
+    ? EMPTY_DOCUMENT
+    : (result.value?.documents[dialog.value.editing] ?? EMPTY_DOCUMENT),
 );
 
 /** The delete confirm's command preview (Flutter
  * `confirmDestructiveMongoAction` parity). */
 const deletePreview = computed(() => {
-  const id = deleteTarget.value?._id;
+  const id =
+    deleteTarget.value === null ? undefined : documents.value[deleteTarget.value]?._id;
   const label = id === undefined ? "" : mongoCellText(id);
   return `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${label} })`;
 });
@@ -259,41 +269,49 @@ function clearFilter() {
 /* ── CRUD (#2090) ─────────────────────────────────────────────────── */
 
 function openInsert() {
+  dialogError.value = null;
   dialog.value = { open: true, editing: null };
 }
 
-function openEdit(doc: Record<string, unknown>) {
-  dialog.value = { open: true, editing: doc };
+function openEdit(index: number) {
+  dialogError.value = null;
+  dialog.value = { open: true, editing: index };
 }
 
 async function saveDocument(text: string) {
   const id = selectedConnectionId.value;
   const editing = dialog.value.editing;
-  dialog.value = { open: false, editing: null };
   if (!id || !selectedDb.value || !selectedColl.value) return;
+  dialogError.value = null;
   try {
-    if (editing) {
+    if (editing === null) {
+      await mongoInsertDocument(id, selectedDb.value, selectedColl.value, text);
+    } else {
+      // Keyed by the document's own `_id` — an empty filter would replace
+      // an arbitrary document (the views hide the action without one).
+      const doc = documents.value[editing];
       await mongoReplaceDocument(
         id,
         selectedDb.value,
         selectedColl.value,
         text,
-        editing._id === undefined ? null : JSON.stringify({ _id: editing._id }),
+        doc?._id === undefined ? null : JSON.stringify({ _id: doc._id }),
       );
-    } else {
-      await mongoInsertDocument(id, selectedDb.value, selectedColl.value, text);
     }
   } catch (err) {
-    error.value = formatConnectionError(err);
+    // The dialog stays open: the typed text survives a failed write.
+    dialogError.value = formatConnectionError(err);
     return;
   }
+  dialog.value = { open: false, editing: null };
   await runFind();
 }
 
 async function confirmDelete() {
   const id = selectedConnectionId.value;
-  const doc = deleteTarget.value;
+  const index = deleteTarget.value;
   deleteTarget.value = null;
+  const doc = index === null ? undefined : documents.value[index];
   if (!id || !selectedDb.value || !selectedColl.value || !doc) return;
   try {
     await mongoDeleteDocument(
@@ -485,7 +503,8 @@ watch(
       :title="dialogTitle"
       :hint="dialogHint"
       :initial-text="dialogText"
-      :submit-label="dialog.editing ? 'Save document' : 'Insert document'"
+      :submit-label="dialog.editing === null ? 'Insert document' : 'Save document'"
+      :error="dialogError"
       @close="dialog = { open: false, editing: null }"
       @submit="saveDocument"
     />
