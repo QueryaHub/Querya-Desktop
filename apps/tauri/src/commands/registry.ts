@@ -1,9 +1,16 @@
+import type { QueryaIconName } from "../ui/icons";
 import type { PaletteCommandEntry } from "../api/extensions";
+import type { ResultExportFormat } from "./exportFormat";
 
 export type AppCommand = {
   id: string;
   title: string;
   subtitle?: string;
+  /** Search category (Flutter `QueryaCommand.category`) — feeds the filter
+   * haystack, never rendered (the Flutter palette rows carry no header). */
+  category?: string;
+  /** Row glyph (Flutter `QueryaCommand.icon`). */
+  icon?: QueryaIconName;
   keywords?: string[];
   run: () => void;
 };
@@ -22,6 +29,24 @@ export type CommandHandlers = {
   newConnection: () => void;
   checkUpdates: () => void;
   goHome: () => void;
+  // #2099: the Flutter-coverage commands — App.vue wires each to the
+  // store action the matching mounted surface already uses.
+  closeWorkspace: () => void;
+  connectSelected: () => void;
+  disconnectSelected: () => void;
+  reconnectSelected: () => void;
+  toggleReadOnly: () => void;
+  showRelations: () => void;
+  showData: () => void;
+  executeQuery: () => void;
+  newQueryTab: () => void;
+  closeQueryTab: () => void;
+  clearEditor: () => void;
+  copyResult: (format: ResultExportFormat) => void;
+  saveResultExport: () => void;
+  applyStagedEdits: () => void;
+  openExtensions: () => void;
+  toggleTheme: () => void;
 };
 
 export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
@@ -30,6 +55,8 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       id: "prefs",
       title: "Open Preferences",
       subtitle: "Ctrl/Cmd+,",
+      category: "Application",
+      icon: "settings",
       keywords: ["settings", "preferences"],
       run: h.openPreferences,
     },
@@ -37,6 +64,8 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       id: "palette",
       title: "Command Palette",
       subtitle: "Ctrl/Cmd+P",
+      category: "Application",
+      icon: "keyboard",
       keywords: ["commands"],
       run: h.openPalette,
     },
@@ -44,6 +73,8 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       id: "goto",
       title: "Go to Object…",
       subtitle: "Ctrl/Cmd+K",
+      category: "Workspace",
+      icon: "search",
       keywords: ["quick", "switcher", "table"],
       run: h.openQuickSwitcher,
     },
@@ -51,24 +82,32 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       id: "sidebar",
       title: "Toggle Sidebar",
       subtitle: "Ctrl/Cmd+B",
+      category: "Workspace",
+      icon: "sidebar",
       keywords: ["panel", "servers"],
       run: h.toggleSidebar,
     },
     {
       id: "home",
       title: "Go Home",
+      category: "Workspace",
+      icon: "house",
       keywords: ["overview", "connection"],
       run: h.goHome,
     },
     {
       id: "demo",
       title: "Launch Demo Playground",
+      category: "Connection",
+      icon: "science",
       keywords: ["demo", "sample"],
       run: h.launchDemo,
     },
     {
       id: "sqlite",
       title: "Open SQLite File…",
+      category: "Connection",
+      icon: "database",
       keywords: ["file", "database"],
       run: h.openSqlite,
     },
@@ -76,24 +115,32 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       id: "new-conn",
       title: "New Connection",
       subtitle: "Ctrl/Cmd+N",
+      category: "Connection",
+      icon: "add",
       keywords: ["connect"],
       run: h.newConnection,
     },
     {
       id: "tour",
       title: "Welcome Tour",
+      category: "Application",
+      icon: "sparkles",
       keywords: ["onboarding", "help"],
       run: h.openTour,
     },
     {
       id: "about",
       title: "About Querya",
+      category: "Application",
+      icon: "info",
       keywords: ["version"],
       run: h.openAbout,
     },
     {
       id: "sdui-sample",
       title: "Preview SDUI Sample Panel",
+      category: "Application",
+      icon: "layout",
       keywords: ["extension", "sdui", "hello", "panel"],
       run: h.openSduiSample,
     },
@@ -103,14 +150,180 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       // command and the manifest contract in step.
       id: "ext.helloPanel.open",
       title: "Open Hello Panel Extension",
+      category: "Application",
+      icon: "extension",
       keywords: ["extension", "sdui", "hello", "panel", "rpc"],
       run: h.openHelloPanel,
     },
     {
       id: "updates",
       title: "Check for Updates…",
+      category: "Application",
+      icon: "systemUpdateAlt",
       keywords: ["updater"],
       run: h.checkUpdates,
+    },
+
+    // -- #2099: the Flutter coverage set (`queryaCoreCommands()` parity) --
+
+    // Workspace
+    {
+      id: "querya.workspace.close",
+      title: "Close Active Workspace",
+      category: "Workspace",
+      icon: "closeFullscreen",
+      keywords: ["unselect", "stats", "back"],
+      run: h.closeWorkspace,
+    },
+
+    // Connection
+    {
+      id: "querya.connection.connect",
+      title: "Connect",
+      category: "Connection",
+      icon: "link",
+      keywords: ["open", "expand"],
+      run: h.connectSelected,
+    },
+    {
+      id: "querya.connection.disconnect",
+      title: "Disconnect",
+      category: "Connection",
+      icon: "linkOff",
+      keywords: ["close connection"],
+      run: h.disconnectSelected,
+    },
+    {
+      id: "querya.connection.reconnect",
+      title: "Reconnect",
+      category: "Connection",
+      icon: "refresh",
+      keywords: ["invalidate", "reload connection"],
+      run: h.reconnectSelected,
+    },
+    {
+      id: "querya.connection.toggleReadOnly",
+      title: "Toggle Read-Only Mode",
+      category: "Connection",
+      icon: "lock",
+      keywords: ["readonly", "write", "ro"],
+      run: h.toggleReadOnly,
+    },
+
+    // Table
+    {
+      id: "querya.table.showRelations",
+      title: "Table: Show relations",
+      category: "Table",
+      icon: "schemas",
+      keywords: ["erd", "diagram", "foreign keys", "references"],
+      run: h.showRelations,
+    },
+    {
+      id: "querya.table.showData",
+      title: "Table: Show data",
+      category: "Table",
+      icon: "index",
+      keywords: ["grid", "rows"],
+      run: h.showData,
+    },
+
+    // SQL
+    {
+      id: "querya.sql.execute",
+      title: "Execute Query",
+      subtitle: "Ctrl/Cmd+Enter",
+      category: "SQL",
+      icon: "playArrow",
+      keywords: ["run", "query"],
+      run: h.executeQuery,
+    },
+    {
+      id: "querya.sql.newTab",
+      title: "New Query Tab",
+      subtitle: "Ctrl/Cmd+T",
+      category: "SQL",
+      icon: "addBox",
+      keywords: ["tab"],
+      run: h.newQueryTab,
+    },
+    {
+      id: "querya.sql.closeTab",
+      title: "Close Current Tab",
+      subtitle: "Ctrl/Cmd+W",
+      category: "SQL",
+      icon: "close",
+      keywords: ["close tab"],
+      run: h.closeQueryTab,
+    },
+    {
+      id: "querya.sql.clear",
+      title: "Clear Editor",
+      category: "SQL",
+      icon: "backspace",
+      keywords: ["empty", "reset editor"],
+      run: h.clearEditor,
+    },
+
+    // Data Grid
+    {
+      id: "querya.grid.copyCsv",
+      title: "Copy as CSV",
+      category: "Data Grid",
+      icon: "tableChartOutlined",
+      keywords: ["clipboard csv"],
+      run: () => h.copyResult("csv"),
+    },
+    {
+      id: "querya.grid.copyJson",
+      title: "Copy as JSON",
+      category: "Data Grid",
+      icon: "binary",
+      keywords: ["clipboard json"],
+      run: () => h.copyResult("json"),
+    },
+    {
+      id: "querya.grid.copyMarkdown",
+      title: "Copy as Markdown",
+      category: "Data Grid",
+      icon: "code",
+      keywords: ["clipboard md", "md table"],
+      run: () => h.copyResult("markdown"),
+    },
+    {
+      id: "querya.grid.saveExport",
+      title: "Save Export File",
+      category: "Data Grid",
+      icon: "download",
+      keywords: ["export file", "save csv"],
+      run: h.saveResultExport,
+    },
+    {
+      id: "querya.grid.applyStaged",
+      title: "Apply Staged Edits",
+      subtitle: "Ctrl/Cmd+S",
+      category: "Data Grid",
+      icon: "save",
+      keywords: ["commit", "save changes", "dml"],
+      run: h.applyStagedEdits,
+    },
+
+    // Application
+    {
+      id: "querya.app.extensions",
+      title: "Open Extension Manager",
+      category: "Application",
+      icon: "extension",
+      keywords: ["plugins", "marketplace"],
+      run: h.openExtensions,
+    },
+    {
+      id: "querya.theme.toggle",
+      title: "Toggle Dark/Light Theme",
+      category: "Application",
+      icon: "contrast",
+      keywords: ["dark", "light", "appearance", "mode"],
+      run: h.toggleTheme,
     },
   ];
 }
@@ -122,11 +335,23 @@ export function filterCommands(
   const q = query.trim().toLowerCase();
   if (!q) return commands;
   return commands.filter((c) => {
-    const hay = [c.title, c.subtitle ?? "", ...(c.keywords ?? [])]
+    const hay = [c.title, c.category ?? "", c.subtitle ?? "", ...(c.keywords ?? [])]
       .join(" ")
       .toLowerCase();
     return hay.includes(q);
   });
+}
+
+/**
+ * The `#`/`@` prefix hands the palette query to the QuickSwitcher
+ * (Flutter `_objectPrefix`, #2099): returns the text after the prefix,
+ * or null when the query carries no prefix. The prefix itself is never
+ * trimmed — the hint label trims for display only.
+ */
+export function objectPrefixQuery(query: string): string | null {
+  return query.startsWith("#") || query.startsWith("@")
+    ? query.slice(1)
+    : null;
 }
 
 /// One palette contribution's run contract (#2379): the palette calls it

@@ -4,27 +4,47 @@ import {
   buildExtensionCommands,
   filterCommands,
   mergeCommands,
+  objectPrefixQuery,
+  type CommandHandlers,
 } from "./registry";
 import type { PaletteCommandEntry } from "../api/extensions";
 
 const noop = () => undefined;
 
+const noopHandlers: CommandHandlers = {
+  openPreferences: noop,
+  toggleSidebar: noop,
+  openTour: noop,
+  openAbout: noop,
+  openSduiSample: noop,
+  openHelloPanel: noop,
+  openPalette: noop,
+  openQuickSwitcher: noop,
+  launchDemo: noop,
+  openSqlite: noop,
+  newConnection: noop,
+  checkUpdates: noop,
+  goHome: noop,
+  closeWorkspace: noop,
+  connectSelected: noop,
+  disconnectSelected: noop,
+  reconnectSelected: noop,
+  toggleReadOnly: noop,
+  showRelations: noop,
+  showData: noop,
+  executeQuery: noop,
+  newQueryTab: noop,
+  closeQueryTab: noop,
+  clearEditor: noop,
+  copyResult: noop,
+  saveResultExport: noop,
+  applyStagedEdits: noop,
+  openExtensions: noop,
+  toggleTheme: noop,
+};
+
 describe("command registry", () => {
-  const commands = buildCoreCommands({
-    openPreferences: noop,
-    toggleSidebar: noop,
-    openTour: noop,
-    openAbout: noop,
-    openSduiSample: noop,
-    openHelloPanel: noop,
-    openPalette: noop,
-    openQuickSwitcher: noop,
-    launchDemo: noop,
-    openSqlite: noop,
-    newConnection: noop,
-    checkUpdates: noop,
-    goHome: noop,
-  });
+  const commands = buildCoreCommands(noopHandlers);
 
   it("includes core built-ins", () => {
     const ids = commands.map((c) => c.id);
@@ -47,6 +67,77 @@ describe("command registry", () => {
     );
     filterCommands(patched, "demo")[0]?.run();
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  // #2099: the Flutter coverage set — every `queryaCoreCommands()` entry
+  // reaches the palette with its category and icon.
+  it("covers the Flutter command set with categories and icons", () => {
+    const flutterIds = [
+      "querya.workspace.close",
+      "querya.connection.connect",
+      "querya.connection.disconnect",
+      "querya.connection.reconnect",
+      "querya.connection.toggleReadOnly",
+      "querya.table.showRelations",
+      "querya.table.showData",
+      "querya.sql.execute",
+      "querya.sql.newTab",
+      "querya.sql.closeTab",
+      "querya.sql.clear",
+      "querya.grid.copyCsv",
+      "querya.grid.copyJson",
+      "querya.grid.copyMarkdown",
+      "querya.grid.saveExport",
+      "querya.grid.applyStaged",
+      "querya.app.extensions",
+      "querya.theme.toggle",
+    ];
+    const byId = new Map(commands.map((c) => [c.id, c]));
+    for (const id of flutterIds) {
+      const cmd = byId.get(id);
+      expect(cmd, id).toBeDefined();
+      expect(cmd?.category, id).toBeTruthy();
+      expect(cmd?.icon, id).toBeTruthy();
+    }
+    // The pre-existing entries gained categories/icons too.
+    expect(byId.get("prefs")?.category).toBe("Application");
+    expect(byId.get("goto")?.icon).toBe("search");
+  });
+
+  it("searches the category like the Flutter haystack", () => {
+    expect(
+      filterCommands(commands, "data grid").map((c) => c.id),
+    ).toContain("querya.grid.copyCsv");
+    expect(
+      filterCommands(commands, "sql").map((c) => c.id),
+    ).toContain("querya.sql.execute");
+  });
+
+  it("dispatches the grid copy formats", () => {
+    const copyResult = vi.fn();
+    const patched = buildCoreCommands({ ...noopHandlers, copyResult });
+    const byId = new Map(patched.map((c) => [c.id, c]));
+    byId.get("querya.grid.copyCsv")?.run();
+    byId.get("querya.grid.copyMarkdown")?.run();
+    expect(copyResult.mock.calls.map(([f]) => f)).toEqual([
+      "csv",
+      "markdown",
+    ]);
+  });
+});
+
+describe("objectPrefixQuery (#2099)", () => {
+  it("splits the #/@ prefix and leaves the rest verbatim", () => {
+    expect(objectPrefixQuery("#users")).toBe("users");
+    expect(objectPrefixQuery("@schema.users")).toBe("schema.users");
+    expect(objectPrefixQuery("#")).toBe("");
+    expect(objectPrefixQuery("# users")).toBe(" users");
+  });
+
+  it("returns null without a prefix", () => {
+    expect(objectPrefixQuery("users")).toBeNull();
+    expect(objectPrefixQuery("")).toBeNull();
+    expect(objectPrefixQuery(" #users")).toBeNull();
   });
 });
 
