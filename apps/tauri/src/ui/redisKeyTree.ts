@@ -34,7 +34,10 @@ export type KeyTree = {
 };
 
 /** One rendered row of the flattened tree (parity:
- * `_buildVisibleTreeItems`) — the list windows over these. */
+ * `_buildVisibleTreeItems`) — the list windows over these. The id is
+ * kind-namespaced (review round): a key like 'user:' makes its leaf's
+ * full key equal its parent folder's prefix — the v-for keys must not
+ * collide. */
 export type KeyTreeRow =
   | {
       kind: "folder";
@@ -183,7 +186,7 @@ export function flattenKeyTreeRows(
     const isExpanded = expandedFolders.has(folder.fullPrefix);
     rows.push({
       kind: "folder",
-      id: folder.fullPrefix,
+      id: `folder:${folder.fullPrefix}`,
       folder,
       depth,
       expanded: isExpanded,
@@ -191,13 +194,18 @@ export function flattenKeyTreeRows(
     if (!isExpanded) return;
     for (const sub of folder.folders) addFolder(sub, depth + 1);
     for (const leaf of folder.leaves) {
-      rows.push({ kind: "leaf", id: leaf.meta.key, leaf, depth: depth + 1 });
+      rows.push({
+        kind: "leaf",
+        id: `leaf:${leaf.meta.key}`,
+        leaf,
+        depth: depth + 1,
+      });
     }
   }
 
   for (const folder of tree.rootFolders) addFolder(folder, 0);
   for (const leaf of tree.rootLeaves) {
-    rows.push({ kind: "leaf", id: leaf.meta.key, leaf, depth: 0 });
+    rows.push({ kind: "leaf", id: `leaf:${leaf.meta.key}`, leaf, depth: 0 });
   }
   return rows;
 }

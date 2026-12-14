@@ -346,12 +346,26 @@ fn format_reply(v: &Value) -> String {
     }
 }
 
+/// Cap on the CLI reply's rendered array width (#2089 review): an
+/// unbounded `LRANGE 0 -1` on a huge list used to build a megabyte
+/// string and ship it over IPC whole — the reply keeps the first cap
+/// items plus a truncated tail (the read_key page-cap discipline).
+const REDIS_CLI_REPLY_CAP: usize = 256;
+
 fn format_array(items: &[Value]) -> String {
     if items.is_empty() {
         return "(empty array)".to_owned();
     }
     let mut buf = String::new();
-    write_array_items(items, "", &mut buf);
+    let rendered = items.len().min(REDIS_CLI_REPLY_CAP);
+    write_array_items(&items[..rendered], "", &mut buf);
+    if items.len() > rendered {
+        let _ = writeln!(
+            buf,
+            "… {} more (truncated)",
+            items.len() - rendered
+        );
+    }
     buf.trim_end().to_owned()
 }
 
@@ -378,16 +392,23 @@ fn write_array_items(items: &[Value], indent: &str, buf: &mut String) {
 }
 
 /// Flutter `RedisBulkValue.label` for non-UTF-8 payloads (redis_bulk.dart:
-/// 50-57): hex, capped with a size tail past 48 hex chars.
+/// 50-57): hex, capped with a size tail past 48 hex chars. The cap is
+/// checked BEFORE the hex loop (#2089 review): a megabyte binary never
+/// encodes more than the 24 bytes it renders.
 fn bulk_label(bytes: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return format!("\"{s}\"");
     }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    if hex.len() <= 48 {
+    if bytes.len() <= 24 {
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         return format!("0x{hex}");
     }
-    format!("0x{}… ({} B)", &hex[..48], bytes.len())
+    let head: String = bytes
+        .iter()
+        .take(24)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("0x{head}… ({} B)", bytes.len())
 }
 
 /// The content command for a key type — shared by the fast and resolved
@@ -1019,18 +1040,29 @@ mod tests {
             format_reply(&nested),
             "1) \n   1) \"a\"\n   2) (empty array)"
         );
+        // The rendered array width is capped (review): a 300-item list
+        // keeps the first REDIS_CLI_REPLY_CAP items plus a truncated
+        // tail instead of building the whole reply.
+        let big: Vec<Value> = (0..300i64).map(Value::Int).collect();
+        let rendered = format_reply(&Value::Array(big));
+        assert!(
+            rendered.contains("256) (integer) 255"),
+            "{}",
+            &rendered[..60]
+        );
+        assert!(rendered.ends_with("… 44 more (truncated)"));
     }
 
     /// #2089: the hex label's size tail past the 48-char cap — Flutter
     /// `RedisBulkValue.label` parity.
     #[test]
     fn bulk_label_caps_long_hex() {
-        let bytes: Vec<u8> = std::iter::repeat(0xffu8).take(40).collect();
+        let bytes: Vec<u8> = std::iter::repeat_n(0xffu8, 40).collect();
         assert_eq!(
             bulk_label(&bytes),
             format!("0x{}… (40 B)", "ff".repeat(24))
         );
-        let short: Vec<u8> = std::iter::repeat(0xf0u8).take(20).collect();
+        let short: Vec<u8> = std::iter::repeat_n(0xf0u8, 20).collect();
         assert_eq!(bulk_label(&short), format!("0x{}", "f0".repeat(20)));
     }
 

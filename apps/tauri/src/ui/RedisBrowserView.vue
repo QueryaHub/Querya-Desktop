@@ -591,7 +591,7 @@ onMounted(() => {
             :style="{ paddingLeft: `${10 + row.depth * 16}px` }"
             :aria-expanded="row.expanded"
             data-testid="tree-folder-row"
-            @click="toggleFolder(row.id)"
+            @click="toggleFolder(row.folder.fullPrefix)"
           >
             <span
               class="chev"

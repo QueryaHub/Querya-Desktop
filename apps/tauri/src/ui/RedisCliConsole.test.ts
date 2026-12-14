@@ -173,6 +173,20 @@ describe("RedisCliConsole (#2089)", () => {
     expect(redisExec).toHaveBeenLastCalledWith("conn1", ["PING"], 3);
   });
 
+  it("a rejected SELECT keeps the console's db (review fail-open fix)", async () => {
+    vi.mocked(redisExec).mockResolvedValue({
+      output: "(error) DB index is out of range",
+      isError: true,
+      latencyMs: 1,
+    });
+    const wrapper = await mountConsole();
+    await typeAndEnter(wrapper, "SELECT 99");
+    expect(wrapper.get("[data-testid='cli-prompt']").text()).toContain("db0");
+    // A non-integer argument never parses as a db either.
+    await typeAndEnter(wrapper, "SELECT 3abc");
+    expect(redisExec).toHaveBeenLastCalledWith("conn1", ["SELECT", "3abc"], 0);
+  });
+
   it("clear wipes the entries", async () => {
     const wrapper = await mountConsole();
     const before = wrapper.findAll(".entry").length;

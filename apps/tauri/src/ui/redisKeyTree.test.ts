@@ -96,7 +96,7 @@ describe("collectFolderPrefixes / flattenKeyTreeRows (#2089)", () => {
 
   it("collapsed folders hide their children; expanded ones show them indented", () => {
     const collapsed = flattenKeyTreeRows(tree, new Set());
-    expect(collapsed.map((r) => `${r.kind}:${r.id}`)).toEqual([
+    expect(collapsed.map((r) => r.id)).toEqual([
       "folder:session:",
       "folder:user:",
       "leaf:plain",
@@ -106,7 +106,7 @@ describe("collectFolderPrefixes / flattenKeyTreeRows (#2089)", () => {
     const expanded = flattenKeyTreeRows(tree, collectFolderPrefixes(
       tree.rootFolders,
     ));
-    expect(expanded.map((r) => `${r.kind}:${r.id}`)).toEqual([
+    expect(expanded.map((r) => r.id)).toEqual([
       "folder:session:",
       "leaf:session:abc",
       "folder:user:",
@@ -117,10 +117,24 @@ describe("collectFolderPrefixes / flattenKeyTreeRows (#2089)", () => {
       "leaf:user:200:profile",
       "leaf:plain",
     ]);
-    const user100 = expanded.find((r) => r.id === "user:100:")!;
-    const nestedLeaf = expanded.find((r) => r.id === "user:100:email")!;
+    const user100 = expanded.find((r) => r.id === "folder:user:100:")!;
+    const nestedLeaf = expanded.find((r) => r.id === "leaf:user:100:email")!;
     expect(user100.depth).toBe(1);
     expect(nestedLeaf.depth).toBe(2);
     expect(user100.kind === "folder" && user100.expanded).toBe(true);
+  });
+
+  it("row ids are kind-namespaced — a trailing-empty key never collides", () => {
+    // 'user:' makes the leaf's full key equal its parent folder's
+    // prefix; the v-for keys must stay distinct (review round).
+    const collision = buildKeyTree([meta("user:"), meta("user:x")], ":");
+    const rows = flattenKeyTreeRows(
+      collision,
+      collectFolderPrefixes(collision.rootFolders),
+    );
+    const ids = rows.map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("folder:user:");
+    expect(ids).toContain("leaf:user:");
   });
 });
