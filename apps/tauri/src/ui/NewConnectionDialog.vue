@@ -6,14 +6,22 @@ import { driverCatalog, type DriverCatalogEntry } from "../extensions/driverCata
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
-import { formatConnectionError } from "../api/connection";
+import {
+  dbTestConnection,
+  formatConnectionError,
+  type ConnectionTestConfig,
+} from "../api/connection";
 import {
   emptySshTunnelForm,
   sshFormIsValid,
+  sshTunnelClose,
+  sshTunnelOpen,
+  toOpenRequest,
   type SshTunnelForm,
 } from "../api/sshTunnel";
 import QueryaButton from "./QueryaButton.vue";
 import SshTunnelSection from "./SshTunnelSection.vue";
+import ConnectionTestBanner from "./ConnectionTestBanner.vue";
 import { QueryaIcon } from "./icons";
 
 export type BuiltInDriverId =
@@ -199,6 +207,161 @@ const safeMode = ref(false);
 const ssh = ref<SshTunnelForm>(emptySshTunnelForm());
 const error = ref<string | null>(null);
 
+/* #2101: the Test Connection feedback — the banner shows the success
+   line WITH the round-trip latency or the driver's error text (the
+   Flutter forms' `_testResult` surface). One form shows at a time, so
+   the state is dialog-scoped; step changes clear it. */
+const testing = ref(false);
+const testResult = ref<{ ok: boolean; message: string } | null>(null);
+
+const canTestSqlite = computed(() => path.value.trim().length > 0);
+
+const canTestPostgres = computed(() => {
+  const p = Number(port.value);
+  return (
+    host.value.trim().length > 0 &&
+    database.value.trim().length > 0 &&
+    user.value.trim().length > 0 &&
+    Number.isFinite(p) &&
+    p > 0 &&
+    p <= 65535
+  );
+});
+const canTestMysql = canTestPostgres;
+
+const canTestRedis = computed(() => {
+  const p = Number(port.value);
+  return (
+    host.value.trim().length > 0 && Number.isFinite(p) && p > 0 && p <= 65535
+  );
+});
+
+const canTestMongo = computed(() => {
+  const p = Number(port.value);
+  return (
+    host.value.trim().length > 0 &&
+    database.value.trim().length > 0 &&
+    Number.isFinite(p) &&
+    p > 0 &&
+    p <= 65535
+  );
+});
+
+/**
+ * The ephemeral round trip behind the button — a valid SSH bastion
+ * carries the probe through its local forward (the Flutter forms pass
+ * `sshConfig` into `testConnection`), and the tunnel closes again
+ * afterwards; the registry's live sessions stay untouched. `viaSsh: false`
+ * dials direct — the sqlite form has no bastion, and a leftover enabled
+ * form from a previous driver must not open a pointless tunnel.
+ */
+async function runTest(
+  buildConfig: (host: string, port: number) => ConnectionTestConfig,
+  opts?: { viaSsh?: boolean },
+): Promise<void> {
+  testResult.value = null;
+  testing.value = true;
+  let tunnelId: string | null = null;
+  try {
+    let targetHost = host.value.trim();
+    let targetPort = Number(port.value);
+    if (
+      opts?.viaSsh !== false &&
+      ssh.value.enabled &&
+      sshFormIsValid(ssh.value)
+    ) {
+      const info = await sshTunnelOpen(
+        toOpenRequest(ssh.value, targetHost, targetPort),
+      );
+      tunnelId = info.id;
+      targetHost = info.localHost;
+      targetPort = info.localPort;
+    }
+    const outcome = await dbTestConnection(
+      buildConfig(targetHost, targetPort),
+    );
+    testResult.value = outcome.ok
+      ? {
+          ok: true,
+          message: `Connection successful · ${outcome.latencyMs} ms`,
+        }
+      : { ok: false, message: outcome.error ?? "Connection failed" };
+  } catch (err) {
+    testResult.value = { ok: false, message: formatConnectionError(err) };
+  } finally {
+    if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
+    testing.value = false;
+  }
+}
+
+function testSqlite() {
+  error.value = null;
+  void runTest(
+    () => ({
+      driver: "sqlite",
+      path: path.value.trim(),
+      read_only: readOnly.value,
+    }),
+    { viaSsh: false },
+  );
+}
+
+function testPostgres() {
+  error.value = null;
+  void runTest((h, p) => ({
+    driver: "postgres",
+    host: h,
+    port: p,
+    database: database.value.trim(),
+    user: user.value.trim(),
+    password: password.value || null,
+    ssl_mode: sslMode.value,
+  }));
+}
+
+function testMysql() {
+  error.value = null;
+  void runTest((h, p) => ({
+    driver: "mysql",
+    host: h,
+    port: p,
+    database: database.value.trim(),
+    user: user.value.trim(),
+    password: password.value || null,
+    ssl_mode: sslMode.value,
+  }));
+}
+
+function testRedis() {
+  error.value = null;
+  void runTest((h, p) => {
+    // The db index rides the form's own gate (#2238); an unparsable one
+    // falls back to the probe's default db rather than blocking the test.
+    const dbN = Number(database.value.trim() || "0");
+    return {
+      driver: "redis",
+      host: h,
+      port: p,
+      password: password.value || null,
+      username: user.value.trim() || null,
+      db: Number.isInteger(dbN) && dbN >= 0 && dbN <= 255 ? dbN : 0,
+    };
+  });
+}
+
+function testMongo() {
+  error.value = null;
+  void runTest((h, p) => ({
+    driver: "mongo",
+    host: h,
+    port: p,
+    database: database.value.trim(),
+    username: user.value.trim() || null,
+    password: password.value || null,
+    auth_source: authSource.value.trim() || "admin",
+  }));
+}
+
 /// #2395: the scan-resolved extension drivers — the catalog module is
 /// the SAME source the runtime's resolve_driver uses. Extension drivers
 /// list under "sql": they are database drivers, and the filter vocabulary
@@ -333,6 +496,8 @@ function reset() {
   ssh.value = emptySshTunnelForm();
   safeMode.value = false;
   error.value = null;
+  testing.value = false;
+  testResult.value = null;
 }
 
 function sshPayload(): SshTunnelForm | undefined {
@@ -426,6 +591,8 @@ function goNext() {
   const choice = selected.value;
   if (!choice) return;
   error.value = null;
+  // #2101: a form's test banner never rides into the next one.
+  testResult.value = null;
   applyDriverDefaults(choice.id);
   if (choice.extension) {
     step.value = "extension";
@@ -467,6 +634,7 @@ function goNext() {
 
 function goBack() {
   error.value = null;
+  testResult.value = null;
   step.value = "pick";
   // C5: Back returns focus to the driver card the user picked.
   void nextTick(() => {
@@ -923,12 +1091,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           <input v-model="readOnly" type="checkbox" />
           <span>Read-only mode</span>
         </label>
+        <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
 
       <footer>
         <QueryaButton variant="ghost" size="lg" @click="goBack">
           Back
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="lg"
+          :disabled="!canTestSqlite || testing"
+          :loading="testing"
+          data-testid="ncd-sqlite-test"
+          @click="testSqlite"
+        >
+          Test Connection
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
           Cancel
@@ -1012,12 +1191,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           arrives with the certificate work.
         </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
+        <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
 
       <footer>
         <QueryaButton variant="ghost" size="lg" @click="goBack">
           Back
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="lg"
+          :disabled="!canTestPostgres || testing"
+          :loading="testing"
+          data-testid="ncd-pg-test"
+          @click="testPostgres"
+        >
+          Test Connection
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
           Cancel
@@ -1102,12 +1292,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           arrives with the certificate work.
         </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
+        <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
 
       <footer>
         <QueryaButton variant="ghost" size="lg" @click="goBack">
           Back
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="lg"
+          :disabled="!canTestMysql || testing"
+          :loading="testing"
+          data-testid="ncd-mysql-test"
+          @click="testMysql"
+        >
+          Test Connection
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
           Cancel
@@ -1171,11 +1372,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           />
         </label>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
+        <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
       <footer>
         <QueryaButton variant="ghost" size="lg" @click="goBack">
           Back
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="lg"
+          :disabled="!canTestRedis || testing"
+          :loading="testing"
+          data-testid="ncd-redis-test"
+          @click="testRedis"
+        >
+          Test Connection
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
           Cancel
@@ -1243,11 +1455,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           <input v-model="authSource" type="text" autocomplete="off" />
         </label>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
+        <ConnectionTestBanner :result="testResult" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
       <footer>
         <QueryaButton variant="ghost" size="lg" @click="goBack">
           Back
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="lg"
+          :disabled="!canTestMongo || testing"
+          :loading="testing"
+          data-testid="ncd-mongo-test"
+          @click="testMongo"
+        >
+          Test Connection
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
           Cancel

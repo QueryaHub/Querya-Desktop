@@ -24,6 +24,7 @@ import {
   toOpenRequest,
   type SshTunnelForm,
 } from "../api/sshTunnel";
+import { connectionTypeLabel } from "../api/connectionUrl";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import { useFoldersStore } from "./folders";
 import { useShellNavStore } from "./shellNav";
@@ -119,6 +120,23 @@ const sessionSshForms = reactive(new Map<string, SshTunnelForm | null>());
 function fileName(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
+}
+
+/**
+ * #2101: the #1257 fields name — the URI-less fallback the connect
+ * helpers use when the name arrives empty. Flutter's form shape:
+ * `'PostgreSQL localhost:5432/querya'` (connection_default_name.dart's
+ * `fields` argument); the Rust `url_naming` helper mirrors it.
+ */
+function fieldsName(
+  label: string,
+  host: string,
+  port: number,
+  database: string,
+): string {
+  return database.trim()
+    ? `${label} ${host}:${port}/${database}`
+    : `${label} ${host}:${port}`;
 }
 
 function endpointLabel(conn: LiveConnection): string {
@@ -605,8 +623,15 @@ export const useConnectionsStore = defineStore("connections", () => {
   }) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
+    // #2101: the #1257 fields name replaces the bare `host:port/db`.
     const name =
-      opts.name.trim() || `${opts.host}:${opts.port}/${opts.database ?? "0"}`;
+      opts.name.trim() ||
+      fieldsName(
+        connectionTypeLabel("redis"),
+        opts.host,
+        opts.port,
+        opts.database ?? "0",
+      );
     status.setBusy(
       opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
@@ -693,9 +718,15 @@ export const useConnectionsStore = defineStore("connections", () => {
   }) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
+    // #2101: the #1257 fields name replaces the bare `host:port/db`.
     const name =
       opts.name.trim() ||
-      `${opts.host}:${opts.port}/${opts.database}`;
+      fieldsName(
+        connectionTypeLabel("mongodb"),
+        opts.host,
+        opts.port,
+        opts.database,
+      );
     status.setBusy(
       opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
@@ -786,9 +817,17 @@ export const useConnectionsStore = defineStore("connections", () => {
   ) {
     const status = useShellStatusStore();
     const nav = useShellNavStore();
+    // #2101: the #1257 fields name replaces `user@host/db` — the URI-less
+    // fallback; a pasted URL in `host` is named by the Rust `url_naming`
+    // helper (profiles_connect_*), the from-URL dialog by #1257 rules.
     const name =
       opts.name.trim() ||
-      `${opts.user}@${opts.host}/${opts.database}`;
+      fieldsName(
+        connectionTypeLabel(driver === "mysql" ? "mysql" : "postgresql"),
+        opts.host,
+        opts.port,
+        opts.database,
+      );
     status.setBusy(
       opts.ssh?.enabled
         ? `Opening SSH tunnel to ${opts.host}:${opts.port}…`
