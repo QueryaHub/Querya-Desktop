@@ -589,6 +589,10 @@ export const useConnectionsStore = defineStore("connections", () => {
         driver: "sqlite",
         name: profile.name,
         path: profile.path ?? path,
+        // #2104: the persisted flag rides the live row too — without it a
+        // disconnect + ensureConnected reconnect downgrades the profile
+        // (the retry sends an explicit false, not the tri-state None).
+        readOnly: profile.read_only,
         folderId: profile.folder_id ?? opts?.folderId ?? null,
         connectionString: profile.connection_string ?? null,
         connected: true,
