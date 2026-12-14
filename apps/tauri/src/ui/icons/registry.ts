@@ -44,6 +44,18 @@ export const QUERYA_ICONS = {
   linkOff: "link_off",
   /** Flutter `Icons.play_arrow_rounded` (Execute Query). */
   playArrow: "play_arrow",
+  /** Flutter `Icons.terminal_rounded` (the Redis CLI console toggle). */
+  terminal: "terminal",
+  /** Flutter `Icons.copy_rounded` (copy a console entry's output). */
+  copy: "content_copy",
+  /** Flutter `Icons.unfold_more_rounded` (expand all tree folders). */
+  unfoldMore: "unfold_more",
+  /** Flutter `Icons.unfold_less_rounded` (collapse all tree folders). */
+  unfoldLess: "unfold_less",
+  /** Flutter `Icons.view_list_rounded` (the Flat view-mode segment). */
+  viewList: "view_list",
+  /** Flutter `Icons.account_tree_rounded` (the Tree view-mode segment). */
+  accountTree: "account_tree",
   /** Flutter `Icons.add_box_outlined` (New Query Tab). */
   addBox: "add_box",
   /** Flutter `Icons.backspace_outlined` (Clear Editor). */
