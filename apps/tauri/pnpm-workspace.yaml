@@ -5,6 +5,8 @@
 onlyBuiltDependencies:
   - esbuild
   - vue-demi
+  - "@scarf/scarf"
 allowBuilds:
   esbuild: true
   vue-demi: true
+  "@scarf/scarf": true
