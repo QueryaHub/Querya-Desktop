@@ -103,6 +103,7 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
       engine: "MergeTree",
       total_rows: "42",
       comment: "x".repeat(300), // over the 256-char render bound
+      ["k".repeat(300)]: "v", // an oversized KEY bounds too (security r3)
     });
 
     const wrapper = await mountView();
@@ -131,6 +132,11 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
       257,
     );
     expect(dds.some((d) => d.text().endsWith("…"))).toBe(true);
+    const dts = fb.findAll("dt");
+    expect(Math.max(...dts.map((d) => d.text().length))).toBeLessThanOrEqual(
+      257,
+    );
+    expect(dts.some((d) => d.text().endsWith("…"))).toBe(true);
     expect(extDriverObjectMetadata).toHaveBeenCalledWith(
       "ch1",
       "default.events",

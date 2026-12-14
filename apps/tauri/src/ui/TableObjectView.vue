@@ -123,7 +123,9 @@ const fallbackSections = computed(() => {
   const push = (title: string, data: Record<string, unknown> | null) => {
     if (!data) return;
     const all = Object.entries(data);
-    const shown = all.slice(0, MAX_FALLBACK_ENTRIES);
+    const shown = all
+      .slice(0, MAX_FALLBACK_ENTRIES)
+      .map(([key, value]) => [truncateText(key), value] as [string, unknown]);
     sections.push({
       title:
         all.length > shown.length ? `${title} · first ${shown.length}` : title,
@@ -136,13 +138,17 @@ const fallbackSections = computed(() => {
   return sections;
 });
 
+function truncateText(text: string): string {
+  return text.length > MAX_FALLBACK_VALUE_CHARS
+    ? `${text.slice(0, MAX_FALLBACK_VALUE_CHARS)}…`
+    : text;
+}
+
 function formatFallbackValue(value: unknown): string {
   if (value === null) return "—";
   const text =
     typeof value === "object" ? JSON.stringify(value) : String(value);
-  return text.length > MAX_FALLBACK_VALUE_CHARS
-    ? `${text.slice(0, MAX_FALLBACK_VALUE_CHARS)}…`
-    : text;
+  return truncateText(text);
 }
 
 async function resolvePrimaryKeys(
