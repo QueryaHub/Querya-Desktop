@@ -29,8 +29,9 @@ const doc = (json: Record<string, unknown>): string => JSON.stringify(json);
 async function resolve(
   files: Readonly<Record<string, string>>,
   path: string,
+  rootDir: string = "/t",
 ) {
-  return resolveThemeIncludes(path, files[path], readerOver(files));
+  return resolveThemeIncludes(path, files[path], readerOver(files), rootDir);
 }
 
 describe("resolveThemeIncludes", () => {
@@ -147,6 +148,46 @@ describe("resolveThemeIncludes", () => {
     expect(result.reason).toContain("Include not found");
   });
 
+  it("an include escaping the themes root is a skip reason, never a read", async () => {
+    // #2441 containment: `../../escape` walks past the root — the file
+    // EXISTS in the map, but containment must reject it before the read.
+    const files = {
+      "/t/a.json": doc({ include: "../../escape.json" }),
+      "/escape.json": doc({ colors: { k: "escaped" } }),
+    };
+    const read: string[] = [];
+    const reader: ThemeFileReader = async (path: string) => {
+      read.push(path);
+      return readerOver(files)(path);
+    };
+    const result = await resolveThemeIncludes(
+      "/t/a.json",
+      files["/t/a.json"],
+      reader,
+      "/t",
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toContain("Include outside themes root");
+    expect(result.reason).toContain("../../escape.json");
+    // "Не чтение", literal: the escaped path never reached the reader.
+    expect(read).not.toContain("/escape.json");
+  });
+
+  it("an absolute include outside the themes root is refused too", async () => {
+    const result = await resolve(
+      {
+        "/t/a.json": doc({ include: "/etc/escape.json" }),
+        "/etc/escape.json": doc({ colors: { k: "escaped" } }),
+      },
+      "/t/a.json",
+      "/t",
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toContain("Include outside themes root");
+  });
+
   it("a JSONC base layer strips before merge", async () => {
     const result = await resolve(
       {
@@ -172,7 +213,11 @@ describe("loadThemeFromPath (Dark+ day-one case)", () => {
     readFileSync(path, "utf8");
 
   it("imports a zero-color theme with its base's FULL palette", async () => {
-    const result = await loadThemeFromPath(`${dir}/dark_plus.json`, readFile);
+    const result = await loadThemeFromPath(
+      `${dir}/dark_plus.json`,
+      readFile,
+      dir,
+    );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.theme.brightness).toBe("dark");
@@ -200,7 +245,7 @@ describe("loadThemeFromPath (Dark+ day-one case)", () => {
   });
 
   it("a missing theme file is a failure value, not a throw", async () => {
-    const result = await loadThemeFromPath(`${dir}/nope.json`, readFile);
+    const result = await loadThemeFromPath(`${dir}/nope.json`, readFile, dir);
     expect(result.ok).toBe(false);
   });
 
@@ -208,7 +253,7 @@ describe("loadThemeFromPath (Dark+ day-one case)", () => {
     const files = readerOver({
       "/t/a.json": doc({ name: "A", include: "./b.json" }),
     });
-    const result = await loadThemeFromPath("/t/a.json", files);
+    const result = await loadThemeFromPath("/t/a.json", files, "/t");
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toContain("Include not found");
