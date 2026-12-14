@@ -357,20 +357,17 @@ fn format_array(items: &[Value]) -> String {
         return "(empty array)".to_owned();
     }
     let mut buf = String::new();
-    let rendered = items.len().min(REDIS_CLI_REPLY_CAP);
-    write_array_items(&items[..rendered], "", &mut buf);
-    if items.len() > rendered {
-        let _ = writeln!(
-            buf,
-            "… {} more (truncated)",
-            items.len() - rendered
-        );
-    }
+    write_array_items(items, "", &mut buf);
     buf.trim_end().to_owned()
 }
 
 fn write_array_items(items: &[Value], indent: &str, buf: &mut String) {
-    for (i, item) in items.iter().enumerate() {
+    // The cap threads through the recursion (#2089 review r2): every
+    // nesting level bounds its own width and prints its own truncated
+    // tail — a nested-array bomb is cut at each level, not only at the
+    // root, and the root's slice lives here instead of the caller.
+    let rendered = items.len().min(REDIS_CLI_REPLY_CAP);
+    for (i, item) in items.iter().enumerate().take(rendered) {
         let num_prefix = format!("{indent}{}) ", i + 1);
         // Nested arrays print their own header line, then indent deeper
         // (Flutter _formatRespArray's writeln(numPrefix) + '   ' indent).
@@ -388,6 +385,13 @@ fn write_array_items(items: &[Value], indent: &str, buf: &mut String) {
                 let _ = writeln!(buf, "{num_prefix}{}", format_reply(other));
             }
         }
+    }
+    if items.len() > rendered {
+        let _ = writeln!(
+            buf,
+            "{indent}… {} more (truncated)",
+            items.len() - rendered
+        );
     }
 }
 
@@ -1051,6 +1055,14 @@ mod tests {
             &rendered[..60]
         );
         assert!(rendered.ends_with("… 44 more (truncated)"));
+        // Review r2: the cap threads through the recursion — a nested
+        // array bomb is cut at its own level with its own indented tail.
+        let nested_big =
+            Value::Array(vec![Value::Array((0..300i64).map(Value::Int).collect())]);
+        let nested_rendered = format_reply(&nested_big);
+        assert!(nested_rendered.starts_with("1) \n   1) (integer) 0"));
+        assert!(nested_rendered.contains("   256) (integer) 255"));
+        assert!(nested_rendered.ends_with("   … 44 more (truncated)"));
     }
 
     /// #2089: the hex label's size tail past the 48-char cap — Flutter
