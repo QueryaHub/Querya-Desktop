@@ -52,21 +52,39 @@ type ParsedVersion = { core: number[]; pre: string | null };
 /// The core is the leading dot-separated numeric run of ANY length
 /// (2- and 4-segment versions keep their relative order — the old
 /// dot-split behaviour); the pre-release follows the first '-', build
-/// metadata a '+'. Malformed segments read 0 — the lowest, the old
-/// behavior's.
+/// metadata a '+'.
+///
+/// The boundary is gated on a FULLY numeric, dot-separated core: garbage
+/// with a dash ("not-a-version") reads as the lowest, not as core+pre —
+/// the old dot-split collapsed it to zeros, and cutting at the first
+/// dash would have invented a pre-release out of junk (#2378 review).
+/// Segments validate strictly (`/^\d+$/`): "3beta" reads 0, not 3 — the
+/// parseInt prefix-tolerance made partially-junk versions equal clean
+/// ones.
 function parseVersion(version?: string): ParsedVersion {
   const text = (version ?? "").trim();
+  if (!text) return { core: [], pre: null };
   const separator = text.search(/[-+]/);
-  const coreText = separator === -1 ? text : text.slice(0, separator);
+  let coreText = text;
+  let pre: string | null = null;
+  if (separator !== -1) {
+    const candidate = text.slice(0, separator);
+    if (/^\d+(\.\d+)*$/.test(candidate)) {
+      coreText = candidate;
+      if (text[separator] === "-") {
+        const plus = text.indexOf("+", separator);
+        const preText =
+          plus === -1
+            ? text.slice(separator + 1)
+            : text.slice(separator + 1, plus);
+        pre = preText || null;
+      }
+      // A '+' boundary is build metadata — dropped either way.
+    }
+    // Otherwise the whole string is malformed — it reads as the lowest.
+  }
   const core = coreText
     .split(".")
-    .map((segment) => Number.parseInt(segment, 10) || 0);
-  let pre: string | null = null;
-  if (separator !== -1 && text[separator] === "-") {
-    const plus = text.indexOf("+", separator);
-    const preText =
-      plus === -1 ? text.slice(separator + 1) : text.slice(separator + 1, plus);
-    pre = preText || null;
-  }
+    .map((segment) => (/^\d+$/.test(segment) ? Number.parseInt(segment, 10) : 0));
   return { core, pre };
 }
