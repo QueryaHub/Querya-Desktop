@@ -111,7 +111,7 @@ On Docker Desktop `host.docker.internal` with the host ports works as well.
 | Database | In Querya |
 |----------|-----------|
 | PostgreSQL | Host, port 5432, database `querya`, user and password `querya`. Schemas `shop` and `analytics` show up in the tree. |
-| MySQL | The user authenticates with `caching_sha2_password` (MySQL 8.4), which needs a secure connection: tick **Use SSL/TLS** in the form. Without it the connection is refused. |
+| MySQL | The user authenticates with `caching_sha2_password` (MySQL 8.4). The client completes the full-auth RSA public-key exchange over plaintext (#2269) — the **Use SSL/TLS** tick is no longer required for the dev stack. |
 | Redis | Host, port 6379, no password. |
 | MongoDB | Host, port 27017, user and password `querya`, **authentication database `admin`**. A URL works too: `mongodb://querya:querya@HOST:27017/querya?authSource=admin`. |
 | SQLite | Pick `docker/sqlite/data/querya.db` with *Browse…* (the file is `chmod 666`). In the container, the path is inside the workspace. |
@@ -253,16 +253,17 @@ scripts/ci/test_sections.sh check                        # every test is in a se
 `test/core/database/stream_take_drain_test.dart` talks to a real MySQL on
 `127.0.0.1` and **skips** when there is none or when it cannot log in. It reads
 `MYSQL_PORT` (default 3306), `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE`
-(defaults `querya`) and connects **without TLS**, so the stack's MySQL 8.4
-(`caching_sha2_password`) does not work for it. The `live-tests` compose profile
-starts the server CI uses, MySQL 8.0 with `mysql_native_password`, on its own
-port:
+(defaults `querya`) and connects **without TLS**: the stack's MySQL 8.4
+(`caching_sha2_password`) makes the client complete the full-auth RSA
+public-key exchange over plaintext (#2269). The `live-tests` compose profile
+starts the server CI uses — MySQL 8.0 with the caching_sha2 default — on its
+own port:
 
 ```bash
 cd docker
 docker compose --profile live-tests up -d --wait mysql-live     # host port 3307, MYSQL_LIVE_PORT to change
 cd ..
-MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
+MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart  # RSA full auth
 ```
 
 Inside the dev container the start script forwards `localhost:3307` to it when
@@ -311,7 +312,7 @@ The whole path from the template to the Marketplace is in
 | `not healthy after 180s: ...` on start | A service is still starting or failed: `docker compose -f docker/docker-compose.yml ps` and `logs <service>`; raise `QUERYA_STACK_TIMEOUT` for a slow machine. |
 | `port is already allocated` | A local PostgreSQL / MySQL / Redis uses the port. Set another one in `docker/.env` (`POSTGRES_PORT`, `MYSQL_PORT`, ...). |
 | Connection refused to `localhost` from inside the container | The forwards are started by the start script: run `bash scripts/dev/devcontainer_start.sh` again (after a `docker compose down` / `up`), or use the service names (`postgres`, `mysql`, ...). |
-| MySQL: connection refused or *requires a secure connection* | Tick **Use SSL/TLS** in the form (MySQL 8.4 uses `caching_sha2_password`). |
+| MySQL: connection refused or *requires a secure connection* | A TLS-enabled profile (the **Use SSL/TLS** tick or `ssl-mode`) found a server without SSL. The plaintext `caching_sha2_password` full auth needs no TLS since #2269's RSA exchange — untick TLS, enable TLS on the server, or switch the user to `mysql_native_password`. |
 | MongoDB: authentication failed | The authentication database is `admin`, not `querya`. |
 | Seeds missing or outdated | `docker compose down -v && docker compose up -d`. |
 | MySQL / MongoDB / ClickHouse show `starting` for a while | They have a start period of 30–40 s; wait for `healthy`. |
