@@ -39,6 +39,7 @@ import {
   dbDisconnect,
   profilesBastionForm,
   profilesConnectPostgres,
+  profilesConnectSqlite,
   profilesDelete,
   profilesList,
   profilesUpsert,
@@ -239,6 +240,45 @@ describe("connections store — SSH reconnect (#2029)", () => {
     > | null;
     expect(conn?.readOnly).toBe(true);
     expect(toProfile(conn!).read_only).toBe(true);
+  });
+
+  /* #2104: the live row must carry the persisted flag too — a reconnect
+     replays it (the retry sends an explicit boolean, never the tri-state
+     None), so dropping it here would silently downgrade the profile. */
+  it("keeps the read-only flag across a reconnect", async () => {
+    const roProfile = {
+      id: "ro1",
+      driver: "sqlite" as const,
+      name: "ro",
+      path: "/tmp/ro.db",
+      host: null,
+      port: null,
+      username: null,
+      database_name: null,
+      folder_id: null,
+      sort_order: 0,
+      created_at: "0",
+      updated_at: "0",
+      ssh_enabled: false,
+      read_only: true,
+    };
+    vi.mocked(profilesConnectSqlite).mockResolvedValue(roProfile);
+    const store = useConnectionsStore();
+    await store.connectSqlite("/tmp/ro.db", { name: "ro", readOnly: true });
+    expect(profilesConnectSqlite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ readOnly: true }),
+    );
+    const conn = store.byId.get("ro1") as
+      | Extract<LiveConnection, { driver: "sqlite" }>
+      | undefined;
+    expect(conn?.readOnly).toBe(true);
+
+    await store.disconnect("ro1");
+    await store.ensureConnected("ro1");
+
+    expect(profilesConnectSqlite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ readOnly: true }),
+    );
   });
 
   it("keeps ssh_enabled across folder-style upserts", async () => {

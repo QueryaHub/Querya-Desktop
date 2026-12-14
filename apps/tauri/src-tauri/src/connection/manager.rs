@@ -714,6 +714,27 @@ impl ConnectionRegistry {
         })
     }
 
+    /// Table/view DDL text per driver (#2104): sqlite's stored
+    /// `sqlite_master.sql`, mysql's `SHOW CREATE`, postgres viewdef /
+    /// assembled CREATE TABLE. Extension drivers have no DDL source yet.
+    pub fn object_ddl(&self, id: &ConnectionId, object_id: &str) -> ConnectionResult<String> {
+        let driver = self
+            .driver_of(id)
+            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+        match driver {
+            DriverKind::Sqlite => self.with_sqlite(id, |s| {
+                s.with_connection(|c| super::object_ddl::sqlite_object_ddl(c, object_id))
+            }),
+            DriverKind::Postgres => {
+                self.with_postgres(id, |s| super::object_ddl::postgres_object_ddl(s, object_id))
+            }
+            DriverKind::Mysql => {
+                self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
+            }
+            other => Err(ConnectionError::UnsupportedDriver { driver: other }),
+        }
+    }
+
     /// ER diagram catalog (tables + FK edges). Optional neighbourhood around `focus`.
     ///
     /// `database` (#2109) is the object id's database segment: a db-scoped

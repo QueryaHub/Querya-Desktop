@@ -376,6 +376,18 @@ export async function dbDescribeObject(
   return invoke<TableSchema>("db_describe_object", { id, objectId });
 }
 
+/**
+ * Table/view DDL text (#2104 — the DDL dialog): sqlite answers the stored
+ * `sqlite_master.sql`, mysql `SHOW CREATE`, postgres `pg_get_viewdef` or
+ * an assembled CREATE TABLE.
+ */
+export async function dbObjectDdl(
+  id: string,
+  objectId: string,
+): Promise<string> {
+  return invoke<string>("db_object_ddl", { id, objectId });
+}
+
 export type FunctionOverload = {
   signature: string;
   definition: string;

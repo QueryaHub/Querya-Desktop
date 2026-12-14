@@ -538,8 +538,6 @@ export function installDomStubs() {
       toJSON: () => ({}),
     } as DOMRect;
   };
-  // The destructive-run confirmation (queryResult.run) and the tab-close guard.
-  window.confirm = () => true;
 }
 
 /* ------------------------------------------------------------------ */
