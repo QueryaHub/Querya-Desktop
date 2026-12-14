@@ -68,10 +68,12 @@ fn ip_policy(ip: &std::net::IpAddr, allow_local: bool) -> bool {
                 return allow_local;
             }
             let bytes = v6.octets();
-            // Unique local (fc00::/7) and multicast (ff00::/8).
+            // Link-local (fe80::/10 — the IPv4 mirror of is_link_local),
+            // unique local (fc00::/7) and multicast (ff00::/8).
+            let link_local = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
             let ula = bytes[0] == 0xfc || bytes[0] == 0xfd;
             let multicast = bytes[0] == 0xff;
-            if ula || multicast {
+            if link_local || ula || multicast {
                 return allow_local;
             }
             // The IPv4-mapped shape (::ffff:x.x.x.x) inherits the IPv4
@@ -209,6 +211,12 @@ pub async fn install_from_url(
     // bytes came from.
     let allow_local = cfg!(debug_assertions);
     let client = reqwest::Client::builder()
+        // no_proxy: the resolved-ip check below reads `remote_addr`,
+        // which under a proxy is the PROXY's hop — with no proxy it is
+        // the origin's address, the entity the bytes actually came from.
+        // A theme file is one small JSON document; proxying adds nothing
+        // the check could verify.
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             // Cloned out of the attempt: the error path moves it.
             let url = attempt.url().clone();
@@ -321,6 +329,9 @@ mod tests {
         // connection's ip — the release mode rejects the local shapes,
         // the debug mode relaxes exactly those.
         let v4 = |o: [u8; 4]| std::net::IpAddr::V4(std::net::Ipv4Addr::from(o));
+        let v6 = |segs: [u16; 8]| {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::from(segs))
+        };
         assert!(!ip_policy(&v4([10, 0, 0, 1]), false));
         assert!(!ip_policy(&v4([172, 16, 0, 1]), false));
         assert!(!ip_policy(&v4([192, 168, 1, 1]), false));
@@ -329,6 +340,13 @@ mod tests {
         assert!(ip_policy(&v4([8, 8, 8, 8]), false));
         assert!(ip_policy(&v4([10, 0, 0, 1]), true));
         assert!(ip_policy(&v4([8, 8, 8, 8]), true));
+        // The V6 mirror: link-local (fe80::/10) and unique-local are the
+        // local shapes; the V4/V6 asymmetry stays pinned.
+        assert!(!ip_policy(&v6([0xfe80, 0, 0, 0, 0, 0, 0, 1]), false));
+        assert!(!ip_policy(&v6([0xfc00, 0, 0, 0, 0, 0, 0, 1]), false));
+        assert!(!ip_policy(&v6([0, 0, 0, 0, 0, 0, 0, 1]), false));
+        assert!(ip_policy(&v6([0x2001, 0x4860, 0, 0, 0, 0, 0, 1]), false));
+        assert!(ip_policy(&v6([0xfe80, 0, 0, 0, 0, 0, 0, 1]), true));
     }
 
     #[test]
