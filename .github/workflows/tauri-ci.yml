@@ -7,11 +7,13 @@ on:
     branches: [epic/tauri-migration, dev, main]
     paths:
       - apps/tauri/**
+      - test/fixtures/themes/**
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
     paths:
       - apps/tauri/**
+      - test/fixtures/themes/**
       - .github/workflows/tauri-ci.yml
   workflow_dispatch:
 
@@ -27,6 +29,30 @@ defaults:
     working-directory: apps/tauri
 
 jobs:
+  fixtures-drift:
+    name: Theme fixtures drift (flutter ↔ tauri)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Diff the copied theme fixtures
+        # The theme fixtures under apps/tauri/fixtures/themes/ are a 1:1 copy
+        # of test/fixtures/themes/ (the flutter side is the source of truth —
+        # #2383/#2409). The parser-parity gates run against each side's own
+        # copy, so a silent edit on the flutter side would make the two gates
+        # test different data. Plain recursive diff: the copy is byte-identical
+        # today, no rename normalization is needed — if a deliberate rename
+        # ever lands, teach this step the mapping instead of widening the gate.
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ! diff -r test/fixtures/themes apps/tauri/fixtures/themes; then
+            echo ""
+            echo "Theme fixture drift: apps/tauri/fixtures/themes/ ≠ test/fixtures/themes/ (source of truth)."
+            echo "Re-copy the files listed above (or update both sides on purpose)."
+            exit 1
+          fi
+
   frontend:
     name: Frontend (typecheck + build)
     runs-on: ubuntu-latest
