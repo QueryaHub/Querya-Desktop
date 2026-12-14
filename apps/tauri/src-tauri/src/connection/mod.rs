@@ -1,5 +1,6 @@
 //! Shared connection layer for Querya drivers (SQLite first, then PG/MySQL/…).
 
+mod driver_object_tree;
 mod erd;
 mod error;
 mod id;
