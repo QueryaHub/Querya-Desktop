@@ -20,6 +20,9 @@ import {
 
 const emit = defineEmits<{
   newConnection: [folderId?: string];
+  /// #2103: context-menu Edit — the app opens the shared dialog prefilled
+  /// for the row (Flutter promptEditConnection).
+  editConnection: [connectionId: string];
   newFolder: [];
 }>();
 
@@ -151,6 +154,9 @@ const ctxItems = computed<CtxItem[]>(() => {
         ? { id: "collapse", label: "Collapse" }
         : { id: "expand", label: "Expand" },
       { id: "disconnect", label: "Disconnect" },
+      // #2103: Flutter's connection menus carry "Edit connection…" — the
+      // prefilled form on the same dialog the create flow uses.
+      { id: "edit", label: "Edit connection…" },
       { id: "remove", label: "Remove connection", divider: true },
       {
         id: "move",
@@ -316,6 +322,8 @@ function onCtxSelect(id: string) {
   // C18: the folder menu's new-connection keeps its folder scope.
   if (id === "new-connection")
     emit("newConnection", t.type === "folder" ? t.folderId : undefined);
+  else if (id === "edit" && t.type === "connection")
+    emit("editConnection", t.connectionId);
   else if (id === "new-folder") emit("newFolder");
   else if (id === "remove-folder" && t.type === "folder") {
     connections.detachFolder(t.folderId);
