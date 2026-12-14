@@ -279,6 +279,7 @@ async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
       readOnly: payload.readOnly,
       folderId: dialogFolderId(payload),
       id: payload.id ?? null,
+      connectionString: payload.connectionString,
     });
   } catch {
     // status already set in store
@@ -298,6 +299,7 @@ async function onConnectPostgresFromDialog(payload: PostgresConnectPayload) {
       sslMode: payload.sslMode ?? null,
       folderId: dialogFolderId(payload),
       id: payload.id ?? null,
+      connectionString: payload.connectionString,
     });
   } catch {
     // status already set in store
@@ -339,6 +341,7 @@ async function onConnectMysqlFromDialog(payload: MysqlConnectPayload) {
       sslMode: payload.sslMode ?? null,
       folderId: dialogFolderId(payload),
       id: payload.id ?? null,
+      connectionString: payload.connectionString,
     });
   } catch {
     // status already set in store
@@ -357,6 +360,7 @@ async function onConnectRedisFromDialog(payload: RedisConnectPayload) {
       ssh: payload.ssh,
       folderId: dialogFolderId(payload),
       id: payload.id ?? null,
+      connectionString: payload.connectionString,
     });
   } catch {
     // status already set in store
@@ -376,6 +380,7 @@ async function onConnectMongoFromDialog(payload: MongoConnectPayload) {
       ssh: payload.ssh,
       folderId: dialogFolderId(payload),
       id: payload.id ?? null,
+      connectionString: payload.connectionString,
     });
   } catch {
     // status already set in store
@@ -391,9 +396,17 @@ async function onConnectFromUrl(payload: ParsedConnection) {
   const name = payload.name;
   const host = payload.host ?? "";
   try {
+    // #2101 follow-up: the raw URI rides the create — the persisted
+    // `connection_string` keeps its query parameters (`replicaSet`, …)
+    // the decomposed fields cannot carry.
+    const uri = payload.connectionString;
     switch (payload.type) {
       case "sqlite":
-        await connections.connectSqlite(host, { name, folderId });
+        await connections.connectSqlite(host, {
+          name,
+          folderId,
+          connectionString: uri,
+        });
         break;
       case "postgresql":
         await connections.connectPostgres({
@@ -405,6 +418,7 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           password: payload.password ?? null,
           sslMode: payload.sslMode,
           folderId,
+          connectionString: uri,
         });
         break;
       case "mysql":
@@ -417,6 +431,7 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           password: payload.password ?? null,
           sslMode: payload.sslMode,
           folderId,
+          connectionString: uri,
         });
         break;
       case "redis":
@@ -431,6 +446,7 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           // TLS intent instead of dropping it on the floor.
           sslMode: payload.sslMode,
           folderId,
+          connectionString: uri,
         });
         break;
       case "mongodb":
@@ -444,6 +460,7 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           authSource: payload.authSource,
           sslMode: payload.sslMode,
           folderId,
+          connectionString: uri,
         });
         break;
     }

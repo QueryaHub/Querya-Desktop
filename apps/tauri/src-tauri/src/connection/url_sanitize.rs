@@ -124,6 +124,29 @@ pub fn with_password(raw: &str, user: Option<&str>, password: &str) -> String {
     )
 }
 
+/// #2101 follow-up (Flutter `injectUriPasswordIfMissing` parity): the
+/// persisted URI keeps its userinfo user but gains the effective password
+/// when the userinfo carries one without a password — the stored form of a
+/// URI-typed connection then travels with the secret the keyring holds.
+/// A `None`/empty password, a userinfo-free URL, or one that already
+/// carries a password passes through unchanged.
+pub fn inject_uri_password_if_missing(uri: &str, password: Option<&str>) -> String {
+    let Some(password) = password.filter(|p| !p.trim().is_empty()) else {
+        return uri.to_owned();
+    };
+    let Some((userinfo, _)) = userinfo_and_tail(uri) else {
+        return uri.to_owned();
+    };
+    if userinfo.is_empty() {
+        return uri.to_owned();
+    }
+    let (user, pass) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+    if !pass.is_empty() {
+        return uri.to_owned();
+    }
+    with_password(uri, Some(user), password)
+}
+
 /// Percent-encode everything outside the URL userinfo unreserved set.
 ///
 /// Existing valid `%XX` escapes pass through untouched — the keyring may
@@ -213,6 +236,39 @@ mod tests {
             "postgres://db.example.com/app"
         );
         assert_eq!(strip_userinfo(""), "");
+    }
+
+    /// #2101 follow-up — the Flutter `injectUriPasswordIfMissing` parity.
+    #[test]
+    fn inject_uri_password_fills_a_missing_userinfo_password() {
+        // A user without a password gains the effective one, percent-encoded.
+        assert_eq!(
+            inject_uri_password_if_missing("mongodb://bob@h:27017/db?replicaSet=rs0", Some("p@ss")),
+            "mongodb://bob:p%40ss@h:27017/db?replicaSet=rs0"
+        );
+        // An already-carrying password passes through as typed.
+        assert_eq!(
+            inject_uri_password_if_missing("postgres://bob:op@db/app", Some("pw")),
+            "postgres://bob:op@db/app"
+        );
+        // No userinfo, no password — unchanged.
+        assert_eq!(
+            inject_uri_password_if_missing("redis://h:6379/0", Some("pw")),
+            "redis://h:6379/0"
+        );
+        assert_eq!(
+            inject_uri_password_if_missing("mongodb://bob@h/db", None),
+            "mongodb://bob@h/db"
+        );
+        assert_eq!(
+            inject_uri_password_if_missing("mongodb://bob@h/db", Some("   ")),
+            "mongodb://bob@h/db"
+        );
+        // A pre-encoded user stays on the wire as written.
+        assert_eq!(
+            inject_uri_password_if_missing("postgres://bo%40b@h/db", Some("pw")),
+            "postgres://bo%40b:pw@h/db"
+        );
     }
 
     #[test]
