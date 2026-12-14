@@ -87,7 +87,7 @@ pub use postgres_stats::PostgresOverview;
 pub use query::QueryEvent;
 pub use redis::{
     RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas,
+    RedisScanPageWithMetas, Ttl,
 };
 pub use sql_guard::assert_read_only;
 pub use sqlite_introspect::SqliteOverview;
