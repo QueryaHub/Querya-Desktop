@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
@@ -11,9 +11,12 @@ import { dbExecuteQuery } from "../api/query";
 import {
   dbDescribeObject,
   dbListColumns,
+  dbObjectDdl,
   formatConnectionError,
 } from "../api/connection";
 import ResultViewPane from "./ResultViewPane.vue";
+import DdlDialog from "./DdlDialog.vue";
+import QueryaButton from "./QueryaButton.vue";
 import { sqlIdent } from "./sqlIdent";
 import { QueryaIcon } from "./icons";
 // vue-flow + dagre load only for the relations view (#2048).
@@ -31,6 +34,53 @@ const conn = computed(() => {
   const id = selectedObject.value?.connectionId;
   return id ? (connections.byId.get(id) ?? null) : null;
 });
+
+/* #2104: the DDL dialog (Flutter sqlite_table_view `_showDdlDialog`
+   parity) — the header button fetches the object's CREATE text and opens
+   the viewer. Only the SQL drivers have a DDL source; the demo catalog
+   has none. */
+const ddlOpen = ref(false);
+const ddlLoading = ref(false);
+const ddlText = ref<string | null>(null);
+
+const canShowDdl = computed(() => {
+  const c = conn.value;
+  const obj = selectedObject.value;
+  return Boolean(
+    c &&
+      obj?.objectId &&
+      !c.mock &&
+      (c.driver === "sqlite" ||
+        c.driver === "postgres" ||
+        c.driver === "mysql"),
+  );
+});
+
+const ddlTitle = computed(() => {
+  const kind = selectedObject.value?.kind;
+  const label =
+    kind === "view"
+      ? "View DDL"
+      : kind === "materialized_view"
+        ? "Materialized view DDL"
+        : "Table DDL";
+  return `${label} · ${selectedObject.value?.name ?? ""}`;
+});
+
+async function openDdl() {
+  const c = conn.value;
+  const objectId = selectedObject.value?.objectId;
+  if (!c || !objectId || ddlLoading.value) return;
+  ddlLoading.value = true;
+  try {
+    ddlText.value = await dbObjectDdl(c.id, objectId);
+    ddlOpen.value = true;
+  } catch (err) {
+    status.setError(formatConnectionError(err));
+  } finally {
+    ddlLoading.value = false;
+  }
+}
 
 async function resolvePrimaryKeys(
   connectionId: string,
@@ -160,6 +210,17 @@ watch(
           <span v-if="conn?.mock" class="badge">demo</span>
         </p>
       </div>
+      <QueryaButton
+        v-if="canShowDdl"
+        variant="secondary"
+        size="sm"
+        :loading="ddlLoading"
+        :disabled="ddlLoading"
+        data-testid="object-ddl-button"
+        @click="openDdl"
+      >
+        DDL
+      </QueryaButton>
       <div class="strip" role="tablist" aria-label="Table object sections">
         <button
           type="button"
@@ -212,6 +273,13 @@ watch(
         :object-id="selectedObject.objectId ?? null"
       />
     </div>
+
+    <DdlDialog
+      :open="ddlOpen"
+      :title="ddlTitle"
+      :ddl="ddlText"
+      @close="ddlOpen = false"
+    />
   </div>
 </template>
 

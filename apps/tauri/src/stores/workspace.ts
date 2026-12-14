@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { useConfirmStore } from "./confirm";
 
 export type WorkspaceTabKind = "welcome" | "sql" | "result";
 
@@ -68,11 +69,18 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   function requestClose(id: string) {
     const tab = tabs.value.find((t) => t.id === id);
     if (!tab) return;
-    if (
-      tab.kind === "sql" &&
-      isDirty(id) &&
-      !window.confirm(`"${tab.title}" has unsaved changes. Close anyway?`)
-    ) {
+    if (tab.kind === "sql" && isDirty(id)) {
+      // #2104: the shared confirm dialog replaces window.confirm — the
+      // close lands when the dialog settles true.
+      void useConfirmStore()
+        .confirm({
+          title: "Unsaved changes",
+          message: `"${tab.title}" has unsaved changes. Close anyway?`,
+          confirmLabel: "Discard & close",
+        })
+        .then((ok) => {
+          if (ok) closeTab(id);
+        });
       return;
     }
     closeTab(id);

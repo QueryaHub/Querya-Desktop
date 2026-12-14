@@ -1,0 +1,176 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { useFocusTrap } from "./useFocusTrap";
+import QueryaButton from "./QueryaButton.vue";
+
+/**
+ * The shared confirm dialog (#2104) — replaces `window.confirm` for the
+ * destructive-run confirm (queryResult.run) and the dirty-tab-close guard
+ * (workspace.requestClose). Modelled on ReauthPasswordDialog: scrim +
+ * card + focus trap + window-level Escape.
+ */
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    title: string;
+    message: string;
+    /** The SQL a destructive run would execute — rendered as a mono preview. */
+    preview?: string | null;
+    confirmLabel: string;
+    cancelLabel?: string;
+  }>(),
+  { preview: null, cancelLabel: "Cancel" },
+);
+
+const overlayRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => props.open, overlayRef);
+const emit = defineEmits<{
+  confirm: [];
+  cancel: [];
+}>();
+
+/* The preview's Copy-SQL affordance (Flutter destructive_query_dialog
+   parity) — the "Copied" indicator reverts after 2s. */
+const copied = ref(false);
+let copyTimer: number | undefined;
+
+async function onCopy() {
+  if (!props.preview) return;
+  await navigator.clipboard.writeText(props.preview);
+  copied.value = true;
+  window.clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => (copied.value = false), 2000);
+}
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) return;
+    copied.value = false;
+    window.clearTimeout(copyTimer);
+  },
+);
+function onKey(e: KeyboardEvent) {
+  // C127 pattern: window-level Escape while open — an overlay keydown
+  // misses clicks that land on non-focusable copy.
+  if (!props.open) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    emit("cancel");
+  }
+}
+onMounted(() => window.addEventListener("keydown", onKey, true));
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey, true);
+  window.clearTimeout(copyTimer);
+});
+</script>
+
+<template>
+  <div
+    v-if="open"
+    ref="overlayRef"
+    class="overlay q-modal-scrim"
+    data-testid="confirm-dialog"
+    @click.self="emit('cancel')"
+  >
+    <div
+      class="dialog q-dialog-card"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="title"
+    >
+      <h2>{{ title }}</h2>
+      <p class="msg">{{ message }}</p>
+      <template v-if="preview">
+        <div class="preview-head">
+          <span class="preview-title">Query preview</span>
+          <QueryaButton
+            variant="ghost"
+            size="sm"
+            :aria-label="copied ? 'Copied' : 'Copy SQL'"
+            :title="copied ? 'Copied' : 'Copy SQL'"
+            data-testid="confirm-copy"
+            @click="onCopy"
+          >
+            {{ copied ? "Copied" : "Copy SQL" }}
+          </QueryaButton>
+        </div>
+        <pre class="preview" data-testid="confirm-preview">{{ preview }}</pre>
+      </template>
+      <footer>
+        <QueryaButton variant="ghost" size="lg" type="button" @click="emit('cancel')">
+          {{ cancelLabel }}
+        </QueryaButton>
+        <QueryaButton variant="destructive" size="lg" type="button" @click="emit('confirm')">
+          {{ confirmLabel }}
+        </QueryaButton>
+      </footer>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.overlay {
+  z-index: 2100;
+  place-items: center;
+}
+
+.dialog {
+  width: min(440px, 92vw);
+  padding: 18px 18px 14px;
+}
+
+h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--q-muted-foreground);
+  white-space: pre-line;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.preview-title {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--q-muted-foreground);
+}
+
+.preview {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: var(--q-radius-sm, 6px);
+  border: 1px solid var(--q-border);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  font-family: var(--q-font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+</style>

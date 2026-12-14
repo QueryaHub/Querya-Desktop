@@ -14,6 +14,7 @@ import {
   formatConnectionError,
 } from "../api/connection";
 import { useConnectionsStore } from "./connections";
+import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
 import { usePreferencesStore } from "./preferences";
 import { useShellNavStore } from "./shellNav";
@@ -185,9 +186,14 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // A run already superseded must not pop a dialog or write "Cancelled"
         // over the newer run's state.
         if (!isCurrent(gen)) return;
-        const ok = window.confirm(
-          `${needs.message}\n\nRun this statement anyway?`,
-        );
+        // #2104: the proper dialog (Flutter destructive_query_dialog parity)
+        // replaces window.confirm — the statement previews inside it.
+        const ok = await useConfirmStore().confirm({
+          title: "Destructive statement",
+          message: needs.message,
+          preview: trimmed,
+          confirmLabel: "Run anyway",
+        });
         if (!ok) {
           error.value = "Cancelled";
           status.setDone(error.value);

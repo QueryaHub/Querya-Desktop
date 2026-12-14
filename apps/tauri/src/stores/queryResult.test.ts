@@ -10,6 +10,8 @@ interface FakeStream {
   onEvent: (ev: QueryEvent) => void;
   resolve: () => void;
   reject: (e: unknown) => void;
+  /** The `confirmed` flag the attempt carried (#2104 destructive retry). */
+  confirmed: boolean;
 }
 
 type QueryEvent = import("../api/query").QueryEvent;
@@ -18,9 +20,20 @@ let streams: FakeStream[] = [];
 
 vi.mock("../api/query", () => ({
   dbExecuteQuery: vi.fn(
-    (_id: string, sql: string, onEvent: (ev: QueryEvent) => void) =>
+    (
+      _id: string,
+      sql: string,
+      onEvent: (ev: QueryEvent) => void,
+      opts?: { confirmed?: boolean },
+    ) =>
       new Promise<void>((resolve, reject) => {
-        streams.push({ sql, onEvent, resolve, reject });
+        streams.push({
+          sql,
+          onEvent,
+          resolve,
+          reject,
+          confirmed: opts?.confirmed === true,
+        });
       }),
   ),
 }));
@@ -53,6 +66,7 @@ vi.mock("./shellNav", () => ({
 }));
 
 import { useQueryResultStore } from "./queryResult";
+import { useConfirmStore } from "./confirm";
 import { useShellStatusStore } from "./shellStatus";
 
 // The preferences store reads localStorage and touches document.documentElement
@@ -164,5 +178,65 @@ describe("queryResult generation token (#2033)", () => {
 
     expect(query.error).toBeNull();
     expect(status.statusMessage).toBe("0 rows · 1 cols · 1 ms");
+  });
+});
+describe("destructive-run confirm dialog (#2104)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+  });
+
+  /** Let run()'s promise chain reach the dialog await. */
+  async function untilDialog() {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (useConfirmStore().request != null) return;
+    }
+    throw new Error("the confirm dialog never opened");
+  }
+
+  it("opens the dialog for a needs_confirmation and retries with confirmed", async () => {
+    const query = useQueryResultStore();
+    const dlg = useConfirmStore();
+
+    const p = query.run("DROP TABLE users");
+    expect(streams).toHaveLength(1);
+    expect(streams[0].confirmed).toBe(false);
+    streams[0].reject({
+      kind: "needs_confirmation",
+      message: 'DROP TABLE "users" requires confirmation.',
+    });
+
+    await untilDialog();
+    expect(dlg.request?.title).toBe("Destructive statement");
+    expect(dlg.request?.preview).toBe("DROP TABLE users");
+    expect(dlg.request?.confirmLabel).toBe("Run anyway");
+    dlg.settle(true);
+
+    // The retry is a fresh attempt carrying confirmed: true.
+    for (let i = 0; i < 20 && streams.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(streams).toHaveLength(2);
+    expect(streams[1].confirmed).toBe(true);
+    streams[1].resolve();
+    await p;
+  });
+
+  it("a declined confirm cancels the run without a retry", async () => {
+    const query = useQueryResultStore();
+    const dlg = useConfirmStore();
+
+    const p = query.run("DELETE FROM users");
+    streams[0].reject({
+      kind: "needs_confirmation",
+      message: 'DELETE FROM "users" without WHERE requires confirmation.',
+    });
+    await untilDialog();
+    dlg.settle(false);
+    await p;
+
+    expect(streams).toHaveLength(1);
+    expect(query.error).toBe("Cancelled");
   });
 });
