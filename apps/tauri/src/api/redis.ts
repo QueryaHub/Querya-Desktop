@@ -86,6 +86,9 @@ export async function profilesConnectRedis(opts: {
   database?: string | null;
   username?: string | null;
   password?: string | null;
+  /** #2412: the edit form's explicit clear — a blank password plus
+   * this flag deletes the saved secret instead of keeping it. */
+  clearPassword?: boolean;
   /** Canonical TLS mode (#2020 vocabulary); `null` keeps the persisted one. */
   sslMode?: string | null;
   /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
@@ -106,6 +109,7 @@ export async function profilesConnectRedis(opts: {
       database: opts.database ?? null,
       username: opts.username ?? null,
       password: opts.password ?? null,
+      clearPassword: opts.clearPassword ?? false,
       sslMode: opts.sslMode ?? null,
       connectionString: opts.connectionString ?? null,
       folderId: opts.folderId ?? null,
