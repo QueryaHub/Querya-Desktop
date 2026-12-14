@@ -177,6 +177,7 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     password: "sp",
     privateKeyPath: "",
     passphrase: "",
+    jumpHosts: [],
   };
 
   async function openEditing(conn: LiveConnection | null) {
@@ -296,6 +297,75 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
         expect(input.value).toBe("2222");
       }
     }
+  });
+
+  it("the Agent auth tab swaps the credential fields for the agent note (#2102)", async () => {
+    vi.mocked(profilesBastionForm).mockResolvedValue(BASTION);
+    await openEditing({ ...PG, sshEnabled: true });
+    const ssh = q('[data-testid="ssh-tunnel-section"]');
+    const agentTab = Array.from(ssh.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Agent",
+    );
+    expect(agentTab).toBeDefined();
+    agentTab?.click();
+    await flushPromises();
+    const note = ssh.querySelector('[data-testid="ssh-agent-note"]');
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain("SSH agent");
+  });
+
+  it("jump rows are added, removed, and carried into the connect payload (#2102)", async () => {
+    const wrapper = await openEditing(PG);
+    // Rehydration is mocked null — enable the section and fill the
+    // bastion by hand.
+    q<HTMLInputElement>('[data-testid="ssh-tunnel-section"] .toggle input').click();
+    await flushPromises();
+    setInput(fieldInput("Bastion host")!, "bastion");
+    setInput(fieldInput("SSH user")!, "su");
+    setInput(fieldInput("SSH password")!, "sp");
+    const add = () =>
+      q<HTMLButtonElement>('[data-testid="ssh-add-jump"]').click();
+    const rows = () =>
+      Array.from(
+        q('[data-testid="ssh-tunnel-section"]').querySelectorAll(
+          '[data-testid="ssh-jump-row"]',
+        ),
+      );
+    add();
+    await flushPromises();
+    expect(rows()).toHaveLength(1);
+    // Remove takes it back out.
+    rows()[0]
+      .querySelector<HTMLButtonElement>('[data-testid="ssh-remove-jump"]')!
+      .click();
+    await flushPromises();
+    expect(rows()).toHaveLength(0);
+    add();
+    await flushPromises();
+    // The row's inputs: host, port, user, password, key path, passphrase.
+    const inputs = rows()[0].querySelectorAll("input");
+    setInput(inputs[0], "jump1");
+    setInput(inputs[2], "su1");
+    setInput(inputs[3], "jp");
+    await flushPromises();
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload?.ssh).toMatchObject({
+      enabled: true,
+      host: "bastion",
+      jumpHosts: [
+        {
+          host: "jump1",
+          port: 22,
+          username: "su1",
+          password: "jp",
+        },
+      ],
+    });
   });
 
   it("an edit with SSH off sends an explicit disabled form (#2103)", async () => {
