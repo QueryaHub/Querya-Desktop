@@ -110,24 +110,39 @@ type FallbackData = {
 const schemaError = ref<string | null>(null);
 const fallback = ref<FallbackData | null>(null);
 
+/** #2403: the driver's payload bounds the render — the wire shape is
+ * driver-defined, so peak DOM/string allocation rides these constants
+ * instead of the response size (security review). */
+const MAX_FALLBACK_ENTRIES = 50;
+const MAX_FALLBACK_VALUE_CHARS = 256;
+
 const fallbackSections = computed(() => {
   const f = fallback.value;
   if (!f) return [];
-  const sections: { title: string; entries: Record<string, unknown> }[] = [];
-  if (f.capabilities) {
-    sections.push({ title: "Capabilities", entries: f.capabilities });
-  }
-  if (f.stats) sections.push({ title: "Server stats", entries: f.stats });
-  if (f.metadata) {
-    sections.push({ title: "Object metadata", entries: f.metadata });
-  }
+  const sections: { title: string; entries: [string, unknown][] }[] = [];
+  const push = (title: string, data: Record<string, unknown> | null) => {
+    if (!data) return;
+    const all = Object.entries(data);
+    const shown = all.slice(0, MAX_FALLBACK_ENTRIES);
+    sections.push({
+      title:
+        all.length > shown.length ? `${title} · first ${shown.length}` : title,
+      entries: shown,
+    });
+  };
+  push("Capabilities", f.capabilities);
+  push("Server stats", f.stats);
+  push("Object metadata", f.metadata);
   return sections;
 });
 
 function formatFallbackValue(value: unknown): string {
   if (value === null) return "—";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  const text =
+    typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.length > MAX_FALLBACK_VALUE_CHARS
+    ? `${text.slice(0, MAX_FALLBACK_VALUE_CHARS)}…`
+    : text;
 }
 
 async function resolvePrimaryKeys(
@@ -139,7 +154,10 @@ async function resolvePrimaryKeys(
   // non-blocking — Flutter ExtensionTableView.loadSchema parity. The
   // describe ride'сит db.getTableSchema в режиме «err-is-answer»: a
   // driver without the method answers an error, and the table still
-  // loads with PK=[] + the recommended-methods fallback below.
+  // loads with PK=[] + the recommended-methods fallback below. The
+  // degraded [] vs a genuinely PK-less table is the notice's job (the
+  // schemaError state), exactly like Flutter's `_primaryKeys = const []`
+  // + `TableDataSchemaInfo(schemaError:)` degradation.
   try {
     const schema = objectId
       ? await dbDescribeObject(connectionId, objectId)
@@ -157,6 +175,10 @@ async function loadDriverFallback(obj: SelectedObject, gen: number) {
   const [capabilities, stats, metadata] = await Promise.all([
     extDriverCapabilities(obj.connectionId).catch(() => null),
     extDriverServerStats(obj.connectionId).catch(() => null),
+    // nodeType: SelectedObject.kind IS the tree's mapped vocabulary —
+    // the driver's raw wire type is not carried past DriverObjectTree's
+    // map_node, and table/view pass through 1:1. A driver that rejects
+    // the mapping answers an error → no section (the contract's shape).
     obj.objectId
       ? extDriverObjectMetadata(
           obj.connectionId,
@@ -232,6 +254,10 @@ async function loadTableData() {
       objectId: obj.objectId ?? null,
       primaryKeys: pks,
     });
+    // shortcut: an unmaterialized driver connection loses the dialect
+    // (ANSI double quotes — clickhouse accepts them; a MySQL-family
+    // extension driver would need the backtick branch), upgrade when the
+    // store materialization lands (#2448).
     const ident = (s: string) => sqlIdent(c?.driver ?? "", s);
     const sql =
       (c?.driver === "postgres" || c?.driver === "mysql") && obj.schema
@@ -362,8 +388,8 @@ watch(
           <h2>{{ section.title }}</h2>
           <dl>
             <div
-              v-for="(value, key) in section.entries"
-              :key="key"
+              v-for="([key, value], index) in section.entries"
+              :key="`${key}-${index}`"
               class="fallback-row"
             >
               <dt>{{ key }}</dt>

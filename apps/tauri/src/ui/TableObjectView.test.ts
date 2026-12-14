@@ -102,6 +102,7 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     vi.mocked(extDriverObjectMetadata).mockResolvedValue({
       engine: "MergeTree",
       total_rows: "42",
+      comment: "x".repeat(300), // over the 256-char render bound
     });
 
     const wrapper = await mountView();
@@ -123,6 +124,13 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(fb.text()).toContain("24.8.1");
     expect(fb.text()).toContain("MergeTree");
     expect(fb.text()).not.toContain("Capabilities");
+    // The render is bounded: the oversized value truncates (security
+    // review — the driver's payload must not size the DOM).
+    const dds = fb.findAll("dd");
+    expect(Math.max(...dds.map((d) => d.text().length))).toBeLessThanOrEqual(
+      257,
+    );
+    expect(dds.some((d) => d.text().endsWith("…"))).toBe(true);
     expect(extDriverObjectMetadata).toHaveBeenCalledWith(
       "ch1",
       "default.events",
