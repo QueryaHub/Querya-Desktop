@@ -513,6 +513,33 @@ export const useConnectionsStore = defineStore("connections", () => {
     return conn;
   }
 
+  /** #2103 edit-save: the live session belongs to the PRE-edit config —
+   * close it (and its tunnel) so the profiles_connect below reopens with
+   * the saved changes (Flutter _editConnection → reconnect). No-op on the
+   * fresh-connect and reconnect paths: those rows are not `connected`. */
+  async function closeStaleSession(id: string | null | undefined) {
+    const prev = id ? byId.get(id) : undefined;
+    if (!prev || prev.mock || !prev.connected) return;
+    if (prev.sshTunnelId) {
+      await sshTunnelClose(prev.sshTunnelId).catch(() => undefined);
+    }
+    prev.sshTunnelId = null;
+    // The row must not claim a session the close just ended — on a failed
+    // re-connect ensureConnected would otherwise short-circuit on it.
+    prev.connected = false;
+    await dbDisconnect(prev.id).catch(() => undefined);
+  }
+
+  /** #2103: a blank password field means "the saved one" (Flutter
+   * mergeSecretsForConnectionUpdate) — the helper sends null, and the
+   * connect command reads the keyring instead of overwriting it. The
+   * blank test trims, mirroring Flutter's `password!.trim().isEmpty`:
+   * a whitespace-only secret counts as blank, and "clear the saved
+   * password" has no expressible form yet (no toggle in the form). */
+  function effectivePassword(password?: string | null): string | null {
+    return password != null && password.trim().length > 0 ? password : null;
+  }
+
   async function connectSqlite(
     path: string,
     opts?: {
@@ -532,6 +559,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     status.setBusy(`Opening ${fileName(path)}…`);
     const entry = connectEntryGates(opts?.id, opts?.initiatingGen, opts?.initiatingEpoch);
     try {
+      await closeStaleSession(opts?.id);
       const profile = await profilesConnectSqlite({
         name,
         path,
@@ -643,6 +671,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
     try {
+      await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
@@ -658,7 +687,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
         database: opts.database ?? "0",
         username: opts.username ?? null,
-        password: opts.password ?? null,
+        password: effectivePassword(opts.password),
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
@@ -677,7 +706,15 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        // #2103: the payload's explicit form wins — an edit that toggled
+        // the bastion off must not OR in the row's stale `true` (the
+        // re-connect would reopen a tunnel the user just removed). The
+        // row-flag fallback stays for the form-less reconnect paths.
+        sshEnabled: opts.ssh
+          ? opts.ssh.enabled === true
+          : (opts.id
+              ? byId.get(opts.id)?.sshEnabled === true
+              : false),
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect
@@ -738,6 +775,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
     try {
+      await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
@@ -753,7 +791,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
         database: opts.database,
         username: opts.username ?? null,
-        password: opts.password ?? null,
+        password: effectivePassword(opts.password),
         authSource: opts.authSource ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
@@ -773,7 +811,15 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        // #2103: the payload's explicit form wins — an edit that toggled
+        // the bastion off must not OR in the row's stale `true` (the
+        // re-connect would reopen a tunnel the user just removed). The
+        // row-flag fallback stays for the form-less reconnect paths.
+        sshEnabled: opts.ssh
+          ? opts.ssh.enabled === true
+          : (opts.id
+              ? byId.get(opts.id)?.sshEnabled === true
+              : false),
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect
@@ -839,6 +885,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     // compares against these in the tail.
     const entry = connectEntryGates(opts.id, opts.initiatingGen, opts.initiatingEpoch);
     try {
+      await closeStaleSession(opts.id);
       const forward = await openSshIfNeeded(opts.ssh, opts.host, opts.port);
       tunnelId = forward.tunnelId;
       if (tunnelId) {
@@ -856,7 +903,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
               database: opts.database,
               user: opts.user,
-              password: opts.password ?? null,
+              password: effectivePassword(opts.password),
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
@@ -871,7 +918,7 @@ export const useConnectionsStore = defineStore("connections", () => {
               sshBastion: opts.ssh?.enabled ? toBastionPayload(opts.ssh) : null,
               database: opts.database,
               user: opts.user,
-              password: opts.password ?? null,
+              password: effectivePassword(opts.password),
               folderId: opts.folderId ?? null,
               id: opts.id ?? null,
               sslMode: opts.sslMode ?? null,
@@ -891,7 +938,15 @@ export const useConnectionsStore = defineStore("connections", () => {
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
         sshRemotePort: tunnelId ? opts.port : null,
-        sshEnabled: (opts.ssh?.enabled === true || (opts.id ? byId.get(opts.id)?.sshEnabled === true : false)),
+        // #2103: the payload's explicit form wins — an edit that toggled
+        // the bastion off must not OR in the row's stale `true` (the
+        // re-connect would reopen a tunnel the user just removed). The
+        // row-flag fallback stays for the form-less reconnect paths.
+        sshEnabled: opts.ssh
+          ? opts.ssh.enabled === true
+          : (opts.id
+              ? byId.get(opts.id)?.sshEnabled === true
+              : false),
         sslMode: profile.ssl_mode ?? null,
       };
       // #2109 review (security round): a deletion during the connect

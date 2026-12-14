@@ -6,6 +6,7 @@ import { storeToRefs } from "pinia";
 import { useShellStore } from "./stores/shell";
 import { useShellStatusStore } from "./stores/shellStatus";
 import { useConnectionsStore } from "./stores/connections";
+import type { LiveConnection } from "./stores/connections";
 import { useShellNavStore } from "./stores/shellNav";
 import { usePreferencesStore } from "./stores/preferences";
 import { useUpdatesStore } from "./stores/updates";
@@ -238,9 +239,31 @@ async function onOpenSqlite() {
    folder; root menus open it unscoped. */
 const newConnectionFolderId = ref<string | null>(null);
 
+/* #2103: the row the dialog edits — null = create mode. The context-menu
+   Edit opens the SAME dialog prefilled (Flutter promptEditConnection). */
+const editConnectionTarget = ref<LiveConnection | null>(null);
+
 function onNewConnection(folderId?: string) {
+  editConnectionTarget.value = null;
   newConnectionFolderId.value = folderId ?? null;
   newConnectionOpen.value = true;
+}
+
+function onEditConnection(connectionId: string) {
+  const conn = connections.byId.get(connectionId) ?? null;
+  if (!conn) return;
+  editConnectionTarget.value = conn;
+  newConnectionOpen.value = true;
+}
+
+/** #2103: the folder a dialog write lands in — an EDIT carries its row's
+   own folder (null = root); a create follows the folder-scoped menu (C18).
+   `undefined` (create payloads) falls back, an explicit null (edit of a
+   root connection) does not. */
+function dialogFolderId(payload: { folderId?: string | null }): string | null {
+  return payload.folderId === undefined
+    ? newConnectionFolderId.value
+    : payload.folderId;
 }
 
 /* #2101: the from-URL dialog honours the same C18 folder scope. */
@@ -254,7 +277,8 @@ async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
     await connections.connectSqlite(payload.path, {
       name: payload.name,
       readOnly: payload.readOnly,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -272,7 +296,8 @@ async function onConnectPostgresFromDialog(payload: PostgresConnectPayload) {
       password: payload.password,
       ssh: payload.ssh,
       sslMode: payload.sslMode ?? null,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -293,7 +318,8 @@ async function onConnectDriverFromDialog(
       user: payload.user,
       password: payload.password,
       safeMode: payload.safeMode,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -311,7 +337,8 @@ async function onConnectMysqlFromDialog(payload: MysqlConnectPayload) {
       password: payload.password,
       ssh: payload.ssh,
       sslMode: payload.sslMode ?? null,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -328,7 +355,8 @@ async function onConnectRedisFromDialog(payload: RedisConnectPayload) {
       username: payload.username || null,
       password: payload.password || null,
       ssh: payload.ssh,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -346,7 +374,8 @@ async function onConnectMongoFromDialog(payload: MongoConnectPayload) {
       password: payload.password || null,
       authSource: payload.authSource || "admin",
       ssh: payload.ssh,
-      folderId: newConnectionFolderId.value,
+      folderId: dialogFolderId(payload),
+      id: payload.id ?? null,
     });
   } catch {
     // status already set in store
@@ -614,6 +643,7 @@ onUnmounted(() => {
       <div class="body">
         <ConnectionsPanel
           @new-connection="onNewConnection"
+          @edit-connection="onEditConnection"
           @new-connection-from-url="onNewConnectionFromUrl"
           @new-folder="onNewFolder"
         />
@@ -700,6 +730,7 @@ onUnmounted(() => {
     />
     <NewConnectionDialog
       v-model:open="newConnectionOpen"
+      :initial="editConnectionTarget"
       @connect-sqlite="onConnectSqliteFromDialog"
       @connect-postgres="onConnectPostgresFromDialog"
       @connect-mysql="onConnectMysqlFromDialog"
