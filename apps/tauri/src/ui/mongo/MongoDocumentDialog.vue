@@ -34,6 +34,12 @@ const validationError = ref<string | null>(null);
 const visibleError = computed(() => validationError.value ?? props.error);
 const area = ref<HTMLTextAreaElement | null>(null);
 
+/* Flutter `_onTextChanged` parity (#2090): a stale validation error clears
+ * as soon as the text moves, so it cannot mask the parent's write error. */
+watch(text, () => {
+  if (validationError.value !== null) validationError.value = null;
+});
+
 watch(
   () => props.open,
   async (open) => {
@@ -62,6 +68,7 @@ function submit() {
     validationError.value = "Document JSON must be an object";
     return;
   }
+  validationError.value = null;
   emit("submit", trimmed);
 }
 
