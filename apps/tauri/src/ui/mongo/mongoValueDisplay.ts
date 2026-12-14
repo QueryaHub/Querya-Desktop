@@ -41,12 +41,16 @@ function base64ToHex(b64: string): string {
 function isoDate(raw: unknown): string {
   // Relaxed EJSON: an RFC-3339 string; a pre-1970 instant rides as millis.
   if (typeof raw === "string") return raw;
-  if (typeof raw === "number") return new Date(raw).toISOString();
-  if (typeof raw === "object" && raw !== null) {
-    const millis = (raw as Tagged).$numberLong;
-    if (millis !== undefined) return new Date(Number(millis)).toISOString();
-  }
-  return String(raw);
+  const millis =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "object" && raw !== null
+        ? Number((raw as Tagged).$numberLong)
+        : Number.NaN;
+  const date = new Date(millis);
+  // An out-of-range or non-numeric `$date` would throw out of toISOString —
+  // a display string falls back to the raw text instead.
+  return Number.isNaN(date.getTime()) ? String(raw) : date.toISOString();
 }
 
 /**
