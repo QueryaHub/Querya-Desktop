@@ -7,7 +7,14 @@ import { useObjectTreeStore } from "../stores/objectTree";
 import type { TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
-const props = defineProps<{ open: boolean }>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    /** Pre-filled query — the palette's `#`/`@` hand-off (#2099). */
+    initialQuery?: string;
+  }>(),
+  { initialQuery: "" },
+);
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
@@ -89,7 +96,7 @@ watch(
   () => props.open,
   async (v) => {
     if (!v) return;
-    query.value = "";
+    query.value = props.initialQuery;
     selected.value = 0;
     await nextTick();
     input.value?.focus();
