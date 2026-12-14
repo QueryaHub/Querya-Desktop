@@ -398,6 +398,9 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           database: payload.databaseName ?? "0",
           username: payload.username ?? null,
           password: payload.password ?? null,
+          // #2101 review: a `rediss://` or `?ssl=true` URI persists its
+          // TLS intent instead of dropping it on the floor.
+          sslMode: payload.sslMode,
           folderId,
         });
         break;
@@ -410,6 +413,7 @@ async function onConnectFromUrl(payload: ParsedConnection) {
           username: payload.username ?? null,
           password: payload.password ?? null,
           authSource: payload.authSource,
+          sslMode: payload.sslMode,
           folderId,
         });
         break;

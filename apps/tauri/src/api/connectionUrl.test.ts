@@ -98,6 +98,46 @@ describe("parseConnectionUrlInput (#2101)", () => {
     });
   });
 
+  it("reads a numeric password with a raw slash structurally", () => {
+    // The security-review differential: the authority `u:5` LOOKS like a
+    // clean host:port, but the later `@` with its colon before the first
+    // slash marks a swallowed userinfo — the url_sanitize guard shape.
+    // Without it the row would dial `u` instead of the real host.
+    const row = parseConnectionUrlInput(
+      "postgres://u:5/ss@host.example.com/db",
+    );
+    expect(row.error).toBeNull();
+    expect(row.row).toMatchObject({
+      host: "host.example.com",
+      username: "u",
+      password: "5/ss",
+      name: "PostgreSQL: host.example.com:5432",
+    });
+  });
+
+  it("keeps the url_sanitize leak shape unrecovered (colon after slash)", () => {
+    // `postgres://a/b:c@h` — the userinfo's `:` sits AFTER its first `/`,
+    // so the authority reads as-is: host `a` (the documented leak — every
+    // driver parser cuts the authority at the same `/`).
+    const row = parseConnectionUrlInput("postgres://a/b:c@h");
+    expect(row.row?.host).toBe("a");
+  });
+
+  it("maps the TLS intent to a canonical mode (rediss, ?ssl=true)", () => {
+    expect(parseConnectionUrlInput("rediss://:p@h:6380").row).toMatchObject({
+      useSSL: true,
+      sslMode: "require",
+    });
+    expect(
+      parseConnectionUrlInput("mysql://h:3306/app?ssl=true").row,
+    ).toMatchObject({ useSSL: true, sslMode: "require" });
+    // A plain redis URI carries no TLS intent.
+    expect(parseConnectionUrlInput("redis://:p@h:6380").row).toMatchObject({
+      useSSL: false,
+      sslMode: null,
+    });
+  });
+
   it("brackets an IPv6 host in the name only", () => {
     const row = parseConnectionUrlInput("postgres://u@[::1]:5432/app");
     expect(row.row).toMatchObject({
