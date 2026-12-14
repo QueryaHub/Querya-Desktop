@@ -953,6 +953,7 @@ onUnmounted(() => {
     <!-- #2104: the shared confirm dialog — the destructive-run confirm and
          the dirty-tab-close guard replaced their window.confirm calls. -->
     <ConfirmDialog
+      :key="confirmStore.request?.id ?? 'idle'"
       :open="confirmStore.request != null"
       :title="confirmStore.request?.title ?? ''"
       :message="confirmStore.request?.message ?? ''"
