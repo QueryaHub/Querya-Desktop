@@ -485,12 +485,13 @@ mod tests {
         if skip_live() {
             return;
         }
+        // Fail-closed (#2373): a connect error must fail the test loudly —
+        // silent skips once hid the container-less CI run. The
+        // QUERYA_SKIP_MONGO escape hatch for local runs without Docker is
+        // checked by `skip_live()` above.
         let session = match open_mongo(live_params()) {
             Ok(s) => s,
-            Err(e) => {
-                eprintln!("skip mongo live test (connect failed: {e})");
-                return;
-            }
+            Err(e) => panic!("mongo live test: connect failed: {e}"),
         };
         assert_eq!(session.ping().unwrap(), "ok");
         let dbs = session.list_databases().unwrap();
