@@ -184,7 +184,24 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-async function loadDriverFallback(obj: SelectedObject, gen: number) {
+/// Serialized fallback queue — the resource bound for rapid re-triggers
+/// (tab round-trips, watch re-fires; security review r4): at most ONE
+/// batch runs at a time, and a queued batch whose generation was already
+/// superseded short-circuits at the entry check instead of paying the
+/// three round trips. Non-reactive: a dispatch gate, never rendered.
+let fallbackQueue: Promise<void> = Promise.resolve();
+
+function loadDriverFallback(obj: SelectedObject, gen: number) {
+  // The trailing catch keeps the chain alive: one rejected batch must
+  // not skip every queued step after it.
+  fallbackQueue = fallbackQueue
+    .then(() =>
+      query.generation === gen ? runDriverFallback(obj, gen) : undefined,
+    )
+    .catch(() => undefined);
+}
+
+async function runDriverFallback(obj: SelectedObject, gen: number) {
   const [capabilities, stats, metadata] = await Promise.all([
     extDriverCapabilities(obj.connectionId)
       .then(asRecord)
