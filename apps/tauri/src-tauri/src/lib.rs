@@ -46,8 +46,9 @@ use commands::{
     mongo_list_collections, mongo_list_databases, mongo_ping, profiles_bastion_form,
     profiles_connect_mongo, profiles_connect_mysql, profiles_connect_postgres,
     profiles_connect_redis, profiles_connect_sqlite, profiles_delete, profiles_list,
-    profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping, redis_read_key,
-    redis_scan, redis_scan_page, redis_set, ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open,
+    profiles_set_password, profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping,
+    redis_read_key, redis_scan, redis_scan_page, redis_set, ssh_tunnel_close, ssh_tunnel_list,
+    ssh_tunnel_open,
 };
 use updates::update_check;
 
@@ -169,6 +170,7 @@ pub fn run() {
             profiles_upsert,
             profiles_bastion_form,
             profiles_delete,
+            profiles_set_password,
             profiles_connect_sqlite,
             profiles_connect_postgres,
             profiles_connect_mysql,

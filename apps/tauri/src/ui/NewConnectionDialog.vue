@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { extRegistryScan } from "../api/extensions";
+import { driverCatalog, type DriverCatalogEntry } from "../extensions/driverCatalog";
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
@@ -78,14 +80,31 @@ export type MongoConnectPayload = {
   ssh?: SshTunnelForm;
 };
 
+/// #2395: the extension-driver connect payload — the minimal field set
+/// the runtime's ensureConnected consumes.
+export type ExtensionDriverConnectPayload = {
+  driverId: string;
+  extensionId: string;
+  name: string;
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  password: string;
+  safeMode: boolean;
+};
+
 type Category = "all" | "sql" | "nosql";
 
 type DriverChoice = {
-  id: BuiltInDriverId;
+  /// A built-in driver id OR an extension-contributed driver id (#2395).
+  id: string;
   label: string;
   category: "sql" | "nosql";
   /** Public URL under /drivers, or null → folder glyph */
   icon: string | null;
+  /// #2395: the catalog entry when this choice is an extension driver.
+  extension?: DriverCatalogEntry;
 };
 
 const DRIVERS: DriverChoice[] = [
@@ -134,6 +153,9 @@ const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => open.value, overlayRef);
 const emit = defineEmits<{
   connectSqlite: [payload: SqliteConnectPayload];
+  /// #2395: an extension-driver connection — the app saves the profile
+  /// (driver id + extension id + options) and starts the session.
+  connectDriver: [payload: ExtensionDriverConnectPayload];
   connectPostgres: [payload: PostgresConnectPayload];
   connectMysql: [payload: MysqlConnectPayload];
   connectRedis: [payload: RedisConnectPayload];
@@ -150,12 +172,13 @@ type Step =
   | "postgres"
   | "mysql"
   | "redis"
-  | "mongo";
+  | "mongo"
+  | "extension";
 
 const step = ref<Step>("pick");
 const category = ref<Category>("all");
 const search = ref("");
-const selectedId = ref<BuiltInDriverId | null>(null);
+const selectedId = ref<string | null>(null);
 const searchEl = ref<HTMLInputElement | null>(null);
 const nameEl = ref<HTMLInputElement | null>(null);
 
@@ -170,12 +193,44 @@ const password = ref("querya");
 /** Canonical TLS mode for server drivers (#2020). */
 const sslMode = ref("prefer");
 const authSource = ref("admin");
+/// #2395: the driver options' safeMode — the options bag the runtime
+/// lifts out of driver_options on db.connect.
+const safeMode = ref(false);
 const ssh = ref<SshTunnelForm>(emptySshTunnelForm());
 const error = ref<string | null>(null);
 
+/// #2395: the scan-resolved extension drivers — the catalog module is
+/// the SAME source the runtime's resolve_driver uses. Extension drivers
+/// list under "sql": they are database drivers, and the filter vocabulary
+/// (all/sql/nosql) has no driver-kind axis of its own.
+const extensionDrivers = ref<DriverChoice[]>([]);
+
+async function loadExtensionDrivers() {
+  try {
+    const scan = await extRegistryScan();
+    // The built-in ids own the grid keys — a colliding extension
+    // driver would double the key and the selection (#2395 review).
+    const builtInIds = new Set(DRIVERS.map((d) => d.id));
+    extensionDrivers.value = driverCatalog(scan, builtInIds).map((entry) => ({
+      id: entry.driverId,
+      label: entry.displayName,
+      category: "sql" as const,
+      icon: null,
+      extension: entry,
+    }));
+  } catch {
+    extensionDrivers.value = [];
+  }
+}
+
+const allDriverChoices = computed(() => [
+  ...DRIVERS,
+  ...extensionDrivers.value,
+]);
+
 const categoryDrivers = computed(() => {
-  if (category.value === "all") return DRIVERS;
-  return DRIVERS.filter((d) => d.category === category.value);
+  if (category.value === "all") return allDriverChoices.value;
+  return allDriverChoices.value.filter((d) => d.category === category.value);
 });
 
 const filteredDrivers = computed(() => {
@@ -187,7 +242,14 @@ const filteredDrivers = computed(() => {
 });
 
 const selected = computed(
-  () => DRIVERS.find((d) => d.id === selectedId.value) ?? null,
+  () =>
+    allDriverChoices.value.find((d) => d.id === selectedId.value) ?? null,
+);
+
+/// #2395: the display name of the selected choice — the extension's
+/// display name when it is a driver.
+const selectedLabel = computed(
+  () => selected.value?.extension?.displayName ?? selected.value?.label ?? "",
 );
 
 const canNext = computed(() => selected.value != null);
@@ -226,6 +288,21 @@ const canSaveRedis = computed(() => {
   );
 });
 
+/// #2395: the extension-driver save gate — name, host, user and a valid
+/// port (database and password are optional; the runtime defaults the
+/// database to "default").
+const canSaveExtension = computed(() => {
+  const p = Number(port.value);
+  return (
+    name.value.trim().length > 0 &&
+    host.value.trim().length > 0 &&
+    user.value.trim().length > 0 &&
+    Number.isFinite(p) &&
+    p > 0 &&
+    p <= 65535
+  );
+});
+
 const canSaveMongo = computed(() => {
   const p = Number(port.value);
   return (
@@ -254,6 +331,7 @@ function reset() {
   sslMode.value = "prefer";
   authSource.value = "admin";
   ssh.value = emptySshTunnelForm();
+  safeMode.value = false;
   error.value = null;
 }
 
@@ -273,6 +351,7 @@ function requireSshValid(): boolean {
 watch(open, async (v) => {
   if (!v) return;
   reset();
+  void loadExtensionDrivers();
   await nextTick();
   searchEl.value?.focus();
 });
@@ -286,7 +365,7 @@ watch([category, search], () => {
   }
 });
 
-function selectDriver(id: BuiltInDriverId) {
+function selectDriver(id: string) {
   selectedId.value = id;
 }
 
@@ -295,13 +374,28 @@ function onCategoryChange(v: string) {
 }
 
 function onTypeChange(v: string) {
-  selectedId.value = (v as BuiltInDriverId) || null;
+  selectedId.value = v || null;
 }
 
 /* C0: every field the driver cares about resets to its canonical value on
    driver selection — visiting MySQL then PostgreSQL no longer leaves
    root / mysql / empty password behind. */
 function applyDriverDefaults(id: string) {
+  // #2395: an extension driver — the contribution's default port when it
+  // declares one, the runtime's "default" database, and an empty password.
+  const extension = selected.value?.extension;
+  if (extension) {
+    // No declared default port: CLEAR it — retaining the previous
+    // driver's port would silently prefill 5432 under a driver that
+    // never asked for it (#2395 review). canSaveExtension gates on a
+    // valid port, so the user enters one.
+    port.value =
+      extension.defaultPort != null ? String(extension.defaultPort) : "";
+    database.value = "default";
+    user.value = "default";
+    password.value = "";
+    return;
+  }
   if (id === "postgresql") {
     port.value = "5432";
     database.value = "querya";
@@ -333,6 +427,11 @@ function goNext() {
   if (!choice) return;
   error.value = null;
   applyDriverDefaults(choice.id);
+  if (choice.extension) {
+    step.value = "extension";
+    void nextTick(() => nameEl.value?.focus());
+    return;
+  }
   if (choice.id === "sqlite") {
     step.value = "sqlite";
     void nextTick(() => nameEl.value?.focus());
@@ -492,6 +591,36 @@ function submitRedis() {
   });
 }
 
+function submitExtension() {
+  const choice = selected.value;
+  if (!choice?.extension) return;
+  error.value = null;
+  const n = name.value.trim();
+  const h = host.value.trim();
+  const u = user.value.trim();
+  const p = Number(port.value);
+  if (!n) {
+    error.value = "Connection name is required.";
+    return;
+  }
+  if (!h || !u || !Number.isFinite(p) || p <= 0 || p > 65535) {
+    error.value = "Host, port, and user are required.";
+    return;
+  }
+  dismiss();
+  emit("connectDriver", {
+    driverId: choice.extension.driverId,
+    extensionId: choice.extension.extensionId,
+    name: n,
+    host: h,
+    port: p,
+    database: database.value.trim() || "default",
+    user: u,
+    password: password.value,
+    safeMode: safeMode.value,
+  });
+}
+
 function submitMongo() {
   error.value = null;
   const n = name.value.trim();
@@ -603,6 +732,8 @@ function onKey(e: KeyboardEvent) {
     else if (step.value === "mysql" && canSaveMysql.value) submitMysql();
     else if (step.value === "redis" && canSaveRedis.value) submitRedis();
     else if (step.value === "mongo" && canSaveMongo.value) submitMongo();
+    else if (step.value === "extension" && canSaveExtension.value)
+      submitExtension();
   }
 }
 
@@ -1126,6 +1257,73 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           size="lg"
           :disabled="!canSaveMongo"
           @click="submitMongo"
+        >
+          Save
+        </QueryaButton>
+      </footer>
+    </div>
+
+    <!-- Step 2f: extension driver form (#2395) — the minimal field set.
+         The driver's connectionFormSchema renders when its SDUI form
+         renderer lands (filed follow-up); until then the minimal set is
+         the answer. -->
+    <div
+      v-else-if="step === 'extension'"
+      class="dialog form q-dialog-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ncd-ext-title"
+      data-testid="ncd-extension-form"
+    >
+      <header class="hdr form-hdr">
+        <h2 id="ncd-ext-title">New {{ selectedLabel }} Connection</h2>
+        <p class="sub">Connect to a {{ selectedLabel }} server.</p>
+      </header>
+
+      <div class="body">
+        <label>
+          Name
+          <input ref="nameEl" v-model="name" type="text" autocomplete="off" data-testid="ncd-ext-name" />
+        </label>
+        <label>
+          Host
+          <input v-model="host" type="text" autocomplete="off" data-testid="ncd-ext-host" />
+        </label>
+        <label>
+          Port
+          <input v-model="port" type="number" min="1" max="65535" data-testid="ncd-ext-port" />
+        </label>
+        <label>
+          User
+          <input v-model="user" type="text" autocomplete="off" data-testid="ncd-ext-user" />
+        </label>
+        <label>
+          Password
+          <input v-model="password" type="password" autocomplete="current-password" placeholder="optional" />
+        </label>
+        <label>
+          Database
+          <input v-model="database" type="text" autocomplete="off" placeholder="default" />
+        </label>
+        <label class="switch">
+          <input v-model="safeMode" type="checkbox" data-testid="ncd-ext-safemode" />
+          <span>Safe mode</span>
+        </label>
+        <p v-if="error" class="err">{{ error }}</p>
+      </div>
+      <footer>
+        <QueryaButton variant="ghost" size="lg" @click="goBack">
+          Back
+        </QueryaButton>
+        <QueryaButton variant="ghost" size="lg" @click="dismiss">
+          Cancel
+        </QueryaButton>
+        <QueryaButton
+          variant="primary"
+          size="lg"
+          :disabled="!canSaveExtension"
+          data-testid="ncd-ext-save"
+          @click="submitExtension"
         >
           Save
         </QueryaButton>
