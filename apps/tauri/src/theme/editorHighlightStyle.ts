@@ -21,9 +21,11 @@
  *   LSP renderer in the Tauri app yet, so semantic tokens have nothing to
  *   ride on. When that slice lands, semantic token styles need their own
  *   HighlightStyle.
- * - The runtime theme source is the dark/light preset pair until the theme
- *   store/picker slice exists; an imported `QueryaTheme` feeds the same
- *   bridge through `theme.editor` (already folded with `tokenColors`).
+ * - The runtime theme source is the dark/light preset pair until a theme is
+ *   applied; an imported `QueryaTheme` feeds the same bridge through
+ *   `theme.editor` (already folded with `tokenColors`) via
+ *   `setEditorThemeSource` — the theme store (#2439) sets it on apply and
+ *   clears it on `clearSelection`.
  */
 import { HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
@@ -43,10 +45,26 @@ export function effectiveDark(): boolean {
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-/** The editor theme the SQL editor paints with right now (runtime source
- * until the theme store slice replaces it with the selected theme). */
+/**
+ * The store-applied editor theme (#2439) — `null` while no imported theme
+ * is applied. The theme store is the single writer: `selectTheme` /
+ * `previewTheme` / `restoreSelection` set it, `clearSelection` /
+ * `endPreview` clear it. Kept module-level (not a pinia read) so the bridge
+ * stays dependency-free for SqlEditor and the node-side tests.
+ */
+let activeEditorTheme: QueryaEditorTheme | null = null;
+
+export function setEditorThemeSource(theme: QueryaEditorTheme | null): void {
+  activeEditorTheme = theme;
+}
+
+/** The editor theme the SQL editor paints with right now: the applied
+ * imported theme's folded tokens (#2439), else the dark/light preset pair. */
 export function currentEditorTheme(): QueryaEditorTheme {
-  return effectiveDark() ? queryaEditorDarkDefault : queryaEditorLightDefault;
+  return (
+    activeEditorTheme ??
+    (effectiveDark() ? queryaEditorDarkDefault : queryaEditorLightDefault)
+  );
 }
 
 /** Builds the CM6 `HighlightStyle` for a `QueryaEditorTheme`'s syntax
