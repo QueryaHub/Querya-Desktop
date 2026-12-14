@@ -7,7 +7,7 @@ use super::runtime;
 use super::url_sanitize::{strip_userinfo, with_password};
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Document};
-use mongodb::options::{ClientOptions, FindOptions};
+use mongodb::options::{ClientOptions, FindOptions, Tls, TlsOptions};
 use mongodb::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -215,6 +215,24 @@ pub struct MongoConnectParams {
     pub password: Option<String>,
     pub auth_source: Option<String>,
     pub id: Option<ConnectionId>,
+    /// Canonical ssl mode from the profile (#2415); `None` → the driver
+    /// default.
+    pub ssl_mode: Option<String>,
+}
+
+/// #2415: the canonical ssl mode → the driver's TLS option. Every mode
+/// but `disable` raises TLS with the system trust store (the driver has
+/// no per-mode vocabulary — shortcut documented in `ssl::session_tls`);
+/// `None` keeps the driver default, so a pasted `tls=true` URI still
+/// applies.
+fn tls_option(ssl_mode: Option<&str>) -> Option<Tls> {
+    ssl_mode.map(|raw| {
+        if super::ssl::session_tls(raw) {
+            Tls::Enabled(TlsOptions::default())
+        } else {
+            Tls::Disabled
+        }
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -281,6 +299,12 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
             .map_err(|e| ConnectionError::invalid_config(format!("invalid mongo uri: {e}")))?;
         opts.server_selection_timeout = Some(Duration::from_secs(8));
         opts.connect_timeout = Some(Duration::from_secs(8));
+        // #2415: the session-layer TLS intent (canonical ssl mode) lands
+        // here — after the URI parse so a mode always beats the scheme
+        // default, and `None` keeps whatever the URI carried.
+        if let Some(tls) = tls_option(params.ssl_mode.as_deref()) {
+            opts.tls = Some(tls);
+        }
         Client::with_options(opts)
             .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
     })?;
@@ -391,6 +415,7 @@ mod tests {
             password: None,
             auth_source: None,
             id: None,
+            ssl_mode: None,
         }
     }
 
@@ -434,8 +459,25 @@ mod tests {
             password: None,
             auth_source: None,
             id: None,
+            ssl_mode: None,
         });
         assert!(matches!(result, Err(ConnectionError::InvalidConfig { .. })));
+    }
+
+    /// #2415: session-layer TLS — the canonical ssl mode maps to the
+    /// driver's TLS option; `disable` disables, `None` keeps the driver
+    /// default. Pure: no live server.
+    #[test]
+    fn tls_option_maps_the_canonical_modes() {
+        assert_eq!(tls_option(None), None);
+        assert_eq!(tls_option(Some("disable")), Some(Tls::Disabled));
+        for mode in ["prefer", "require", "verify-ca", "verify-full"] {
+            assert_eq!(
+                tls_option(Some(mode)),
+                Some(Tls::Enabled(TlsOptions::default())),
+                "{mode} must raise TLS"
+            );
+        }
     }
 
     #[test]

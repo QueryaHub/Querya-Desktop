@@ -65,6 +65,10 @@ pub enum ConnectionConfig {
         db: Option<u8>,
         #[serde(default)]
         id: Option<String>,
+        /// Canonical ssl mode from the profile (#2415); `None` → the
+        /// driver default (plain).
+        #[serde(default)]
+        ssl_mode: Option<String>,
     },
     Mongo {
         host: String,
@@ -78,6 +82,10 @@ pub enum ConnectionConfig {
         auth_source: Option<String>,
         #[serde(default)]
         id: Option<String>,
+        /// Canonical ssl mode from the profile (#2415); `None` → the
+        /// driver default.
+        #[serde(default)]
+        ssl_mode: Option<String>,
     },
 }
 
@@ -203,6 +211,7 @@ impl ConnectionRegistry {
                 username,
                 db,
                 id,
+                ssl_mode,
             } => {
                 let session = super::redis::open_redis(super::redis::RedisConnectParams {
                     host,
@@ -211,6 +220,7 @@ impl ConnectionRegistry {
                     username,
                     db,
                     id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
+                    ssl_mode,
                 })?;
                 Ok(Arc::new(session) as SessionArc)
             }
@@ -222,6 +232,7 @@ impl ConnectionRegistry {
                 password,
                 auth_source,
                 id,
+                ssl_mode,
             } => {
                 let session = super::mongo::open_mongo(super::mongo::MongoConnectParams {
                     host,
@@ -231,6 +242,7 @@ impl ConnectionRegistry {
                     password,
                     auth_source,
                     id: id.filter(|s| !s.trim().is_empty()).map(ConnectionId::from),
+                    ssl_mode,
                 })?;
                 Ok(Arc::new(session) as SessionArc)
             }
