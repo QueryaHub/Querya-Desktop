@@ -134,11 +134,27 @@ function hasBadPort(authority: string): boolean {
 }
 
 /**
+ * url_sanitize's colon-before-slash guard: the later `@` reads as a real
+ * userinfo cut only when the userinfo's `:` sits before its first `/`
+ * (`u:p/ss` yes, `path/x:y` no) — or the authority's port is non-numeric
+ * (Dart's Uri failure signature, #1315).
+ */
+function isSwallowedUserinfo(userinfo: string): boolean {
+  const colon = userinfo.indexOf(":");
+  if (colon === -1) return false;
+  const slash = userinfo.indexOf("/");
+  return slash === -1 || colon < slash;
+}
+
+/**
  * Split the authority (and the tail) into userinfo / host:port / path.
  * The userinfo ends at the LAST `@` (an escaped password may contain
- * `@`, #1315); when the authority holds none but carries a
- * non-numeric port, the real `@` was pushed past the `/`-cut by a raw
- * password character — cut at the later `@` instead.
+ * `@`, #1315); when the authority holds none, a raw password character
+ * (`/`, `?`, `#`) pushed the real `@` past the cut — the later `@` wins
+ * when the structure says it is a genuine userinfo (colon before slash)
+ * or the authority's port is non-numeric (Dart's Uri failure signature).
+ * The recovery mirrors `url_sanitize::userinfo_and_tail`, so the from-URL
+ * row and the host-field intake name the SAME server.
  */
 function splitAuthority(rest: string): {
   userInfo: string | null;
@@ -157,9 +173,14 @@ function splitAuthority(rest: string): {
       path: tail,
     };
   }
-  if (hasBadPort(authority)) {
-    const later = rest.lastIndexOf("@");
-    if (later <= cut) return null;
+  // No `@` in the authority: a later one exists only past the cut (the
+  // authority holds every character up to it), so `later >= 0` is the
+  // only gate needed.
+  const later = rest.lastIndexOf("@");
+  const recoverable =
+    later >= 0 &&
+    (hasBadPort(authority) || isSwallowedUserinfo(rest.slice(0, later)));
+  if (recoverable) {
     // The userinfo spans the swallowed delimiter — everything before the
     // later `@` is `user[:password]` as written (#1315 keeps it raw here;
     // the decode happens in the row builder).
@@ -171,6 +192,10 @@ function splitAuthority(rest: string): {
       hostPort: afterAt.slice(0, tailDelim === -1 ? afterAt.length : tailDelim),
       path: afterAt.slice(tailDelim === -1 ? afterAt.length : tailDelim),
     };
+  }
+  if (hasBadPort(authority)) {
+    // The bad port with no later `@` — Dart's Uri.tryParse fails here too.
+    return null;
   }
   return { userInfo: null, hostPort: authority, path: tail };
 }
@@ -369,8 +394,10 @@ function resolveSsl(
   type: Exclude<ConnectionType, "sqlite">,
   uri: StrictUri | null,
 ): { useSSL: boolean; sslMode: string | null; error: string | null } {
+  // `rediss` carries TLS by scheme; the canonical mode for the payload
+  // is `require` (#2020 vocabulary).
   let useSSL = scheme === "rediss";
-  let sslMode: string | null = null;
+  let sslMode: string | null = scheme === "rediss" ? "require" : null;
   const query = uri?.query;
   if (type === "postgresql") {
     const raw = query?.get("sslmode") ?? query?.get("ssl");
@@ -389,11 +416,16 @@ function resolveSsl(
       sslMode = mode;
     }
   } else {
+    // Non-PG: `true` and `require` both mean TLS on — mapping them to the
+    // canonical `require` keeps `?ssl=true` alive through the intake
+    // instead of evaporating into a useSSL bit the payloads cannot carry.
     const raw = query?.get("sslmode") ?? query?.get("ssl");
     if (raw) {
       const lower = raw.toLowerCase();
-      if (lower === "true" || lower === "require") useSSL = true;
-      if (lower === "require") sslMode = "require";
+      if (lower === "true" || lower === "require") {
+        useSSL = true;
+        sslMode = "require";
+      }
     }
   }
   return { useSSL, sslMode, error: null };
