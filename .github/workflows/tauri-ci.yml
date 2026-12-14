@@ -76,7 +76,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Unit / slice smoke (vitest)
+      - name: Unit / slice / UI e2e smoke (vitest)
+        # The UI e2e suite (#2111) lives under src/e2e/ — it mounts the real
+        # App.vue over the harness's fake Tauri backend, so `pnpm test` owns
+        # it like every other frontend gate.
         run: pnpm test
 
       - name: Production build
