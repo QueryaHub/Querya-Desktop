@@ -532,3 +532,23 @@ describe("PreferencesDialog theme picker (#2439)", () => {
     ).toBe(false);
   });
 });
+
+describe("PreferencesDialog obscured gate (#2390)", () => {
+  /// The Theme Studio mounts OVER the preferences — the window-level Escape
+  /// belongs to the topmost dialog, so the obscured Preferences ignores it.
+  it("an obscured Preferences stops consuming window keys", async () => {
+    const Host = defineComponent({
+      setup() {
+        provideQueryaMotion();
+        return () => h(PreferencesDialog, { open: true, obscured: true });
+      },
+    });
+    const wrapper = mount(Host, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(wrapper.emitted("close")).toBeUndefined();
+  });
+});

@@ -20,7 +20,13 @@ import { useThemeStore } from "../stores/theme";
 import { usePreferencesStore } from "../stores/preferences";
 import { useQueryaMotion } from "../motion";
 import { readStoredTheme, themeFadeDuration } from "../theme/queryaTheme";
-import { formatVsCodeColor, parseQueryaThemeColor } from "../theme/parser/color";
+import {
+  colorAlpha,
+  formatQueryaThemeColor,
+  formatVsCodeColor,
+  parseQueryaThemeColor,
+  withAlphaByte,
+} from "../theme/parser/color";
 import {
   queryaThemeDarkDefault,
   queryaThemeLightDefault,
@@ -84,11 +90,16 @@ async function loadDraft() {
       (readStoredTheme() === "light"
         ? queryaThemeLightDefault
         : queryaThemeDarkDefault);
-    draft.value = await loadThemeStudioDraft({
+    const loaded = await loadThemeStudioDraft({
       entry: selectedEntry(),
       theme,
       read: themesRead,
     });
+    // Closed mid-load (Flutter `if (!mounted) return`): the preview never
+    // starts and the draft never mounts — endPreview already ran (or had
+    // nothing to restore).
+    if (!props.open) return;
+    draft.value = loaded;
     previewNow();
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
@@ -135,11 +146,36 @@ function swatchValue(field: ThemeStudioField): string {
   }
 }
 
+/** The alpha byte of a draft hex, null when absent/unparseable. */
+function alphaOf(hex: string | null): number | null {
+  if (hex == null) return null;
+  try {
+    return colorAlpha(parseQueryaThemeColor(hex));
+  } catch {
+    return null;
+  }
+}
+
 function onSwatch(field: ThemeStudioField, e: Event) {
+  const d = draft.value;
+  if (d == null) return;
   const value = (e.target as HTMLInputElement).value;
-  if (draft.value == null) return;
-  studioSetFieldHex(draft.value, field, value);
-  schedulePreview();
+  const prevAlpha = alphaOf(studioFieldHex(d, field));
+  try {
+    let c = parseQueryaThemeColor(value);
+    // The native color input is opaque-only: a translucent token keeps its
+    // alpha byte instead of silently going solid.
+    if (prevAlpha != null && prevAlpha < 0xff) {
+      c = withAlphaByte(c, prevAlpha);
+    }
+    studioSetFieldHex(d, field, formatQueryaThemeColor(c));
+    error.value = null;
+    savedMsg.value = null;
+    schedulePreview();
+  } catch {
+    // Unparseable swatch values cannot come from a color input — the hex
+    // box stays the authoritative editor.
+  }
 }
 
 function onHex(field: ThemeStudioField, e: Event) {
@@ -155,6 +191,9 @@ function onHex(field: ThemeStudioField, e: Event) {
     schedulePreview();
   } else {
     error.value = `Invalid color "${raw}" for ${field.label}.`;
+    // Snap the box back: a failed edit must not leave stale DOM text
+    // masquerading as the draft value.
+    (e.target as HTMLInputElement).value = studioFieldHex(d, field) ?? "";
   }
 }
 
@@ -174,9 +213,14 @@ async function exportTheme() {
     // The #2099 save-export writer — the same wire the result-grid export
     // rides; a save inside the themes folder joins the next scan refresh.
     await invoke("write_text_file", { path, contents: json });
-    savedMsg.value = `Saved ${path}.`;
-    // A save into the themes folder shows up on the next scan refresh.
+    // A save into the themes folder shows up on the next scan refresh; a
+    // refresh ALREADY in flight predates the write and misses the new file
+    // (refreshScan no-ops while scanning) — the voice says so instead of
+    // implying the catalog updated.
     await themeStore.refreshScan();
+    savedMsg.value = themeStore.scanning
+      ? `Saved ${path}. A catalog refresh is already in flight — press Refresh themes if it doesn't appear.`
+      : `Saved ${path}.`;
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
