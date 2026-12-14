@@ -425,14 +425,12 @@ watch(
       <p v-if="error" class="err" data-testid="mongo-error">{{ error }}</p>
       <p v-else-if="loadingDocs" class="muted">Loading documents…</p>
       <template v-else-if="result">
-        <div class="metabar">
-          <p class="meta" data-testid="mongo-meta">
-            {{ total === null ? `${documents.length}+` : total }} document{{
-              (total ?? documents.length) === 1 ? "" : "s"
-            }}
-            <span v-if="result.truncated"> · truncated</span>
-          </p>
-        </div>
+        <p class="meta" data-testid="mongo-meta">
+          {{ total === null ? `${documents.length}+` : total }} document{{
+            (total ?? documents.length) === 1 ? "" : "s"
+          }}
+          <span v-if="result.truncated"> · truncated</span>
+        </p>
 
         <MongoDocumentsTable
           v-if="viewMode === 'table'"
@@ -646,12 +644,6 @@ watch(
 .run:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.metabar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
 }
 
 .meta {
