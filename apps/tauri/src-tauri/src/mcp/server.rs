@@ -3,7 +3,7 @@
 //! `run_query`, `explain_query`; MongoDB — `list_collections`,
 //! `find_documents`, `count_documents`; resource — `schema://<connection_id>`.
 
-use crate::connection::mongo::MongoSession;
+use crate::connection::mongo::{mongo_guard, MongoSession};
 use crate::connection::{
     assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
     ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
@@ -495,12 +495,6 @@ struct FindDocumentsArgs {
 const MCP_SAMPLE_LIMIT: u32 = 20;
 const MCP_SAMPLE_MAX: u32 = 100;
 
-/// Flutter `McpMongoGuard` parity: server-side JavaScript, huge documents
-/// and deep nesting are refused before the query reaches the server.
-const MONGO_BANNED_OPERATORS: [&str; 3] = ["$where", "$function", "$accumulator"];
-const MONGO_MAX_DEPTH: usize = 12;
-const MONGO_MAX_KEYS: usize = 500;
-
 /// Flutter `McpMongoService` parity: per-field and total-size caps for the
 /// documents a `find_documents` call returns.
 const MONGO_MAX_FIELD_CHARS: usize = 4096;
@@ -787,10 +781,10 @@ impl QueryaMcpServer {
         Parameters(args): Parameters<FindDocumentsArgs>,
     ) -> Result<CallToolResult, String> {
         if let Some(filter) = &args.filter {
-            mongo_guard(filter, "filter")?;
+            mongo_guard(filter, "filter").map_err(|e| e.to_string())?;
         }
         if let Some(sort) = &args.sort {
-            mongo_guard(sort, "sort")?;
+            mongo_guard(sort, "sort").map_err(|e| e.to_string())?;
         }
         let id = ConnectionId::from(args.connection_id.trim());
         let session = self.mongo_session(&id)?;
@@ -810,6 +804,8 @@ impl QueryaMcpServer {
                 args.filter.as_ref().map(ToString::to_string).as_deref(),
                 args.sort.as_ref().map(ToString::to_string).as_deref(),
                 Some(i64::from(limit) + 1),
+                // The MCP tool pages by limit only (#2090 added skip).
+                None,
             )
             .map_err(|e| e.to_string())?;
         let cut = found.documents.len() as u32 > limit;
@@ -824,8 +820,7 @@ impl QueryaMcpServer {
             .iter()
             .take(usize::try_from(limit).expect("u32 fits usize"))
         {
-            let parsed: serde_json::Value =
-                serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+            let parsed: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
             let shortened = shorten_mongo_value(&parsed);
             let size = serde_json::to_string(&shortened).map_or(0, |s| s.len());
             if !documents.is_empty() && total + size > MONGO_MAX_TOTAL_CHARS {
@@ -853,7 +848,7 @@ impl QueryaMcpServer {
         Parameters(args): Parameters<CollectionArgs>,
     ) -> Result<CallToolResult, String> {
         if let Some(filter) = &args.filter {
-            mongo_guard(filter, "filter")?;
+            mongo_guard(filter, "filter").map_err(|e| e.to_string())?;
         }
         let id = ConnectionId::from(args.connection_id.trim());
         let session = self.mongo_session(&id)?;
@@ -1002,59 +997,6 @@ fn cell_text(cell: &serde_json::value::RawValue) -> String {
             other => other.to_string(),
         })
         .unwrap_or_else(|| cell.get().to_owned())
-}
-
-/// Flutter `McpMongoGuard.refusal` parity: server-side JavaScript, documents
-/// nested past [`MONGO_MAX_DEPTH`] and beyond [`MONGO_MAX_KEYS`] fields are
-/// refused before the query document reaches the server.
-fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), String> {
-    if !value.is_object() {
-        return Err(format!("{what} must be a JSON object."));
-    }
-    fn walk(
-        value: &serde_json::Value,
-        depth: usize,
-        keys: &mut usize,
-        what: &str,
-    ) -> Result<(), String> {
-        if depth > MONGO_MAX_DEPTH {
-            return Err(format!(
-                "{what} is nested more than {MONGO_MAX_DEPTH} levels deep."
-            ));
-        }
-        match value {
-            serde_json::Value::Object(map) => {
-                for (key, inner) in map {
-                    *keys += 1;
-                    if *keys > MONGO_MAX_KEYS {
-                        return Err(format!("{what} has more than {MONGO_MAX_KEYS} fields."));
-                    }
-                    if MONGO_BANNED_OPERATORS.contains(&key.as_str()) {
-                        return Err(format!(
-                            "{key} runs JavaScript on the server and is not allowed. \
-                             Use plain comparison operators ($eq, $gt, $in, ...)."
-                        ));
-                    }
-                    walk(inner, depth + 1, keys, what)?;
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    // A huge `$in` list is as heavy as as many keys.
-                    *keys += 1;
-                    if *keys > MONGO_MAX_KEYS {
-                        return Err(format!(
-                            "{what} has more than {MONGO_MAX_KEYS} fields or list items."
-                        ));
-                    }
-                    walk(item, depth + 1, keys, what)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    walk(value, 0, &mut 0, what)
 }
 
 /// Exact collection name first, then a unique case-insensitive match —
@@ -1668,35 +1610,6 @@ mod tests {
             None,
             |_| Ok(()),
         );
-    }
-
-    /// #2097: the Mongo guard refusals — server-side JavaScript, a filter
-    /// nested past the depth cap, a document with too many fields, and a
-    /// non-object at the top. Pure: no live server.
-    #[test]
-    fn mongo_guard_refuses_js_depth_and_size() {
-        let refusal = mongo_guard(&json!({ "$where": "this.age > 21" }), "filter")
-            .expect_err("a $where filter is refused");
-        assert!(refusal.contains("JavaScript"), "{refusal}");
-
-        // 13 levels of nesting: deeper than MONGO_MAX_DEPTH.
-        let mut deep = json!({ "leaf": 1 });
-        for _ in 0..=MONGO_MAX_DEPTH {
-            deep = json!({ "level": deep });
-        }
-        let refusal = mongo_guard(&deep, "sort").expect_err("the deep filter is refused");
-        assert!(refusal.contains("nested more than"), "{refusal}");
-
-        let mut wide = serde_json::Map::new();
-        for i in 0..=(MONGO_MAX_KEYS) {
-            wide.insert(format!("field_{i}"), json!(i));
-        }
-        let refusal = mongo_guard(&serde_json::Value::Object(wide), "filter")
-            .expect_err("the wide filter is refused");
-        assert!(refusal.contains("more than 500 fields"), "{refusal}");
-
-        assert!(mongo_guard(&json!(5), "filter").is_err(), "not an object");
-        assert!(mongo_guard(&json!({ "age": { "$gt": 21 } }), "filter").is_ok());
     }
 
     /// #2097: the Mongo tools against a live server — collections, the
