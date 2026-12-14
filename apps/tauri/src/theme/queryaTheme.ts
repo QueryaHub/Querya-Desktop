@@ -17,7 +17,12 @@ export function applyTheme(mode: QueryaThemeMode): void {
   } else {
     root.setAttribute("data-theme", mode);
   }
-  localStorage.setItem(STORAGE_KEY, mode);
+  try {
+    localStorage.setItem(STORAGE_KEY, mode);
+  } catch {
+    // Read-only storage (private mode / quota): the attr applies, the
+    // mode just doesn't persist — the next launch falls back to dark.
+  }
 }
 
 /**
@@ -63,12 +68,17 @@ export function withThemeFade(
  */
 export function applyPalette(id: string | null): void {
   const root = document.documentElement;
-  if (id == null || id === "") {
-    root.removeAttribute("data-palette");
-    localStorage.removeItem(PALETTE_KEY);
-  } else {
-    root.setAttribute("data-palette", id);
-    localStorage.setItem(PALETTE_KEY, id);
+  try {
+    if (id == null || id === "") {
+      root.removeAttribute("data-palette");
+      localStorage.removeItem(PALETTE_KEY);
+    } else {
+      root.setAttribute("data-palette", id);
+      localStorage.setItem(PALETTE_KEY, id);
+    }
+  } catch {
+    // Read-only storage: the attribute still applies — the repaint signal
+    // is the point, only the persistence degrades.
   }
 }
 

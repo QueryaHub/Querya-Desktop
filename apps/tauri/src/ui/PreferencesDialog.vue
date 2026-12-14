@@ -126,6 +126,13 @@ async function applyThemeEntry(entry: ThemeEntry) {
       entry,
       themeFadeDuration(motion.level.value, prefs.state.animateThemeChanges),
     );
+  } catch (err) {
+    // The load failures already render as selectionError; this is the
+    // DOM/storage voice for anything else that still throws (#2439 review).
+    themeMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
   } finally {
     themeBusy.value = false;
   }

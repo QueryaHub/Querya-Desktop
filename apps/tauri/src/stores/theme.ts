@@ -96,14 +96,20 @@ export const useThemeStore = defineStore("theme", () => {
   selectedPath.value = persisted?.path ?? null;
 
   function persist(): void {
-    if (selectedId.value == null || selectedPath.value == null) {
-      localStorage.removeItem(SELECTED_KEY);
-      return;
+    try {
+      if (selectedId.value == null || selectedPath.value == null) {
+        localStorage.removeItem(SELECTED_KEY);
+        return;
+      }
+      localStorage.setItem(
+        SELECTED_KEY,
+        JSON.stringify({ id: selectedId.value, path: selectedPath.value }),
+      );
+    } catch {
+      // Storage can be read-only (private mode / quota): the selection
+      // stays in-memory for this session — the read side degrades the
+      // same way (a corrupt key reads as "no selection").
     }
-    localStorage.setItem(
-      SELECTED_KEY,
-      JSON.stringify({ id: selectedId.value, path: selectedPath.value }),
-    );
   }
 
   /** The scan refresh — "Refresh themes" and the dialog-open rescan ride

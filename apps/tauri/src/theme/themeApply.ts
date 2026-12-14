@@ -16,6 +16,12 @@ import type { QueryaTheme } from "./parser/queryaTheme";
  * presets share the five chart hexes and `colorsFromWorkbench` carries them
  * unchanged, so an override would rewrite identical values. `--q-danger`
  * rides along too — it aliases `--q-destructive` in tokens.css.
+ *
+ * The apply is pass-through BY DESIGN: the contrast guard
+ * (`legibleSecondaryLabel`, the AA rule) lives one layer up in the parser —
+ * `colorsFromWorkbench` guards `mutedForeground` exactly where Flutter's
+ * `querya_theme.dart:131` does — so re-guarding here would drift the import
+ * from the Flutter client.
  */
 const THEME_VARS: readonly (readonly [string, (t: QueryaTheme) => Color])[] = [
   ["--q-background", (t) => t.colors.background],
