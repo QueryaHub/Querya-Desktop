@@ -112,13 +112,15 @@ pub fn expected_checksum(sha256_arg: Option<&str>, url: &Url) -> Option<String> 
     normalize_sha256(sha256_arg.or(from_url.as_deref()))
 }
 
-/// The download result: the bytes AND the FINAL url after redirects —
-/// the trust policy re-checks it in `install_from_url` (a redirect may
-/// move the trust anchor).
+/// The download result: the bytes, the FINAL url after redirects and the
+/// address the FINAL connection landed on — `install_from_url` re-checks
+/// the url AND the resolved ip against the trust policy (a redirect may
+/// move the trust anchor, and a hostname may resolve to a private ip).
 #[derive(Debug)]
 pub struct Downloaded {
     pub bytes: Vec<u8>,
     pub final_url: Url,
+    pub remote_addr: Option<std::net::SocketAddr>,
 }
 
 /// Download with one retry (M8): a blip fails the attempt, the backoff
@@ -129,12 +131,17 @@ pub async fn download(client: &reqwest::Client, url: &str) -> Result<Downloaded,
         match client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await {
             Ok(response) if response.status().is_success() => {
                 let final_url = response.url().clone();
+                let remote_addr = response.remote_addr();
                 let bytes = response
                     .bytes()
                     .await
                     .map(|bytes| bytes.to_vec())
                     .map_err(|e| format!("GET {url}: {e}"))?;
-                return Ok(Downloaded { bytes, final_url });
+                return Ok(Downloaded {
+                    bytes,
+                    final_url,
+                    remote_addr,
+                });
             }
             Ok(response) => last = format!("GET {url}: HTTP {}", response.status()),
             Err(e) => last = format!("GET {url}: {e}"),
@@ -218,9 +225,28 @@ pub async fn install_from_url(
         cb("download", 0.1);
     }
     let downloaded = download(&client, trimmed).await?;
-    let Downloaded { bytes, final_url } = downloaded;
-    if !policy_allows(&final_url, cfg!(debug_assertions)) {
+    let Downloaded {
+        bytes,
+        final_url,
+        remote_addr,
+    } = downloaded;
+    if !policy_allows(&final_url, allow_local) {
         return Err("Only public HTTPS theme URLs are allowed.".to_owned());
+    }
+    // The validator-resolver differential: the policy trusts the host
+    // BY NAME (Flutter parity — the private-range checks fire only for
+    // literal IPs), so a hostname that RESOLVES to a private address
+    // would pass in a release build. The final connection's address
+    // closes the gap where the bytes actually came from.
+    if !allow_local {
+        if let Some(addr) = remote_addr {
+            if !ip_policy(&addr.ip(), false) {
+                return Err(format!(
+                    "Only public HTTPS theme URLs are allowed. ({} resolved to {addr})",
+                    final_url.host_str().unwrap_or("?")
+                ));
+            }
+        }
     }
     if bytes.is_empty() {
         return Err("Downloaded theme file is empty.".to_owned());
@@ -286,6 +312,23 @@ mod tests {
         assert!(policy_allows(&url("https://8.8.8.8/t.json"), false));
         assert!(policy_allows(&url("https://example.com/t.json"), false));
         assert!(policy_allows(&url("https://example.com./t.json"), false));
+    }
+
+    #[test]
+    fn the_resolved_ip_check_closes_the_hostname_gap() {
+        // The policy trusts hostnames by name; a hostname that RESOLVES
+        // to a private/loopback address is caught by the final
+        // connection's ip — the release mode rejects the local shapes,
+        // the debug mode relaxes exactly those.
+        let v4 = |o: [u8; 4]| std::net::IpAddr::V4(std::net::Ipv4Addr::from(o));
+        assert!(!ip_policy(&v4([10, 0, 0, 1]), false));
+        assert!(!ip_policy(&v4([172, 16, 0, 1]), false));
+        assert!(!ip_policy(&v4([192, 168, 1, 1]), false));
+        assert!(!ip_policy(&v4([127, 0, 0, 1]), false));
+        assert!(!ip_policy(&v4([169, 254, 1, 1]), false));
+        assert!(ip_policy(&v4([8, 8, 8, 8]), false));
+        assert!(ip_policy(&v4([10, 0, 0, 1]), true));
+        assert!(ip_policy(&v4([8, 8, 8, 8]), true));
     }
 
     #[test]
