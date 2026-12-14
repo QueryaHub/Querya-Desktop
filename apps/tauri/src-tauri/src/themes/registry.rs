@@ -116,7 +116,8 @@ fn string_field(root: &Value, key: &str) -> Option<String> {
 /// "Invalid JSON" skip reason (the TS `decodeThemeRoot` contract).
 pub fn decode_root(raw: &str) -> Result<Value, String> {
     let stripped = strip_jsonc(raw);
-    let value: Value = serde_json::from_str(&stripped).map_err(|e| format!("Invalid JSON: {e}"))?;
+    let value: Value =
+        serde_json::from_str(&stripped).map_err(|e| format!("Invalid JSON: {e}"))?;
     if !value.is_object() {
         return Err("Invalid JSON: the theme root is not an object".to_owned());
     }
@@ -186,7 +187,8 @@ pub fn file_stem(file_name: &str) -> String {
 
 /// Read one theme file and run the scan gate on it.
 pub fn inspect_file(path: &Path) -> Result<ScannedTheme, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("theme file unreadable: {e}"))?;
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("theme file unreadable: {e}"))?;
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -273,7 +275,8 @@ pub fn read_theme_file(path: &str) -> Result<String, String> {
     if !file.is_file() {
         return Err(format!("theme file not found: {path}"));
     }
-    std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))
+    std::fs::read_to_string(file)
+        .map_err(|e| format!("{}: {e}", file.display()))
 }
 
 #[cfg(test)]
@@ -379,15 +382,13 @@ mod tests {
         assert!(
             reasons
                 .iter()
-                .any(|(f, r)| *f == "no-id.json"
-                    && r.contains("Missing required custom theme fields")),
+                .any(|(f, r)| *f == "no-id.json" && r.contains("Missing required custom theme fields")),
             "{reasons:?}"
         );
         assert!(
             reasons
                 .iter()
-                .any(|(f, r)| *f == "bad-type.json"
-                    && r.contains("Invalid custom theme type \"sepia\"")),
+                .any(|(f, r)| *f == "bad-type.json" && r.contains("Invalid custom theme type \"sepia\"")),
             "{reasons:?}"
         );
         assert!(
@@ -403,9 +404,7 @@ mod tests {
             "{reasons:?}"
         );
         assert!(
-            !reasons
-                .iter()
-                .any(|(f, _)| *f == "readme.md" || *f == ".hidden.json"),
+            !reasons.iter().any(|(f, _)| *f == "readme.md" || *f == ".hidden.json"),
             "non-theme files are ignored, not dropped: {reasons:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -445,7 +444,8 @@ mod tests {
         // 15 themes load, the missing-id fixture drops WITH its reason.
         // (dark_plus + its base are the #2386 include-chain fixtures —
         // the chain resolves in the TS parser; the scan only sees files.)
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/themes");
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/themes");
         let scan = scan_directory(&dir);
         let loaded: Vec<(&str, bool)> = scan
             .themes
@@ -472,34 +472,18 @@ mod tests {
             "dark_plus",
             "dark_plus_base",
         ] {
-            assert!(
-                ids.contains(&expected),
-                "fixture {expected} is missing: {ids:?}"
-            );
+            assert!(ids.contains(&expected), "fixture {expected} is missing: {ids:?}");
         }
         assert_eq!(scan.themes.len(), 15, "{:?}", scan.skipped);
         // The canonical brightness rule (#2388) on the light fixtures.
-        assert!(!loaded
-            .iter()
-            .any(|(id, dark)| *id == "light_subset" && *dark));
-        assert!(!loaded
-            .iter()
-            .any(|(id, dark)| *id == "fixture-custom-light" && *dark));
-        assert!(!loaded
-            .iter()
-            .any(|(id, dark)| *id == "fixture-custom-jsonc" && *dark));
-        assert!(loaded
-            .iter()
-            .any(|(id, dark)| *id == "fixture-custom-dark" && *dark));
+        assert!(!loaded.iter().any(|(id, dark)| *id == "light_subset" && *dark));
+        assert!(!loaded.iter().any(|(id, dark)| *id == "fixture-custom-light" && *dark));
+        assert!(!loaded.iter().any(|(id, dark)| *id == "fixture-custom-jsonc" && *dark));
+        assert!(loaded.iter().any(|(id, dark)| *id == "fixture-custom-dark" && *dark));
         // The one drop: the missing-id fixture, WITH its reason.
         assert_eq!(scan.skipped.len(), 1, "{:?}", scan.skipped);
-        assert_eq!(
-            scan.skipped[0].file,
-            "querya_custom_invalid_missing_id.json"
-        );
-        assert!(scan.skipped[0]
-            .reason
-            .contains("Missing required custom theme fields"));
+        assert_eq!(scan.skipped[0].file, "querya_custom_invalid_missing_id.json");
+        assert!(scan.skipped[0].reason.contains("Missing required custom theme fields"));
     }
 
     #[test]
