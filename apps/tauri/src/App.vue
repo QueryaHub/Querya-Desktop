@@ -13,6 +13,7 @@ import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
 import { useShellNavStore } from "./stores/shellNav";
 import { usePreferencesStore } from "./stores/preferences";
+import { useThemeStore } from "./stores/theme";
 import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
 import { useWorkspaceStore } from "./stores/workspace";
@@ -99,6 +100,7 @@ const connections = useConnectionsStore();
 const folders = useFoldersStore();
 const nav = useShellNavStore();
 const preferences = usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
+const themeStore = useThemeStore(); // #2439: the applied theme selection hydrates at setup
 const updates = useUpdatesStore();
 // #2099: the palette commands drive the same stores the mounted surfaces use.
 const workspace = useWorkspaceStore();
@@ -815,6 +817,10 @@ onMounted(async () => {
     );
     await connections.hydrate();
     void loadExtensionCommands();
+    // #2439: the persisted theme selection re-loads against the current
+    // scan — non-blocking; the preset pair paints until it lands (or names
+    // its fallback voice on a miss).
+    void themeStore.restoreSelection();
     if (preferences.state.checkUpdatesOnStartup) {
       void updates.runCheck(info.version);
     }
