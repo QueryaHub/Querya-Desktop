@@ -50,6 +50,9 @@ const props = defineProps<{
   /** #2374: opens the generic extension-panel dialog for an id —
    * PreferencesDialog owns no panel of its own, it delegates. */
   openExtensionPanel?: (id: string) => void;
+  /** #2099: the rail section a palette command opens the dialog on
+   * (e.g. "extensions"); an unknown id falls back to General. */
+  initialCategory?: string;
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
@@ -500,7 +503,11 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return;
-    category.value = "general";
+    const wanted = props.initialCategory;
+    category.value =
+      wanted !== undefined && categories.some((c) => c.id === wanted)
+        ? (wanted as CategoryId)
+        : "general";
     search.value = "";
     shortcutChip.value = "All";
     themeMode.value = readStoredTheme();

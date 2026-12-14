@@ -1,16 +1,30 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
+import {
+  open as pickSqliteFile,
+  save as pickSavePath,
+} from "@tauri-apps/plugin-dialog";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "./stores/shell";
 import { useShellStatusStore } from "./stores/shellStatus";
-import { useConnectionsStore } from "./stores/connections";
+import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
+import { profilesUpsert } from "./api/connection";
 import { useShellNavStore } from "./stores/shellNav";
 import { usePreferencesStore } from "./stores/preferences";
 import { useUpdatesStore } from "./stores/updates";
 import { useFoldersStore } from "./stores/folders";
+import { useWorkspaceStore } from "./stores/workspace";
+import { useQueryResultStore } from "./stores/queryResult";
+import { useGridStagingStore } from "./stores/gridStaging";
+import { formatResult, type ResultExportFormat } from "./commands/exportFormat";
+import {
+  applyTheme,
+  readStoredTheme,
+  themeFadeDuration,
+  withThemeFade,
+} from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
 import {
   HELLO_PANEL_ID,
@@ -86,10 +100,16 @@ const folders = useFoldersStore();
 const nav = useShellNavStore();
 const preferences = usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
 const updates = useUpdatesStore();
+// #2099: the palette commands drive the same stores the mounted surfaces use.
+const workspace = useWorkspaceStore();
+const queryResult = useQueryResultStore();
+const gridStaging = useGridStagingStore();
 const { surface } = storeToRefs(nav);
 
 const prefsOpen = ref(false);
 const paletteOpen = ref(false);
+/** #2099: the rail section "Open Extension Manager" lands on. */
+const prefsInitialCategory = ref<string | undefined>(undefined);
 
 // #2379: the palette contributions of the discovered extensions — the
 // sync surface. Reloaded on boot AND every palette open (the scan is
@@ -196,6 +216,8 @@ function onPickConnection(connectionId: string) {
   void runExtensionCommand(connectionId, target.entry);
 }
 const switcherOpen = ref(false);
+/** #2099: the palette's `#`/`@` hand-off pre-fills the switcher query. */
+const switcherInitialQuery = ref("");
 const tourOpen = ref(false);
 const aboutOpen = ref(false);
 const sduiSampleOpen = ref(false);
@@ -210,7 +232,7 @@ const newFolderOpen = ref(false);
 const newConnectionOpen = ref(false);
 const newConnectionUrlOpen = ref(false);
 
-provideQueryaMotion();
+const motion = provideQueryaMotion();
 
 const showEmpty = computed(() => surface.value === "empty");
 const showHome = computed(() => surface.value === "connectionHome");
@@ -505,6 +527,14 @@ function onOpenTour() {
 }
 
 function onOpenPreferences() {
+  prefsInitialCategory.value = undefined;
+  prefsOpen.value = true;
+}
+
+/** #2099: the palette's Extension Manager entry — Preferences opens on
+ * the extensions rail section (the manager lives there, #2319). */
+function onOpenExtensions() {
+  prefsInitialCategory.value = "extensions";
   prefsOpen.value = true;
 }
 
@@ -513,7 +543,8 @@ function onOpenPalette() {
   void loadExtensionCommands();
 }
 
-function onOpenQuickSwitcher() {
+function onOpenQuickSwitcher(query?: string) {
+  switcherInitialQuery.value = query ?? "";
   switcherOpen.value = true;
 }
 
@@ -570,6 +601,138 @@ const PgObjectView = defineAsyncComponent(
   () => import("./ui/PgObjectView.vue"),
 );
 
+/* #2099: the Flutter-coverage handlers — each delegates to the store
+   action the matching mounted surface already uses. */
+function onCloseWorkspace() {
+  if (nav.selectedObject) nav.clearObject();
+  else nav.reset();
+}
+
+function onConnectSelected() {
+  const id = nav.selectedConnectionId;
+  if (id) void connections.ensureConnected(id);
+}
+
+function onDisconnectSelected() {
+  const id = nav.selectedConnectionId;
+  if (id) void connections.disconnect(id);
+}
+
+function onReconnectSelected() {
+  const id = nav.selectedConnectionId;
+  if (!id) return;
+  void connections.disconnect(id).then(() => connections.ensureConnected(id));
+}
+
+/** Flutter host parity: flip the persisted flag and recreate a live
+ * session under the new mode (#2236 — only sqlite carries the flag). */
+async function onToggleReadOnly() {
+  const id = nav.selectedConnectionId;
+  const conn = id ? connections.byId.get(id) : null;
+  if (!conn || conn.driver !== "sqlite") {
+    status.setError("Read-only applies to SQLite connections");
+    return;
+  }
+  conn.readOnly = !conn.readOnly;
+  connections.byId.set(conn.id, conn);
+  const wasConnected = conn.connected;
+  try {
+    await profilesUpsert(toProfile(conn));
+  } catch (err) {
+    status.setError(err instanceof Error ? err.message : String(err));
+  }
+  if (wasConnected) {
+    await connections.disconnect(conn.id);
+    await connections.ensureConnected(conn.id);
+  }
+  status.setDone(`Read-only ${conn.readOnly ? "on" : "off"} · ${conn.name}`);
+}
+
+function onShowRelations() {
+  nav.objectTab = "relations";
+}
+
+function onShowData() {
+  nav.objectTab = "data";
+}
+
+function onExecuteQuery() {
+  const id = workspace.activeId;
+  void queryResult.run(id ? workspace.sqlFor(id) : "");
+}
+
+function onNewQueryTab() {
+  workspace.addTab();
+}
+
+function onCloseQueryTab() {
+  workspace.requestClose(workspace.activeId);
+}
+
+function onClearEditor() {
+  const id = workspace.activeId;
+  if (id) workspace.setSql(id, "");
+}
+
+/** The grid's export rows — staging-aware, the Flutter `_exportRows` parity. */
+function exportGridData(): { columns: string[]; rows: unknown[][] } {
+  return {
+    columns: queryResult.columns,
+    rows:
+      gridStaging.isDirty && gridStaging.rowCount > 0
+        ? gridStaging.effectiveRows()
+        : queryResult.rows,
+  };
+}
+
+function onCopyResult(format: ResultExportFormat) {
+  const { columns, rows } = exportGridData();
+  void navigator.clipboard
+    .writeText(formatResult(columns, rows, format))
+    .then(() =>
+      status.setDone(
+        `Copied ${rows.length} rows as ${format.toUpperCase()}`,
+      ),
+    )
+    .catch(() => status.setError("Clipboard unavailable"));
+}
+
+/** Save Export File — CSV through the native dialog + the Rust write. */
+async function onSaveResultExport() {
+  const { columns, rows } = exportGridData();
+  const stamp = new Date().toISOString().replace(/:/g, "-").split(".")[0];
+  const path = await pickSavePath({
+    defaultPath: `export_${stamp}.csv`,
+    filters: [{ name: "CSV", extensions: ["csv"] }],
+  });
+  if (!path) return;
+  try {
+    await invoke("write_text_file", {
+      path,
+      contents: formatResult(columns, rows, "csv"),
+    });
+    status.setDone(`Exported ${rows.length} rows`);
+  } catch (err) {
+    status.setError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function onApplyStagedEdits() {
+  void gridStaging.applyChanges();
+}
+
+/** Flutter parity: the light↔dark toggle behind the preferences fade gate. */
+function onToggleTheme() {
+  const next = readStoredTheme() === "light" ? "dark" : "light";
+  withThemeFade(
+    themeFadeDuration(
+      motion.level.value,
+      preferences.state.animateThemeChanges,
+    ),
+    () => applyTheme(next),
+  );
+}
+
 const commands = computed<AppCommand[]>(() =>
   mergeCommands(
     buildCoreCommands({
@@ -586,6 +749,22 @@ const commands = computed<AppCommand[]>(() =>
     newConnection: onNewConnection,
     checkUpdates: onCheckUpdates,
     goHome: onGoHome,
+    closeWorkspace: onCloseWorkspace,
+    connectSelected: onConnectSelected,
+    disconnectSelected: onDisconnectSelected,
+    reconnectSelected: onReconnectSelected,
+    toggleReadOnly: onToggleReadOnly,
+    showRelations: onShowRelations,
+    showData: onShowData,
+    executeQuery: onExecuteQuery,
+    newQueryTab: onNewQueryTab,
+    closeQueryTab: onCloseQueryTab,
+    clearEditor: onClearEditor,
+    copyResult: onCopyResult,
+    saveResultExport: onSaveResultExport,
+    applyStagedEdits: onApplyStagedEdits,
+    openExtensions: onOpenExtensions,
+    toggleTheme: onToggleTheme,
   }),
     buildExtensionCommands(extensionCommands.value, onRunExtensionCommand),
   ),
@@ -691,12 +870,14 @@ onUnmounted(() => {
     <PreferencesDialog
       :open="prefsOpen"
       :open-extension-panel="openExtensionPanel"
+      :initial-category="prefsInitialCategory"
       @close="prefsOpen = false"
     />
     <CommandPalette
       :open="paletteOpen"
       :commands="commands"
       @close="paletteOpen = false"
+      @open-switcher="onOpenQuickSwitcher"
     />
     <ConnectionPickerDialog
       :open="pickerOpen"
@@ -722,7 +903,11 @@ onUnmounted(() => {
         {{ toast.text }}
       </div>
     </div>
-    <QuickSwitcher :open="switcherOpen" @close="switcherOpen = false" />
+    <QuickSwitcher
+      :open="switcherOpen"
+      :initial-query="switcherInitialQuery"
+      @close="switcherOpen = false"
+    />
     <WelcomeTourDialog
       :open="tourOpen"
       @close="tourOpen = false"
