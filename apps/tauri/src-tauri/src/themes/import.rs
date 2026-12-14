@@ -137,6 +137,12 @@ pub fn import_theme_bytes(
         ThemeFormat::QueryaCustom => safe_theme_file_base(&scanned.id),
         ThemeFormat::Vscode => slugify_theme_name(&scanned.name),
     };
+    // The scan gate ignores dot-files — a landed name that STARTS with a
+    // dot (an id like `.dotted`) would be invisible to its own catalog,
+    // so the leading dots are trimmed and the empty residue falls back
+    // to the slug vocabulary's default.
+    let base = base.trim_start_matches('.');
+    let base = if base.is_empty() { "theme" } else { base };
     let mut file_name = format!("{base}.{ext}");
     let mut counter = 2;
     while root.join(&file_name).exists() {
@@ -313,6 +319,26 @@ mod tests {
         assert!(import_theme_bytes(&dir, empty.as_bytes(), Some("e.json")).is_err());
         let non_string = r#"{"name":"N","colors":{"a":42}}"#;
         assert!(import_theme_bytes(&dir, non_string.as_bytes(), Some("n.json")).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_dot_prefix_id_lands_where_the_scan_sees_it() {
+        // The scan gate ignores dot-files — a landed name starting with
+        // a dot would be invisible to its own catalog, so the leading
+        // dots are trimmed (and the all-dots residue falls back).
+        let dir = tmp_dir("dot-prefix");
+        let dotted = r#"{"schema":"querya.theme.v1","id":".dotted","name":"Dotted","type":"dark"}"#;
+        let entry = import_theme_bytes(&dir, dotted.as_bytes(), Some("a.json")).expect("import");
+        assert_eq!(entry.file_name, "dotted.json");
+        let all_dots =
+            r#"{"schema":"querya.theme.v1","id":"...","name":"All dots","type":"dark"}"#;
+        let entry2 =
+            import_theme_bytes(&dir, all_dots.as_bytes(), Some("b.json")).expect("import2");
+        assert_eq!(entry2.file_name, "theme.json");
+        // Both landed files are visible to the scan gate.
+        let scan = super::super::registry::scan_directory(&dir);
+        assert_eq!(scan.themes.len(), 2, "{:?}", scan.skipped);
         std::fs::remove_dir_all(&dir).ok();
     }
 
