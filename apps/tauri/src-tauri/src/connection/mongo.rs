@@ -122,6 +122,7 @@ impl MongoSession {
         database: &str,
         collection: &str,
         filter_json: Option<&str>,
+        sort_json: Option<&str>,
         limit: Option<i64>,
     ) -> ConnectionResult<MongoFindResult> {
         let db = database.trim();
@@ -135,17 +136,9 @@ impl MongoSession {
             .unwrap_or(DEFAULT_FIND_LIMIT)
             .clamp(1, DEFAULT_FIND_LIMIT);
 
-        let filter = match filter_json.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => {
-                let v: JsonValue = serde_json::from_str(raw).map_err(|e| {
-                    ConnectionError::invalid_config(format!("invalid mongo filter JSON: {e}"))
-                })?;
-                mongodb::bson::to_document(&v).map_err(|e| {
-                    ConnectionError::invalid_config(format!("mongo filter must be an object: {e}"))
-                })?
-            }
-            None => Document::new(),
-        };
+        let filter = parse_document(filter_json, "filter")?;
+        // An absent sort is an empty document — natural order, as before.
+        let sort = parse_document(sort_json, "sort")?;
 
         self.with_client(|client| {
             let client = client.clone();
@@ -154,7 +147,7 @@ impl MongoSession {
             let db = db.to_owned();
             let coll = coll.to_owned();
             runtime::block_on_handed_off(async move {
-                let options = FindOptions::builder().limit(limit).build();
+                let options = FindOptions::builder().limit(limit).sort(sort).build();
                 let mut cursor = client
                     .database(&db)
                     .collection::<Document>(&coll)
@@ -180,6 +173,53 @@ impl MongoSession {
                 })
             })
         })
+    }
+
+    /// #2097: count the documents matching `filter_json` (all of them
+    /// without it) — the `count_documents` MCP tool's backend.
+    pub fn count(
+        &self,
+        database: &str,
+        collection: &str,
+        filter_json: Option<&str>,
+    ) -> ConnectionResult<i64> {
+        let db = database.trim();
+        let coll = collection.trim();
+        if db.is_empty() || coll.is_empty() {
+            return Err(ConnectionError::invalid_config(
+                "mongo database and collection are required",
+            ));
+        }
+        let filter = parse_document(filter_json, "filter")?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .count_documents(filter)
+                    .await
+                    .map(|n| n as i64)
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
+}
+
+/// #2097: a JSON document argument → BSON; `None`/blank → the empty document.
+fn parse_document(json: Option<&str>, what: &str) -> ConnectionResult<Document> {
+    match json.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let v: JsonValue = serde_json::from_str(raw).map_err(|e| {
+                ConnectionError::invalid_config(format!("invalid mongo {what} JSON: {e}"))
+            })?;
+            mongodb::bson::to_document(&v).map_err(|e| {
+                ConnectionError::invalid_config(format!("mongo {what} must be an object: {e}"))
+            })
+        }
+        None => Ok(Document::new()),
     }
 }
 
@@ -501,7 +541,9 @@ mod tests {
             cols.iter().any(|c| c == "users"),
             "expected users in {cols:?}"
         );
-        let found = session.find("querya", "users", None, Some(5)).unwrap();
+        let found = session
+            .find("querya", "users", None, None, Some(5))
+            .unwrap();
         assert!(!found.documents.is_empty(), "users should have docs");
         session.disconnect().unwrap();
     }
