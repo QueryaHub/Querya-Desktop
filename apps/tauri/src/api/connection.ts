@@ -264,6 +264,66 @@ export async function dbDisconnect(id: string): Promise<void> {
   await invoke("db_disconnect", { id });
 }
 
+/**
+ * #2101: the Test Connection config — the Rust `ConnectionConfig` wire
+ * shape (tag `driver`, snake_case fields): the ephemeral open→probe→close
+ * round trip runs on these fields and never touches a saved profile.
+ */
+export type ConnectionTestConfig =
+  | { driver: "sqlite"; path: string; read_only?: boolean }
+  | {
+      driver: "postgres";
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      password?: string | null;
+      ssl_mode?: string | null;
+    }
+  | {
+      driver: "mysql";
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      password?: string | null;
+      ssl_mode?: string | null;
+    }
+  | {
+      driver: "redis";
+      host: string;
+      port: number;
+      password?: string | null;
+      username?: string | null;
+      db?: number;
+    }
+  | {
+      driver: "mongo";
+      host: string;
+      port: number;
+      database: string;
+      username?: string | null;
+      password?: string | null;
+      auth_source?: string | null;
+    };
+
+/** #2101: the Test Connection outcome — success with the round-trip
+ * `latencyMs`, or the driver's `error` text (mirrors the Rust
+ * `ConnectionTestOutcome`). */
+export type ConnectionTestOutcome = {
+  ok: boolean;
+  latencyMs: number;
+  error?: string | null;
+};
+
+/** #2101: the feedback surface's backend — connect, probe, tear down, and
+ * report the latency the Test Connection button shows. */
+export async function dbTestConnection(
+  config: ConnectionTestConfig,
+): Promise<ConnectionTestOutcome> {
+  return invoke<ConnectionTestOutcome>("db_test_connection", { config });
+}
+
 export async function dbListChildren(
   id: string,
   parentId?: string | null,

@@ -8,8 +8,8 @@
 //! body so one test's dialog never answers another's query.
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dbTestConnection, profilesBastionForm } from "../api/connection";
 import { extRegistryScan, type InstalledExtension } from "../api/extensions";
-import { profilesBastionForm } from "../api/connection";
 import type { SshTunnelForm } from "../api/sshTunnel";
 import type { LiveConnection } from "../stores/connections";
 import NewConnectionDialog from "./NewConnectionDialog.vue";
@@ -18,11 +18,12 @@ vi.mock("../api/extensions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/extensions")>()),
   extRegistryScan: vi.fn(),
 }));
-
-/* #2103: the edit prefill rehydrates the bastion through the wire payload
-   — the real command reads the keyring, the test feeds it. */
+/* #2101 + #2103: the Test Connection backend (the ephemeral round
+   trip) and the edit prefill's bastion rehydration (the real command
+   reads the keyring, the test feeds it). */
 vi.mock("../api/connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/connection")>()),
+  dbTestConnection: vi.fn(),
   profilesBastionForm: vi.fn(async () => null),
 }));
 
@@ -223,11 +224,12 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     expect(q("[data-testid='new-connection-dialog']").textContent).toContain(
       "Leave the password blank to keep the saved one.",
     );
-    // No driver-picker step to retreat to.
+    // No driver-picker step to retreat to — the #2101 Test Connection
+    // button rides the edit form too (conservative merge: both survive).
     const footerButtons = Array.from(
       document.body.querySelectorAll("footer button"),
     ).map((b) => b.textContent?.trim());
-    expect(footerButtons).toEqual(["Cancel", "Save"]);
+    expect(footerButtons).toEqual(["Test Connection", "Cancel", "Save"]);
   });
 
   it("Save emits the connect event carrying the id and folder (#2103)", async () => {
@@ -283,6 +285,24 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     expect(payload?.ssh).toMatchObject({ enabled: false });
   });
 
+  it("a failed bastion rehydration blocks the save until re-entered", async () => {
+    vi.mocked(profilesBastionForm).mockRejectedValue(new Error("keyring down"));
+    const wrapper = await openEditing({ ...PG, sshEnabled: true });
+    // The section shows ENABLED with an empty host/user — requireSshValid
+    // blocks the save instead of silently persisting "SSH off" (#2103
+    // review: a failed rehydration must not drop the persisted bastion).
+    const ssh = q('[data-testid="ssh-tunnel-section"]');
+    expect(ssh.querySelector<HTMLInputElement>(".toggle input")?.checked).toBe(
+      true,
+    );
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    expect(wrapper.emitted("connectPostgres")).toBeUndefined();
+    expect(q(".err").textContent).toContain(
+      "SSH bastion needs host, user, and password.",
+    );
+  });
+
   it("prefills the sqlite form with the path and the read-only flag", async () => {
     await openEditing({
       id: "lite1",
@@ -299,5 +319,97 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     expect(
       q<HTMLInputElement>('label.switch input[type="checkbox"]')?.checked,
     ).toBe(true);
+  });
+});
+
+/**
+ * #2101: every built-in driver form carries Test Connection, and the
+ * feedback banner shows the success line WITH the round-trip latency or
+ * the driver's error (the Flutter `_testResult` surface).
+ */
+describe("Test Connection (#2101)", () => {
+  const FORMS: [driverId: string, testId: string][] = [
+    ["postgresql", "ncd-pg-test"],
+    ["mysql", "ncd-mysql-test"],
+    ["sqlite", "ncd-sqlite-test"],
+    ["redis", "ncd-redis-test"],
+    ["mongodb", "ncd-mongo-test"],
+  ];
+
+  beforeEach(() => {
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [],
+      skipped: [],
+      warnings: [],
+    });
+    vi.mocked(dbTestConnection).mockResolvedValue({ ok: true, latencyMs: 12 });
+  });
+
+  /** Opens the dialog and walks a driver card to its form step. */
+  async function openForm(driverId: string) {
+    const wrapper = await openDialog();
+    q(`[data-driver-id="${driverId}"]`).click();
+    await flushPromises();
+    // The Next button re-enables on the next render tick.
+    q<HTMLButtonElement>("footer button:last-child").click();
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("offers the button on all five driver forms", async () => {
+    for (const [driverId, testId] of FORMS) {
+      const wrapper = await openForm(driverId);
+      expect(qMaybe(`[data-testid="${testId}"]`)).not.toBeNull();
+      wrapper.unmount();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("the PostgreSQL test rides the form fields and shows the latency", async () => {
+    const wrapper = await openForm("postgresql");
+    const button = q<HTMLButtonElement>('[data-testid="ncd-pg-test"]');
+    expect(button.disabled).toBe(false);
+    button.click();
+    await flushPromises();
+    expect(dbTestConnection).toHaveBeenCalledWith({
+      driver: "postgres",
+      host: "localhost",
+      port: 5432,
+      database: "querya",
+      user: "querya",
+      password: "querya",
+      ssl_mode: "prefer",
+    });
+    const banner = q('[data-testid="ncd-test-message"]');
+    expect(banner.textContent).toBe("Connection successful · 12 ms");
+    expect(banner.className).toContain("ok");
+    wrapper.unmount();
+  });
+
+  it("an error result surfaces the driver's text", async () => {
+    vi.mocked(dbTestConnection).mockResolvedValue({
+      ok: false,
+      latencyMs: 30,
+      error: "postgres error: connection refused",
+    });
+    const wrapper = await openForm("postgresql");
+    q<HTMLButtonElement>('[data-testid="ncd-pg-test"]').click();
+    await flushPromises();
+    const banner = q('[data-testid="ncd-test-message"]');
+    expect(banner.textContent).toBe("postgres error: connection refused");
+    expect(banner.className).toContain("err");
+    wrapper.unmount();
+  });
+
+  it("the gate matches Save minus the name", async () => {
+    // The sqlite form gates on the file path: the button sits disabled
+    // until a path exists.
+    const wrapper = await openForm("sqlite");
+    const button = q<HTMLButtonElement>('[data-testid="ncd-sqlite-test"]');
+    expect(button.disabled).toBe(true);
+    setInput(q('[data-testid="ncd-sqlite-path"], .path-row input'), "/tmp/x.db");
+    await flushPromises();
+    expect(button.disabled).toBe(false);
+    wrapper.unmount();
   });
 });
