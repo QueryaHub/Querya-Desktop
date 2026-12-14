@@ -15,6 +15,7 @@ import {
 import {
   emptySshTunnelForm,
   sshFormIsValid,
+  sshJumpHostIsValid,
   sshTunnelClose,
   sshTunnelOpen,
   toOpenRequest,
@@ -562,10 +563,13 @@ function sshPayload(): SshTunnelForm | undefined {
 
 function requireSshValid(): boolean {
   if (sshFormIsValid(ssh.value)) return true;
-  error.value =
-    ssh.value.authType === "privateKey"
+  error.value = ssh.value.jumpHosts.some((hop) => !sshJumpHostIsValid(hop))
+    ? "Every jump host needs host, user, and a password or key path."
+    : ssh.value.authType === "privateKey"
       ? "SSH bastion needs host, user, and a private key path."
-      : "SSH bastion needs host, user, and password.";
+      : ssh.value.authType === "agent"
+        ? "SSH bastion needs host and user (agent auth)."
+        : "SSH bastion needs host, user, and password.";
   return false;
 }
 
