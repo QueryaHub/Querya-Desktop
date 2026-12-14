@@ -728,3 +728,114 @@ describe("connections store — select ordering gates (#2109 review)", () => {
     expect(store.byId.has("pg1")).toBe(false);
   });
 });
+
+describe("connections store — edit-save write path (#2103)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+    vi.mocked(dbDisconnect).mockResolvedValue(undefined);
+  });
+
+  it("a blank password keeps the saved secret — the command reads the keyring", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "",
+      id: "pg1",
+    });
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({ password: null, id: "pg1" }),
+    );
+  });
+
+  it("edit-save closes the live session and its tunnel before rewriting", async () => {
+    const store = useConnectionsStore();
+    // The row is live through a bastion — the pre-edit config owns it.
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    expect(store.byId.get("pg1")?.connected).toBe(true);
+    vi.clearAllMocks();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t2",
+      localHost: "127.0.0.1",
+      localPort: 54322,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+    vi.mocked(dbDisconnect).mockResolvedValue(undefined);
+
+    await store.connectPostgres({
+      name: "prod",
+      host: "db2.example.com",
+      port: 6543,
+      database: "app",
+      user: "u",
+      password: "new",
+      id: "pg1",
+    });
+
+    expect(dbDisconnect).toHaveBeenCalledWith("pg1");
+    expect(sshTunnelClose).toHaveBeenCalledWith("t1");
+    // One write path: the same profiles_connect command updates the
+    // existing profile with the fresh secret.
+    expect(profilesConnectPostgres).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "pg1",
+        host: "db2.example.com",
+        port: 6543,
+        password: "new",
+      }),
+    );
+    expect(store.byId.get("pg1")?.connected).toBe(true);
+  });
+
+  it("a failed edit-save leaves the row unmarked — reconnect can reopen it", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(
+      new Error("postgres: password authentication failed"),
+    );
+    await expect(
+      store.connectPostgres({
+        name: "prod",
+        host: "db.example.com",
+        port: 5432,
+        database: "app",
+        user: "u",
+        password: "typo",
+        id: "pg1",
+      }),
+    ).rejects.toThrow();
+    expect(dbDisconnect).toHaveBeenCalledWith("pg1");
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+  });
+});
