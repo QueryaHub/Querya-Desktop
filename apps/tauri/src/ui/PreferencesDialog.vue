@@ -20,6 +20,8 @@ import {
   type McpStatus,
 } from "../api/mcp";
 import { formatConnectionError } from "../api/connection";
+import { extExtensionsDir } from "../api/extensions";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
 import {
@@ -43,6 +45,22 @@ const props = defineProps<{
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => props.open, overlayRef);
 const emit = defineEmits<{ close: [] }>();
+
+/// #2377: the extensions-folder button — the install directory is the
+/// SAME resolution the registry scan uses; a fresh install creates it on
+/// first reveal. The failure reason (no HOME and no USERPROFILE) shows
+/// next to the button instead of dying silently.
+const extFolderError = ref<string | null>(null);
+async function openExtensionsFolder() {
+  extFolderError.value = null;
+  try {
+    const dir = await extExtensionsDir();
+    await revealItemInDir(dir);
+  } catch (err) {
+    extFolderError.value =
+      err instanceof Error ? err.message : String(err);
+  }
+}
 
 type CategoryId =
   | "general"
@@ -359,10 +377,14 @@ watch(
     search.value = "";
     shortcutChip.value = "All";
     themeMode.value = readStoredTheme();
-    // C3: stale MCP copy / live label must not survive a close-reopen.
+    // C3: stale MCP copy / live label must not survive a close-reopen —
+    // and neither does the extensions-folder failure (#2377 review: the
+    // dialog instance persists across close/reopen, only the overlay is
+    // v-if, so every session-scoped ref resets here).
     mcpMsg.value = null;
     mcpLive.value = null;
     mcpBusy.value = false;
+    extFolderError.value = null;
   },
 );
 
@@ -815,9 +837,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               <QueryaButton variant="secondary" size="sm" disabled>
                 Open themes folder
               </QueryaButton>
-              <QueryaButton variant="secondary" size="sm" disabled>
+              <QueryaButton
+                variant="secondary"
+                size="sm"
+                data-testid="prefs-open-extensions-folder"
+                @click="openExtensionsFolder"
+              >
                 Open extensions folder
               </QueryaButton>
+              <p v-if="extFolderError" class="err" role="alert">
+                {{ extFolderError }}
+              </p>
             </div>
             <h2 class="sec-title" style="margin-top: 20px">
               Community &amp; Support
@@ -1157,6 +1187,15 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   margin: 10px 0 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
+}
+
+/* #2377 review: the .err convention is per-component (NewConnectionDialog
+   and friends each define it) — without a rule here the failure text
+   rendered as a bare UA <p> with flex margins inflating the button row. */
+.err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--q-destructive);
 }
 
 .chips {

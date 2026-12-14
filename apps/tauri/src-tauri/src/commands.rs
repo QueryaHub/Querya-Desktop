@@ -1737,6 +1737,17 @@ fn extensions_root() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "no extensions directory (HOME and USERPROFILE are unset)".to_owned())
 }
 
+/// The install directory (#2377) — created on first reveal, so the
+/// "Open extensions folder" button works on a fresh install too. The
+/// same resolution the registry scan uses: install and discovery never
+/// disagree about a location.
+#[tauri::command]
+pub fn ext_extensions_dir() -> Result<String, String> {
+    let root = extensions_root()?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    Ok(root.display().to_string())
+}
+
 /// Stop every live session of one extension before its directory swaps
 /// (#891 parity: a running child holds the executable open and the swap
 /// would fail on Windows' mandatory lock).
