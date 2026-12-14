@@ -352,6 +352,29 @@ impl ProfileStore {
         &self.path
     }
 
+    /// Read one `app_settings` value (the headless MCP hook, #2372). The
+    /// table belongs to the fixture seed, not the app's migrations, so a
+    /// database without it reads every key as unset instead of erroring.
+    pub fn app_setting(&self, key: &str) -> Result<Option<String>, ProfileStoreError> {
+        let conn = self.lock()?;
+        let has_table: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master
+             WHERE type = 'table' AND name = 'app_settings'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_table {
+            return Ok(None);
+        }
+        conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
     pub fn list(&self) -> Result<Vec<ConnectionProfile>, ProfileStoreError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
