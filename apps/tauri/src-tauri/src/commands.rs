@@ -5,9 +5,9 @@ use crate::connection::url_sanitize::{
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
-    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisKeyMeta, RedisKeyView,
-    RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind, SqlObjectKind,
-    SqlObjectNode, SqliteOverview, TableSchema,
+    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta,
+    RedisKeyView, RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind,
+    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -555,6 +555,20 @@ pub async fn redis_read_key(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<RedisKeyView, ConnectionError> {
     registry.with_redis(&id, |s| s.read_key(db, &key, key_type.as_deref()))
+}
+
+/// #2089 CLI console: runs one parsed command line and returns the
+/// rendered reply (Flutter `RedisCliWorkspace` parity — the client
+/// tokenizes, the host forwards). `db: None` keeps the session's own db;
+/// a typed `SELECT n` switches it for subsequent console commands.
+#[tauri::command]
+pub async fn redis_exec(
+    id: ConnectionId,
+    db: Option<u16>,
+    args: Vec<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<RedisExecOutput, ConnectionError> {
+    registry.with_redis(&id, |s| s.exec(db, &args))
 }
 
 #[tauri::command]
