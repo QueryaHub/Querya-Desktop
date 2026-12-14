@@ -121,6 +121,10 @@ pub struct ConnectionRegistry {
     /// disconnect; connect() rejects an existing id, so an entry can never
     /// outlive its session.
     object_trees: Mutex<HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
+    /// #2396: the driver-session runtime — the tree source for extension
+    /// driver connections (they have no registry session; the runtime's
+    /// `is_alive` is their liveness). Attached once at setup.
+    driver_runtime: Mutex<Option<Arc<crate::extensions::DriverSessionManager>>>,
     opener: Option<Arc<dyn Fn(ConnectionConfig) -> ConnectionResult<SessionArc> + Send + Sync>>,
 }
 
@@ -240,6 +244,7 @@ impl ConnectionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             object_trees: Mutex::new(HashMap::new()),
+            driver_runtime: Mutex::new(None),
             opener: Some(Arc::new(opener)),
         }
     }
@@ -250,6 +255,103 @@ impl ConnectionRegistry {
         self.sessions
             .lock()
             .map_err(|_| ConnectionError::io("connection registry lock poisoned"))
+    }
+
+    /// #2396: attach the driver-session runtime — the tree source for
+    /// extension driver connections (setup wires this once, after both
+    /// the registry and the runtime exist).
+    pub fn attach_driver_runtime(&self, runtime: Arc<crate::extensions::DriverSessionManager>) {
+        if let Ok(mut guard) = self.driver_runtime.lock() {
+            *guard = Some(runtime);
+        }
+    }
+
+    /// #2396: the driver-session tree for a driver connection — `None`
+    /// when the id is not a live driver connection (the registry then
+    /// falls through to the session path). Liveness validates at insert,
+    /// mirroring the session path's ptr_eq check: a session evicted
+    /// between here and the insert orphans nothing, and the dead eviction
+    /// (`evict_dead_driver_tree`) drops the entry when the session dies
+    /// later.
+    fn driver_tree(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<Option<Arc<dyn super::object_tree::ObjectTreeProvider>>> {
+        let runtime = self
+            .driver_runtime
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let Some(runtime) = runtime else {
+            return Ok(None);
+        };
+        if !runtime.is_alive(id.as_str()) {
+            return Ok(None);
+        }
+        let driver_id = runtime.driver_of(id.as_str()).unwrap_or_default();
+        let tree: Arc<dyn super::object_tree::ObjectTreeProvider> =
+            Arc::new(super::driver_object_tree::DriverObjectTree::new(
+                Arc::clone(&runtime),
+                id.clone(),
+                driver_id,
+            ));
+        // #2281 review parity: validate liveness at insert.
+        if runtime.is_alive(id.as_str()) {
+            self.tree_lock()?.insert(id.clone(), Arc::clone(&tree));
+        }
+        Ok(Some(tree))
+    }
+
+    /// #2396: drop the cached tree of a connection — `disconnect()`
+    /// evicts built-in trees inline (they ARE registry sessions); a driver
+    /// connection's session lives in the driver-session runtime instead, so
+    /// the `ext_driver_stop` command evicts here. The lazy path
+    /// (`evict_dead_driver_tree`) stays for the dead-session case (#2375),
+    /// where no command runs between the session's death and the next tree
+    /// call.
+    pub fn evict_object_tree(&self, id: &ConnectionId) {
+        if let Ok(mut trees) = self.tree_lock() {
+            trees.remove(id);
+        }
+    }
+
+    /// #2396: a dead driver session invalidates its cached tree — the
+    /// dispatch evicted the session (#2375), so the next open rebuilds
+    /// (after the UI's ensure_connected reconnects). Builtin ids are
+    /// untouched: their trees live and die with their registry sessions.
+    fn evict_dead_driver_tree(
+        &self,
+        id: &ConnectionId,
+        tree: &Arc<dyn super::object_tree::ObjectTreeProvider>,
+    ) {
+        let runtime = self
+            .driver_runtime
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let Some(runtime) = runtime else { return };
+        // A builtin id keeps its session — its tree stays cached.
+        if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
+            return;
+        }
+        if runtime.is_alive(id.as_str()) {
+            return;
+        }
+        let is_cached = self
+            .tree_lock()
+            .ok()
+            .map(|trees| {
+                trees
+                    .get(id)
+                    .map(|cached| Arc::ptr_eq(cached, tree))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if is_cached {
+            if let Ok(mut trees) = self.tree_lock() {
+                trees.remove(id);
+            }
+        }
     }
 
     fn tree_lock(
@@ -489,6 +591,12 @@ impl ConnectionRegistry {
         if let Some(tree) = self.tree_lock()?.get(id) {
             return Ok(Arc::clone(tree));
         }
+        // #2396: an extension-driver connection — the driver-session
+        // runtime IS the tree source (#2375 surface tail); no registry
+        // session exists for it, so the session path cannot serve.
+        if let Some(tree) = self.driver_tree(id)? {
+            return Ok(tree);
+        }
         let session = self.session_arc(id)?;
         let tree: ConnectionResult<Arc<dyn super::object_tree::ObjectTreeProvider>> =
             match session.driver() {
@@ -570,7 +678,12 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         parent_id: Option<&str>,
     ) -> ConnectionResult<Vec<super::object_tree::SqlObjectNode>> {
-        self.object_tree(id)?.list_children(parent_id)
+        let tree = self.object_tree(id)?;
+        tree.list_children(parent_id).inspect_err(|_| {
+            // #2396: a dead driver session drops its cached tree — the
+            // next call rebuilds after the UI's reconnect.
+            self.evict_dead_driver_tree(id, &tree);
+        })
     }
 
     pub fn describe_object(
@@ -578,7 +691,10 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         object_id: &str,
     ) -> ConnectionResult<super::introspect::TableSchema> {
-        self.object_tree(id)?.describe(object_id)
+        let tree = self.object_tree(id)?;
+        tree.describe(object_id).inspect_err(|_| {
+            self.evict_dead_driver_tree(id, &tree);
+        })
     }
 
     /// ER diagram catalog (tables + FK edges). Optional neighbourhood around `focus`.

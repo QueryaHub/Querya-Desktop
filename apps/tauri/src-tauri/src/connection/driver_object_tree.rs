@@ -1,0 +1,389 @@
+//! Extension-driver [`ObjectTreeProvider`] (#2396): the driver session's
+//! `db.getSchemaTree`/`db.expandTreeNode` surface IS the tree contract —
+//! the same wire the tester probes ride (#2375). The registry owns the
+//! cache + liveness (a driver connection has no registry session; the
+//! driver-session runtime does — `DriverSessionManager::is_alive`).
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use super::error::{ConnectionError, ConnectionResult};
+use super::id::{ConnectionId, DriverKind};
+use super::introspect::{ColumnMeta, TableSchema};
+use super::object_tree::{ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
+use super::runtime;
+use crate::extensions::DriverSessionManager;
+
+/// The runtime's default database — `build_connect_params` falls back to
+/// it, so a table id without a database segment resolves there too.
+const DEFAULT_DATABASE: &str = "default";
+
+pub struct DriverObjectTree {
+    drivers: Arc<DriverSessionManager>,
+    connection_id: ConnectionId,
+    /// The serving driver id — pinned at construction (the session is
+    /// live then) so the error mapping can name it even after an evict.
+    driver_id: String,
+}
+
+/// The driver's node `type` → the tree's [`SqlObjectKind`]. Unknown
+/// types are virtual groups ([`SqlObjectKind::Folder`]) — the shape is
+/// driver-defined, and a group row is the honest reading of a kind the
+/// tree does not model.
+fn node_kind(type_str: &str) -> SqlObjectKind {
+    match type_str {
+        "database" => SqlObjectKind::Database,
+        "schema" => SqlObjectKind::Schema,
+        "table" => SqlObjectKind::Table,
+        "view" => SqlObjectKind::View,
+        "materializedView" | "materialized_view" | "materializedview" => {
+            SqlObjectKind::MaterializedView
+        }
+        "column" => SqlObjectKind::Column,
+        "index" => SqlObjectKind::Index,
+        "function" => SqlObjectKind::Function,
+        "procedure" => SqlObjectKind::Procedure,
+        "trigger" => SqlObjectKind::Trigger,
+        _ => SqlObjectKind::Folder,
+    }
+}
+
+/// One wire node → a tree node. The id passes through as-is (durable —
+/// the expand call takes the driver's own id); the name falls back to
+/// the id's last segment when the driver omits one.
+fn map_node(node: &Value, parent_id: Option<&str>) -> Option<SqlObjectNode> {
+    let id = node["id"].as_str()?.to_owned();
+    let name = node["name"].as_str().map(str::to_owned).unwrap_or_else(|| {
+        id.rsplit('.')
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .unwrap_or(id.as_str())
+            .to_owned()
+    });
+    let type_str = node["type"].as_str().unwrap_or("folder");
+    Some(SqlObjectNode::new(
+        id,
+        name,
+        node_kind(type_str),
+        None,
+        parent_id.map(str::to_owned),
+    ))
+}
+
+/// A table object id → (database, table). The id shape is
+/// driver-defined; the convention the live clickhouse driver follows is
+/// `database.table`, and the runtime's default database covers the
+/// segment-less id.
+fn split_table_id(object_id: &str) -> (&str, &str) {
+    match object_id.rsplit_once('.') {
+        Some((db, table)) if !db.is_empty() && !table.is_empty() => (db, table),
+        _ => (DEFAULT_DATABASE, object_id),
+    }
+}
+
+impl DriverObjectTree {
+    pub fn new(
+        drivers: Arc<DriverSessionManager>,
+        connection_id: ConnectionId,
+        driver_id: String,
+    ) -> Self {
+        Self {
+            drivers,
+            connection_id,
+            driver_id,
+        }
+    }
+
+    fn wire_error(&self, message: String) -> ConnectionError {
+        ConnectionError::Driver {
+            driver: DriverKind::Extension(self.driver_id.clone()),
+            message,
+        }
+    }
+}
+
+impl ObjectTreeProvider for DriverObjectTree {
+    fn list_children(&self, parent_id: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
+        let drivers = Arc::clone(&self.drivers);
+        let connection_id = self.connection_id.clone();
+        let parent = parent_id.map(str::to_owned);
+        // The error mapping stays OUTSIDE the future: `wire_error` names the
+        // pinned driver id, and the future itself must be Send + 'static.
+        let nodes = runtime::block_on_handed_off(async move {
+            let value = match parent.as_deref() {
+                None => drivers.get_schema_tree(connection_id.as_str()).await,
+                Some(pid) => drivers.expand_tree_node(connection_id.as_str(), pid).await,
+            }?;
+            let nodes = value["nodes"].as_array().cloned().unwrap_or_default();
+            Ok::<_, String>(
+                nodes
+                    .iter()
+                    .filter_map(|node| map_node(node, parent.as_deref()))
+                    .collect(),
+            )
+        })
+        .map_err(|e| self.wire_error(e))?;
+        Ok(nodes)
+    }
+
+    fn describe(&self, object_id: &str) -> ConnectionResult<TableSchema> {
+        // The driver's getTableSchema — RECOMMENDED, err-is-answer
+        // (#2375): a driver that does not implement it answers an error
+        // and the UI falls back; the recommended-method contract.
+        let (database, table) = split_table_id(object_id);
+        let drivers = Arc::clone(&self.drivers);
+        let connection_id = self.connection_id.clone();
+        let database = database.to_owned();
+        let table = table.to_owned();
+        let value = runtime::block_on_handed_off(async move {
+            drivers
+                .get_table_schema(connection_id.as_str(), &database, None, &table)
+                .await
+        })
+        .map_err(|e| self.wire_error(e))?;
+        // The move above consumed the first pair — re-derive from the
+        // object id (split_table_id borrows it, so no clone needed).
+        let (database, table) = split_table_id(object_id);
+        Ok(to_table_schema(&value, database, table))
+    }
+}
+
+/// The wire schema → [`TableSchema`]: lenient on every field — the
+/// shape is driver-defined, and a missing field reads as the honest
+/// empty (the UI's fallback contract).
+fn to_table_schema(value: &Value, database: &str, table: &str) -> TableSchema {
+    let columns = value["columns"]
+        .as_array()
+        .map(|cols| {
+            cols.iter()
+                .filter_map(|col| {
+                    let name = col["name"].as_str()?.to_owned();
+                    Some(ColumnMeta {
+                        name,
+                        data_type: col["type"]
+                            .as_str()
+                            .or_else(|| col["data_type"].as_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        is_nullable: col["nullable"].as_bool().unwrap_or(false),
+                        is_primary_key: col["primary_key"].as_bool().unwrap_or(false)
+                            || col["is_primary_key"].as_bool().unwrap_or(false),
+                        primary_key_position: col["primary_key_position"]
+                            .as_i64()
+                            .and_then(|v| i32::try_from(v).ok()),
+                        default_value: col["default"]
+                            .as_str()
+                            .or_else(|| col["default_value"].as_str())
+                            .map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let primary_keys = value["primary_keys"]
+        .as_array()
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|k| k.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    TableSchema {
+        table_name: table.to_owned(),
+        schema: Some(database.to_owned()),
+        columns,
+        primary_keys,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::connection::manager::ConnectionRegistry;
+    use crate::extensions::marketplace;
+    use crate::extensions::{DriverSessionManager, ExtensionHost};
+    use crate::profiles::ConnectionProfile;
+
+    fn temp_root(prefix: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("querya_{prefix}_{}_{nanos}", std::process::id()))
+    }
+
+    /// The id/name mapping: the driver's id passes through, the name
+    /// falls back to the id's last segment, and an unknown type reads as
+    /// a virtual group (#2396).
+    #[test]
+    fn maps_wire_nodes() {
+        let node = serde_json::json!({
+            "id": "default.events",
+            "name": "events",
+            "type": "table",
+        });
+        let mapped = map_node(&node, Some("default")).expect("maps");
+        assert_eq!(mapped.id, "default.events");
+        assert_eq!(mapped.name, "events");
+        assert_eq!(mapped.kind, SqlObjectKind::Table);
+        assert_eq!(mapped.parent_id.as_deref(), Some("default"));
+
+        let nameless = serde_json::json!({ "id": "default.audit_log", "type": "table" });
+        assert_eq!(map_node(&nameless, None).expect("maps").name, "audit_log");
+
+        let group = serde_json::json!({ "id": "default.tables", "type": "tableGroup" });
+        assert_eq!(
+            map_node(&group, None).expect("maps").kind,
+            SqlObjectKind::Folder
+        );
+
+        // No id → dropped, not a panic.
+        assert!(map_node(&serde_json::json!({ "name": "x" }), None).is_none());
+    }
+
+    /// The table-id split: `db.table` splits at the LAST dot (a dotted
+    /// name keeps its database), the segment-less id takes the runtime's
+    /// default database.
+    #[test]
+    fn splits_table_ids() {
+        assert_eq!(split_table_id("default.events"), ("default", "events"));
+        assert_eq!(split_table_id("analytics.a.b"), ("analytics.a", "b"));
+        assert_eq!(split_table_id("events"), (DEFAULT_DATABASE, "events"));
+    }
+
+    /// #2396 live: the registry serves the driver connection's tree —
+    /// build (roots) + expand — against the clickhouse container, with
+    /// the same skip gates as the driver-session live test. The eviction
+    /// halves ride along: the `ext_driver_stop` path drops the cache on
+    /// disconnect, and the lazy dead-session eviction (#2375) drops it
+    /// when the session died without a stop command.
+    #[tokio::test]
+    async fn the_driver_object_tree_builds_and_evicts() {
+        if std::env::var_os("QUERYA_SKIP_CLICKHOUSE").is_some() {
+            return;
+        }
+        let host = std::env::var("QUERYA_CLICKHOUSE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_CLICKHOUSE_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(8123);
+        // Probe the container BEFORE the marketplace download.
+        if std::net::TcpStream::connect((host.as_str(), port)).is_err() {
+            eprintln!("skipping: no clickhouse on {host}:{port}");
+            return;
+        }
+        let root = temp_root("tree-live");
+        let client = reqwest::Client::new();
+        let ext = marketplace::install_from_marketplace(
+            &client,
+            "queryahub.clickhouse-driver",
+            marketplace::DEFAULT_INDEX_URL,
+            &root,
+            env!("CARGO_PKG_VERSION"),
+            None,
+        )
+        .await;
+        let Ok(ext) = ext else {
+            eprintln!("skipping: marketplace install failed: {ext:?}");
+            return;
+        };
+        assert_eq!(ext.id, "queryahub.clickhouse-driver");
+        std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
+
+        let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-tree-test.db");
+        p.id = "clickhouse-tree-live".to_owned();
+        p.driver = DriverKind::Extension("clickhouse".into());
+        p.host = Some(host.clone());
+        p.port = Some(port as i64);
+        p.username =
+            Some(std::env::var("QUERYA_CLICKHOUSE_USER").unwrap_or_else(|_| "querya".into()));
+        let password =
+            Some(std::env::var("QUERYA_CLICKHOUSE_PASSWORD").unwrap_or_else(|_| "querya".into()));
+
+        let drivers = Arc::new(DriverSessionManager::new(Arc::new(ExtensionHost::new())));
+        drivers
+            .ensure_connected(&p, password.as_deref())
+            .await
+            .expect("live driver session");
+
+        // A driver connection has no registry session — the opener must
+        // never fire on the tree path.
+        let registry = ConnectionRegistry::with_opener(|_cfg| {
+            Err(ConnectionError::io(
+                "a driver connection has no registry session",
+            ))
+        });
+        registry.attach_driver_runtime(Arc::clone(&drivers));
+        let cid = ConnectionId::from("clickhouse-tree-live");
+
+        // Build: the roots ARE the driver's schema-tree root, cached per
+        // connection (#2281 parity — a repeat open hands back the same
+        // provider Arc).
+        let tree = registry.object_tree(&cid).expect("tree served");
+        let again = registry.object_tree(&cid).expect("cached tree");
+        assert!(
+            Arc::ptr_eq(&tree, &again),
+            "the cache hands back one provider"
+        );
+        let roots = registry.list_children(&cid, None).expect("tree roots");
+        assert!(!roots.is_empty(), "a live server has databases");
+        assert!(
+            roots.iter().all(|n| !n.id.is_empty() && !n.name.is_empty()),
+            "mapped nodes carry ids + names: {roots:?}"
+        );
+
+        // Expand: the driver's own ids round-trip through the registry.
+        let first = roots[0].id.clone();
+        let children = registry
+            .list_children(&cid, Some(&first))
+            .expect("expand the first root");
+        assert!(
+            children.iter().all(|n| !n.id.is_empty()),
+            "children parse into nodes: {children:?}"
+        );
+
+        // Detail fallback: the clickhouse driver has no db.getTableSchema
+        // — the error IS the answer (RECOMMENDED-method contract, #2375),
+        // the UI owns the fallback.
+        if let Some(table) = children.iter().find(|n| n.kind == SqlObjectKind::Table) {
+            let err = registry.describe_object(&cid, &table.id).unwrap_err();
+            assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
+        }
+
+        // Disconnect evicts (the ext_driver_stop path): the next open
+        // reports NotFound instead of handing back a stale provider.
+        drivers.disconnect("clickhouse-tree-live").await.unwrap();
+        registry.evict_object_tree(&cid);
+        assert!(matches!(
+            registry.object_tree(&cid),
+            Err(ConnectionError::NotFound { .. })
+        ));
+
+        // The lazy backstop: a session that dies WITHOUT a stop command
+        // leaves the cached tree until the next call errors — and that
+        // error evicts it.
+        drivers
+            .ensure_connected(&p, None)
+            .await
+            .expect("reconnect for the dead-session probe");
+        assert!(
+            registry.object_tree(&cid).is_ok(),
+            "rebuild after reconnect"
+        );
+        drivers.disconnect("clickhouse-tree-live").await.unwrap();
+        let err = registry.list_children(&cid, None).unwrap_err();
+        assert!(
+            matches!(err, ConnectionError::Driver { .. }),
+            "the stale tree reports the dead session: {err:?}"
+        );
+        assert!(matches!(
+            registry.object_tree(&cid),
+            Err(ConnectionError::NotFound { .. })
+        ));
+
+        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
