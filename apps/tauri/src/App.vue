@@ -12,6 +12,7 @@ import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
 import { useShellNavStore } from "./stores/shellNav";
+import { useConfirmStore } from "./stores/confirm";
 import { usePreferencesStore } from "./stores/preferences";
 import { useThemeStore } from "./stores/theme";
 import { useUpdatesStore } from "./stores/updates";
@@ -84,6 +85,10 @@ const NewConnectionDialog = defineAsyncComponent(
 const NewConnectionUrlDialog = defineAsyncComponent(
   () => import("./ui/NewConnectionUrlDialog.vue"),
 );
+// #2104: the shared confirm dialog (destructive-run + dirty-close guards).
+const ConfirmDialog = defineAsyncComponent(
+  () => import("./ui/ConfirmDialog.vue"),
+);
 import type {
   ExtensionDriverConnectPayload,
   MongoConnectPayload,
@@ -99,6 +104,7 @@ const status = useShellStatusStore();
 const connections = useConnectionsStore();
 const folders = useFoldersStore();
 const nav = useShellNavStore();
+const confirmStore = useConfirmStore();
 const preferences = usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
 const themeStore = useThemeStore(); // #2439: the applied theme selection hydrates at setup
 const updates = useUpdatesStore();
@@ -943,6 +949,18 @@ onUnmounted(() => {
       :credential="connections.reauthTarget?.credential"
       @close="connections.dismissReauth()"
       @submit="onReauthSubmit"
+    />
+    <!-- #2104: the shared confirm dialog — the destructive-run confirm and
+         the dirty-tab-close guard replaced their window.confirm calls. -->
+    <ConfirmDialog
+      :open="confirmStore.request != null"
+      :title="confirmStore.request?.title ?? ''"
+      :message="confirmStore.request?.message ?? ''"
+      :preview="confirmStore.request?.preview ?? null"
+      :confirm-label="confirmStore.request?.confirmLabel ?? 'Confirm'"
+      :cancel-label="confirmStore.request?.cancelLabel ?? 'Cancel'"
+      @confirm="confirmStore.settle(true)"
+      @cancel="confirmStore.settle(false)"
     />
     <NewConnectionDialog
       v-model:open="newConnectionOpen"

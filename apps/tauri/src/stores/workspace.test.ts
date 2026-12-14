@@ -1,18 +1,17 @@
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-// The dirty-guard confirm path needs window.confirm; the node test env has
-// no window (same shim pattern as connections.test.ts).
-const confirm = vi.fn(() => false);
-(globalThis as Record<string, unknown>).window = { confirm };
-
+// #2104: the dirty-guard confirm routes through the shared confirm store
+// (the dialog replaces window.confirm) — the test settles its request.
+import { useConfirmStore } from "./confirm";
 import { useWorkspaceStore } from "./workspace";
+
+/** One timer tick — lets requestClose's `.then` continuation land. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("workspace dirty registry (#2076)", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    confirm.mockClear();
-    confirm.mockReturnValue(false);
   });
 
   it("fresh sql tabs start clean and go dirty on edit", () => {
@@ -27,29 +26,35 @@ describe("workspace dirty registry (#2076)", () => {
     expect(ws.isDirty(tab.id)).toBe(false);
   });
 
-  it("requestClose guards a dirty tab and drops its buffers when accepted", () => {
+  it("requestClose guards a dirty tab and drops its buffers when accepted", async () => {
     const ws = useWorkspaceStore();
+    const dlg = useConfirmStore();
     const tab = ws.addTab();
     ws.setSql(tab.id, "SELECT 1;");
 
-    // Declined confirm → the tab stays.
+    // Declined confirm → the dialog opened, the tab stays.
     ws.requestClose(tab.id);
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(dlg.request).not.toBeNull();
+    dlg.settle(false);
+    await settle();
     expect(ws.tabs.some((t) => t.id === tab.id)).toBe(true);
 
     // Accepted → gone, buffer + snapshot dropped.
-    confirm.mockReturnValue(true);
     ws.requestClose(tab.id);
+    expect(dlg.request?.confirmLabel).toBe("Discard & close");
+    dlg.settle(true);
+    await settle();
     expect(ws.tabs.some((t) => t.id === tab.id)).toBe(false);
     expect(tab.id in ws.sqlBuffers).toBe(false);
   });
 
   it("clean tabs close without asking", () => {
     const ws = useWorkspaceStore();
+    const dlg = useConfirmStore();
     const welcomeId = ws.activeId;
     const tab = ws.addTab();
     ws.requestClose(tab.id);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(dlg.request).toBeNull();
     expect(ws.tabs.some((t) => t.id === tab.id)).toBe(false);
     expect(ws.activeId).toBe(welcomeId); // last-but-one close falls back
   });
