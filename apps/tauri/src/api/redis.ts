@@ -88,6 +88,9 @@ export async function profilesConnectRedis(opts: {
   password?: string | null;
   /** Canonical TLS mode (#2020 vocabulary); `null` keeps the persisted one. */
   sslMode?: string | null;
+  /** The from-URL intake's raw URI (#2101 follow-up): `null` keeps the
+   * persisted URI, `""` clears it (host-mode edit), a value replaces it. */
+  connectionString?: string | null;
   folderId?: string | null;
   id?: string | null;
   tunnelHost?: string | null;
@@ -104,6 +107,7 @@ export async function profilesConnectRedis(opts: {
       username: opts.username ?? null,
       password: opts.password ?? null,
       sslMode: opts.sslMode ?? null,
+      connectionString: opts.connectionString ?? null,
       folderId: opts.folderId ?? null,
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,
