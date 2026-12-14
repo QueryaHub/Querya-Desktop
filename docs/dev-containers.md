@@ -142,7 +142,7 @@ What each level needs from the database stack (start only that, by service name)
 |-------|------------|
 | L0 | none; the live MySQL test needs `docker compose --profile live-tests up -d --wait mysql-live` |
 | L1 | the database the extension talks to, e.g. `docker compose up -d --wait postgres` (or `clickhouse`, `redis`, `mongo`) |
-| L2, L2 (Tauri), L2 + MCP | none: the fixture is a throw-away SQLite file |
+| L2, L2 (Tauri), L2 + MCP, L2 + MCP (Tauri) | none: the fixture is a throw-away SQLite file |
 
 L1 needs a tester built from 0.4.19 or newer: older ones exited 0 whatever the
 result.
