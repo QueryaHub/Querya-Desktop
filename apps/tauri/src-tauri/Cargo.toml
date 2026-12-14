@@ -83,6 +83,15 @@ russh = { version = "0.65.1", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
 
+[features]
+# Tauri v2 template feature: embeds the frontend (frontendDist) and switches
+# the webview off the dev server. The tauri CLI enables it for bundle builds;
+# a bare `cargo build --release` (scripts/dev/tauri_headless_app.sh and
+# tauri-headless-smoke.yml run the raw binary) has to ask for it explicitly,
+# or the binary keeps the `dev` cfg and opens the devUrl — "Connection
+# refused" with no vite server — instead of the embedded assets.
+custom-protocol = ["tauri/custom-protocol"]
+
 [profile.release]
 codegen-units = 1
 lto = true
