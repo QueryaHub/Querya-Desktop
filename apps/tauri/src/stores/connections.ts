@@ -711,7 +711,10 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2412 review: the session cache follows the REQUEST's intent —
     // the command deletes the keyring secret before its own connect can
     // fail, and a stale cache would resurrect the removed password on
-    // the next reconnect.
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
     if (opts.clearPassword && effectivePassword(opts.password) == null) {
       if (opts.id) sessionPasswords.delete(opts.id);
     }
@@ -834,7 +837,10 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2412 review: the session cache follows the REQUEST's intent —
     // the command deletes the keyring secret before its own connect can
     // fail, and a stale cache would resurrect the removed password on
-    // the next reconnect.
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
     if (opts.clearPassword && effectivePassword(opts.password) == null) {
       if (opts.id) sessionPasswords.delete(opts.id);
     }
@@ -961,7 +967,10 @@ export const useConnectionsStore = defineStore("connections", () => {
     // #2412 review: the session cache follows the REQUEST's intent —
     // the command deletes the keyring secret before its own connect can
     // fail, and a stale cache would resurrect the removed password on
-    // the next reconnect.
+    // the next reconnect. The SET side stays on the success tail on
+    // purpose: a missing cache entry is harmless (ensureConnected falls
+    // back to the keyring, which the command already wrote), while a
+    // stale one is not — the asymmetry is the drift direction.
     if (opts.clearPassword && effectivePassword(opts.password) == null) {
       if (opts.id) sessionPasswords.delete(opts.id);
     }
