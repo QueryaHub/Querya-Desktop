@@ -71,6 +71,18 @@ export async function extHostStop(
 }
 
 /// One installed extension — the manifest IS the identity (#2317, M1).
+/// One contributed database driver — the manifest half of an extension
+/// driver choice (parity: `DriverContribution` in the Flutter model).
+export interface DriverContribution {
+  driverId: string;
+  displayName?: string;
+  defaultPort?: number;
+  /** Relative path to the SDUI connection-form JSON — recognized and
+   * carried; the form renderer itself is a filed follow-up (#2375). */
+  connectionFormSchema?: string;
+  icon?: string;
+}
+
 export interface InstalledExtension {
   id: string;
   name?: string;
@@ -80,6 +92,15 @@ export interface InstalledExtension {
   path: string;
   /** The resolved executable (path + manifest main), verified a file. */
   executable: string;
+  /** Whether the extension ships a runnable entry point (#2376) — a
+   * mainless theme's placeholder is not a spawn surface. */
+  spawns: boolean;
+  /** The manifest `type` — the wire text (database_driver, theme,
+   * script). Absent on manifests that predate the field (#2376). */
+  type?: string;
+  /** Drivers the extension contributes — a `database_driver` extension
+   * names the driver ids its binary serves (#2375). */
+  drivers?: DriverContribution[];
   sduiPanels: boolean;
   commands: { id: string; title?: string; category?: string; aliases?: string[] }[];
   /** "install" = ~/.querya/extensions; "catalog" = the dev sample tree. */
@@ -183,6 +204,14 @@ export async function extCommandTargets(
   extensionId: string,
 ): Promise<DriverSession[]> {
   return invoke("ext_command_targets", { extensionId });
+}
+
+/// Start (or reuse) the driver session of a connection (#2375) —
+/// ensureConnected parity: spawn → injectCredentials → db.connect.
+export async function extDriverStart(
+  connectionId: string,
+): Promise<DriverSession> {
+  return invoke("ext_driver_start", { connectionId });
 }
 
 /// The install directory, created on first reveal (#2377): the same
