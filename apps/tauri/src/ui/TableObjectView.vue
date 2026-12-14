@@ -73,7 +73,11 @@ async function openDdl() {
   if (!c || !objectId || ddlLoading.value) return;
   ddlLoading.value = true;
   try {
-    ddlText.value = await dbObjectDdl(c.id, objectId);
+    const ddl = await dbObjectDdl(c.id, objectId);
+    // A selection that moved on mid-fetch owns its own DDL (#2033 pattern)
+    // — the stale text must not open under the new object's title.
+    if (selectedObject.value?.objectId !== objectId) return;
+    ddlText.value = ddl;
     ddlOpen.value = true;
   } catch (err) {
     status.setError(formatConnectionError(err));
