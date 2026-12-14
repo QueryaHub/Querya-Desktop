@@ -178,6 +178,22 @@ describe("theme store — selectTheme applies + persists", () => {
     expect(reopened.selectedId).toBe("querya_custom_dark");
   });
 
+  it("the #2441 containment rides through: an include outside the root skips the entry", async () => {
+    vi.mocked(themesRead).mockImplementation(async (path: string) => {
+      const base = path.split("/").pop() ?? path;
+      if (base === "escaper.json") {
+        return JSON.stringify({ name: "Escaper", include: "../outside.json" });
+      }
+      return fixtureRaw(base);
+    });
+    const store = newStore();
+    const result = await store.selectTheme(
+      entry("escaper", { format: "vscode" }),
+    );
+    expect(result.ok).toBe(false);
+    expect(store.selectionError).toContain("Include outside themes root");
+  });
+
   it("a load failure is the selectionError voice; nothing applies", async () => {
     vi.mocked(themesRead).mockRejectedValue(
       new Error("theme file not found: /themes/gone.json"),
