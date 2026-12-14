@@ -54,11 +54,23 @@ const props = defineProps<{
   /** #2099: the rail section a palette command opens the dialog on
    * (e.g. "extensions"); an unknown id falls back to General. */
   initialCategory?: string;
+  /** #2390: a dialog mounts OVER this one (the Theme Studio) — the window
+   * Escape belongs to the topmost dialog, so the obscured Preferences
+   * stops consuming keys entirely. */
+  obscured?: boolean;
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
-const emit = defineEmits<{ close: [] }>();
+// The Studio overlays this dialog (#2390 review): `obscured` SUSPENDS Tab
+// ownership — not the trap itself — so `previous` and the focus-restore
+// bookkeeping survive until the dialog really closes.
+useFocusTrap(() => props.open, overlayRef, () => props.obscured === true);
+const emit = defineEmits<{
+  close: [];
+  /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
+   * z-index), like the extension panel delegation (#2374). */
+  "open-theme-studio": [];
+}>();
 
 /// #2377: the extensions-folder button — the install directory is the
 /// SAME resolution the registry scan uses; a fresh install creates it on
@@ -537,7 +549,7 @@ function clearSearch() {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
+  if (!props.open || props.obscured) return;
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
@@ -818,7 +830,12 @@ onUnmounted(() => {
               <p class="card-body">
                 Fine-tune workbench and syntax highlight colors with live preview.
               </p>
-              <QueryaButton variant="secondary" size="sm" disabled>
+              <QueryaButton
+                variant="secondary"
+                size="sm"
+                data-testid="prefs-open-theme-studio"
+                @click="emit('open-theme-studio')"
+              >
                 Edit theme colors…
               </QueryaButton>
             </div>
