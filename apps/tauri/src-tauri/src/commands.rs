@@ -438,10 +438,77 @@ pub async fn mongo_find(
     collection: String,
     filter_json: Option<String>,
     limit: Option<i64>,
+    skip: Option<i64>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MongoFindResult, ConnectionError> {
     registry.with_mongo(&id, |s| {
+<<<<<<< HEAD
         s.find(&database, &collection, filter_json.as_deref(), None, limit)
+=======
+        s.find(&database, &collection, filter_json.as_deref(), limit, skip)
+    })
+}
+
+/// #2090: the collection's match count — the explorer's pagination total.
+#[tauri::command]
+pub async fn mongo_count_documents(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<u64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.count(&database, &collection, filter_json.as_deref())
+    })
+}
+
+/// #2090: insert an Extended-JSON document — returns the new `_id`.
+#[tauri::command]
+pub async fn mongo_insert_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    document_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<String, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.insert_document(&database, &collection, &document_json)
+    })
+}
+
+/// #2090: replace the document matching `filter_json` — the editor's save.
+#[tauri::command]
+pub async fn mongo_replace_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    document_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<u64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.replace_document(
+            &database,
+            &collection,
+            filter_json.as_deref(),
+            &document_json,
+        )
+    })
+}
+
+/// #2090: delete the document matching `filter_json`.
+#[tauri::command]
+pub async fn mongo_delete_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<u64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.delete_document(&database, &collection, filter_json.as_deref())
+>>>>>>> 133c1acf (feat(tauri-mongo): document explorer — table/tree/JSON views, typed EJSON, paging, CRUD (#2090))
     })
 }
 
