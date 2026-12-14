@@ -888,6 +888,7 @@ onUnmounted(() => {
       :open="prefsOpen"
       :open-extension-panel="openExtensionPanel"
       :initial-category="prefsInitialCategory"
+      :obscured="themeStudioOpen"
       @close="prefsOpen = false"
       @open-theme-studio="themeStudioOpen = true"
     />
