@@ -6,12 +6,16 @@ import { driverCatalog, type DriverCatalogEntry } from "../extensions/driverCata
 // Must not be named `open` — it would shadow the `open` prop/model in the
 // template and make `v-if="open"` always truthy (Save connected, dialog stuck).
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
-import { formatConnectionError } from "../api/connection";
+import {
+  formatConnectionError,
+  profilesBastionForm,
+} from "../api/connection";
 import {
   emptySshTunnelForm,
   sshFormIsValid,
   type SshTunnelForm,
 } from "../api/sshTunnel";
+import type { LiveConnection } from "../stores/connections";
 import QueryaButton from "./QueryaButton.vue";
 import SshTunnelSection from "./SshTunnelSection.vue";
 import { QueryaIcon } from "./icons";
@@ -23,7 +27,17 @@ export type BuiltInDriverId =
   | "redis"
   | "mongodb";
 
-export type SqliteConnectPayload = {
+/// #2103: the edit-mode fields — present only when the dialog was opened
+/// on an existing connection (`initial`). They ride the SAME connect
+/// events as a create, so the store's one `profiles_connect_*` write path
+/// updates profile + keyring secret in a single call (Flutter's
+/// updateConnection equivalent). Absent = a fresh connection.
+export type EditFields = {
+  id?: string;
+  folderId?: string | null;
+};
+
+export type SqliteConnectPayload = EditFields & {
   driver: "sqlite";
   name: string;
   path: string;
@@ -31,7 +45,7 @@ export type SqliteConnectPayload = {
   readOnly?: boolean;
 };
 
-export type PostgresConnectPayload = {
+export type PostgresConnectPayload = EditFields & {
   driver: "postgresql";
   name: string;
   host: string;
@@ -44,7 +58,7 @@ export type PostgresConnectPayload = {
   sslMode?: string;
 };
 
-export type MysqlConnectPayload = {
+export type MysqlConnectPayload = EditFields & {
   driver: "mysql";
   name: string;
   host: string;
@@ -57,7 +71,7 @@ export type MysqlConnectPayload = {
   sslMode?: string;
 };
 
-export type RedisConnectPayload = {
+export type RedisConnectPayload = EditFields & {
   driver: "redis";
   name: string;
   host: string;
@@ -68,7 +82,7 @@ export type RedisConnectPayload = {
   ssh?: SshTunnelForm;
 };
 
-export type MongoConnectPayload = {
+export type MongoConnectPayload = EditFields & {
   driver: "mongodb";
   name: string;
   host: string;
@@ -82,7 +96,7 @@ export type MongoConnectPayload = {
 
 /// #2395: the extension-driver connect payload — the minimal field set
 /// the runtime's ensureConnected consumes.
-export type ExtensionDriverConnectPayload = {
+export type ExtensionDriverConnectPayload = EditFields & {
   driverId: string;
   extensionId: string;
   name: string;
@@ -148,6 +162,25 @@ const CATEGORY_ITEMS: { id: Category; label: string }[] = [
 
 /** Flutter: dialog owns dismiss via Navigator.pop — we mirror with v-model. */
 const open = defineModel<boolean>("open", { required: true });
+
+/* #2103: the connection being edited — non-null opens the dialog straight
+   into the driver's form, prefilled (Flutter promptEditConnection: the
+   create and the edit forms are ONE form; only the write path differs).
+   Type-only import — the dialog gains no runtime dependency on the store. */
+const props = defineProps<{
+  initial?: LiveConnection | null;
+}>();
+
+const editMode = computed(() => props.initial != null);
+/** Header verb — "New PostgreSQL Connection" ↔ "Edit PostgreSQL Connection". */
+const titleVerb = computed(() => (editMode.value ? "Edit" : "New"));
+
+/** #2103: the edit-mode fields ride the same connect event — the id makes
+ * `profiles_connect_*` update the existing profile instead of creating. */
+function editFields(): EditFields {
+  const c = props.initial;
+  return c ? { id: c.id, folderId: c.folderId ?? null } : {};
+}
 
 const overlayRef = ref<HTMLElement | null>(null);
 useFocusTrap(() => open.value, overlayRef);
@@ -336,7 +369,12 @@ function reset() {
 }
 
 function sshPayload(): SshTunnelForm | undefined {
-  return ssh.value.enabled ? { ...ssh.value } : undefined;
+  if (ssh.value.enabled) return { ...ssh.value };
+  /* #2103: an edit must persist an explicit "SSH off" — undefined would
+     let the connect command's ssh_enabled tri-state keep the persisted
+     `true` and the toggle would never stick. A create keeps the old
+     contract (undefined = the fresh profile's default false). */
+  return props.initial ? { ...ssh.value, enabled: false } : undefined;
 }
 
 function requireSshValid(): boolean {
@@ -348,8 +386,70 @@ function requireSshValid(): boolean {
   return false;
 }
 
+/* #2103: the edit prefill — the same form as a create, loaded from the
+   live row (the profile's non-secret half). Secrets never render: the
+   password field opens BLANK and a blank submit keeps the saved one
+   (Flutter mergeSecretsForConnectionUpdate); the SSH form rehydrates
+   through `profiles_bastion_form`, whose payload carries the keyring
+   secret back (#2150). */
+async function prefillEdit(conn: LiveConnection) {
+  reset();
+  name.value = conn.name;
+  password.value = "";
+  error.value = null;
+  switch (conn.driver) {
+    case "sqlite":
+      step.value = "sqlite";
+      path.value = conn.path;
+      readOnly.value = conn.readOnly === true;
+      break;
+    case "postgres":
+    case "mysql":
+      step.value = conn.driver === "postgres" ? "postgres" : "mysql";
+      host.value = conn.host;
+      port.value = String(conn.port);
+      database.value = conn.database;
+      user.value = conn.user;
+      sslMode.value = conn.sslMode ?? "prefer";
+      break;
+    case "redis":
+      step.value = "redis";
+      host.value = conn.host;
+      port.value = String(conn.port);
+      database.value = String(conn.database);
+      user.value = conn.user ?? "";
+      break;
+    case "mongo":
+      step.value = "mongo";
+      host.value = conn.host;
+      port.value = String(conn.port);
+      database.value = conn.database;
+      user.value = conn.user ?? "";
+      // authSource is not a profile column (#2396 kept it out of the
+      // wire) — the form's canonical default, as ensureConnected dials.
+      authSource.value = "admin";
+      break;
+  }
+  if (conn.sshEnabled === true) {
+    try {
+      const form = await profilesBastionForm(conn.id);
+      if (form) ssh.value = { ...form, enabled: true };
+    } catch {
+      // The reconstruction failed — the empty form stays; the save gate
+      // asks for the bastion secret again (#2133 idiom).
+    }
+  }
+  await nextTick();
+  nameEl.value?.focus();
+}
+
 watch(open, async (v) => {
   if (!v) return;
+  const initial = props.initial;
+  if (initial) {
+    await prefillEdit(initial);
+    return;
+  }
   reset();
   void loadExtensionDrivers();
   await nextTick();
@@ -522,6 +622,7 @@ function submitSqlite() {
     name: n,
     path: p,
     readOnly: readOnly.value,
+    ...editFields(),
   });
 }
 
@@ -552,6 +653,7 @@ function submitPostgres() {
     password: password.value,
     ssh: sshPayload(),
     sslMode: sslMode.value,
+    ...editFields(),
   });
 }
 
@@ -588,6 +690,7 @@ function submitRedis() {
     username: user.value.trim(),
     password: password.value,
     ssh: sshPayload(),
+    ...editFields(),
   });
 }
 
@@ -618,6 +721,7 @@ function submitExtension() {
     user: u,
     password: password.value,
     safeMode: safeMode.value,
+    ...editFields(),
   });
 }
 
@@ -647,6 +751,7 @@ function submitMongo() {
     password: password.value,
     authSource: authSource.value.trim() || "admin",
     ssh: sshPayload(),
+    ...editFields(),
   });
 }
 
@@ -677,6 +782,7 @@ function submitMysql() {
     password: password.value,
     ssh: sshPayload(),
     sslMode: sslMode.value,
+    ...editFields(),
   });
 }
 
@@ -716,7 +822,8 @@ function onKey(e: KeyboardEvent) {
   if (!open.value) return;
   if (e.key === "Escape") {
     e.preventDefault();
-    if (step.value !== "pick") goBack();
+    // #2103: an edit has no pick step to retreat to — Escape closes.
+    if (step.value !== "pick" && !editMode.value) goBack();
     else dismiss();
   } else if (e.key === "Enter") {
     // Enter confirms the step — bare or with Ctrl/Cmd. A focused
@@ -890,7 +997,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       aria-labelledby="ncd-sqlite-title"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-sqlite-title">New SQLite Connection</h2>
+        <h2 id="ncd-sqlite-title">{{ titleVerb }} SQLite Connection</h2>
         <p class="sub">Connect to a local SQLite database file.</p>
       </header>
 
@@ -927,7 +1034,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </div>
 
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
@@ -953,7 +1061,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       aria-labelledby="ncd-pg-title"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-pg-title">New PostgreSQL Connection</h2>
+        <h2 id="ncd-pg-title">{{ titleVerb }} PostgreSQL Connection</h2>
         <p class="sub">Connect to a PostgreSQL server.</p>
       </header>
 
@@ -997,6 +1105,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p class="hint-inline">
           Password is stored in the OS keyring (not in the profile database).
         </p>
+        <!-- #2103: the edit form never renders the stored secret — a blank
+             submit keeps it (Flutter mergeSecretsForConnectionUpdate). -->
+        <p v-if="editMode" class="hint-inline">
+          Leave the password blank to keep the saved one.
+        </p>
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
@@ -1016,7 +1129,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </div>
 
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
@@ -1043,7 +1157,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       data-testid="mysql-connect-form"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-mysql-title">New MySQL Connection</h2>
+        <h2 id="ncd-mysql-title">{{ titleVerb }} MySQL Connection</h2>
         <p class="sub">Connect to a MySQL / MariaDB server.</p>
       </header>
 
@@ -1087,6 +1201,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p class="hint-inline">
           Password is stored in the OS keyring (not in the profile database).
         </p>
+        <!-- #2103: the edit form never renders the stored secret — a blank
+             submit keeps it (Flutter mergeSecretsForConnectionUpdate). -->
+        <p v-if="editMode" class="hint-inline">
+          Leave the password blank to keep the saved one.
+        </p>
         <label class="field">
           <span>SSL mode</span>
           <select v-model="sslMode" data-testid="ssl-mode">
@@ -1106,7 +1225,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </div>
 
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
@@ -1132,7 +1252,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       aria-labelledby="ncd-redis-title"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-redis-title">New Redis Connection</h2>
+        <h2 id="ncd-redis-title">{{ titleVerb }} Redis Connection</h2>
         <p class="sub">Connect to a Redis server (SCAN / GET / SET).</p>
       </header>
       <div class="body form-body">
@@ -1170,11 +1290,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             placeholder="optional"
           />
         </label>
+        <!-- #2103: blank keeps the saved secret on an edit. -->
+        <p v-if="editMode" class="hint-inline">
+          Leave the password blank to keep the saved one.
+        </p>
         <SshTunnelSection v-model="ssh" :target-host="host" :target-port="port" />
         <p v-if="error" class="err">{{ error }}</p>
       </div>
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
@@ -1200,7 +1325,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       aria-labelledby="ncd-mongo-title"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-mongo-title">New MongoDB Connection</h2>
+        <h2 id="ncd-mongo-title">{{ titleVerb }} MongoDB Connection</h2>
         <p class="sub">Connect to MongoDB (list collections + find).</p>
       </header>
       <div class="body form-body">
@@ -1238,6 +1363,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             placeholder="optional"
           />
         </label>
+        <!-- #2103: blank keeps the saved secret on an edit. -->
+        <p v-if="editMode" class="hint-inline">
+          Leave the password blank to keep the saved one.
+        </p>
         <label>
           Auth source
           <input v-model="authSource" type="text" autocomplete="off" />
@@ -1246,7 +1375,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="error" class="err">{{ error }}</p>
       </div>
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
@@ -1276,7 +1406,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       data-testid="ncd-extension-form"
     >
       <header class="hdr form-hdr">
-        <h2 id="ncd-ext-title">New {{ selectedLabel }} Connection</h2>
+        <h2 id="ncd-ext-title">{{ titleVerb }} {{ selectedLabel }} Connection</h2>
         <p class="sub">Connect to a {{ selectedLabel }} server.</p>
       </header>
 
@@ -1312,7 +1442,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <p v-if="error" class="err">{{ error }}</p>
       </div>
       <footer>
-        <QueryaButton variant="ghost" size="lg" @click="goBack">
+        <!-- #2103: an edit has no driver-picker step to retreat to. -->
+        <QueryaButton v-if="!editMode" variant="ghost" size="lg" @click="goBack">
           Back
         </QueryaButton>
         <QueryaButton variant="ghost" size="lg" @click="dismiss">
