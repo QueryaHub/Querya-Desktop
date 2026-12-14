@@ -10,9 +10,11 @@ import {
   profilesBastionForm,
   profilesDelete,
   profilesList,
+  profilesSetPassword,
   profilesUpsert,
   type ConnectionProfile,
 } from "../api/connection";
+import { extDriverStart } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
 import {
@@ -182,7 +184,9 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
     const defaultPort = p.driver === "mysql" ? 3306 : 5432;
     return {
       id: p.id,
-      driver: p.driver,
+      // The widened driver union (string & {}) defeats literal
+      // narrowing — the branch above pinned it (#2395).
+      driver: p.driver as "postgres" | "mysql",
       name: p.name,
       host,
       port: p.port != null ? Number(p.port) : defaultPort,
@@ -871,6 +875,63 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
   }
 
+  /// #2395: an extension-driver connection — upsert the profile with the
+  /// driver id + extension id + the options bag, save the password to the
+  /// keyring, and start the driver session (the runtime's
+  /// ensureConnected). The tree/sidebar wiring for driver connections is
+  /// #2396's surface — the profile persists until then.
+  async function connectExtensionDriver(opts: {
+    driverId: string;
+    extensionId: string;
+    name: string;
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    password?: string | null;
+    folderId?: string | null;
+    safeMode?: boolean | null;
+    id?: string | null;
+  }) {
+    const status = useShellStatusStore();
+    const now = String(Math.floor(Date.now() / 1000));
+    const profile: ConnectionProfile = {
+      id: opts.id ?? `conn-${crypto.randomUUID()}`,
+      driver: opts.driverId,
+      name:
+        opts.name.trim() ||
+        `${opts.user}@${opts.host}:${opts.port}`,
+      host: opts.host,
+      port: opts.port,
+      username: opts.user,
+      database_name: opts.database,
+      extension_id: opts.extensionId,
+      driver_options:
+        opts.safeMode == null
+          ? null
+          : JSON.stringify({ safeMode: opts.safeMode }),
+      folder_id: opts.folderId ?? null,
+      sort_order: 0,
+      created_at: now,
+      updated_at: now,
+      read_only: false,
+    };
+    status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
+    try {
+      const saved = await profilesUpsert(profile);
+      if (opts.password) {
+        await profilesSetPassword(saved.id, opts.password);
+        sessionPasswords.set(saved.id, opts.password);
+      }
+      await extDriverStart(saved.id);
+      status.setDone(`Connected · ${saved.name}`);
+      return saved;
+    } catch (err) {
+      status.setError(formatConnectionError(err));
+      throw err;
+    }
+  }
+
   async function ensureConnected(id: string, initiatingGen?: number) {
     const conn = byId.get(id);
     if (!conn || conn.mock) return conn ?? null;
@@ -1231,6 +1292,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     launchDemo,
     connectSqlite,
     connectPostgres,
+    connectExtensionDriver,
     connectMysql,
     connectRedis,
     connectMongo,

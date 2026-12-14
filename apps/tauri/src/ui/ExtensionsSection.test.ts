@@ -46,6 +46,8 @@ const INSTALLED: InstalledExtension = {
   version: "1.0.0",
   path: "/home/u/.querya/extensions/querya.old-ext",
   executable: "/home/u/.querya/extensions/querya.old-ext/bin",
+  spawns: true,
+  type: "script",
   sduiPanels: false,
   commands: [],
   source: "install",
