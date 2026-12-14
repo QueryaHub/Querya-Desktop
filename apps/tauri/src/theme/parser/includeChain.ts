@@ -18,7 +18,10 @@
  * - cycle: a file already on the chain ends resolution — the layers merged
  *   so far are kept, never an infinite loop;
  * - missing include: a per-entry skip reason (`Include not found: "…"`),
- *   never a crash (the M5 drop-reason culture).
+ *   never a crash (the M5 drop-reason culture);
+ * - containment (#2441): an include that resolves OUTSIDE the themes root
+ *   — a `..` walk or an absolute path past it — is a per-entry skip reason
+ *   (`Include outside themes root: "…"`), never a read.
  */
 import { stripJsonc } from "./jsonc";
 
@@ -38,15 +41,24 @@ export type IncludeChainResult =
  * Resolves the `include` chain rooted at (`path`, `raw`) and returns the
  * merged document as JSON. Layers: the including theme first, each include
  * resolved relative to the file that declares it.
+ *
+ * `rootDir` is the themes root: an include that resolves OUTSIDE it (a
+ * `..` walk or an absolute path past the root) ends the chain with a
+ * per-entry skip reason instead of reading the file (#2441 containment).
  */
 export async function resolveThemeIncludes(
   path: string,
   raw: string,
   readFile: ThemeFileReader,
+  rootDir: string,
   maxDepth: number = INCLUDE_MAX_DEPTH,
 ): Promise<IncludeChainResult> {
   const root = decodeLayer(path, raw);
   if (!root.ok) return root;
+  const rootPrefix = normalizePath(rootDir);
+  const rootBoundary = rootPrefix.endsWith("/")
+    ? rootPrefix
+    : `${rootPrefix}/`;
 
   // layers[0] is the including theme; later entries are deeper bases.
   const layers: Record<string, unknown>[] = [root.root];
@@ -63,7 +75,14 @@ export async function resolveThemeIncludes(
     // layers first, so the LAST listed entry ends up on top (later
     // entries override earlier, the including theme overrides all).
     for (const inc of [...includes].reverse()) {
-      const resolved = joinIncludePath(baseDir, inc);
+      const resolved = joinIncludePath(rootBoundary, baseDir, inc);
+      if (resolved === null) {
+        // #2441 containment: outside the themes root — never read.
+        return {
+          ok: false,
+          reason: `Include outside themes root: "${inc}"`,
+        };
+      }
       if (visited.has(resolved)) continue; // cycle guard: revisit ends it
       const content = await readFile(resolved).catch(() => null);
       if (content === null) {
@@ -136,12 +155,23 @@ function includeList(root: Record<string, unknown>): readonly string[] {
 /**
  * Resolve one include against the declaring file's directory and
  * normalize (`.`/`..` collapse, separators unified) — the read path AND
- * the cycle-guard key.
+ * the cycle-guard key. Returns null when the result escapes the themes
+ * root (`rootBoundary`, a normalized rootDir WITH its trailing slash),
+ * so containment happens before any read (#2441). Containment is LEXICAL
+ * (the same normalizePath as the cycle-guard key): a symlink inside the
+ * root that points past it still reads through — shortcut: no
+ * canonicalize, fine while includes come from quasi-trusted user themes
+ * on a local fs; upgrade if a symlinked include ever matters.
  */
-function joinIncludePath(fromPath: string, include: string): string {
+function joinIncludePath(
+  rootBoundary: string,
+  fromPath: string,
+  include: string,
+): string | null {
   const abs =
     include.startsWith("/") || /^[A-Za-z]:[\\/]/.test(include);
-  return normalizePath(abs ? include : dirOf(fromPath) + include);
+  const resolved = normalizePath(abs ? include : dirOf(fromPath) + include);
+  return resolved.startsWith(rootBoundary) ? resolved : null;
 }
 
 function dirOf(path: string): string {
