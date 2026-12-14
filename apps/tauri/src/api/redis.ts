@@ -86,6 +86,8 @@ export async function profilesConnectRedis(opts: {
   database?: string | null;
   username?: string | null;
   password?: string | null;
+  /** Canonical TLS mode (#2020 vocabulary); `null` keeps the persisted one. */
+  sslMode?: string | null;
   folderId?: string | null;
   id?: string | null;
   tunnelHost?: string | null;
@@ -101,6 +103,7 @@ export async function profilesConnectRedis(opts: {
       database: opts.database ?? null,
       username: opts.username ?? null,
       password: opts.password ?? null,
+      sslMode: opts.sslMode ?? null,
       folderId: opts.folderId ?? null,
       tunnelHost: opts.tunnelHost ?? null,
       tunnelPort: opts.tunnelPort ?? null,

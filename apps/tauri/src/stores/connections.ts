@@ -641,6 +641,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     database?: string | null;
     username?: string | null;
     password?: string | null;
+    /** #2101: canonical TLS mode; absent keeps the persisted one. */
+    sslMode?: string | null;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -688,6 +690,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: opts.database ?? "0",
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
+        sslMode: opts.sslMode ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
@@ -745,6 +748,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     username?: string | null;
     password?: string | null;
     authSource?: string | null;
+    /** #2101: canonical TLS mode; absent keeps the persisted one. */
+    sslMode?: string | null;
     folderId?: string | null;
     id?: string | null;
     ssh?: SshTunnelForm | null;
@@ -793,6 +798,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         username: opts.username ?? null,
         password: effectivePassword(opts.password),
         authSource: opts.authSource ?? null,
+        sslMode: opts.sslMode ?? null,
         folderId: opts.folderId ?? null,
         id: opts.id ?? null,
       });
