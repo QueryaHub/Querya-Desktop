@@ -87,8 +87,8 @@ pub fn import_theme_bytes(
     bytes: &[u8],
     source_file_name: Option<&str>,
 ) -> Result<ThemeEntry, String> {
-    let raw =
-        String::from_utf8(bytes.to_vec()).map_err(|e| format!("theme file is not UTF-8: {e}"))?;
+    let raw = String::from_utf8(bytes.to_vec())
+        .map_err(|e| format!("theme file is not UTF-8: {e}"))?;
     let source_name = source_file_name.unwrap_or("theme.json");
 
     let scanned = inspect(&raw, source_name)?;
@@ -97,7 +97,8 @@ pub fn import_theme_bytes(
         return Err("Theme file has no \"colors\" section to import.".to_owned());
     }
 
-    std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    std::fs::create_dir_all(root)
+        .map_err(|e| format!("{}: {e}", root.display()))?;
     let existing = super::registry::scan_directory(root);
 
     // Content-hash dedupe: the identical file is already installed.
@@ -180,7 +181,8 @@ pub fn import_theme_file(
     if !source.is_file() {
         return Err(format!("theme file not found: {}", source.display()));
     }
-    let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let bytes =
+        std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
     import_theme_bytes(&root, &bytes, source_file_name)
 }
 
@@ -218,8 +220,8 @@ mod tests {
     #[test]
     fn a_custom_theme_copies_under_its_safe_id() {
         let dir = tmp_dir("custom");
-        let entry =
-            import_theme_bytes(&dir, CUSTOM.as_bytes(), Some("picked.json")).expect("import");
+        let entry = import_theme_bytes(&dir, CUSTOM.as_bytes(), Some("picked.json"))
+            .expect("import");
         assert_eq!(entry.file_name, "q.dark.json");
         assert_eq!(entry.id, "q.dark");
         assert!(dir.join("q.dark.json").is_file());
@@ -229,8 +231,8 @@ mod tests {
     #[test]
     fn a_vscode_theme_copies_under_its_slugged_name() {
         let dir = tmp_dir("vscode");
-        let entry =
-            import_theme_bytes(&dir, VSCODE.as_bytes(), Some("My Theme.json")).expect("import");
+        let entry = import_theme_bytes(&dir, VSCODE.as_bytes(), Some("My Theme.json"))
+            .expect("import");
         assert_eq!(entry.file_name, "my-theme.json");
         assert_eq!(entry.name, "My Theme");
         std::fs::remove_dir_all(&dir).ok();
@@ -241,7 +243,8 @@ mod tests {
         // The name drives the slug (Flutter parity); the SOURCE only
         // contributes the extension and the stem fallback.
         let dir = tmp_dir("jsonc");
-        let entry = import_theme_bytes(&dir, VSCODE.as_bytes(), Some("t.jsonc")).expect("import");
+        let entry =
+            import_theme_bytes(&dir, VSCODE.as_bytes(), Some("t.jsonc")).expect("import");
         assert_eq!(entry.file_name, "my-theme.jsonc");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -273,10 +276,7 @@ mod tests {
         assert_eq!(second.id, "q.dark-2");
         assert_eq!(second.file_name, "q.dark-2.json");
         let landed = std::fs::read_to_string(dir.join("q.dark-2.json")).unwrap();
-        assert!(
-            landed.contains("\"q.dark-2\""),
-            "the id is rewritten: {landed}"
-        );
+        assert!(landed.contains("\"q.dark-2\""), "the id is rewritten: {landed}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -303,10 +303,7 @@ mod tests {
         assert!(err.contains("Invalid JSON"), "{err}");
         let err = import_theme_bytes(&dir, b"\xff\xfe", Some("bin.json")).unwrap_err();
         assert!(err.contains("not UTF-8"), "{err}");
-        assert!(
-            std::fs::read_dir(&dir).unwrap().next().is_none(),
-            "nothing written"
-        );
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing written");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -334,7 +331,8 @@ mod tests {
         let dotted = r#"{"schema":"querya.theme.v1","id":".dotted","name":"Dotted","type":"dark"}"#;
         let entry = import_theme_bytes(&dir, dotted.as_bytes(), Some("a.json")).expect("import");
         assert_eq!(entry.file_name, "dotted.json");
-        let all_dots = r#"{"schema":"querya.theme.v1","id":"...","name":"All dots","type":"dark"}"#;
+        let all_dots =
+            r#"{"schema":"querya.theme.v1","id":"...","name":"All dots","type":"dark"}"#;
         let entry2 =
             import_theme_bytes(&dir, all_dots.as_bytes(), Some("b.json")).expect("import2");
         assert_eq!(entry2.file_name, "theme.json");
