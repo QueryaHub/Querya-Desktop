@@ -279,6 +279,10 @@ export type ConnectionTestConfig =
       user: string;
       password?: string | null;
       ssl_mode?: string | null;
+      /** #2103: the edited row's id — a blank password means "the saved
+       * one", and the backend resolves the keyring slot by this id
+       * (Flutter secretsForConnectionTest parity). */
+      id?: string | null;
     }
   | {
       driver: "mysql";
@@ -288,6 +292,7 @@ export type ConnectionTestConfig =
       user: string;
       password?: string | null;
       ssl_mode?: string | null;
+      id?: string | null;
     }
   | {
       driver: "redis";
@@ -296,6 +301,7 @@ export type ConnectionTestConfig =
       password?: string | null;
       username?: string | null;
       db?: number;
+      id?: string | null;
     }
   | {
       driver: "mongo";
@@ -305,6 +311,7 @@ export type ConnectionTestConfig =
       username?: string | null;
       password?: string | null;
       auth_source?: string | null;
+      id?: string | null;
     };
 
 /** #2101: the Test Connection outcome — success with the round-trip

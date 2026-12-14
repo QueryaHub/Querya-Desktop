@@ -251,6 +251,16 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
     });
   });
 
+  it("the Test Connection rides the row id — the backend resolves the saved secret (#2103)", async () => {
+    vi.mocked(dbTestConnection).mockResolvedValue({ ok: true, latencyMs: 5 });
+    await openEditing(PG);
+    q<HTMLButtonElement>('[data-testid="ncd-pg-test"]').click();
+    await flushPromises();
+    expect(dbTestConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ driver: "postgres", id: "pg1" }),
+    );
+  });
+
   it("rehydrates the SSH bastion form from the persisted payload", async () => {
     vi.mocked(profilesBastionForm).mockResolvedValue(BASTION);
     await openEditing({ ...PG, sshEnabled: true });
