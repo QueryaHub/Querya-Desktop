@@ -43,13 +43,18 @@ export const SUGGESTION_CAP = 15;
 export const HISTORY_CAP = 200;
 
 /** Splits a command line into arguments while respecting quotes and
- * escapes (Flutter `parseRedisCliCommand` parity). */
+ * escapes (Flutter `parseRedisCliCommand` parity). One differential the
+ * port fixes (review round): an explicitly quoted empty token survives —
+ * `SET a ""` yields the empty argument instead of dropping it, because
+ * a whitespace gap with an empty buffer cannot otherwise tell `""` from
+ * a plain space run. */
 export function parseCliCommand(input: string): string[] {
   const args: string[] = [];
   let buffer = "";
   let inDoubleQuote = false;
   let inSingleQuote = false;
   let escaped = false;
+  let sawQuote = false;
 
   for (const char of input) {
     if (escaped) {
@@ -63,22 +68,30 @@ export function parseCliCommand(input: string): string[] {
     }
     if (char === '"' && !inSingleQuote) {
       inDoubleQuote = !inDoubleQuote;
+      sawQuote = true;
       continue;
     }
     if (char === "'" && !inDoubleQuote) {
       inSingleQuote = !inSingleQuote;
+      sawQuote = true;
       continue;
     }
     if (char.trim() === "" && !inDoubleQuote && !inSingleQuote) {
       if (buffer !== "") {
         args.push(buffer);
         buffer = "";
+      } else if (sawQuote) {
+        // The quoted-empty region ended at whitespace: `""` is an arg.
+        args.push("");
       }
+      sawQuote = false;
       continue;
     }
     buffer += char;
+    sawQuote = false;
   }
   if (buffer !== "") args.push(buffer);
+  else if (sawQuote) args.push("");
   return args;
 }
 

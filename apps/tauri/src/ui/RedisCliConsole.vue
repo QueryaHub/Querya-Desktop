@@ -256,11 +256,19 @@ async function submit() {
 
   executing.value = true;
   try {
-    if (args[0]!.toUpperCase() === "SELECT" && args.length > 1) {
-      const target = Number.parseInt(args[1]!, 10);
-      if (Number.isInteger(target) && target >= 0) cliDb.value = target;
-    }
     const result = await redisExec(props.connectionId, args, cliDb.value);
+    // SELECT tracking — only after a non-error reply (review round): a
+    // rejected `SELECT 99` must not move the console off its db, and a
+    // loose parseInt would accept `3abc` as 3. The server-side socket
+    // and the tracked db then agree on every later command.
+    if (
+      args[0]!.toUpperCase() === "SELECT" &&
+      args.length > 1 &&
+      /^\d+$/.test(args[1]!) &&
+      !result.isError
+    ) {
+      cliDb.value = Number.parseInt(args[1]!, 10);
+    }
     pushEntry({
       command: raw,
       database: cliDb.value,
