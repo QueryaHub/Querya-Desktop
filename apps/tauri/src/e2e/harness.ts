@@ -187,6 +187,9 @@ export function createBackend() {
       case "plugin:event|unlisten":
       case "plugin:event|emit":
         return undefined;
+      /* --- TitleBar's window chrome probes ---------------------------- */
+      case "plugin:window|is_maximized":
+        return false;
 
       /* --- schema / browse ------------------------------------------ */
       case "db_list_children":
@@ -409,6 +412,13 @@ export function installDomStubs() {
       callbacks.set(callback, (callbacks.size + 1).toString());
       return callbacks.get(callback)!;
     },
+  };
+  // The event plugin's own internals — _unlisten() reads unregisterListener
+  // off window when the listener's component unmounts (the real webview
+  // injects it; jsdom has neither).
+  (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => undefined,
+    registerListener: () => undefined,
   };
   // The shell/folders/preferences stores read localStorage at setup —
   // the ConnectionsPanel.test.ts precedent supplies an in-memory stand-in
