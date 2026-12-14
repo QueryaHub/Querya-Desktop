@@ -1119,6 +1119,9 @@ export const useConnectionsStore = defineStore("connections", () => {
         database: conn.database ?? "0",
         username: conn.user ?? null,
         password,
+        // #2415: the row's canonical mode (from profile.ssl_mode) rides
+        // the reconnect — the session layer raises TLS from it.
+        sslMode: conn.sslMode ?? null,
         folderId: conn.folderId,
         id: conn.id,
         ssh: sshForm,
@@ -1135,6 +1138,8 @@ export const useConnectionsStore = defineStore("connections", () => {
         username: conn.user ?? null,
         password,
         authSource: "admin",
+        // #2415: the row's canonical mode rides the reconnect.
+        sslMode: conn.sslMode ?? null,
         folderId: conn.folderId,
         id: conn.id,
         ssh: sshForm,
