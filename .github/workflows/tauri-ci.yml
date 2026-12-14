@@ -245,7 +245,10 @@ jobs:
           test -n "$APPIMAGE" && test -n "$APPDIR"
           BEFORE=$(stat -c%s "$APPIMAGE")
           TRIMMED="${APPIMAGE%.AppImage}.trimmed.AppImage"
-          apps/tauri/scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
+          # The workflow default working-directory is apps/tauri — the
+          # script path must be relative to THAT, not the repo root (the
+          # root-relative form 404'd the step: exit 127 since #2051).
+          scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
           AFTER=$(stat -c%s "$TRIMMED")
           echo "AppImage: $BEFORE → $AFTER bytes"
           # The encoder libs + duplicate soname chains are ~35 MB
