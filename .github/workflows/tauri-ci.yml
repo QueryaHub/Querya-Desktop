@@ -236,7 +236,9 @@ jobs:
 
       - name: Install Linux WebKit / bundler deps
         # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
-        timeout-minutes: 15
+        # 15 → 25 for symmetry with the rust job (#2431): same package set
+        # (~120 pkgs, webkit ~25.7 MB, ~150 MB via the slow azure mirror).
+        timeout-minutes: 25
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
