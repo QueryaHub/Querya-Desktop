@@ -38,6 +38,20 @@ describe("parseCliCommand (#2089)", () => {
   it("an empty line parses to no args", () => {
     expect(parseCliCommand("   ")).toEqual([]);
   });
+
+  it("keeps an explicitly quoted empty token (review differential)", () => {
+    // `SET a ""` must yield the empty argument — a whitespace gap with
+    // an empty buffer cannot otherwise tell `""` from a plain space run.
+    expect(parseCliCommand('SET a ""')).toEqual(["SET", "a", ""]);
+    expect(parseCliCommand('MSET "" 1 "" 2')).toEqual([
+      "MSET",
+      "",
+      "1",
+      "",
+      "2",
+    ]);
+    expect(parseCliCommand("SET a ''")).toEqual(["SET", "a", ""]);
+  });
 });
 
 describe("checkCliDangerousCommand (#2089)", () => {
