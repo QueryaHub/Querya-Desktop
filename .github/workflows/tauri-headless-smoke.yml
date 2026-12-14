@@ -10,6 +10,8 @@ on:
   pull_request:
     paths:
       - scripts/dev/tauri_headless_app.sh
+      - scripts/dev/tauri_headless_mcp_check.sh
+      - scripts/dev/mcp_stdio_check.py
       - apps/tauri/src-tauri/**
       - apps/tauri/src-tauri/tauri.conf.json
       - .github/workflows/tauri-headless-smoke.yml
@@ -86,6 +88,18 @@ jobs:
             --screenshot build/tauri-headless/screenshot.png \
             --log build/tauri-headless/app.log \
             --wait 90 --keep 5
+
+      - name: MCP end to end under Xvfb
+        # headless-smoke.yml's pattern: the same check family, the Tauri
+        # twin. The shim is the release build's own querya-mcp bin (cargo
+        # build --release builds every declared [[bin]]).
+        run: |
+          mkdir -p build/tauri-headless
+          scripts/dev/tauri_headless_mcp_check.sh \
+            --mcp apps/tauri/src-tauri/target/release/querya-mcp \
+            --binary apps/tauri/src-tauri/target/release \
+            --log build/tauri-headless/mcp-app.log \
+            --wait 90
 
       - name: Keep the screenshot and the log
         if: always()

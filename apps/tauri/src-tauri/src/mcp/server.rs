@@ -1,8 +1,8 @@
 //! MCP tools: `list_connections` and `run_query` over the live ConnectionManager.
 
 use crate::connection::{
-    assert_read_only, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    DriverKind, QueryEvent,
+    assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
+    ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -68,6 +68,144 @@ impl QueryaMcpServer {
             tool_router: Self::tool_router(),
         }
     }
+
+    /// Every table/view/matview node of a connection — scoped to the
+    /// connection's own database (run_query parity: an MCP call never
+    /// reaches another database), descending through the intermediate
+    /// levels (sqlite is schema → tables; pg is database → "Schemas (N)"
+    /// group → schema → folder → tables; mysql is database-schema →
+    /// tables; the Extension/Foreign-data tool rows are leaves).
+    ///
+    /// Cost model (#2372 review): every `list_children` is one catalog
+    /// scan — the same lazy per-node cost the UI tree pays on expansion;
+    /// there is no provider-side cache that could go stale across Refresh.
+    /// A subtree that fails to list is skipped with a note instead of
+    /// poisoning the whole call; a failing ROOT reports, so a dead
+    /// connection errors instead of listing nothing.
+    fn table_nodes(&self, id: &ConnectionId) -> Result<Vec<SqlObjectNode>, String> {
+        if !self.registry.is_connected(id) {
+            return Err(format!("connection not found or not connected: {id}"));
+        }
+        // The database dimension exists on pg (Database nodes at the root,
+        // relations carry their database) and on mysql (the root Schema
+        // nodes ARE the server's databases); sqlite is a single file.
+        // mysql compares its identifiers case-insensitively (the database
+        // collation), pg does not.
+        let (own_database, mysql_names) = match self
+            .registry
+            .with_postgres(id, |s| Ok(s.database().to_owned()))
+        {
+            Ok(database) => (Some(database), false),
+            Err(_) => match self
+                .registry
+                .with_mysql(id, |s| Ok(s.database().to_owned()))
+            {
+                Ok(database) => (Some(database), true),
+                Err(_) => (None, false),
+            },
+        };
+        let same_db = |a: &str, b: &str| {
+            if mysql_names {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
+        // A root that does not expose the own database (pg hides template
+        // databases; a catalog hiccup can hide anything) descends into it
+        // by its node id directly — the trees list any database's
+        // children, exposed roots or not — instead of widening the walk to
+        // every database and silently losing the own one.
+        let mut direct_root: Option<String> = None;
+        if let Some(own) = own_database.as_deref() {
+            let roots = self
+                .registry
+                .list_children(id, None)
+                .map_err(|e| e.to_string())?;
+            if !roots.iter().any(|node| same_db(&node.name, own)) {
+                eprintln!(
+                    "mcp schema walk: {own} is not in the root listing — \
+                     descending into it directly"
+                );
+                direct_root = Some(if mysql_names {
+                    schema_id(DriverKind::Mysql, None, own)
+                } else {
+                    database_id(DriverKind::Postgres, own)
+                });
+            }
+        }
+        let mut out = Vec::new();
+        let mut stack: Vec<Option<String>> = vec![None];
+        if let Some(direct) = direct_root.clone() {
+            stack.push(Some(direct));
+        }
+        while let Some(parent) = stack.pop() {
+            let children = match self.registry.list_children(id, parent.as_deref()) {
+                Ok(children) => children,
+                Err(e) if parent.is_none() => return Err(e.to_string()),
+                Err(e) => {
+                    eprintln!("mcp schema walk: skipping {parent:?}: {e}");
+                    continue;
+                }
+            };
+            for node in children {
+                match node.kind {
+                    SqlObjectKind::Table
+                    | SqlObjectKind::View
+                    | SqlObjectKind::MaterializedView => {
+                        // The database filter applies where the tree
+                        // carries one (pg only); flat trees (sqlite/mysql)
+                        // were scoped at their root level already.
+                        let scoped = match node.database.as_deref() {
+                            Some(d) => own_database.as_deref().is_none_or(|own| d == own),
+                            None => true,
+                        };
+                        if scoped {
+                            out.push(node);
+                        }
+                    }
+                    // The root's top-level nodes are the scoping level:
+                    // pg's databases, mysql's per-database Schema rows,
+                    // matched with the driver's own case semantics. With
+                    // a direct fallback the own database is reached by
+                    // its node id, and no root node is in scope.
+                    SqlObjectKind::Database | SqlObjectKind::Schema if parent.is_none() => {
+                        let keep = match own_database.as_deref() {
+                            Some(own) => same_db(&node.name, own),
+                            None => true,
+                        };
+                        if keep && direct_root.is_none() {
+                            stack.push(Some(node.id));
+                        }
+                    }
+                    SqlObjectKind::Database
+                    | SqlObjectKind::Schema
+                    | SqlObjectKind::Schemas
+                    | SqlObjectKind::Folder => stack.push(Some(node.id)),
+                    _ => {}
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ConnectionArgs {
+    /// Connection id from `list_connections`.
+    connection_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct TableArgs {
+    /// Connection id from `list_connections`.
+    connection_id: String,
+    /// Table name from `list_tables`.
+    table: String,
+    /// Schema from `list_tables` — disambiguates same-named relations
+    /// under several schemas (pg/mysql); omit to take the first match.
+    #[serde(default)]
+    schema: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -76,6 +214,22 @@ struct RunQueryArgs {
     connection_id: String,
     /// Single read-only SQL statement.
     sql: String,
+}
+
+#[derive(Debug, Serialize)]
+struct McpTableInfo {
+    name: String,
+    /// The schema the relation lives in when the tree knows one (sqlite:
+    /// `main`); lets `describe_table` resolve a same-named relation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
+    /// The pg database the relation belongs to (#2109 tree level).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
+    /// `"view"` / `"materialized_view"`; plain tables omit the key
+    /// (Flutter `McpTableSummary.toJson` parity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,6 +281,66 @@ impl QueryaMcpServer {
             });
         }
         ok_json(&out)
+    }
+
+    // #2372: the two schema tools the headless MCP check asserts (the full
+    // Flutter-parity shapes — column counts, indexes, foreign keys — and
+    // the remaining batch are #2097's).
+    #[tool(
+        description = "List the tables, views and materialized views of a connection's database (name, schema, database; views carry \"kind\")."
+    )]
+    fn list_tables(
+        &self,
+        Parameters(args): Parameters<ConnectionArgs>,
+    ) -> Result<CallToolResult, String> {
+        let id = ConnectionId::from(args.connection_id.trim());
+        let tables: Vec<McpTableInfo> = self
+            .table_nodes(&id)?
+            .iter()
+            .map(|n| McpTableInfo {
+                name: n.name.clone(),
+                schema: n.schema.clone(),
+                database: n.database.clone(),
+                kind: match n.kind {
+                    SqlObjectKind::View => Some("view"),
+                    SqlObjectKind::MaterializedView => Some("materialized_view"),
+                    _ => None,
+                },
+            })
+            .collect();
+        ok_json(&serde_json::json!({ "tables": tables }))
+    }
+
+    #[tool(
+        description = "Columns (name, data type, nullability, primary key) of a table, view or materialized view. Pass the schema from list_tables when the name exists under several schemas."
+    )]
+    fn describe_table(
+        &self,
+        Parameters(args): Parameters<TableArgs>,
+    ) -> Result<CallToolResult, String> {
+        let id = ConnectionId::from(args.connection_id.trim());
+        let nodes = self.table_nodes(&id)?;
+        let want_schema = args
+            .schema
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let node = nodes
+            .iter()
+            .find(|n| {
+                n.name == args.table.trim()
+                    && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
+            })
+            .ok_or_else(|| format!("table not found: {}", args.table.trim()))?;
+        let schema = self
+            .registry
+            .describe_object(&id, &node.id)
+            .map_err(|e| e.to_string())?;
+        ok_json(&serde_json::json!({
+            "name": schema.table_name,
+            "columns": schema.columns,
+            "primary_keys": schema.primary_keys,
+        }))
     }
 
     #[tool(
@@ -442,10 +656,294 @@ mod tests {
                 "INSERT was not rejected: {iv}"
             );
 
+            // #2372: the schema tools the headless MCP check asserts.
+            let list_tables = json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_tables",
+                    "arguments": { "connection_id": "fixture-sqlite" }
+                }
+            });
+            reader
+                .get_mut()
+                .write_all(format!("{list_tables}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let lv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            let ltext = lv["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                ltext.contains("items"),
+                "list_tables missing items: {ltext}"
+            );
+
+            let describe = json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "describe_table",
+                    "arguments": { "connection_id": "fixture-sqlite", "table": "items" }
+                }
+            });
+            reader
+                .get_mut()
+                .write_all(format!("{describe}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let dv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            let dtext = dv["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                dtext.contains("\"name\"") && dtext.contains("data_type"),
+                "describe_table missing the columns: {dtext}"
+            );
+
             let _ = ctrl.stop_async().await;
         });
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2372 review: pg nests its schemas under a "Schemas (N)" group row
+    /// and can carry materialized views — the walk must descend through
+    /// both levels and collect matviews instead of dropping them. Two
+    /// same-named tables under two schemas prove the schema qualifier
+    /// `describe_table` takes. Skips without a live postgres.
+    #[test]
+    fn list_tables_walks_pg_levels_and_matviews() {
+        if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip pg walk test (QUERYA_SKIP_PG)");
+            return;
+        }
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+
+        let registry = Arc::new(ConnectionRegistry::new());
+        let id = ConnectionId::from("mcp-pg-walk");
+        match registry.connect(ConnectionConfig::Postgres {
+            host,
+            port,
+            database: database.clone(),
+            user,
+            password: Some(password),
+            id: Some(id.as_str().to_owned()),
+            ssl_mode: None,
+        }) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skip pg walk test: no live postgres on {database}: {e}");
+                return;
+            }
+        }
+
+        // The fixture: two tables named `widget` under two schemas plus a
+        // materialized view; dropped again below (best-effort).
+        for statement in [
+            "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
+            "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
+            "CREATE SCHEMA mcp_walk_a",
+            "CREATE SCHEMA mcp_walk_b",
+            "CREATE TABLE mcp_walk_a.widget (id INTEGER PRIMARY KEY, label TEXT)",
+            "CREATE TABLE mcp_walk_b.widget (id TEXT PRIMARY KEY)",
+            "CREATE MATERIALIZED VIEW mcp_walk_a.widget_counts AS SELECT count(*) AS total FROM mcp_walk_a.widget",
+        ] {
+            registry
+                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
+        }
+
+        let server = QueryaMcpServer::new(Arc::clone(&registry));
+        let text_of = |result: Result<CallToolResult, String>| -> String {
+            result
+                .expect("tool call")
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text(text) => text.text.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+
+        // The walk finds both widgets (schema-qualified) and the matview.
+        let listed = text_of(server.list_tables(Parameters(ConnectionArgs {
+            connection_id: id.as_str().to_owned(),
+        })));
+        let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
+        let tables = parsed["tables"].as_array().expect("tables array");
+        let widgets: Vec<_> = tables.iter().filter(|t| t["name"] == "widget").collect();
+        assert_eq!(widgets.len(), 2, "both widget tables: {listed}");
+        for schema in ["mcp_walk_a", "mcp_walk_b"] {
+            assert!(
+                widgets.iter().any(|t| t["schema"] == schema),
+                "{schema} qualifier missing: {listed}"
+            );
+        }
+        let matview = tables
+            .iter()
+            .find(|t| t["name"] == "widget_counts")
+            .expect("the materialized view is collected, not dropped");
+        assert_eq!(matview["kind"], "materialized_view");
+        // The walk stays inside the connection's own database — a server
+        // exposing several databases never leaks the others' relations.
+        for entry in tables {
+            assert_eq!(
+                entry["database"],
+                json!(database),
+                "a foreign database leaked into the listing: {listed}"
+            );
+        }
+
+        // describe_table resolves a same-named table by its schema.
+        let described = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_walk_a".into()),
+        })));
+        assert!(
+            described.contains("label"),
+            "mcp_walk_a.widget columns: {described}"
+        );
+        let other = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_walk_b".into()),
+        })));
+        assert!(
+            !other.contains("label"),
+            "mcp_walk_b.widget has no label column: {other}"
+        );
+
+        for statement in [
+            "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
+            "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
+        ] {
+            let _ = registry.execute_query(&id, statement, None, true, false, None, |_| Ok(()));
+        }
+    }
+
+    /// #2372 review: the own-database gate covers mysql — its root Schema
+    /// nodes ARE the server's databases, so a foreign database's tables
+    /// never enter the listing (mysql relation nodes carry no database
+    /// field; the root gate is what scopes them). Skips without a live
+    /// mysql, like the other live tests.
+    #[test]
+    fn list_tables_scopes_mysql_to_the_own_database() {
+        if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
+            eprintln!("skip mysql walk test (QUERYA_SKIP_MYSQL)");
+            return;
+        }
+        let host = std::env::var("QUERYA_MYSQL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_MYSQL_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(3306);
+        let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+
+        let registry = Arc::new(ConnectionRegistry::new());
+        let id = ConnectionId::from("mcp-mysql-walk");
+        match registry.connect(ConnectionConfig::Mysql {
+            host,
+            port,
+            database: database.clone(),
+            user,
+            password: Some(password),
+            id: Some(id.as_str().to_owned()),
+            ssl_mode: None,
+        }) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skip mysql walk test: no live mysql: {e}");
+                return;
+            }
+        }
+
+        // The fixture lands in the connection's own database — the DDL
+        // runs on the session's pool, whose default schema that is.
+        for statement in [
+            "DROP TABLE IF EXISTS mcp_walk_widget",
+            "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
+        ] {
+            registry
+                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
+        }
+
+        let server = QueryaMcpServer::new(Arc::clone(&registry));
+        let listed = server
+            .list_tables(Parameters(ConnectionArgs {
+                connection_id: id.as_str().to_owned(),
+            }))
+            .expect("list_tables")
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text(text) => text.text.clone(),
+                _ => String::new(),
+            })
+            .collect::<String>();
+        let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
+        let tables = parsed["tables"].as_array().expect("tables array");
+        let widget = tables
+            .iter()
+            .find(|t| t["name"] == "mcp_walk_widget")
+            .expect("the own-database table is listed");
+        assert_eq!(widget["schema"], json!(database), "listing: {listed}");
+        for entry in tables {
+            assert_eq!(
+                entry["schema"],
+                json!(database),
+                "a foreign schema leaked into the listing: {listed}"
+            );
+        }
+
+        let described = server
+            .describe_table(Parameters(TableArgs {
+                connection_id: id.as_str().to_owned(),
+                table: "mcp_walk_widget".into(),
+                schema: Some(database.clone()),
+            }))
+            .expect("describe_table")
+            .content
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Text(text) => text.text.clone(),
+                _ => String::new(),
+            })
+            .collect::<String>();
+        assert!(
+            described.contains("label"),
+            "mcp_walk_widget columns: {described}"
+        );
+
+        let _ = registry.execute_query(
+            &id,
+            "DROP TABLE IF EXISTS mcp_walk_widget",
+            None,
+            true,
+            false,
+            None,
+            |_| Ok(()),
+        );
     }
 
     /// #2027: oversized string cells are cut with the marker on a character
