@@ -5,8 +5,10 @@
 //! parity. Accepted exposure (#2418 security review): the raw URI may
 //! carry userinfo, so a secret rides the app-data file — Flutter holds
 //! the same raw URI in its (encrypted) secrets store, the keyring slot
-//! stays what the drivers consume, and the connect commands refresh the
-//! URI's password to the effective one so the column cannot go stale.
+//! stays what the drivers consume, and the connect commands' keep branch
+//! (`profiles_connect_*` — the sibling `profiles_set_password` /
+//! `profiles_upsert` paths do not refresh) puts the effective password
+//! back, so a re-auth cannot leave the column stale.
 
 use crate::connection::DriverKind;
 use rusqlite::{params, Connection, OptionalExtension};

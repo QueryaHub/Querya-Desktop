@@ -89,12 +89,18 @@ fn apply_connection_string(
                 return;
             };
             let Some(pw) = password else { return };
-            // Only a URI that carries a user refreshes — Flutter's inject
-            // parity requires userinfo, and a bare `:pw@` would be a guess.
-            let Some((Some(user), _)) = url_creds(uri) else {
+            // Any userinfo refreshes — user-bearing (`bob@`, `bob:old@`)
+            // or Redis-style password-only (`:old@`); a userinfo-free URI
+            // has nothing to anchor on and stays as typed. When both
+            // stores carry a password the EFFECTIVE (keyring) one wins
+            // here — the value branch treats an explicitly typed URI's own
+            // password as authoritative on that write (#2418 security
+            // review round 2).
+            let Some((user, _)) = url_creds(uri) else {
                 return;
             };
-            profile.connection_string = Some(with_password(&strip_userinfo(uri), Some(&user), pw));
+            profile.connection_string =
+                Some(with_password(&strip_userinfo(uri), user.as_deref(), pw));
         }
         Some(raw) => {
             let trimmed = raw.trim();
@@ -2243,7 +2249,7 @@ mod tests {
     /// #2418 security review: the keep branch (URI absent) refreshes the
     /// persisted URI's userinfo password to the effective one — a
     /// re-auth's keyring change must not leave the stale secret in the
-    /// column. A blank raw still clears; a userless URI is not guessed.
+    /// column. A blank raw still clears; a userinfo-free URI stays typed.
     #[test]
     fn apply_connection_string_refreshes_a_stale_password() {
         let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
@@ -2259,10 +2265,25 @@ mod tests {
             p.connection_string.as_deref(),
             Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
         );
-        // A userless URI stays as typed.
+        // A userinfo-free URI stays as typed.
         p.connection_string = Some("mongodb://h:27017/db".into());
         apply_connection_string(&mut p, None, Some("new"));
         assert_eq!(p.connection_string.as_deref(), Some("mongodb://h:27017/db"));
+        // #2418 review round 2: the Redis-style password-only userinfo
+        // (`:old@`) refreshes too — and a user-bearing URI without a
+        // password gains the effective one.
+        p.connection_string = Some("redis://:old@h:6379/0".into());
+        apply_connection_string(&mut p, None, Some("new"));
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("redis://:new@h:6379/0")
+        );
+        p.connection_string = Some("mongodb://bob@h:27017/db".into());
+        apply_connection_string(&mut p, None, Some("pw"));
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("mongodb://bob:pw@h:27017/db")
+        );
         // An explicit blank still clears (host-mode edit).
         apply_connection_string(&mut p, Some("  ".into()), None);
         assert_eq!(p.connection_string, None);
