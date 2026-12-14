@@ -15,6 +15,7 @@ const props = defineProps<{ documents: Record<string, unknown>[] }>();
 /** Own-key test: a parsed document carries Object.prototype in its chain. */
 const has = (doc: Record<string, unknown>, key: string) =>
   Object.prototype.hasOwnProperty.call(doc, key);
+
 /** Both actions carry the row INDEX: the shell owns the page, so it can
  * hand the editor the document's Extended-JSON text verbatim. */
 const emit = defineEmits<{
@@ -42,7 +43,6 @@ const rows = computed(() =>
   ),
 );
 
-const selectedIndex = computed(() => selected.value);
 const selectedDoc = computed(() =>
   selected.value === null ? null : (props.documents[selected.value] ?? null),
 );
@@ -83,7 +83,7 @@ function selectRow(index: number) {
             type="button"
             class="act"
             data-testid="mongo-table-edit"
-            @click="emit('edit', selectedIndex ?? 0)"
+            @click="emit('edit', selected ?? 0)"
           >
             Edit
           </button>
@@ -91,7 +91,7 @@ function selectRow(index: number) {
             type="button"
             class="act destructive"
             data-testid="mongo-table-delete"
-            @click="emit('delete', selectedIndex ?? 0)"
+            @click="emit('delete', selected ?? 0)"
           >
             Delete
           </button>
