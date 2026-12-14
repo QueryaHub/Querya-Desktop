@@ -1,0 +1,153 @@
+//! #2403: the driver connection's detail panel — a describe error (the
+//! driver has no db.getTableSchema; the err-is-answer RECOMMENDED-method
+//! contract) is non-blocking, the data preview still loads, and the
+//! recommended-methods fallback (capabilities/stats/metadata) renders
+//! per driver capability instead of the bare driver error.
+import { createPinia, setActivePinia } from "pinia";
+import { flushPromises, mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { dbDescribeObject } from "../api/connection";
+import { dbExecuteQuery } from "../api/query";
+import {
+  extDriverCapabilities,
+  extDriverObjectMetadata,
+  extDriverServerStats,
+} from "../api/extensions";
+import { useShellNavStore } from "../stores/shellNav";
+import { useGridStagingStore } from "../stores/gridStaging";
+import TableObjectView from "./TableObjectView.vue";
+
+vi.mock("../api/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/connection")>()),
+  dbDescribeObject: vi.fn(),
+  dbListColumns: vi.fn(),
+}));
+
+vi.mock("../api/query", () => ({ dbExecuteQuery: vi.fn() }));
+
+vi.mock("../api/extensions", () => ({
+  extDriverCapabilities: vi.fn(),
+  extDriverServerStats: vi.fn(),
+  extDriverObjectMetadata: vi.fn(),
+}));
+
+const mem = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+};
+
+/** The clickhouse tree's table object — the connection is NOT in the
+ * connections store (extension drivers are not materialized yet), the
+ * view keys off the selection alone (#2403 scope). */
+const CH_OBJECT = {
+  connectionId: "ch1",
+  name: "events",
+  kind: "table" as const,
+  objectId: "default.events",
+};
+
+async function mountView() {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  useShellNavStore().selectObject({ ...CH_OBJECT });
+  const wrapper = mount(TableObjectView, {
+    global: {
+      plugins: [pinia],
+      // The grid pane owns glide/motion internals of its own — the
+      // #2403 contract is the notice, the fallback cards and the
+      // grid-host the data preview lights up.
+      stubs: { ResultViewPane: true },
+    },
+  });
+  await flushPromises();
+  await flushPromises(); // the fallback load runs after setDone (#2033 tail)
+  return wrapper;
+}
+
+describe("TableObjectView — driver detail fallback (#2403)", () => {
+  beforeEach(() => {
+    mem.clear();
+    vi.clearAllMocks();
+    vi.mocked(dbExecuteQuery).mockImplementation(
+      async (_id, _sql, onEvent) => {
+        onEvent({ type: "columns", names: ["EventDate", "Name"] });
+        onEvent({
+          type: "rows",
+          rows: [
+            ["2026-01-01", "a"],
+            ["2026-01-02", "b"],
+          ],
+          offset: 0,
+        });
+        onEvent({ type: "done", row_count: 2, truncated: false, elapsed_ms: 3 });
+      },
+    );
+  });
+
+  it("a describe error does not abort the data preview — PK=[] and the notice render", async () => {
+    vi.mocked(dbDescribeObject).mockRejectedValue({
+      kind: "driver",
+      driver: "clickhouse",
+      message: "the driver does not serve db.getTableSchema",
+    });
+    vi.mocked(extDriverCapabilities).mockRejectedValue(
+      "the driver does not serve db.getCapabilities",
+    );
+    vi.mocked(extDriverServerStats).mockResolvedValue({
+      serverVersion: "24.8.1",
+    });
+    vi.mocked(extDriverObjectMetadata).mockResolvedValue({
+      engine: "MergeTree",
+      total_rows: "42",
+    });
+
+    const wrapper = await mountView();
+
+    // The data preview loaded despite the describe error.
+    expect(dbExecuteQuery).toHaveBeenCalledOnce();
+    expect(wrapper.find(".grid-host").exists()).toBe(true);
+    expect(wrapper.get(".meta").text()).toContain("2 rows");
+    // The schema error is a non-blocking notice (Flutter schemaError
+    // parity), not a status-bar failure.
+    const note = wrapper.get('[data-testid="schema-error"]');
+    expect(note.text()).toContain("db.getTableSchema");
+    // PK degraded to [] — the staging target carries no primary keys.
+    expect(useGridStagingStore().target?.primaryKeys).toEqual([]);
+    // The fallback rendered the methods that answered, and a rejected
+    // method renders no section («по возможностям драйвера»).
+    const fb = wrapper.get('[data-testid="driver-fallback"]');
+    expect(fb.text()).toContain("Server stats");
+    expect(fb.text()).toContain("24.8.1");
+    expect(fb.text()).toContain("MergeTree");
+    expect(fb.text()).not.toContain("Capabilities");
+    expect(extDriverObjectMetadata).toHaveBeenCalledWith(
+      "ch1",
+      "default.events",
+      "table",
+    );
+  });
+
+  it("a served schema keeps the happy path — no notice, no fallback calls", async () => {
+    vi.mocked(dbDescribeObject).mockResolvedValue({
+      table_name: "events",
+      schema: "default",
+      columns: [],
+      primary_keys: ["EventDate"],
+    });
+
+    const wrapper = await mountView();
+
+    expect(dbExecuteQuery).toHaveBeenCalledOnce();
+    expect(wrapper.find('[data-testid="schema-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="driver-fallback"]').exists()).toBe(
+      false,
+    );
+    expect(extDriverCapabilities).not.toHaveBeenCalled();
+    expect(extDriverServerStats).not.toHaveBeenCalled();
+    expect(extDriverObjectMetadata).not.toHaveBeenCalled();
+    expect(useGridStagingStore().target?.primaryKeys).toEqual(["EventDate"]);
+  });
+});
