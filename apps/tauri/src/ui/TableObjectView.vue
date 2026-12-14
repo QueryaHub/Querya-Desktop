@@ -170,11 +170,22 @@ async function resolvePrimaryKeys(
 
 /// #2403: the UI-side recommended-methods fallbacks — each call is
 /// independent («по возможностям драйвера»): a driver that answers an
-/// error for a method simply renders no section for it.
+/// error for a method simply renders no section for it. The wire shape
+/// is driver-defined `Value`, so a non-object answer (array/primitive)
+/// normalizes to no section rather than leaking Vue's v-for coercion.
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
 async function loadDriverFallback(obj: SelectedObject, gen: number) {
   const [capabilities, stats, metadata] = await Promise.all([
-    extDriverCapabilities(obj.connectionId).catch(() => null),
-    extDriverServerStats(obj.connectionId).catch(() => null),
+    extDriverCapabilities(obj.connectionId)
+      .then(asRecord)
+      .catch(() => null),
+    extDriverServerStats(obj.connectionId)
+      .then(asRecord)
+      .catch(() => null),
     // nodeType: SelectedObject.kind IS the tree's mapped vocabulary —
     // the driver's raw wire type is not carried past DriverObjectTree's
     // map_node, and table/view pass through 1:1. A driver that rejects
@@ -184,7 +195,9 @@ async function loadDriverFallback(obj: SelectedObject, gen: number) {
           obj.connectionId,
           obj.objectId,
           obj.kind,
-        ).catch(() => null)
+        )
+          .then(asRecord)
+          .catch(() => null)
       : Promise.resolve(null),
   ]);
   if (query.generation !== gen) return; // a newer selection took over (#2033)
@@ -245,6 +258,11 @@ async function loadTableData() {
     );
     if (query.generation !== gen) return; // a newer table took over (#2033)
     schemaError.value = schemaErr;
+    // #2403: the describe error was the driver's answer — the fallback
+    // triggers as soon as the schema degradation is known, so a failing
+    // data query still renders the recommended-methods cards beside the
+    // error (loadDriverFallback re-checks the generation token).
+    if (schemaErr) void loadDriverFallback(obj, gen);
     staging.setTarget({
       connectionId: obj.connectionId,
       tableName: obj.name,
@@ -274,9 +292,6 @@ async function loadTableData() {
       `${query.rowCount} rows · ${query.columns.length} cols`,
       { rows: query.rowCount, cols: query.columns.length, durationMs: query.elapsedMs },
     );
-    // #2403: the describe error was the driver's answer — render the
-    // recommended-methods fallbacks instead of the bare error.
-    if (schemaErr) void loadDriverFallback(obj, gen);
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
     status.setError(formatConnectionError(err));

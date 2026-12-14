@@ -138,6 +138,40 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     );
   });
 
+  it("a failing data query still renders the fallback, and a non-object payload renders no section", async () => {
+    vi.mocked(dbDescribeObject).mockRejectedValue({
+      kind: "driver",
+      driver: "clickhouse",
+      message: "the driver does not serve db.getTableSchema",
+    });
+    // The data query fails AFTER the schema degradation is known — the
+    // fallback must render anyway (the trigger rides schemaError, not
+    // the query's success), and an array answer normalizes to no
+    // section (the wire shape is driver-defined `Value`).
+    vi.mocked(dbExecuteQuery).mockRejectedValue({
+      kind: "io",
+      message: "the pool went away",
+    });
+    vi.mocked(extDriverCapabilities).mockResolvedValue([
+      { name: "mutations" },
+    ] as unknown as Record<string, unknown>);
+    vi.mocked(extDriverServerStats).mockResolvedValue({
+      serverVersion: "24.8.1",
+    });
+    vi.mocked(extDriverObjectMetadata).mockResolvedValue({
+      engine: "MergeTree",
+    });
+
+    const wrapper = await mountView();
+
+    expect(wrapper.find('[data-testid="schema-error"]').exists()).toBe(true);
+    const fb = wrapper.get('[data-testid="driver-fallback"]');
+    expect(fb.text()).toContain("Object metadata");
+    expect(fb.text()).toContain("MergeTree");
+    expect(fb.text()).toContain("Server stats");
+    expect(fb.text()).not.toContain("Capabilities");
+  });
+
   it("a served schema keeps the happy path — no notice, no fallback calls", async () => {
     vi.mocked(dbDescribeObject).mockResolvedValue({
       table_name: "events",
