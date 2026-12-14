@@ -325,6 +325,14 @@ async function runTest(
   }
 }
 
+/* #2103: an edit's blank password field means "the saved one" — the
+   config carries the row id so the backend resolves the keyring secret
+   before the probe (Flutter secretsForConnectionTest parity). A create
+   carries nothing. */
+function testIdFields(): { id?: string } {
+  return props.initial ? { id: props.initial.id } : {};
+}
+
 function testSqlite() {
   error.value = null;
   void runTest(
@@ -347,6 +355,7 @@ function testPostgres() {
     user: user.value.trim(),
     password: password.value || null,
     ssl_mode: sslMode.value,
+    ...testIdFields(),
   }));
 }
 
@@ -360,6 +369,7 @@ function testMysql() {
     user: user.value.trim(),
     password: password.value || null,
     ssl_mode: sslMode.value,
+    ...testIdFields(),
   }));
 }
 
@@ -376,6 +386,7 @@ function testRedis() {
       password: password.value || null,
       username: user.value.trim() || null,
       db: Number.isInteger(dbN) && dbN >= 0 && dbN <= 255 ? dbN : 0,
+      ...testIdFields(),
     };
   });
 }
@@ -390,6 +401,7 @@ function testMongo() {
     username: user.value.trim() || null,
     password: password.value || null,
     auth_source: authSource.value.trim() || "admin",
+    ...testIdFields(),
   }));
 }
 
