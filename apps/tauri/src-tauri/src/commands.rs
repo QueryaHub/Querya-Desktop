@@ -2197,6 +2197,41 @@ pub async fn ext_driver_status(
     Ok(drivers.status(&connection_id))
 }
 
+/// #2403: the RECOMMENDED-methods bridge — `db.getCapabilities` for the
+/// TS layer's detail-panel fallbacks. The generic `ext_driver_call` does
+/// not cover these: the wire `connectionId` (the FNV hash of the profile
+/// id) is built Rust-side, so an untyped caller cannot shape the params.
+#[tauri::command]
+pub async fn ext_driver_capabilities(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<serde_json::Value, String> {
+    drivers.get_capabilities(&connection_id).await
+}
+
+/// #2403: `db.getServerStats` bridge — same typed-entry rationale.
+#[tauri::command]
+pub async fn ext_driver_server_stats(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+) -> Result<serde_json::Value, String> {
+    drivers.get_server_stats(&connection_id).await
+}
+
+/// #2403: `db.getObjectMetadata` bridge — the node id/type pass through
+/// as the driver reports them (the shape is driver-defined).
+#[tauri::command]
+pub async fn ext_driver_object_metadata(
+    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
+    connection_id: String,
+    node_id: String,
+    node_type: String,
+) -> Result<serde_json::Value, String> {
+    drivers
+        .get_object_metadata(&connection_id, &node_id, &node_type)
+        .await
+}
+
 /// The installed-extension catalog (#2317): manifest.json IS the
 /// identity source, every drop carries its reason (M5) — the UI lists
 /// this instead of extensions mysteriously not being there.
