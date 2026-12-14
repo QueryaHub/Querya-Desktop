@@ -116,6 +116,14 @@ deviation: the single most likely "import looks broken" report of day one.
   hanging.
 - **Missing include**: a per-entry skip reason (`Include not found: "…"`),
   never a crash — the same drop-reason culture as the registry scan (M5).
+- **Containment (#2441)**: an include that resolves OUTSIDE the themes root
+  (a `..` walk or an absolute path past it) is a per-entry skip reason
+  (`Include outside themes root: "…"`, the include as written) **before the
+  read** — the reader is never called for an escaped path. The chain carries
+  the root (`resolveThemeIncludes` / `loadThemeFromPath` take `rootDir`);
+  the boundary is LEXICAL (path strings, the same normalize as the cycle
+  guard) — a symlink inside the root that points past it still reads through
+  (the `includeChain.ts` shortcut comment).
 
 Each layer is read through the Rust `themes_read` command; resolution itself
 is the TS loop `resolveThemeIncludes` (parser `includeChain.ts`), reached from
