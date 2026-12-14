@@ -168,22 +168,53 @@ describe("UI e2e — core happy path (#2111)", () => {
       "1 pending",
     );
 
-    /* 5. APPLY — the toolbar's Save Changes button ships the snapshot to
-       the backend, which mutates the fixture; the view reloads and the
-       grid shows the committed row. */
+    /* 5. APPLY — the toolbar's Save Changes opens the DML preview dialog
+       (#2087): the generated transaction script renders in the editable
+       textarea. Editing it proves the wire — the edited statement (not
+       the generated one) is what ships; the backend mutates the fixture,
+       the view reloads and the grid shows the committed row. */
     app.byTestId("staging-apply")!.click();
+    await app.until(
+      () => document.querySelector('[data-testid="dml-preview-dialog"]'),
+      "the preview dialog",
+    );
+    expect(
+      app.byTestId("dml-preview-table-badge")?.textContent,
+    ).toContain("customers");
+    const sqlBox = document.querySelector(
+      '[data-testid="dml-preview-sql"]',
+    )! as HTMLTextAreaElement;
+    expect(sqlBox.value).toContain(`UPDATE "customers" SET "name" = 'ada lovelace' WHERE "id" = 1`);
+    // The user's edit wins: apply the edited statement verbatim.
+    const setSqlValue = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(sqlBox),
+      "value",
+    )!.set!;
+    setSqlValue.call(
+      sqlBox,
+      `BEGIN;\nUPDATE "customers" SET "name" = 'ada L' WHERE "id" = 1;\nCOMMIT;\n`,
+    );
+    sqlBox.dispatchEvent(new Event("input", { bubbles: true }));
+    await app.settle();
+    app.byTestId("dml-preview-apply")!.click();
     await app.until(
       () => app.backend.callsFor("db_apply_staging").length === 1,
       "the apply",
     );
     const request = app.backend.callsFor("db_apply_staging")[0]!.args
-      .request as { modifiedCells: { row: number; col: number; value: string }[] };
+      .request as {
+      modifiedCells: { row: number; col: number; value: string }[];
+      scriptStatements: string[];
+    };
     expect(request.modifiedCells).toEqual([
       { row: 0, col: 1, value: "ada lovelace" },
     ]);
+    expect(request.scriptStatements).toEqual([
+      `UPDATE "customers" SET "name" = 'ada L' WHERE "id" = 1`,
+    ]);
     expect(app.backend.tableOf("customers")!.rows[0]).toEqual([
       1,
-      "ada lovelace",
+      "ada L",
       "ada@ex.com",
     ]);
     // The reload after apply (onStagingApplied → loadTableData) must show
@@ -191,7 +222,7 @@ describe("UI e2e — core happy path (#2111)", () => {
     await app.until(
       () =>
         app.backend.callsFor("db_execute_query").length >= 2 &&
-        query.rows[0]?.[1] === "ada lovelace",
+        query.rows[0]?.[1] === "ada L",
       "the reloaded table",
     );
     expect(staging.isDirty).toBe(false);
@@ -232,5 +263,75 @@ describe("UI e2e — core happy path (#2111)", () => {
     expect(query.rows).toHaveLength(3);
     // The nav selection survived the whole flow.
     expect(useShellNavStore().selectedConnectionId).toBe("e2e-conn");
+  });
+
+  /* #2087: the SQL workspace wires its result's staging target (the Flutter
+     SqlTableTargetExtractor parity), Ctrl+S applies through the editable
+     DML preview, and the grid refreshes after the apply. */
+  it("SQL workspace — staging wiring, Ctrl+S and the DML preview apply", { timeout: 20000 }, async () => {
+    await connectShop(app);
+    app.byTestId("home-tab-sql")!.click();
+    await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
+    app.byTestId("tab-add")!.click();
+    await app.settle();
+    const workspace = useWorkspaceStore();
+    const activeId = workspace.activeId;
+    // A single-table SELECT projecting its PK — the stageable shape.
+    workspace.setSql(activeId, "SELECT * FROM customers");
+    await app.settle();
+    app.byTestId("sql-run")!.click();
+
+    const staging = useGridStagingStore();
+    const query = useQueryResultStore();
+    await app.until(() => staging.target != null, "the staging target");
+    expect(staging.target).toMatchObject({
+      connectionId: "e2e-conn",
+      tableName: "customers",
+      primaryKeys: ["id"],
+    });
+
+    /* Stage an edit through the store — the glide canvas path is the
+       table test's job — then Ctrl+S: the keyboard apply path. */
+    await app.until(() => !query.running, "the query to finish");
+    staging.setCell(0, 1, "ada l");
+    await app.settle();
+    expect(staging.canApply).toBe(true);
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }),
+    );
+    await app.until(
+      () => document.querySelector('[data-testid="dml-preview-dialog"]'),
+      "the preview dialog",
+    );
+    const sqlBox = document.querySelector(
+      '[data-testid="dml-preview-sql"]',
+    )! as HTMLTextAreaElement;
+    expect(sqlBox.value).toContain(
+      `UPDATE "customers" SET "name" = 'ada l' WHERE "id" = 1`,
+    );
+    app.byTestId("dml-preview-apply")!.click();
+    await app.until(
+      () => app.backend.callsFor("db_apply_staging").length === 1,
+      "the apply",
+    );
+    const request = app.backend.callsFor("db_apply_staging")[0]!.args
+      .request as { scriptStatements: string[] };
+    expect(request.scriptStatements).toEqual([
+      `UPDATE "customers" SET "name" = 'ada l' WHERE "id" = 1`,
+    ]);
+    expect(app.backend.tableOf("customers")!.rows[0]).toEqual([
+      1,
+      "ada l",
+      "ada@ex.com",
+    ]);
+    // The workspace re-runs its query after the apply — the grid shows
+    // the committed row and the staged buffer is gone (#2087 refresh).
+    await app.until(
+      () =>
+        app.backend.callsFor("db_execute_query").length >= 2 &&
+        query.rows[0]?.[1] === "ada l",
+      "the refreshed grid",
+    );
+    expect(staging.isDirty).toBe(false);
   });
 });

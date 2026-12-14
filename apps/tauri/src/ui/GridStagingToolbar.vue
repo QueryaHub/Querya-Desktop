@@ -37,7 +37,9 @@ function onRevert() {
 }
 
 async function onApply() {
-  const applied = await staging.applyChanges();
+  // #2087: the reviewed apply — the DML preview dialog (editable script,
+  // Flutter dml_preview_dialog parity) gates the statements.
+  const applied = await staging.applyChangesReviewed();
   if (applied !== null) emit("applied");
 }
 </script>

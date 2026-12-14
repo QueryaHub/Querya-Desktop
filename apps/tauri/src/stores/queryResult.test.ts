@@ -38,6 +38,11 @@ vi.mock("../api/query", () => ({
   ),
 }));
 
+/* #2087: the grid-schema fixture — table → PKs (or "error" to reject).
+   Referenced inside the mock's call bodies only, so the TDZ of this
+   module-level const is never an issue at hoisted-factory time. */
+const gridSchemas = new Map<string, string[] | "error">();
+
 vi.mock("../api/connection", () => ({
   asConnectionError: (e: unknown) =>
     typeof e === "object" &&
@@ -47,6 +52,16 @@ vi.mock("../api/connection", () => ({
       : null,
   formatConnectionError: (e: unknown) =>
     e instanceof Error ? e.message : String(e),
+  dbGridSchema: async (
+    _id: string,
+    _schema: string | null,
+    table: string,
+  ): Promise<{ table_name: string; primary_keys: string[] }> => {
+    const pks = gridSchemas.get(table);
+    if (pks === "error") throw new Error("describe failed");
+    if (pks == null) throw new Error(`no fixture table ${table}`);
+    return { table_name: table, primary_keys: pks };
+  },
 }));
 
 // The connections/nav stores only feed `run()` its target — stub them so the
@@ -67,6 +82,7 @@ vi.mock("./shellNav", () => ({
 
 import { useQueryResultStore } from "./queryResult";
 import { useConfirmStore } from "./confirm";
+import { useGridStagingStore } from "./gridStaging";
 import { useShellStatusStore } from "./shellStatus";
 
 // The preferences store reads localStorage and touches document.documentElement
@@ -285,5 +301,100 @@ describe("queryResult destructive confirm — superseded run", () => {
     streams[2].resolve();
     await Promise.all([p1, p2]);
     expect(query.error).toBeNull();
+  });
+});
+
+/* #2087: the workspace result's staging target — extractTableTarget +
+   sqlResultGridSaveEnabled parity; refreshLastRun powers the post-apply
+   grid refresh. */
+describe("staging target wiring (#2087)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+    gridSchemas.clear();
+  });
+
+  /** Run the single stream to completion — the wiring happens in run(). */
+  async function runWith(sql: string, names: string[], rows: unknown[][] = []) {
+    const query = useQueryResultStore();
+    const p = query.run(sql);
+    expect(streams).toHaveLength(1);
+    streams[0]!.onEvent({ type: "columns", names });
+    for (let i = 0; i < rows.length; i += 2) {
+      streams[0]!.onEvent({ type: "rows", rows: rows.slice(i, i + 2), offset: i });
+    }
+    streams[0]!.onEvent(done(rows.length, 1));
+    streams[0]!.resolve();
+    await p;
+    return query;
+  }
+
+  it("wires the target for a simple single-table SELECT", async () => {
+    gridSchemas.set("users", ["id"]);
+    await runWith(
+      "SELECT id, name FROM users",
+      ["id", "name"],
+      [
+        [1, "a"],
+        [2, "b"],
+      ],
+    );
+    expect(useGridStagingStore().target).toEqual({
+      connectionId: "c1",
+      tableName: "users",
+      schema: null,
+      objectId: null,
+      primaryKeys: ["id"],
+    });
+  });
+
+  it("forwards the extracted schema to the describe", async () => {
+    gridSchemas.set("accounts", ["id"]);
+    await runWith('SELECT id FROM "public"."accounts"', ["id"]);
+    expect(useGridStagingStore().target).toMatchObject({
+      tableName: "accounts",
+      schema: "public",
+      primaryKeys: ["id"],
+    });
+  });
+
+  it("leaves the target null when a PK is missing from the result", async () => {
+    gridSchemas.set("users", ["id"]);
+    await runWith("SELECT name FROM users", ["name"]);
+    expect(useGridStagingStore().target).toBeNull();
+  });
+
+  it("leaves the target null for a JOIN", async () => {
+    gridSchemas.set("users", ["id"]);
+    await runWith(
+      "SELECT u.id FROM users u JOIN orders o ON u.id = o.uid",
+      ["id"],
+    );
+    expect(useGridStagingStore().target).toBeNull();
+  });
+
+  it("leaves the target null when the describe fails", async () => {
+    gridSchemas.set("users", "error");
+    const query = await runWith("SELECT id FROM users", ["id"]);
+    expect(useGridStagingStore().target).toBeNull();
+    // A failed describe is non-blocking (#2403 pattern) — the run itself
+    // still succeeded.
+    expect(query.error).toBeNull();
+  });
+
+  it("refreshLastRun re-runs the last SQL; reset clears it", async () => {
+    gridSchemas.set("users", ["id"]);
+    const query = await runWith("SELECT id FROM users", ["id"]);
+    query.refreshLastRun();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(streams).toHaveLength(2);
+    expect(streams[1]!.sql).toBe("SELECT id FROM users");
+
+    // A table load (reset) forgets the workspace SQL — its own handler
+    // reloads instead.
+    query.reset();
+    query.refreshLastRun();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(streams).toHaveLength(2);
   });
 });
