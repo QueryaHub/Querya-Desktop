@@ -467,6 +467,9 @@ pub struct RedisConnectParams {
     /// is wider (u16, the `CONFIG databases` width — #2270 review).
     pub db: Option<u8>,
     pub id: Option<ConnectionId>,
+    /// Canonical ssl mode from the profile (#2415); `None` → the driver
+    /// default (plain `redis://`).
+    pub ssl_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +605,55 @@ pub enum RedisKeyView {
     },
 }
 
+/// The connect URL — scheme `rediss://` when the session raises TLS from
+/// the canonical ssl mode (#2415), plain `redis://` otherwise; a pasted
+/// full URL gets the same scheme upgrade.
+fn connect_url(params: &RedisConnectParams) -> String {
+    let host = params.host.trim();
+    let tls = params
+        .ssl_mode
+        .as_deref()
+        .map(super::ssl::session_tls)
+        .unwrap_or(false);
+    let scheme = if tls { "rediss" } else { "redis" };
+    let db = params.db.unwrap_or(0);
+
+    let mut url = if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
+        let user = params
+            .username
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default");
+        // {scheme}://user:password@host:port/db
+        format!(
+            "{scheme}://{}:{}@{}:{}/{}",
+            urlencoding_user(user),
+            urlencoding_user(pw),
+            host,
+            params.port,
+            db
+        )
+    } else {
+        format!("{scheme}://{}:{}/{}", host, params.port, db)
+    };
+
+    // Allow full redis:// URLs in host (advanced paste). Persisted URLs are
+    // stripped of userinfo by the command layer (#2021) — re-insert the
+    // resolved password so keyring/typed secrets still authenticate.
+    if host.contains("://") {
+        url = match params.password.as_deref().filter(|s| !s.is_empty()) {
+            Some(pw) => with_password(host, params.username.as_deref(), pw),
+            None => host.to_owned(),
+        };
+        if tls {
+            if let Some(rest) = url.strip_prefix("redis://") {
+                url = format!("rediss://{rest}");
+            }
+        }
+    }
+    url
+}
+
 /// Open a Redis TCP session and smoke with PING.
 pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> {
     let host = params.host.trim();
@@ -613,34 +665,9 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
     }
     let db = params.db.unwrap_or(0);
 
-    let mut url = if let Some(pw) = params.password.as_deref().filter(|s| !s.is_empty()) {
-        let user = params
-            .username
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("default");
-        // redis://user:password@host:port/db
-        format!(
-            "redis://{}:{}@{}:{}/{}",
-            urlencoding_user(user),
-            urlencoding_user(pw),
-            host,
-            params.port,
-            db
-        )
-    } else {
-        format!("redis://{}:{}/{}", host, params.port, db)
-    };
-
-    // Allow full redis:// URLs in host (advanced paste). Persisted URLs are
-    // stripped of userinfo by the command layer (#2021) — re-insert the
-    // resolved password so keyring/typed secrets still authenticate.
-    if host.contains("://") {
-        url = match params.password.as_deref().filter(|s| !s.is_empty()) {
-            Some(pw) => with_password(host, params.username.as_deref(), pw),
-            None => host.to_owned(),
-        };
-    }
+    // #2415: the session-layer TLS intent (canonical ssl mode →
+    // `rediss://`) lands here — the driver itself only ever sees the URL.
+    let url = connect_url(&params);
 
     let client = Client::open(url.as_str())
         .map_err(|e| ConnectionError::invalid_config(format!("invalid redis url: {e}")))?;
@@ -758,6 +785,7 @@ mod tests {
             username: None,
             db: Some(15),
             id: None,
+            ssl_mode: None,
         }
     }
 
@@ -770,8 +798,42 @@ mod tests {
             username: None,
             db: None,
             id: None,
+            ssl_mode: None,
         });
         assert!(matches!(result, Err(ConnectionError::InvalidConfig { .. })));
+    }
+
+    /// #2415: session-layer TLS — the canonical ssl mode raises the
+    /// scheme to `rediss://` (built URL and pasted full URL alike);
+    /// `disable`/absent keep plain `redis://`. Pure: no live server.
+    #[test]
+    fn connect_url_applies_the_tls_scheme() {
+        let params = |ssl_mode: Option<&str>| RedisConnectParams {
+            host: "127.0.0.1".into(),
+            port: 6379,
+            password: None,
+            username: None,
+            db: Some(15),
+            id: None,
+            ssl_mode: ssl_mode.map(str::to_owned),
+        };
+        assert!(connect_url(&params(Some("require"))).starts_with("rediss://127.0.0.1:6379/15"));
+        assert!(connect_url(&params(Some("disable"))).starts_with("redis://127.0.0.1:6379/15"));
+        assert!(connect_url(&params(None)).starts_with("redis://"));
+        // The credentials ride the URL under the rediss scheme too.
+        let mut with_pw = params(Some("require"));
+        with_pw.username = Some("u".into());
+        with_pw.password = Some("p@ss".into());
+        assert_eq!(connect_url(&with_pw), "rediss://u:p%40ss@127.0.0.1:6379/15");
+        // A pasted full URL gets the scheme upgrade.
+        let mut pasted = params(Some("require"));
+        pasted.host = "redis://db.example.com:6379/0".into();
+        assert_eq!(connect_url(&pasted), "rediss://db.example.com:6379/0");
+        // A pasted rediss:// stays rediss even when the mode says disable
+        // — the explicit paste wins over the form default.
+        let mut pasted_tls = params(Some("disable"));
+        pasted_tls.host = "rediss://db.example.com:6379/0".into();
+        assert_eq!(connect_url(&pasted_tls), "rediss://db.example.com:6379/0");
     }
 
     #[test]

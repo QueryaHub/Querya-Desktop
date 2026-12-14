@@ -58,9 +58,31 @@ pub fn mysql_ssl_mode(raw: &str) -> Result<MySqlSslMode, String> {
     })
 }
 
+/// Session-layer TLS for the boolean-TLS drivers — redis (`rediss://`) and
+/// mongo (the `tls` client option) (#2415). They have no per-mode
+/// vocabulary, so every canonical mode except `disable` raises TLS with
+/// the system trust store; `verify-ca`/`verify-full` land on the same
+/// secure channel as `require` (shortcut: no custom CA plumbing, upgrade
+/// when a profile ever carries a CA path). Absent input keeps the driver
+/// default — the caller maps `None`/`""` to it, never `false`.
+pub fn session_tls(raw: &str) -> bool {
+    !raw.trim().eq_ignore_ascii_case("disable")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_tls_raises_every_mode_but_disable() {
+        for mode in ["prefer", "require", "verify-ca", "verify-full"] {
+            assert!(session_tls(mode), "{mode} must raise TLS");
+        }
+        assert!(!session_tls("disable"));
+        // Whitespace/casing normalize like the other mappers.
+        assert!(session_tls(" Require "));
+        assert!(!session_tls(" DISABLE "));
+    }
 
     #[test]
     fn canonical_modes_map_per_driver() {
