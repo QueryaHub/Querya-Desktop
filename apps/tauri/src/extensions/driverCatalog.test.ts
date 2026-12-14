@@ -79,6 +79,24 @@ describe("driverCatalog (#2395)", () => {
     expect(entries[0].defaultPort).toBeUndefined();
   });
 
+  it("drops driver ids the built-in grid already owns (#2395 review)", () => {
+    const entries = driverCatalog(
+      {
+        installed: [
+          ext({
+            id: "q.collide",
+            drivers: [
+              { driverId: "postgres" },
+              { driverId: "clickhouse" },
+            ],
+          }),
+        ],
+      },
+      new Set(["postgres", "mysql"]),
+    );
+    expect(entries.map((e) => e.driverId)).toEqual(["clickhouse"]);
+  });
+
   it("keeps the scan's order — install shadows catalog upstream", () => {
     const entries = driverCatalog({
       installed: [
