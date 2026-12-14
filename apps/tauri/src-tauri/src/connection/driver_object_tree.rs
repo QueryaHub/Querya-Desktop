@@ -259,8 +259,17 @@ mod tests {
     /// halves ride along: the `ext_driver_stop` path drops the cache on
     /// disconnect, and the lazy dead-session eviction (#2375) drops it
     /// when the session died without a stop command.
-    #[tokio::test]
-    async fn the_driver_object_tree_builds_and_evicts() {
+    ///
+    /// A MULTI-THREAD runtime on purpose: the driver child's stdout
+    /// reader is a `tokio::spawn` task of whichever runtime is current
+    /// when `ensure_connected` runs (RpcSession::new), and the sync tree
+    /// calls hand off + BLOCK the driving thread on their result channel
+    /// (`block_on_handed_off`). On a current-thread runtime (`#[tokio::test]`)
+    /// the parked test thread starved the reader — the child's response
+    /// never got read and `db.getSchemaTree` timed out at 600 s. The
+    /// workers keep pumping the reader while the driving thread waits.
+    #[test]
+    fn the_driver_object_tree_builds_and_evicts() {
         if std::env::var_os("QUERYA_SKIP_CLICKHOUSE").is_some() {
             return;
         }
@@ -274,116 +283,127 @@ mod tests {
             eprintln!("skipping: no clickhouse on {host}:{port}");
             return;
         }
-        let root = temp_root("tree-live");
-        let client = reqwest::Client::new();
-        let ext = marketplace::install_from_marketplace(
-            &client,
-            "queryahub.clickhouse-driver",
-            marketplace::DEFAULT_INDEX_URL,
-            &root,
-            env!("CARGO_PKG_VERSION"),
-            None,
-        )
-        .await;
-        let Ok(ext) = ext else {
-            eprintln!("skipping: marketplace install failed: {ext:?}");
-            return;
-        };
-        assert_eq!(ext.id, "queryahub.clickhouse-driver");
-        std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
 
-        let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-tree-test.db");
-        p.id = "clickhouse-tree-live".to_owned();
-        p.driver = DriverKind::Extension("clickhouse".into());
-        p.host = Some(host.clone());
-        p.port = Some(port as i64);
-        p.username =
-            Some(std::env::var("QUERYA_CLICKHOUSE_USER").unwrap_or_else(|_| "querya".into()));
-        let password =
-            Some(std::env::var("QUERYA_CLICKHOUSE_PASSWORD").unwrap_or_else(|_| "querya".into()));
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .expect("test runtime");
+        rt.block_on(async move {
+            let root = temp_root("tree-live");
+            let client = reqwest::Client::new();
+            let ext = marketplace::install_from_marketplace(
+                &client,
+                "queryahub.clickhouse-driver",
+                marketplace::DEFAULT_INDEX_URL,
+                &root,
+                env!("CARGO_PKG_VERSION"),
+                None,
+            )
+            .await;
+            let Ok(ext) = ext else {
+                eprintln!("skipping: marketplace install failed: {ext:?}");
+                return;
+            };
+            assert_eq!(ext.id, "queryahub.clickhouse-driver");
+            std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
 
-        let drivers = Arc::new(DriverSessionManager::new(Arc::new(ExtensionHost::new())));
-        drivers
-            .ensure_connected(&p, password.as_deref())
-            .await
-            .expect("live driver session");
+            let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-tree-test.db");
+            p.id = "clickhouse-tree-live".to_owned();
+            p.driver = DriverKind::Extension("clickhouse".into());
+            p.host = Some(host.clone());
+            p.port = Some(port as i64);
+            p.username =
+                Some(std::env::var("QUERYA_CLICKHOUSE_USER").unwrap_or_else(|_| "querya".into()));
+            let password = Some(
+                std::env::var("QUERYA_CLICKHOUSE_PASSWORD").unwrap_or_else(|_| "querya".into()),
+            );
 
-        // A driver connection has no registry session — the opener must
-        // never fire on the tree path.
-        let registry = ConnectionRegistry::with_opener(|_cfg| {
-            Err(ConnectionError::io(
-                "a driver connection has no registry session",
-            ))
+            let drivers = Arc::new(DriverSessionManager::new(Arc::new(ExtensionHost::new())));
+            drivers
+                .ensure_connected(&p, password.as_deref())
+                .await
+                .expect("live driver session");
+
+            // A driver connection has no registry session — the opener
+            // must never fire on the tree path.
+            let registry = ConnectionRegistry::with_opener(|_cfg| {
+                Err(ConnectionError::io(
+                    "a driver connection has no registry session",
+                ))
+            });
+            registry.attach_driver_runtime(Arc::clone(&drivers));
+            let cid = ConnectionId::from("clickhouse-tree-live");
+
+            // Build: the roots ARE the driver's schema-tree root, cached
+            // per connection (#2281 parity — a repeat open hands back the
+            // same provider Arc).
+            let tree = registry.object_tree(&cid).expect("tree served");
+            let again = registry.object_tree(&cid).expect("cached tree");
+            assert!(
+                Arc::ptr_eq(&tree, &again),
+                "the cache hands back one provider"
+            );
+            let roots = registry.list_children(&cid, None).expect("tree roots");
+            assert!(!roots.is_empty(), "a live server has databases");
+            assert!(
+                roots.iter().all(|n| !n.id.is_empty() && !n.name.is_empty()),
+                "mapped nodes carry ids + names: {roots:?}"
+            );
+
+            // Expand: the driver's own ids round-trip through the registry.
+            let first = roots[0].id.clone();
+            let children = registry
+                .list_children(&cid, Some(&first))
+                .expect("expand the first root");
+            assert!(
+                children.iter().all(|n| !n.id.is_empty()),
+                "children parse into nodes: {children:?}"
+            );
+
+            // Detail fallback: the clickhouse driver has no db.getTableSchema
+            // — the error IS the answer (RECOMMENDED-method contract, #2375),
+            // the UI owns the fallback.
+            if let Some(table) = children.iter().find(|n| n.kind == SqlObjectKind::Table) {
+                let err = registry.describe_object(&cid, &table.id).unwrap_err();
+                assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
+            }
+
+            // Disconnect evicts (the ext_driver_stop path): the next open
+            // reports NotFound instead of handing back a stale provider.
+            drivers.disconnect("clickhouse-tree-live").await.unwrap();
+            registry.evict_object_tree(&cid);
+            assert!(matches!(
+                registry.object_tree(&cid),
+                Err(ConnectionError::NotFound { .. })
+            ));
+
+            // The lazy backstop: a session that dies WITHOUT a stop command
+            // leaves the cached tree until the next call errors — and that
+            // error evicts it.
+            drivers
+                .ensure_connected(&p, None)
+                .await
+                .expect("reconnect for the dead-session probe");
+            assert!(
+                registry.object_tree(&cid).is_ok(),
+                "rebuild after reconnect"
+            );
+            drivers.disconnect("clickhouse-tree-live").await.unwrap();
+            let err = registry.list_children(&cid, None).unwrap_err();
+            assert!(
+                matches!(err, ConnectionError::Driver { .. }),
+                "the stale tree reports the dead session: {err:?}"
+            );
+            assert!(matches!(
+                registry.object_tree(&cid),
+                Err(ConnectionError::NotFound { .. })
+            ));
+
+            std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+            let _ = std::fs::remove_dir_all(&root);
         });
-        registry.attach_driver_runtime(Arc::clone(&drivers));
-        let cid = ConnectionId::from("clickhouse-tree-live");
-
-        // Build: the roots ARE the driver's schema-tree root, cached per
-        // connection (#2281 parity — a repeat open hands back the same
-        // provider Arc).
-        let tree = registry.object_tree(&cid).expect("tree served");
-        let again = registry.object_tree(&cid).expect("cached tree");
-        assert!(
-            Arc::ptr_eq(&tree, &again),
-            "the cache hands back one provider"
-        );
-        let roots = registry.list_children(&cid, None).expect("tree roots");
-        assert!(!roots.is_empty(), "a live server has databases");
-        assert!(
-            roots.iter().all(|n| !n.id.is_empty() && !n.name.is_empty()),
-            "mapped nodes carry ids + names: {roots:?}"
-        );
-
-        // Expand: the driver's own ids round-trip through the registry.
-        let first = roots[0].id.clone();
-        let children = registry
-            .list_children(&cid, Some(&first))
-            .expect("expand the first root");
-        assert!(
-            children.iter().all(|n| !n.id.is_empty()),
-            "children parse into nodes: {children:?}"
-        );
-
-        // Detail fallback: the clickhouse driver has no db.getTableSchema
-        // — the error IS the answer (RECOMMENDED-method contract, #2375),
-        // the UI owns the fallback.
-        if let Some(table) = children.iter().find(|n| n.kind == SqlObjectKind::Table) {
-            let err = registry.describe_object(&cid, &table.id).unwrap_err();
-            assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
-        }
-
-        // Disconnect evicts (the ext_driver_stop path): the next open
-        // reports NotFound instead of handing back a stale provider.
-        drivers.disconnect("clickhouse-tree-live").await.unwrap();
-        registry.evict_object_tree(&cid);
-        assert!(matches!(
-            registry.object_tree(&cid),
-            Err(ConnectionError::NotFound { .. })
-        ));
-
-        // The lazy backstop: a session that dies WITHOUT a stop command
-        // leaves the cached tree until the next call errors — and that
-        // error evicts it.
-        drivers
-            .ensure_connected(&p, None)
-            .await
-            .expect("reconnect for the dead-session probe");
-        assert!(
-            registry.object_tree(&cid).is_ok(),
-            "rebuild after reconnect"
-        );
-        drivers.disconnect("clickhouse-tree-live").await.unwrap();
-        let err = registry.list_children(&cid, None).unwrap_err();
-        assert!(
-            matches!(err, ConnectionError::Driver { .. }),
-            "the stale tree reports the dead session: {err:?}"
-        );
-        assert!(matches!(
-            registry.object_tree(&cid),
-            Err(ConnectionError::NotFound { .. })
-        ));
-
-        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
-        let _ = std::fs::remove_dir_all(&root);
+        // Dropping the runtime joins the children's reader tasks — both
+        // sessions above were disconnected (EOF) before this point.
+        drop(rt);
     }
 }
