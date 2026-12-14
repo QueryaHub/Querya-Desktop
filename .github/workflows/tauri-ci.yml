@@ -253,13 +253,18 @@ jobs:
           scripts/trim-appimage.sh "$APPDIR" "$TRIMMED" "$APPIMAGE"
           AFTER=$(stat -c%s "$TRIMMED")
           echo "AppImage: $BEFORE → $AFTER bytes"
-          # The "~35 MB of encoder libs + duplicates" win was calibrated on
-          # the 0.1.0 dependency set; on 0.4.0 (run 49346821504) the
-          # encoder libs are gone (0 deleted), the 27 MB of hard-links
-          # compress away, and the repack lands +1 MB over the bundler —
-          # the strict `-lt` guard failed on the first run that actually
-          # executed the step. Invariant now: never larger (the script
-          # falls back to the original); the guard asserts exactly that.
+          # History: the "~35 MB of encoder libs + duplicates" win was
+          # calibrated on the 0.1.0 dependency set; on 0.4.0 (run
+          # 49346821504) the encoder libs are gone (0 deleted) and the
+          # 2023-generation standalone appimagetool's xz+bcj repack
+          # landed +1 MB OVER the bundler's own zstd image — the strict
+          # `-lt` guard failed on tooling, not on the trim. The script
+          # now (a) repacks with the plugin's appimagetool — the
+          # bundler's own generation — (b) gates the trimmed repack
+          # against an untrimmed same-tool repack, and (c) deletes the
+          # inert girepository typelibs (~1.8 MB compressed even where
+          # the encoder libs are absent). The `-le` guard below stays as
+          # the artifact invariant: never larger than the bundler's.
           test "$AFTER" -le "$BEFORE" || { echo "trim grew the AppImage ($BEFORE → $AFTER bytes)"; exit 1; }
           mv "$TRIMMED" "$APPIMAGE"
 
