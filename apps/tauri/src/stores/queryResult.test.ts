@@ -240,3 +240,50 @@ describe("destructive-run confirm dialog (#2104)", () => {
     expect(query.error).toBe("Cancelled");
   });
 });
+
+/* The interruptible confirm (#2104): unlike the blocking window.confirm, a
+   newer run can start while the dialog is open — the stale continuation must
+   not paint its "Cancelled" over the live run (#2033 generation contract). */
+describe("queryResult destructive confirm — superseded run", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+  });
+
+  it("drops the stale Cancelled when a newer run owns the dialog", async () => {
+    const query = useQueryResultStore();
+    const dlg = useConfirmStore();
+    const p1 = query.run("DROP TABLE a");
+    streams[0].reject({
+      kind: "needs_confirmation",
+      message: 'DROP TABLE "a" requires confirmation.',
+    });
+    for (let i = 0; i < 20 && dlg.request == null; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(dlg.request).not.toBeNull();
+
+    // A newer run takes over — its confirm() settles the stale request false.
+    const p2 = query.run("DROP TABLE b");
+    expect(streams).toHaveLength(2);
+    streams[1].reject({
+      kind: "needs_confirmation",
+      message: 'DROP TABLE "b" requires confirmation.',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(query.error).toBeNull(); // the stale run painted nothing
+
+    for (let i = 0; i < 20 && dlg.request == null; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    dlg.settle(true);
+    for (let i = 0; i < 20 && streams.length < 3; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(streams).toHaveLength(3);
+    expect(streams[2].confirmed).toBe(true);
+    streams[2].resolve();
+    await Promise.all([p1, p2]);
+    expect(query.error).toBeNull();
+  });
+});

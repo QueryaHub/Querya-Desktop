@@ -187,13 +187,17 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // over the newer run's state.
         if (!isCurrent(gen)) return;
         // #2104: the proper dialog (Flutter destructive_query_dialog parity)
-        // replaces window.confirm — the statement previews inside it.
+        // replaces window.confirm — the statement previews inside it. Unlike
+        // the blocking confirm this await is interruptible: a newer run may
+        // have started while the dialog was open (its own confirm() settles
+        // this request false) — the stale continuation must not paint.
         const ok = await useConfirmStore().confirm({
           title: "Destructive statement",
           message: needs.message,
           preview: trimmed,
           confirmLabel: "Run anyway",
         });
+        if (!isCurrent(gen)) return;
         if (!ok) {
           error.value = "Cancelled";
           status.setDone(error.value);
