@@ -13,7 +13,10 @@ function cellText(value: unknown): string {
   return value === null || value === undefined ? "NULL" : String(value);
 }
 
-/** RFC 4180 escaping (`result_grid_csv.dart`). */
+/** RFC 4180 escaping (`result_grid_csv.dart`). shortcut: no formula-cell
+ * prefix for `=`/`+`/`-`/`@` cells — Flutter's export writes raw bytes
+ * too, so both apps open `=SUM(A1)` as an Excel formula; the quote
+ * escaping below is the whole rule. Add the prefix if parity ever breaks. */
 function escapeCsvField(s: string): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
