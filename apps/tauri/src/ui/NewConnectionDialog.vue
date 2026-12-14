@@ -208,7 +208,10 @@ const extensionDrivers = ref<DriverChoice[]>([]);
 async function loadExtensionDrivers() {
   try {
     const scan = await extRegistryScan();
-    extensionDrivers.value = driverCatalog(scan).map((entry) => ({
+    // The built-in ids own the grid keys — a colliding extension
+    // driver would double the key and the selection (#2395 review).
+    const builtInIds = new Set(DRIVERS.map((d) => d.id));
+    extensionDrivers.value = driverCatalog(scan, builtInIds).map((entry) => ({
       id: entry.driverId,
       label: entry.displayName,
       category: "sql" as const,
@@ -382,8 +385,12 @@ function applyDriverDefaults(id: string) {
   // declares one, the runtime's "default" database, and an empty password.
   const extension = selected.value?.extension;
   if (extension) {
+    // No declared default port: CLEAR it — retaining the previous
+    // driver's port would silently prefill 5432 under a driver that
+    // never asked for it (#2395 review). canSaveExtension gates on a
+    // valid port, so the user enters one.
     port.value =
-      extension.defaultPort != null ? String(extension.defaultPort) : port.value;
+      extension.defaultPort != null ? String(extension.defaultPort) : "";
     database.value = "default";
     user.value = "default";
     password.value = "";

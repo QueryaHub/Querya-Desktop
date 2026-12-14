@@ -18,13 +18,20 @@ export type DriverCatalogEntry = {
 /// Resolve the catalog from a scan: every `database_driver` extension's
 /// `contributions.drivers` — the display name falls back to the driver
 /// id (the manifest's `displayName ?? driverId` convention).
+///
+/// `excludeDriverIds` drops ids the built-in pick grid already owns:
+/// two cards with the same id collide as Vue keys and as the selection
+/// (the runtime's resolve_driver would serve the extension's driver for
+/// a colliding id — the grid just cannot show both).
 export function driverCatalog(
   scan: { installed: InstalledExtension[] },
+  excludeDriverIds?: ReadonlySet<string>,
 ): DriverCatalogEntry[] {
   const out: DriverCatalogEntry[] = [];
   for (const ext of scan.installed) {
     if (ext.type !== "database_driver") continue;
     for (const driver of ext.drivers ?? []) {
+      if (excludeDriverIds?.has(driver.driverId)) continue;
       out.push({
         extensionId: ext.id,
         extensionName: ext.name ?? ext.id,

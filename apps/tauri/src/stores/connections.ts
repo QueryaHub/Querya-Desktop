@@ -923,7 +923,17 @@ export const useConnectionsStore = defineStore("connections", () => {
         await profilesSetPassword(saved.id, opts.password);
         sessionPasswords.set(saved.id, opts.password);
       }
-      await extDriverStart(saved.id);
+      try {
+        await extDriverStart(saved.id);
+      } catch (err) {
+        // A failed first connect leaves nothing behind: the profile row
+        // and both keyring slots go with it (#2395 review — fail-open
+        // partial persistence otherwise strands a profile with no
+        // session). profiles_delete clears both keyring slots.
+        await profilesDelete(saved.id).catch(() => undefined);
+        sessionPasswords.delete(saved.id);
+        throw err;
+      }
       status.setDone(`Connected · ${saved.name}`);
       return saved;
     } catch (err) {
