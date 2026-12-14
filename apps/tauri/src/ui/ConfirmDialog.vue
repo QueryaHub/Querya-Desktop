@@ -42,14 +42,32 @@ async function onCopy() {
   copyTimer = window.setTimeout(() => (copied.value = false), 2000);
 }
 
+/* The spec's «таймер подтверждения на 3 секунды» (Миграция на Tauri,
+   Глава 3): the destructive button arms after a 3s hold — a mistimed
+   click cannot fire the DROP. Cancel/Escape stay instant. */
+const HOLD_SECONDS = 3;
+const holdLeft = ref(0);
+let holdTimer: number | undefined;
+
 watch(
   () => props.open,
   (open) => {
-    if (open) return;
-    copied.value = false;
-    window.clearTimeout(copyTimer);
+    window.clearInterval(holdTimer);
+    if (!open) {
+      copied.value = false;
+      window.clearTimeout(copyTimer);
+      holdLeft.value = 0;
+      return;
+    }
+    holdLeft.value = HOLD_SECONDS;
+    holdTimer = window.setInterval(() => {
+      holdLeft.value -= 1;
+      if (holdLeft.value <= 0) window.clearInterval(holdTimer);
+    }, 1000);
   },
+  { immediate: true },
 );
+
 function onKey(e: KeyboardEvent) {
   // C127 pattern: window-level Escape while open — an overlay keydown
   // misses clicks that land on non-focusable copy.
@@ -63,6 +81,7 @@ onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(copyTimer);
+  window.clearInterval(holdTimer);
 });
 </script>
 
@@ -102,8 +121,15 @@ onUnmounted(() => {
         <QueryaButton variant="ghost" size="lg" type="button" @click="emit('cancel')">
           {{ cancelLabel }}
         </QueryaButton>
-        <QueryaButton variant="destructive" size="lg" type="button" @click="emit('confirm')">
-          {{ confirmLabel }}
+        <QueryaButton
+          variant="destructive"
+          size="lg"
+          type="button"
+          :disabled="holdLeft > 0"
+          data-testid="confirm-accept"
+          @click="emit('confirm')"
+        >
+          {{ holdLeft > 0 ? `${confirmLabel} (${holdLeft})` : confirmLabel }}
         </QueryaButton>
       </footer>
     </div>

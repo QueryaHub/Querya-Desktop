@@ -24,16 +24,24 @@ describe("ConfirmDialog (#2104)", () => {
   });
 
   it("renders the message and the SQL preview, and emits confirm", async () => {
+    vi.useFakeTimers();
     const wrapper = mountDialog();
     expect(wrapper.text()).toContain("DROP TABLE");
     expect(wrapper.get("[data-testid='confirm-preview']").text()).toBe(
       "DROP TABLE users",
     );
 
-    // The footer's destructive button confirms.
-    const buttons = wrapper.findAll("footer button");
-    expect(buttons).toHaveLength(2);
-    await buttons[1]!.trigger("click");
+    // The destructive button carries the 3s confirm hold (the spec's
+    // «таймер подтверждения на 3 секунды») — it arms after the countdown.
+    const accept = wrapper.get("[data-testid='confirm-accept']");
+    expect(accept.text()).toContain("(3)");
+    await accept.trigger("click");
+    expect(wrapper.emitted("confirm")).toBeUndefined();
+
+    vi.advanceTimersByTime(3000);
+    await flushPromises();
+    expect(accept.text()).toBe("Run anyway");
+    await accept.trigger("click");
     expect(wrapper.emitted("confirm")).toBeTruthy();
     expect(wrapper.emitted("cancel")).toBeUndefined();
   });
