@@ -1,5 +1,7 @@
 use crate::connection::url_naming;
-use crate::connection::url_sanitize::{inject_uri_password_if_missing, strip_userinfo, url_creds};
+use crate::connection::url_sanitize::{
+    inject_uri_password_if_missing, strip_userinfo, url_creds, with_password,
+};
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
@@ -71,19 +73,38 @@ fn persist_bastion(
 /// explicit blank clears it (host-mode edit — Flutter "do not resurrect a
 /// previous URI"), a value replaces it with `effective_password` injected
 /// into the userinfo when the URI carries a user but no password
-/// (`injectUriPasswordIfMissing` parity).
+/// (`injectUriPasswordIfMissing` parity). The keep branch refreshes the
+/// URI's userinfo password to the effective one, so a keyring change
+/// (re-auth) does not leave the stale secret in the column — the same
+/// "the effective password wins" the Flutter edit merge produces.
 fn apply_connection_string(
     profile: &mut ConnectionProfile,
     raw: Option<String>,
     effective_password: Option<&str>,
 ) {
-    let Some(raw) = raw else { return };
-    let trimmed = raw.trim();
-    profile.connection_string = if trimmed.is_empty() {
-        None
-    } else {
-        Some(inject_uri_password_if_missing(trimmed, effective_password))
-    };
+    let password = effective_password.filter(|p| !p.trim().is_empty());
+    match raw {
+        None => {
+            let Some(uri) = profile.connection_string.as_deref() else {
+                return;
+            };
+            let Some(pw) = password else { return };
+            // Only a URI that carries a user refreshes — Flutter's inject
+            // parity requires userinfo, and a bare `:pw@` would be a guess.
+            let Some((Some(user), _)) = url_creds(uri) else {
+                return;
+            };
+            profile.connection_string = Some(with_password(&strip_userinfo(uri), Some(&user), pw));
+        }
+        Some(raw) => {
+            let trimmed = raw.trim();
+            profile.connection_string = if trimmed.is_empty() {
+                None
+            } else {
+                Some(inject_uri_password_if_missing(trimmed, password))
+            };
+        }
+    }
 }
 
 /// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
@@ -2218,6 +2239,34 @@ pub async fn ext_uninstall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2418 security review: the keep branch (URI absent) refreshes the
+    /// persisted URI's userinfo password to the effective one — a
+    /// re-auth's keyring change must not leave the stale secret in the
+    /// column. A blank raw still clears; a userless URI is not guessed.
+    #[test]
+    fn apply_connection_string_refreshes_a_stale_password() {
+        let mut p = ConnectionProfile::new_mongo("m", "h", 27017, "db", None);
+        p.connection_string = Some("mongodb://bob:old@h:27017/db?replicaSet=rs0".into());
+        apply_connection_string(&mut p, None, Some("new"));
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
+        );
+        // No effective password → the URI is untouched.
+        apply_connection_string(&mut p, None, None);
+        assert_eq!(
+            p.connection_string.as_deref(),
+            Some("mongodb://bob:new@h:27017/db?replicaSet=rs0")
+        );
+        // A userless URI stays as typed.
+        p.connection_string = Some("mongodb://h:27017/db".into());
+        apply_connection_string(&mut p, None, Some("new"));
+        assert_eq!(p.connection_string.as_deref(), Some("mongodb://h:27017/db"));
+        // An explicit blank still clears (host-mode edit).
+        apply_connection_string(&mut p, Some("  ".into()), None);
+        assert_eq!(p.connection_string, None);
+    }
 
     /// #2101: Test Connection — the sqlite round trip opens, probes and
     /// tears down: a good file succeeds with a latency, a bad path fails

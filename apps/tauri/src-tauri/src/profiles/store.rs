@@ -2,7 +2,11 @@
 //! here (keyring, #1878); the from-URL intake's raw URI does (#2101
 //! follow-up): `connection_string` carries it so query parameters like a
 //! mongo `replicaSet` survive re-editing, the Flutter `connectionString`
-//! parity.
+//! parity. Accepted exposure (#2418 security review): the raw URI may
+//! carry userinfo, so a secret rides the app-data file — Flutter holds
+//! the same raw URI in its (encrypted) secrets store, the keyring slot
+//! stays what the drivers consume, and the connect commands refresh the
+//! URI's password to the effective one so the column cannot go stale.
 
 use crate::connection::DriverKind;
 use rusqlite::{params, Connection, OptionalExtension};
