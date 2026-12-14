@@ -65,7 +65,8 @@ jobs:
           cache: true
 
       - name: Install Linux dependencies
-        timeout-minutes: 8
+        # ~150 MB over a slow azure mirror; 8 min was a borderline timeout (#2420/#2421).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
