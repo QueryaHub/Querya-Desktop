@@ -21,6 +21,16 @@ import {
 } from "../api/mcp";
 import { formatConnectionError } from "../api/connection";
 import { extExtensionsDir } from "../api/extensions";
+import {
+  themesCopy,
+  themesDir,
+  themesInstallUrl,
+  themesList,
+  type ThemeScan,
+  type ThemesInstallProgress,
+} from "../api/themes";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
@@ -59,6 +69,123 @@ async function openExtensionsFolder() {
   } catch (err) {
     extFolderError.value =
       err instanceof Error ? err.message : String(err);
+  }
+}
+
+// ── Theme actions (#2387) ─────────────────────────────────────────────
+/// The Rust themes surface behind these buttons: the scan gate runs in
+/// Rust (every drop WITH its reason — the skips render next to the
+/// count, the extensions-section culture), the URL install carries the
+/// checksum field because the service contract REQUIRES one (argument
+/// or ?sha256= on the URL), and the progress rides the
+/// "themes-install-progress" event (the ext-install-progress shape).
+const themeScan = ref<ThemeScan | null>(null);
+const themeError = ref<string | null>(null);
+const themeMsg = ref<{ ok: boolean; text: string } | null>(null);
+const themeBusy = ref(false);
+const urlInstallOpen = ref(false);
+const themeUrl = ref("");
+const themeChecksum = ref("");
+const themeProgress = ref<ThemesInstallProgress | null>(null);
+let themesUnlisten: UnlistenFn | null = null;
+
+async function loadThemes() {
+  try {
+    themeScan.value = await themesList();
+    themeError.value = null;
+  } catch (err) {
+    themeError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+/// "Refresh themes" — the documented watcher fallback (#2387 decided
+/// the button over the notify-crate watcher; themes/mod.rs carries the
+/// decision). Re-runs the scan; the status line and the skips update.
+async function refreshThemes() {
+  if (themeBusy.value) return;
+  themeBusy.value = true;
+  themeMsg.value = null;
+  await loadThemes();
+  themeBusy.value = false;
+}
+
+/// "Import theme…" — the file picker into the themes dir (the copy
+/// rules — slug naming, hash dedupe, id suffixes — are the Rust
+/// import's contract).
+async function importTheme() {
+  if (themeBusy.value) return;
+  const selected = await pickThemeFile({
+    title: "Import theme",
+    filters: [{ name: "Theme", extensions: ["json", "jsonc"] }],
+    multiple: false,
+    directory: false,
+  });
+  if (!selected) return;
+  themeBusy.value = true;
+  themeMsg.value = null;
+  try {
+    const entry = await themesCopy(selected);
+    themeMsg.value = { ok: true, text: `Imported ${entry.name}.` };
+    await loadThemes();
+  } catch (err) {
+    themeMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    themeBusy.value = false;
+  }
+}
+
+function toggleUrlInstallForm() {
+  urlInstallOpen.value = !urlInstallOpen.value;
+  if (urlInstallOpen.value) {
+    themeMsg.value = null;
+    themeError.value = null;
+  }
+}
+
+/// "Install from URL…" — HTTPS + required SHA-256, fail-closed verify,
+/// then the same import as the picker; progress + error states ride the
+/// dialog (the done-when's UI half).
+async function runUrlInstall() {
+  if (themeBusy.value) return;
+  themeBusy.value = true;
+  themeMsg.value = null;
+  themeError.value = null;
+  themeProgress.value = null;
+  try {
+    const checksum = themeChecksum.value.trim();
+    const entry = await themesInstallUrl(
+      themeUrl.value,
+      checksum.length > 0 ? checksum : undefined,
+    );
+    themeMsg.value = { ok: true, text: `Installed ${entry.name} from URL.` };
+    urlInstallOpen.value = false;
+    themeUrl.value = "";
+    themeChecksum.value = "";
+    await loadThemes();
+  } catch (err) {
+    themeMsg.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    themeBusy.value = false;
+    themeProgress.value = null;
+  }
+}
+
+/// #2387 done-when: the open-themes-folder button — the themes
+/// directory is the SAME resolution the scan uses; a fresh install
+/// creates it on first reveal (the #2377 extensions-folder shape).
+async function openThemesFolder() {
+  themeError.value = null;
+  try {
+    const dir = await themesDir();
+    await revealItemInDir(dir);
+  } catch (err) {
+    themeError.value = err instanceof Error ? err.message : String(err);
   }
 }
 
@@ -385,11 +512,45 @@ watch(
     mcpLive.value = null;
     mcpBusy.value = false;
     extFolderError.value = null;
+    // C3: the theme-action session state resets with the dialog too —
+    // a stale scan, msg, error or in-flight form must not survive a
+    // close/reopen (#2387).
+    themeScan.value = null;
+    themeError.value = null;
+    themeMsg.value = null;
+    themeBusy.value = false;
+    urlInstallOpen.value = false;
+    themeUrl.value = "";
+    themeChecksum.value = "";
+    themeProgress.value = null;
+    loadThemes();
   },
 );
 
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+// The listen() promise resolves ASYNC — an unmount before it resolves
+// would leak the listener (onUnmounted already ran, themesUnlisten is
+// still null), so a late resolution tears itself down.
+let themesUnmounted = false;
+onMounted(async () => {
+  window.addEventListener("keydown", onKey, true);
+  const unlisten = await listen<ThemesInstallProgress>(
+    "themes-install-progress",
+    (event) => {
+      // Progress only paints while an operation is in flight — a stray
+      // event after the fact must not resurrect a dead bar (the
+      // extensions-section rule).
+      if (themeBusy.value) themeProgress.value = event.payload;
+    },
+  );
+  if (themesUnmounted) unlisten();
+  else themesUnlisten = unlisten;
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey, true);
+  themesUnmounted = true;
+  themesUnlisten?.();
+  themesUnlisten = null;
+});
 </script>
 
 <template>
@@ -548,12 +709,39 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             <div class="card">
               <p class="card-title">Theme Actions</p>
               <div class="btn-row">
-                <QueryaButton variant="secondary" size="sm" disabled>Import theme…</QueryaButton>
-                <QueryaButton variant="secondary" size="sm" disabled>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="prefs-import-theme"
+                  :disabled="themeBusy"
+                  @click="importTheme"
+                >
+                  Import theme…
+                </QueryaButton>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="prefs-install-theme-url"
+                  :disabled="themeBusy"
+                  @click="toggleUrlInstallForm"
+                >
                   Install from URL…
                 </QueryaButton>
-                <QueryaButton variant="secondary" size="sm" disabled>Refresh themes</QueryaButton>
-                <QueryaButton variant="secondary" size="sm" disabled>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="prefs-refresh-themes"
+                  :disabled="themeBusy"
+                  @click="refreshThemes"
+                >
+                  Refresh themes
+                </QueryaButton>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="prefs-open-themes-folder"
+                  @click="openThemesFolder"
+                >
                   Open themes folder
                 </QueryaButton>
                 <QueryaButton
@@ -564,9 +752,105 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                   Reset appearance
                 </QueryaButton>
               </div>
+
+              <!-- #2387: the URL-install form — the checksum field lives
+                   here because the service contract REQUIRES one (the
+                   ?sha256= URL query is the alternative). -->
+              <div
+                v-if="urlInstallOpen"
+                class="url-install"
+                data-testid="prefs-url-install-form"
+              >
+                <label class="url-install-label" for="pref-theme-url">
+                  Theme URL (HTTPS)
+                </label>
+                <input
+                  id="pref-theme-url"
+                  v-model="themeUrl"
+                  type="url"
+                  placeholder="https://example.com/theme.json"
+                />
+                <label class="url-install-label" for="pref-theme-sha256">
+                  SHA-256 checksum
+                </label>
+                <input
+                  id="pref-theme-sha256"
+                  v-model="themeChecksum"
+                  type="text"
+                  placeholder="hex digest — or ?sha256= on the URL"
+                />
+                <div class="btn-row">
+                  <QueryaButton
+                    variant="primary"
+                    size="sm"
+                    data-testid="prefs-url-install-run"
+                    :disabled="themeBusy || !themeUrl.trim()"
+                    @click="runUrlInstall"
+                  >
+                    Install
+                  </QueryaButton>
+                  <QueryaButton
+                    variant="secondary"
+                    size="sm"
+                    @click="urlInstallOpen = false"
+                  >
+                    Cancel
+                  </QueryaButton>
+                </div>
+                <p
+                  v-if="themeProgress"
+                  class="field-hint"
+                  data-testid="prefs-theme-progress"
+                  role="status"
+                >
+                  {{ themeProgress.phase }}
+                  {{ Math.round(themeProgress.percent * 100) }}%
+                </p>
+              </div>
+
+              <!-- #2387 M5: the scan result — the count, and every skip
+                   WITH its reason where the drops are visible (the
+                   extensions-section culture). -->
+              <p
+                v-if="themeScan"
+                class="field-hint"
+                data-testid="prefs-theme-scan"
+              >
+                {{ themeScan.themes.length }}
+                theme{{ themeScan.themes.length === 1 ? "" : "s" }} in the
+                themes folder<template v-if="themeScan.skipped.length">
+                  · {{ themeScan.skipped.length }} skipped</template
+                >.
+              </p>
+              <ul
+                v-if="themeScan && themeScan.skipped.length"
+                class="theme-skips"
+                data-testid="prefs-theme-skips"
+              >
+                <li v-for="s in themeScan.skipped" :key="s.file">
+                  {{ s.file }} — {{ s.reason }}
+                </li>
+              </ul>
+              <p
+                v-if="themeMsg"
+                class="msg"
+                :class="{ 'msg--bad': !themeMsg.ok }"
+                role="status"
+                data-testid="prefs-theme-msg"
+              >
+                {{ themeMsg.text }}
+              </p>
+              <p
+                v-else-if="themeError"
+                class="err"
+                role="alert"
+                data-testid="prefs-theme-error"
+              >
+                {{ themeError }}
+              </p>
               <p class="field-hint">
-                Theme packs use VS Code JSON. Remote install requires HTTPS and an
-                optional SHA-256 checksum.
+                Theme packs use VS Code JSON. Remote install requires HTTPS
+                and a SHA-256 checksum (the field or ?sha256= on the URL).
               </p>
             </div>
           </div>
@@ -834,9 +1118,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               <QueryaButton variant="secondary" size="sm" disabled>
                 Open app data folder
               </QueryaButton>
-              <QueryaButton variant="secondary" size="sm" disabled>
-                Open themes folder
-              </QueryaButton>
+              <!-- #2387: the duplicate "Open themes folder" stub was
+                   removed — the wired button lives in Appearance →
+                   Theme Actions (the theme-actions group, #689's
+                   cleanup grouping); one stub, one owner. -->
               <QueryaButton
                 variant="secondary"
                 size="sm"
@@ -1196,6 +1481,48 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   margin: 0;
   font-size: 12px;
   color: var(--q-destructive);
+}
+
+/* #2387: the failed-result voice of .msg (the extensions-section
+   convention), and the URL-install form — labels stack ABOVE the inputs
+   inside the Theme Actions card (the 152px .field-label geometry
+   belongs to the field-row layout, not to this card). */
+.msg--bad {
+  color: var(--q-destructive);
+}
+
+.url-install {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.url-install-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--q-muted-foreground);
+}
+
+.url-install input {
+  height: var(--q-control-h-lg);
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-control);
+  background: var(--q-sidebar-bg);
+  color: var(--q-foreground);
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+}
+
+/* #2387 M5: the skip rows under the scan count — file — reason, in the
+   extensions-section's voice. */
+.theme-skips {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--q-muted-foreground);
 }
 
 .chips {

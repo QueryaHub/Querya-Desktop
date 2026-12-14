@@ -9,6 +9,7 @@ mod staging;
 #[cfg(test)]
 mod test_runtime;
 mod updates;
+pub mod themes;
 
 pub use connection::{
     ColumnMeta, ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager,
@@ -50,7 +51,7 @@ use commands::{
     profiles_connect_redis, profiles_connect_sqlite, profiles_delete, profiles_list,
     profiles_set_password, profiles_upsert, redis_get, redis_key_metas, redis_keyspace, redis_ping,
     redis_read_key, redis_scan, redis_scan_page, redis_set, ssh_tunnel_close, ssh_tunnel_list,
-    ssh_tunnel_open,
+    ssh_tunnel_open, themes_copy, themes_dir, themes_install_url, themes_list, themes_read,
 };
 use updates::update_check;
 
@@ -230,6 +231,11 @@ pub fn run() {
             ext_driver_call,
             ext_driver_stop,
             ext_driver_status,
+            themes_list,
+            themes_read,
+            themes_copy,
+            themes_install_url,
+            themes_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
