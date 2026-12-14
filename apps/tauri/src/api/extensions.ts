@@ -214,6 +214,36 @@ export async function extDriverStart(
   return invoke("ext_driver_start", { connectionId });
 }
 
+/// #2403: the RECOMMENDED-methods bridge — `db.getCapabilities` for the
+/// detail panel's driver fallback. The shape is driver-defined (a JSON
+/// object); a driver that does not serve the method rejects.
+export async function extDriverCapabilities(
+  connectionId: string,
+): Promise<Record<string, unknown>> {
+  return invoke("ext_driver_capabilities", { connectionId });
+}
+
+/// #2403: `db.getServerStats` bridge — same driver-defined shape.
+export async function extDriverServerStats(
+  connectionId: string,
+): Promise<Record<string, unknown>> {
+  return invoke("ext_driver_server_stats", { connectionId });
+}
+
+/// #2403: `db.getObjectMetadata` bridge — the node id/type pass through
+/// as the tree reported them.
+export async function extDriverObjectMetadata(
+  connectionId: string,
+  nodeId: string,
+  nodeType: string,
+): Promise<Record<string, unknown>> {
+  return invoke("ext_driver_object_metadata", {
+    connectionId,
+    nodeId,
+    nodeType,
+  });
+}
+
 /// The install directory, created on first reveal (#2377): the same
 /// resolution the registry scan uses, so install and discovery never
 /// disagree about a location.
