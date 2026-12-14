@@ -2,7 +2,7 @@
 
 use crate::connection::{
     assert_read_only, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    DriverKind, QueryEvent,
+    DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -68,6 +68,47 @@ impl QueryaMcpServer {
             tool_router: Self::tool_router(),
         }
     }
+
+    /// Every table/view node under a connection: walk the object tree,
+    /// descending through the database/schema/folder levels (sqlite is
+    /// schema → tables, pg/mysql are database/schema → folder → tables).
+    fn table_nodes(&self, id: &ConnectionId) -> Result<Vec<SqlObjectNode>, String> {
+        if !self.registry.is_connected(id) {
+            return Err(format!("connection not found or not connected: {id}"));
+        }
+        let mut out = Vec::new();
+        let mut stack: Vec<Option<String>> = vec![None];
+        while let Some(parent) = stack.pop() {
+            for node in self
+                .registry
+                .list_children(id, parent.as_deref())
+                .map_err(|e| e.to_string())?
+            {
+                match node.kind {
+                    SqlObjectKind::Table | SqlObjectKind::View => out.push(node),
+                    SqlObjectKind::Database | SqlObjectKind::Schema | SqlObjectKind::Folder => {
+                        stack.push(Some(node.id))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ConnectionArgs {
+    /// Connection id from `list_connections`.
+    connection_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct TableArgs {
+    /// Connection id from `list_connections`.
+    connection_id: String,
+    /// Table name from `list_tables`.
+    table: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -76,6 +117,15 @@ struct RunQueryArgs {
     connection_id: String,
     /// Single read-only SQL statement.
     sql: String,
+}
+
+#[derive(Debug, Serialize)]
+struct McpTableInfo {
+    name: String,
+    /// `"view"` for views; tables omit the key (Flutter
+    /// `McpTableSummary.toJson` parity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,6 +177,50 @@ impl QueryaMcpServer {
             });
         }
         ok_json(&out)
+    }
+
+    // #2372: the two schema tools the headless MCP check asserts (the full
+    // Flutter-parity shapes — column counts, indexes, foreign keys — and
+    // the remaining batch are #2097's).
+    #[tool(
+        description = "List the tables and views of a connection (name; views carry \"kind\": \"view\")."
+    )]
+    fn list_tables(
+        &self,
+        Parameters(args): Parameters<ConnectionArgs>,
+    ) -> Result<CallToolResult, String> {
+        let id = ConnectionId::from(args.connection_id.trim());
+        let tables: Vec<McpTableInfo> = self
+            .table_nodes(&id)?
+            .iter()
+            .map(|n| McpTableInfo {
+                name: n.name.clone(),
+                kind: (n.kind == SqlObjectKind::View).then_some("view"),
+            })
+            .collect();
+        ok_json(&serde_json::json!({ "tables": tables }))
+    }
+
+    #[tool(description = "Columns (name, data type, nullability, primary key) of a table or view.")]
+    fn describe_table(
+        &self,
+        Parameters(args): Parameters<TableArgs>,
+    ) -> Result<CallToolResult, String> {
+        let id = ConnectionId::from(args.connection_id.trim());
+        let nodes = self.table_nodes(&id)?;
+        let node = nodes
+            .iter()
+            .find(|n| n.name == args.table.trim())
+            .ok_or_else(|| format!("table not found: {}", args.table.trim()))?;
+        let schema = self
+            .registry
+            .describe_object(&id, &node.id)
+            .map_err(|e| e.to_string())?;
+        ok_json(&serde_json::json!({
+            "name": schema.table_name,
+            "columns": schema.columns,
+            "primary_keys": schema.primary_keys,
+        }))
     }
 
     #[tool(
@@ -440,6 +534,59 @@ mod tests {
             assert!(
                 iv.to_string().contains("read-only"),
                 "INSERT was not rejected: {iv}"
+            );
+
+            // #2372: the schema tools the headless MCP check asserts.
+            let list_tables = json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_tables",
+                    "arguments": { "connection_id": "fixture-sqlite" }
+                }
+            });
+            reader
+                .get_mut()
+                .write_all(format!("{list_tables}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let lv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            let ltext = lv["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                ltext.contains("items"),
+                "list_tables missing items: {ltext}"
+            );
+
+            let describe = json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "describe_table",
+                    "arguments": { "connection_id": "fixture-sqlite", "table": "items" }
+                }
+            });
+            reader
+                .get_mut()
+                .write_all(format!("{describe}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let dv: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            let dtext = dv["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                dtext.contains("\"name\"") && dtext.contains("data_type"),
+                "describe_table missing the columns: {dtext}"
             );
 
             let _ = ctrl.stop_async().await;
