@@ -54,6 +54,10 @@ const props = defineProps<{
   /** #2099: the rail section a palette command opens the dialog on
    * (e.g. "extensions"); an unknown id falls back to General. */
   initialCategory?: string;
+  /** #2390: a dialog mounts OVER this one (the Theme Studio) — the window
+   * Escape belongs to the topmost dialog, so the obscured Preferences
+   * stops consuming keys entirely. */
+  obscured?: boolean;
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
@@ -542,7 +546,7 @@ function clearSearch() {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
+  if (!props.open || props.obscured) return;
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");

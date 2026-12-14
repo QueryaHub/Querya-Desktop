@@ -177,6 +177,50 @@ describe("ThemeStudioDialog (#2390)", () => {
     expect(store.previewActive).toBe(true);
   });
 
+  it("a failed hex edit snaps the box back to the draft value", async () => {
+    const { wrapper } = await studio();
+    const hex = wrapper.get("[data-testid='studio-hex-editor-comment']");
+    await hex.setValue("not-a-color");
+    await hex.trigger("change");
+    expect(wrapper.find("[data-testid='studio-error']").exists()).toBe(true);
+    // No stale DOM text: the box shows the draft, not the failed input.
+    expect((hex.element as HTMLInputElement).value).toBe("#6a9955");
+  });
+
+  it("the swatch keeps a translucent token's alpha byte", async () => {
+    const { wrapper } = await studio();
+    // The dark preset's bracket match is 0x33006400 — the color input is
+    // opaque-only, so re-swatching must not silently solidify the token.
+    const swatch = wrapper.get(
+      "[data-testid='studio-swatch-editor-bracketMatch']",
+    );
+    await swatch.setValue("#112233");
+    await flushPromises();
+    const hex = wrapper.get("[data-testid='studio-hex-editor-bracketMatch']");
+    expect((hex.element as HTMLInputElement).value).toBe("#33112233");
+  });
+
+  it("closing during the load never previews", async () => {
+    // The executor assigns synchronously — definite assignment, the
+    // closure's write is invisible to control-flow analysis.
+    let resolveRead!: (v: string) => void;
+    vi.mocked(themesRead).mockReturnValue(
+      new Promise<string>((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    const { store, open } = await studio((s) => {
+      s.scan = { themes: [entry("fixture-custom-dark")], skipped: [] };
+      s.selectedId = "fixture-custom-dark";
+    });
+    // The load is in flight on the deferred read — close before it lands.
+    open.value = false;
+    await flushPromises();
+    resolveRead(fixtureRaw("querya_custom_dark.json"));
+    await flushPromises();
+    expect(store.previewActive).toBe(false);
+  });
+
   it("export saves the v1 JSON through the save dialog and rescans", async () => {
     vi.mocked(pickSavePath).mockResolvedValue("/home/u/.querya/themes/my-theme.json");
     const { wrapper } = await studio();
