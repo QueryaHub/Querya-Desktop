@@ -5,6 +5,16 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { extExtensionsDir } from "../api/extensions";
+import {
+  themesCopy,
+  themesDir,
+  themesInstallUrl,
+  themesList,
+  type ThemeEntry,
+  type ThemesInstallProgress,
+} from "../api/themes";
+import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { provideQueryaMotion } from "../motion";
 import PreferencesDialog from "./PreferencesDialog.vue";
@@ -39,6 +49,23 @@ if (typeof window.matchMedia !== "function") {
 
 vi.mock("../api/extensions", () => ({
   extExtensionsDir: vi.fn(),
+}));
+
+// #2387: the themes wire — the dialog calls themesList on open (the
+// scan refresh), so every test in this file gets the mock.
+vi.mock("../api/themes", () => ({
+  themesCopy: vi.fn(),
+  themesDir: vi.fn(),
+  themesInstallUrl: vi.fn(),
+  themesList: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
@@ -130,5 +157,244 @@ describe("PreferencesDialog extensions folder (#2377)", () => {
     await flushPromises();
     expect(wrapper.get("[role='alert']").text()).toContain("no extensions directory");
     expect(revealItemInDir).not.toHaveBeenCalled();
+  });
+});
+// ── Theme actions (#2387) ───────────────────────────────────────────────
+// The Rust themes surface behind the Appearance card's buttons: the
+// folder reveal, the scan status WITH its skip reasons, the file-picker
+// import, and the URL install with its progress + error states.
+describe("PreferencesDialog theme actions (#2387)", () => {
+  type ProgressHandler = (event: { payload: ThemesInstallProgress }) => void;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.mocked(themesCopy).mockReset();
+    vi.mocked(themesDir).mockReset();
+    vi.mocked(themesInstallUrl).mockReset();
+    vi.mocked(themesList).mockReset();
+    vi.mocked(pickThemeFile).mockReset();
+    vi.mocked(revealItemInDir).mockReset();
+    vi.mocked(listen).mockReset();
+    vi.mocked(listen).mockResolvedValue(() => {});
+  });
+
+  function entry(id: string): ThemeEntry {
+    return {
+      id,
+      name: id === "picked" ? "Picked" : id === "remote" ? "Remote" : `Theme ${id}`,
+      format: "vscode",
+      isDark: true,
+      contentHash: "811c9dc5",
+      fileName: `${id}.json`,
+      path: `/home/u/.querya/themes/${id}.json`,
+    };
+  }
+
+  /// Mount + select the Appearance category — the theme-actions card's
+  /// home (the `dialog()` helper above selects About).
+  async function themeDialog() {
+    const wrapper = mount(TestHost, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    const appearance = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("Appearance"));
+    await appearance!.trigger("click");
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("reveals the themes directory", async () => {
+    vi.mocked(themesDir).mockResolvedValue("/home/u/.querya/themes");
+    vi.mocked(revealItemInDir).mockResolvedValue(undefined as never);
+    const wrapper = await themeDialog();
+    await wrapper
+      .get("[data-testid='prefs-open-themes-folder']")
+      .trigger("click");
+    await flushPromises();
+    expect(themesDir).toHaveBeenCalled();
+    expect(revealItemInDir).toHaveBeenCalledWith("/home/u/.querya/themes");
+  });
+
+  it("shows the scan count and every skip WITH its reason", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a"), entry("b")],
+      skipped: [{ file: "broken.json", reason: "Invalid JSON: expected value" }],
+    });
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-refresh-themes']").trigger("click");
+    await flushPromises();
+    const status = wrapper.get("[data-testid='prefs-theme-scan']").text();
+    expect(status).toContain("2 themes");
+    expect(status).toContain("1 skipped");
+    const skips = wrapper.get("[data-testid='prefs-theme-skips']").text();
+    expect(skips).toContain("broken.json");
+    expect(skips).toContain("Invalid JSON: expected value");
+  });
+
+  it("imports a picked theme file", async () => {
+    vi.mocked(pickThemeFile).mockResolvedValue("/tmp/picked.json" as never);
+    vi.mocked(themesCopy).mockResolvedValue(entry("picked"));
+    vi.mocked(themesList).mockResolvedValue({ themes: [], skipped: [] });
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-import-theme']").trigger("click");
+    await flushPromises();
+    expect(themesCopy).toHaveBeenCalledWith("/tmp/picked.json");
+    expect(wrapper.get("[data-testid='prefs-theme-msg']").text()).toContain(
+      "Imported Picked.",
+    );
+  });
+
+  it("an import failure shows its reason", async () => {
+    vi.mocked(pickThemeFile).mockResolvedValue("/tmp/bad.json" as never);
+    vi.mocked(themesCopy).mockRejectedValue(
+      new Error("Invalid JSON: expected value at line 1 column 2"),
+    );
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-import-theme']").trigger("click");
+    await flushPromises();
+    const msg = wrapper.get("[data-testid='prefs-theme-msg']");
+    expect(msg.text()).toContain("Invalid JSON");
+    expect(msg.classes()).toContain("msg--bad");
+  });
+
+  it("installs from a URL with the checksum and closes the form", async () => {
+    vi.mocked(themesInstallUrl).mockResolvedValue(entry("remote"));
+    vi.mocked(themesList).mockResolvedValue({ themes: [], skipped: [] });
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-install-theme-url']").trigger("click");
+    await flushPromises();
+    expect(
+      wrapper.find("[data-testid='prefs-url-install-form']").exists(),
+    ).toBe(true);
+    // The Install button stays disabled until a URL is typed.
+    const run = wrapper.get("[data-testid='prefs-url-install-run']");
+    expect(run.attributes("disabled")).toBeDefined();
+    await wrapper.get("#pref-theme-url").setValue("https://e.test/theme.json");
+    await wrapper.get("#pref-theme-sha256").setValue("abc123");
+    await wrapper.get("[data-testid='prefs-url-install-run']").trigger("click");
+    await flushPromises();
+    expect(themesInstallUrl).toHaveBeenCalledWith(
+      "https://e.test/theme.json",
+      "abc123",
+    );
+    expect(wrapper.get("[data-testid='prefs-theme-msg']").text()).toContain(
+      "Installed Remote from URL.",
+    );
+    // A successful install closes the form.
+    expect(
+      wrapper.find("[data-testid='prefs-url-install-form']").exists(),
+    ).toBe(false);
+  });
+
+  it("paints the install progress while it runs", async () => {
+    let emit: ProgressHandler | undefined;
+    vi.mocked(listen).mockImplementation(((
+      _event: string,
+      handler: ProgressHandler,
+    ) => {
+      emit = handler;
+      return Promise.resolve(() => {});
+    }) as never);
+    let resolveInstall: ((entry: ThemeEntry) => void) | undefined;
+    vi.mocked(themesInstallUrl).mockReturnValue(
+      new Promise((resolve) => {
+        resolveInstall = resolve;
+      }),
+    );
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-install-theme-url']").trigger("click");
+    await flushPromises();
+    await wrapper.get("#pref-theme-url").setValue("https://e.test/t.json");
+    await wrapper.get("[data-testid='prefs-url-install-run']").trigger("click");
+    await flushPromises();
+    expect(emit).toBeDefined();
+    emit!({ payload: { phase: "download", percent: 0.1 } });
+    await flushPromises();
+    const progress = wrapper.get("[data-testid='prefs-theme-progress']").text();
+    expect(progress).toContain("download");
+    expect(progress).toContain("10%");
+    resolveInstall!(entry("remote"));
+    await flushPromises();
+    // The bar dies with the operation — no stray progress after the fact.
+    expect(
+      wrapper.find("[data-testid='prefs-theme-progress']").exists(),
+    ).toBe(false);
+  });
+
+  it("the URL-install failure shows its reason and keeps the form", async () => {
+    vi.mocked(themesInstallUrl).mockRejectedValue(
+      new Error("Checksum mismatch. Theme was not installed."),
+    );
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-install-theme-url']").trigger("click");
+    await flushPromises();
+    await wrapper.get("#pref-theme-url").setValue("https://e.test/t.json");
+    await wrapper.get("[data-testid='prefs-url-install-run']").trigger("click");
+    await flushPromises();
+    const msg = wrapper.get("[data-testid='prefs-theme-msg']");
+    expect(msg.text()).toContain("Checksum mismatch");
+    expect(msg.classes()).toContain("msg--bad");
+    // The form survives the failure — the URL stays typed for a retry.
+    expect(
+      wrapper.find("[data-testid='prefs-url-install-form']").exists(),
+    ).toBe(true);
+  });
+
+  /// C3: the dialog INSTANCE persists across close/reopen — the
+  /// theme session state (scan, msg, error, in-flight form) resets with
+  /// it, and the reopen re-runs the scan.
+  it("the theme state does not survive a close-reopen", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a")],
+      skipped: [],
+    });
+    vi.mocked(themesDir).mockRejectedValue(
+      new Error("no themes directory (HOME and USERPROFILE are unset)"),
+    );
+    const open = ref(true);
+    const Host = defineComponent({
+      setup() {
+        provideQueryaMotion();
+        return () => h(PreferencesDialog, { open: open.value });
+      },
+    });
+    const wrapper = mount(Host, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const appearance = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("Appearance"));
+    await appearance!.trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid='prefs-refresh-themes']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='prefs-theme-scan']").text()).toContain(
+      "1 theme",
+    );
+    await wrapper
+      .get("[data-testid='prefs-open-themes-folder']")
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='prefs-theme-error']").text()).toContain(
+      "no themes directory",
+    );
+    open.value = false;
+    await flushPromises();
+    open.value = true;
+    await flushPromises();
+    const appearanceAgain = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("Appearance"));
+    await appearanceAgain!.trigger("click");
+    await flushPromises();
+    // The error is gone (the reset cleared it)…
+    expect(
+      wrapper.find("[data-testid='prefs-theme-error']").exists(),
+    ).toBe(false);
+    // …and the reopen re-ran the scan (the watch loads on open).
+    expect(wrapper.get("[data-testid='prefs-theme-scan']").text()).toContain(
+      "1 theme",
+    );
   });
 });
