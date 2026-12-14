@@ -297,14 +297,12 @@ mod tests {
     /// disconnect, and the lazy dead-session eviction (#2375) drops it
     /// when the session died without a stop command.
     ///
-    /// A MULTI-THREAD runtime on purpose: the driver child's stdout
-    /// reader is a `tokio::spawn` task of whichever runtime is current
-    /// when `ensure_connected` runs (RpcSession::new), and the sync tree
-    /// calls hand off + BLOCK the driving thread on their result channel
-    /// (`block_on_handed_off`). On a current-thread runtime (`#[tokio::test]`)
-    /// the parked test thread starved the reader — the child's response
-    /// never got read and `db.getSchemaTree` timed out at 600 s. The
-    /// workers keep pumping the reader while the driving thread waits.
+    /// A MULTI-THREAD runtime on purpose (`crate::test_runtime::
+    /// live_driver_runtime` — the starvation lesson of CI round 1 lives
+    /// there): the driver child's stdout reader belongs to the runtime
+    /// current at `ensure_connected`, and the sync tree calls block the
+    /// driving thread on their result channel — a current-thread runtime
+    /// would starve the reader.
     #[test]
     fn the_driver_object_tree_builds_and_evicts() {
         if std::env::var_os("QUERYA_SKIP_CLICKHOUSE").is_some() {
@@ -321,14 +319,7 @@ mod tests {
             return;
         }
 
-        // `enable_all` matters: reqwest's connect timer panics under a
-        // timers-disabled context (round 2 read: "A Tokio 1.x context was
-        // found, but timers are disabled").
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("test runtime");
+        let rt = crate::test_runtime::live_driver_runtime();
         rt.block_on(async move {
             let root = temp_root("tree-live");
             let client = reqwest::Client::new();

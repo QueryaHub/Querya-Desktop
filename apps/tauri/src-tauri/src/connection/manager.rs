@@ -288,7 +288,12 @@ impl ConnectionRegistry {
         if !runtime.is_alive(id.as_str()) {
             return Ok(None);
         }
-        let driver_id = runtime.driver_of(id.as_str()).unwrap_or_default();
+        // The session died between the is_alive check and here (the
+        // race the #2281 ptr_eq check guards): name the CONNECTION in
+        // the error instead of an empty driver id.
+        let driver_id = runtime
+            .driver_of(id.as_str())
+            .unwrap_or_else(|| id.to_string());
         let tree: Arc<dyn super::object_tree::ObjectTreeProvider> =
             Arc::new(super::driver_object_tree::DriverObjectTree::new(
                 Arc::clone(&runtime),
