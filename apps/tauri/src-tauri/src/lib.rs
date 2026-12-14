@@ -6,6 +6,8 @@ mod profiles;
 mod secrets;
 mod ssh_tunnel;
 mod staging;
+#[cfg(test)]
+mod test_runtime;
 mod updates;
 
 pub use connection::{
@@ -104,6 +106,8 @@ pub fn run() {
     let ext_host = std::sync::Arc::new(ExtensionHost::new());
     let driver_sessions =
         std::sync::Arc::new(DriverSessionManager::new(std::sync::Arc::clone(&ext_host)));
+    // #2396: the registry's tree source for extension driver connections.
+    registry.attach_driver_runtime(std::sync::Arc::clone(&driver_sessions));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
