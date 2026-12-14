@@ -181,6 +181,13 @@ export function createBackend() {
       case "db_disconnect":
         return undefined;
 
+      /* --- the event system behind ExtensionsSection's listen() ------ */
+      case "plugin:event|listen":
+        return "e2e-event"; // the unlisten handle
+      case "plugin:event|unlisten":
+      case "plugin:event|emit":
+        return undefined;
+
       /* --- schema / browse ------------------------------------------ */
       case "db_list_children":
         return treeNodes(catalog, (args.parentId as string | null) ?? null);
@@ -323,6 +330,9 @@ export function createBackend() {
    is what the test file feeds to vi.mock("@tauri-apps/api/core"). */
 let backend = createBackend();
 
+/** transformCallback id registry — the stub's only state. */
+const callbacks = new Map<unknown, string>();
+
 export function getBackend(): Backend {
   return backend;
 }
@@ -385,6 +395,21 @@ export function installDomStubs() {
     portal.id = "portal";
     document.body.append(portal);
   }
+  // The webview's runtime object. "@tauri-apps/api/event" (and anything
+  // else reaching past the mocked "@tauri-apps/api/core" module — pnpm
+  // hands the package's internal relative imports a separate module
+  // instance) reads window.__TAURI_INTERNALS__ directly: transformCallback,
+  // and the plugin:event|* invokes behind listen()/unlisten().
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    invoke: (cmd: string, args?: Record<string, unknown>) =>
+      getBackend().invoke(cmd, args ?? {}),
+    transformCallback: (callback: unknown, _once?: boolean) => {
+      // The backend never evals the id (no real Rust side); handing it
+      // back untouched is enough for listen()'s plugin:event|listen call.
+      callbacks.set(callback, (callbacks.size + 1).toString());
+      return callbacks.get(callback)!;
+    },
+  };
   // The shell/folders/preferences stores read localStorage at setup —
   // the ConnectionsPanel.test.ts precedent supplies an in-memory stand-in
   // when the environment has none.
