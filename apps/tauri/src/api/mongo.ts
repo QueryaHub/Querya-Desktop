@@ -14,6 +14,9 @@ export async function profilesConnectMongo(opts: {
   database: string;
   username?: string | null;
   password?: string | null;
+  /** #2412: the edit form's explicit clear — a blank password plus
+   * this flag deletes the saved secret instead of keeping it. */
+  clearPassword?: boolean;
   authSource?: string | null;
   /** Canonical TLS mode (#2020 vocabulary); `null` keeps the persisted one. */
   sslMode?: string | null;
@@ -35,6 +38,7 @@ export async function profilesConnectMongo(opts: {
       database: opts.database,
       username: opts.username ?? null,
       password: opts.password ?? null,
+      clearPassword: opts.clearPassword ?? false,
       authSource: opts.authSource ?? null,
       sslMode: opts.sslMode ?? null,
       connectionString: opts.connectionString ?? null,

@@ -761,7 +761,63 @@ describe("connections store — edit-save write path (#2103)", () => {
       id: "pg1",
     });
     expect(profilesConnectPostgres).toHaveBeenCalledWith(
-      expect.objectContaining({ password: null, id: "pg1" }),
+      expect.objectContaining({ password: null, clearPassword: false, id: "pg1" }),
+    );
+  });
+
+  /* #2412: the edit form's clear toggle — a blank password PLUS the
+     flag deletes the keyring secret instead of keeping it. */
+  it("a blank password with the clear flag deletes the saved secret", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "",
+      clearPassword: true,
+      id: "pg1",
+    });
+    expect(profilesConnectPostgres).toHaveBeenCalledWith(
+      expect.objectContaining({ password: null, clearPassword: true, id: "pg1" }),
+    );
+  });
+
+  /* #2412 review: the clear's session-cache delete runs BEFORE the
+     await — the command deletes the keyring slot before its own connect
+     can fail, so a failed clear-save must not leave the stale secret
+     cached for the next reconnect to resurrect. */
+  it("a failed clear-save does not resurrect the cached secret", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(
+      new Error("auth failed"),
+    );
+    await expect(
+      store.connectPostgres({
+        name: "prod",
+        host: "db.example.com",
+        port: 5432,
+        database: "app",
+        user: "u",
+        password: "",
+        clearPassword: true,
+        id: "pg1",
+      }),
+    ).rejects.toThrow("auth failed");
+    // Reconnect: the stale secret is gone from the session cache.
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.ensureConnected("pg1");
+    expect(profilesConnectPostgres).toHaveBeenLastCalledWith(
+      expect.objectContaining({ password: null }),
     );
   });
 

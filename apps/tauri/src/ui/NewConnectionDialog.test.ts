@@ -414,6 +414,61 @@ describe("NewConnectionDialog — edit mode (#2103)", () => {
       q<HTMLInputElement>('label.switch input[type="checkbox"]')?.checked,
     ).toBe(true);
   });
+
+  /* #2412: the clear-password toggle (#1311 parity) — a blank field
+     keeps the saved secret unless the toggle asks for its removal. */
+  it("offers the Remove-the-saved-password toggle in edit mode", async () => {
+    await openEditing(PG);
+    const toggle = q<HTMLInputElement>('[data-testid="ncd-clear-password"]');
+    expect(toggle.checked).toBe(false);
+    expect(
+      toggle.closest("label")?.textContent,
+    ).toContain("Remove the saved password");
+  });
+
+  it("a blank edit without the toggle keeps the saved secret (#2412)", async () => {
+    const wrapper = await openEditing(PG);
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload?.password).toBe("");
+    expect(payload?.clearPassword).toBe(false);
+  });
+
+  it("an edit with the toggle clears the saved secret (#2412)", async () => {
+    const wrapper = await openEditing(PG);
+    q<HTMLInputElement>('[data-testid="ncd-clear-password"]').click();
+    await flushPromises();
+    q<HTMLButtonElement>("footer button:last-child").click(); // Save
+    await flushPromises();
+    const payload = wrapper.emitted("connectPostgres")?.[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload?.password).toBe("");
+    expect(payload?.clearPassword).toBe(true);
+  });
+
+  it("the toggle also strips the saved secret from Test Connection (#2412)", async () => {
+    vi.mocked(dbTestConnection).mockResolvedValue({ ok: true, latencyMs: 5 });
+    await openEditing(PG);
+    q<HTMLInputElement>('[data-testid="ncd-clear-password"]').click();
+    await flushPromises();
+    q<HTMLButtonElement>('[data-testid="ncd-pg-test"]').click();
+    await flushPromises();
+    // No id → the probe resolves no keyring secret (useSavedPassword: false).
+    expect(dbTestConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ driver: "postgres", password: null }),
+    );
+    const config = vi.mocked(dbTestConnection).mock.calls[0]![0] as Record<
+      string,
+      unknown
+    >;
+    expect(config.id).toBeUndefined();
+  });
 });
 
 /**
