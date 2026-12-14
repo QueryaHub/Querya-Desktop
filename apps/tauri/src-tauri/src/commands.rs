@@ -292,6 +292,7 @@ pub fn db_connect_redis(
         username,
         db,
         id,
+        ssl_mode: None,
     })
 }
 
@@ -315,6 +316,7 @@ pub fn db_connect_mongo(
         password,
         auth_source,
         id,
+        ssl_mode: None,
     })
 }
 
@@ -1104,6 +1106,9 @@ pub fn profiles_connect_redis(
             username: user,
             db: Some(db),
             id: Some(profile.id.clone()),
+            // #2415: the persisted canonical mode rides into the session —
+            // the same flow pg/mysql have used since #2020.
+            ssl_mode: profile.ssl_mode.clone(),
         })?;
     }
     Ok(profile)
@@ -1269,6 +1274,8 @@ pub fn profiles_connect_mongo(
             password,
             auth_source: auth,
             id: Some(profile.id.clone()),
+            // #2415: the persisted canonical mode rides into the session.
+            ssl_mode: profile.ssl_mode.clone(),
         })?;
     }
     Ok(profile)
