@@ -5,6 +5,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  extExtensionsDir,
+  extInstallArchive,
   extInstallMarketplace,
   extMarketplaceList,
   extRegistryScan,
@@ -12,6 +14,8 @@ import {
   type InstalledExtension,
   type MarketplaceEntry,
 } from "../api/extensions";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import ExtensionsSection from "./ExtensionsSection.vue";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -22,7 +26,17 @@ vi.mock("../api/extensions", () => ({
   extRegistryScan: vi.fn(),
   extMarketplaceList: vi.fn(),
   extInstallMarketplace: vi.fn(),
+  extInstallArchive: vi.fn(),
+  extExtensionsDir: vi.fn(),
   extUninstall: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  revealItemInDir: vi.fn(),
 }));
 
 const INSTALLED: InstalledExtension = {
@@ -71,6 +85,12 @@ const PANEL_EXT: InstalledExtension = {
 
 describe("ExtensionsSection (#2319)", () => {
   beforeEach(() => {
+    // #2377: the sideload spies reset with the rest — a leak from the
+    // previous test would fail the cancel case's not-to-have-been-called.
+    vi.mocked(extInstallArchive).mockReset();
+    vi.mocked(extExtensionsDir).mockReset();
+    vi.mocked(pickFile).mockReset();
+    vi.mocked(revealItemInDir).mockReset();
     vi.mocked(extRegistryScan).mockReset().mockResolvedValue({
       installed: [INSTALLED],
       skipped: [
@@ -176,6 +196,57 @@ describe("ExtensionsSection (#2319)", () => {
     expect(btn.text()).toBe("Open panel");
     await btn.trigger("click");
     expect(openPanel).toHaveBeenCalledWith("querya.hello-panel");
+  });
+
+  /// #2377: the sideload path — a local archive through the picker, the
+  /// SAME progress/error components as the marketplace install.
+  it("sideloads a local archive through the file picker", async () => {
+    vi.mocked(pickFile).mockResolvedValue("/tmp/querya-ext.zip");
+    vi.mocked(extInstallArchive).mockResolvedValue(INSTALLED);
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-sideload']").trigger("click");
+    await flushPromises();
+    expect(extInstallArchive).toHaveBeenCalledWith("/tmp/querya-ext.zip");
+    expect(wrapper.get("[data-testid='ext-section'] > .msg").text()).toContain(
+      "Installed",
+    );
+    // The rescan follows the install (the card list refreshes).
+    expect(extRegistryScan).toHaveBeenCalledTimes(2);
+  });
+
+  it("a cancelled picker installs nothing", async () => {
+    vi.mocked(pickFile).mockResolvedValue(null);
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-sideload']").trigger("click");
+    await flushPromises();
+    expect(extInstallArchive).not.toHaveBeenCalled();
+  });
+
+  it("a failed sideload shows the error", async () => {
+    vi.mocked(pickFile).mockResolvedValue("/tmp/bad.zip");
+    vi.mocked(extInstallArchive).mockRejectedValue(new Error("zip-slip refused"));
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-sideload']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='ext-section'] > .msg--bad").text()).toContain(
+      "zip-slip",
+    );
+  });
+
+  /// #2377: the folder button reveals the install directory — the same
+  /// resolution the scan uses; a fresh install creates it on first reveal.
+  it("opens the extensions folder via the reveal command", async () => {
+    vi.mocked(extExtensionsDir).mockResolvedValue("/home/u/.querya/extensions");
+    vi.mocked(revealItemInDir).mockResolvedValue(undefined as never);
+    const wrapper = section();
+    await flushPromises();
+    await wrapper.get("[data-testid='ext-open-folder']").trigger("click");
+    await flushPromises();
+    expect(extExtensionsDir).toHaveBeenCalled();
+    expect(revealItemInDir).toHaveBeenCalledWith("/home/u/.querya/extensions");
   });
 
   it("no Open panel without sduiPanels or without the callback (#2374)", async () => {
