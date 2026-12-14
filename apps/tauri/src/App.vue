@@ -64,6 +64,10 @@ const ReauthPasswordDialog = defineAsyncComponent(
 const NewConnectionDialog = defineAsyncComponent(
   () => import("./ui/NewConnectionDialog.vue"),
 );
+// #2101: the New-connection-from-URL dialog — same on-demand pattern.
+const NewConnectionUrlDialog = defineAsyncComponent(
+  () => import("./ui/NewConnectionUrlDialog.vue"),
+);
 import type {
   ExtensionDriverConnectPayload,
   MongoConnectPayload,
@@ -72,6 +76,7 @@ import type {
   RedisConnectPayload,
   SqliteConnectPayload,
 } from "./ui/NewConnectionDialog.vue";
+import type { ParsedConnection } from "./api/connectionUrl";
 
 const shell = useShellStore();
 const status = useShellStatusStore();
@@ -202,6 +207,7 @@ function openExtensionPanel(id: string) {
 }
 const newFolderOpen = ref(false);
 const newConnectionOpen = ref(false);
+const newConnectionUrlOpen = ref(false);
 
 provideQueryaMotion();
 
@@ -235,6 +241,12 @@ const newConnectionFolderId = ref<string | null>(null);
 function onNewConnection(folderId?: string) {
   newConnectionFolderId.value = folderId ?? null;
   newConnectionOpen.value = true;
+}
+
+/* #2101: the from-URL dialog honours the same C18 folder scope. */
+function onNewConnectionFromUrl(folderId?: string) {
+  newConnectionFolderId.value = folderId ?? null;
+  newConnectionUrlOpen.value = true;
 }
 
 async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
@@ -336,6 +348,72 @@ async function onConnectMongoFromDialog(payload: MongoConnectPayload) {
       ssh: payload.ssh,
       folderId: newConnectionFolderId.value,
     });
+  } catch {
+    // status already set in store
+  }
+}
+
+/* #2101: a from-URL create — the parsed row dispatches to the driver's
+   connect helper under its canonical #1257 name. A hostless URI never
+   reaches here (the dialog's Create gate); the field defaults match
+   `ensureConnected`'s for a URI that omits database/user. */
+async function onConnectFromUrl(payload: ParsedConnection) {
+  const folderId = newConnectionFolderId.value;
+  const name = payload.name;
+  const host = payload.host ?? "";
+  try {
+    switch (payload.type) {
+      case "sqlite":
+        await connections.connectSqlite(host, { name, folderId });
+        break;
+      case "postgresql":
+        await connections.connectPostgres({
+          name,
+          host,
+          port: payload.port ?? 5432,
+          database: payload.databaseName ?? "postgres",
+          user: payload.username ?? "postgres",
+          password: payload.password ?? null,
+          sslMode: payload.sslMode,
+          folderId,
+        });
+        break;
+      case "mysql":
+        await connections.connectMysql({
+          name,
+          host,
+          port: payload.port ?? 3306,
+          database: payload.databaseName ?? "mysql",
+          user: payload.username ?? "root",
+          password: payload.password ?? null,
+          sslMode: payload.sslMode,
+          folderId,
+        });
+        break;
+      case "redis":
+        await connections.connectRedis({
+          name,
+          host,
+          port: payload.port ?? 6379,
+          database: payload.databaseName ?? "0",
+          username: payload.username ?? null,
+          password: payload.password ?? null,
+          folderId,
+        });
+        break;
+      case "mongodb":
+        await connections.connectMongo({
+          name,
+          host,
+          port: payload.port ?? 27017,
+          database: payload.databaseName ?? "querya",
+          username: payload.username ?? null,
+          password: payload.password ?? null,
+          authSource: payload.authSource,
+          folderId,
+        });
+        break;
+    }
   } catch {
     // status already set in store
   }
@@ -536,6 +614,7 @@ onUnmounted(() => {
       <div class="body">
         <ConnectionsPanel
           @new-connection="onNewConnection"
+          @new-connection-from-url="onNewConnectionFromUrl"
           @new-folder="onNewFolder"
         />
         <main class="workspace">
@@ -543,6 +622,7 @@ onUnmounted(() => {
             <WorkspaceEmptyHero
               v-if="showEmpty"
               @new-connection="onNewConnection"
+              @new-connection-from-url="onNewConnectionFromUrl"
               @open-sqlite="onOpenSqlite"
               @launch-demo="onLaunchDemo"
               @open-tour="onOpenTour"
@@ -626,6 +706,11 @@ onUnmounted(() => {
       @connect-redis="onConnectRedisFromDialog"
       @connect-mongo="onConnectMongoFromDialog"
       @connect-driver="onConnectDriverFromDialog"
+    />
+    <!-- #2101: the from-URL dialog — paste a URI, create the connection. -->
+    <NewConnectionUrlDialog
+      v-model:open="newConnectionUrlOpen"
+      @create="onConnectFromUrl"
     />
   </div>
 </template>
