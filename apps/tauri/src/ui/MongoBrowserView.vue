@@ -310,7 +310,8 @@ async function saveDocument(text: string) {
       // Nothing matched: the document was deleted (or edited elsewhere)
       // while this dialog was open.
       if (matched === 0) {
-        dialogError.value = "No document matched — it may have been deleted";
+        dialogError.value =
+          "No document matched — it may have been deleted since you opened this";
         return;
       }
     }
