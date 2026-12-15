@@ -10,11 +10,21 @@
 .q-menu-surface {
   box-sizing: border-box;
   padding: 4px;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-glass-border);
   border-radius: var(--q-radius-control);
-  background: var(--q-surface);
+  /* Glass overlay material (#2612 wave 1) — context menus and titlebar
+     menus; strong tint keeps row labels readable over the blur. */
+  background: var(--q-glass-bg-strong);
   /* QueryaDropdownTokens.menuElevation = 2, menuShadowColor = 0x1F000000. */
   box-shadow: 0 2px 8px color-mix(in srgb, #000 12%, transparent);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-menu-surface {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
 }
 
 .q-menu-item {

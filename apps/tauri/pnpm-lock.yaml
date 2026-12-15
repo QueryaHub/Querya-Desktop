@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@bitoflab/liquid-glass-core':
+        specifier: ^0.5.0
+        version: 0.5.0
       '@bitoflab/liquid-glass-vue':
         specifier: ^0.5.0
         version: 0.5.0(vue@3.5.45(typescript@5.8.3))
