@@ -4602,6 +4602,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "windows",
  "zip 2.6.1",
 ]
 

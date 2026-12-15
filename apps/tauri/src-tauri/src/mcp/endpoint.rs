@@ -27,21 +27,24 @@ impl McpEndpoint {
                 return PathBuf::from(trimmed);
             }
         }
+        // Exactly one platform block survives per target — the block IS
+        // the function tail there, so a `return` inside it is needless
+        // (#2380: the windows clippy gate found the windows one).
         #[cfg(target_os = "windows")]
         {
             let base = std::env::var("LOCALAPPDATA")
                 .or_else(|_| std::env::var("USERPROFILE").map(|h| format!("{h}\\AppData\\Local")))
                 .unwrap_or_else(|_| ".".into());
-            return PathBuf::from(base).join("Querya").join("mcp-endpoint.json");
+            PathBuf::from(base).join("Querya").join("mcp-endpoint.json")
         }
         #[cfg(target_os = "macos")]
         {
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-            return PathBuf::from(home)
+            PathBuf::from(home)
                 .join("Library")
                 .join("Caches")
                 .join("Querya")
-                .join("mcp-endpoint.json");
+                .join("mcp-endpoint.json")
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
