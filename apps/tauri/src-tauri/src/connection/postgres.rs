@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
-use sqlx::{Pool, Postgres};
+use sqlx::{AssertSqlSafe, Pool, Postgres};
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
@@ -283,9 +283,11 @@ fn pg_pool_options(max_connections: u32) -> PgPoolOptions {
         .acquire_timeout(Duration::from_secs(8))
         .after_connect(move |conn, _meta| {
             Box::pin(async move {
-                sqlx::query(&format!("SET statement_timeout = {timeout_ms}"))
-                    .execute(conn)
-                    .await?;
+                sqlx::query(AssertSqlSafe(format!(
+                    "SET statement_timeout = {timeout_ms}"
+                )))
+                .execute(conn)
+                .await?;
                 Ok(())
             })
         })
@@ -296,9 +298,11 @@ fn pg_pool_options(max_connections: u32) -> PgPoolOptions {
         // or a tight grid budget. Reset to the pool's budget on release.
         .after_release(move |_conn, _meta| {
             Box::pin(async move {
-                sqlx::query(&format!("SET statement_timeout = {timeout_ms}"))
-                    .execute(_conn)
-                    .await?;
+                sqlx::query(AssertSqlSafe(format!(
+                    "SET statement_timeout = {timeout_ms}"
+                )))
+                .execute(_conn)
+                .await?;
                 Ok(true)
             })
         })
