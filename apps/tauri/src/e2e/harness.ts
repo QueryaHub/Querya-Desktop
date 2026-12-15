@@ -311,6 +311,9 @@ export function createBackend(overrides?: BackendOverrides) {
       /* --- boot --------------------------------------------------- */
       case "app_info":
         return { name: "Querya", stack: "tauri", version: "0.4.0-e2e", os: "linux" };
+      case "portable_info":
+        // #2106: the e2e runtime runs on OS app-support — no portable badge.
+        return { portable: false, dataDir: "/home/e2e/.local/share" };
       case "host_platform":
         return "linux";
       case "update_check":

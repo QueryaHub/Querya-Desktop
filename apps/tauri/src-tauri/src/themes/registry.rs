@@ -251,7 +251,8 @@ pub fn scan_directory(dir: &Path) -> ThemeScan {
     scan
 }
 
-/// The themes directory: `QUERYA_THEMES_DIR` → `~/.querya/themes` — the
+/// The themes directory: `QUERYA_THEMES_DIR` → portable `{QueryaData}/themes`
+/// (#2106, Flutter `ThemePaths` parity) → `~/.querya/themes` — the
 /// extensions registry's resolution shape (`install_directory`), so a
 /// test or sandbox can redirect the install without a home rewrite.
 pub fn themes_directory() -> Option<PathBuf> {
@@ -260,6 +261,9 @@ pub fn themes_directory() -> Option<PathBuf> {
         if !trimmed.is_empty() {
             return Some(PathBuf::from(trimmed));
         }
+    }
+    if let Some(root) = crate::portable::resolve_portable_root() {
+        return Some(root.join("themes"));
     }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
