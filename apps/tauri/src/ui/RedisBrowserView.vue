@@ -36,6 +36,15 @@ const { selectedConnectionId } = storeToRefs(nav);
 const activeDb = computed(() => {
   const id = selectedConnectionId.value;
   if (!id) return 0;
+  /* #2624 security review: the pane's db is the db the tree shaped the
+   * selected key under — the node id carries it (`redis:db:<n>:key:...`).
+   * The toolbar pick stays the fallback for a selection-less pane. */
+  const obj = nav.selectedObject;
+  const treeDb =
+    obj && obj.kind === "key"
+      ? /^redis:db:(\d+):/.exec(obj.objectId ?? "")
+      : null;
+  if (treeDb) return Number(treeDb[1]);
   const conn = connections.byId.get(id);
   // The sqlite variant carries a path, no database (#2270). The `in`
   // check doubles as the narrowing — the extension variant's open driver
