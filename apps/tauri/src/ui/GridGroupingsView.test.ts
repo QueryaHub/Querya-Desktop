@@ -1,0 +1,132 @@
+//! #2085: the Groupings / Pivot view — group headers with count chips,
+//! expand/collapse sub-grids, aggregate chips, group-by level selects,
+//! sort direction and the pivot-CSV copy (the
+//! `data_grid_groupings_view.dart` behaviours).
+import { mount } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import GridGroupingsView from "./GridGroupingsView.vue";
+
+const COLUMNS = ["region", "name", "amount"];
+const ROWS = [
+  ["us", "alice", "10"],
+  ["eu", "bob", "20"],
+  ["us", "cara", "30"],
+  ["eu", "dan", "40"],
+  ["us", "eve", "50"],
+];
+
+const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+
+function view(props: Partial<{ columns: string[]; rows: string[][] }> = {}) {
+  return mount(GridGroupingsView, {
+    props: { columns: COLUMNS, rows: ROWS, ...props },
+  });
+}
+
+function headerKeys(wrapper: ReturnType<typeof view>) {
+  return wrapper
+    .findAll('[data-testid="groupings-group-header"] .group-key')
+    .map((n) => n.text());
+}
+
+describe("GridGroupingsView (#2085)", () => {
+  beforeEach(() => {
+    clipboard.writeText.mockClear();
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: clipboard,
+      configurable: true,
+    });
+  });
+
+  it("groups by the first column by default with count chips", () => {
+    const wrapper = view();
+    const headers = wrapper.findAll(
+      '[data-testid="groupings-group-header"]',
+    );
+    // Default sort is count desc → us(3) before eu(2).
+    expect(headerKeys(wrapper)).toEqual(["us", "eu"]);
+    expect(
+      headers[0]!.get('[data-testid="groupings-count-chip"]').text(),
+    ).toBe("3 rows (60.0%)");
+    // COUNT never shows an aggregate chip (Flutter parity).
+    expect(headers[0]!.find('[data-testid="groupings-agg-chip"]').exists()).toBe(false);
+    // Collapsed by default — no subgrid.
+    expect(wrapper.find('[data-testid="groupings-subgrid"]').exists()).toBe(false);
+  });
+
+  it("expands and collapses a group's rows on header click", async () => {
+    const wrapper = view();
+    await wrapper
+      .findAll('[data-testid="groupings-group-header"]')[0]!
+      .trigger("click");
+    const subgrid = wrapper.get('[data-testid="groupings-subgrid"]');
+    expect(subgrid.findAll("tbody tr")).toHaveLength(3);
+    expect(subgrid.text()).toContain("alice");
+    await wrapper
+      .findAll('[data-testid="groupings-group-header"]')[0]!
+      .trigger("click");
+    expect(wrapper.find('[data-testid="groupings-subgrid"]').exists()).toBe(false);
+  });
+
+  it("shows the aggregate chip after choosing SUM and a target column", async () => {
+    const wrapper = view();
+    await wrapper.get('[data-testid="groupings-agg-type"]').setValue("sum");
+    await wrapper.get('[data-testid="groupings-agg-col"]').setValue("2");
+    const chips = wrapper
+      .findAll('[data-testid="groupings-agg-chip"]')
+      .map((n) => n.text());
+    expect(chips).toEqual(["SUM: 90.00", "SUM: 60.00"]);
+  });
+
+  it("regroups when the group-by column changes", async () => {
+    const wrapper = view();
+    await wrapper.get('[data-testid="groupings-group-col"]').setValue("2");
+    // Grouping by the amount column: one row per bucket, ties keep the
+    // first-seen order (count desc is stable).
+    expect(headerKeys(wrapper)).toEqual(["10", "20", "30", "40", "50"]);
+    // The expand state was dropped with the new grouping.
+    expect(wrapper.find('[data-testid="groupings-subgrid"]').exists()).toBe(false);
+  });
+
+  it("toggles the sort direction", async () => {
+    const wrapper = view();
+    expect(headerKeys(wrapper)).toEqual(["us", "eu"]);
+    await wrapper.get('[data-testid="groupings-sort-dir"]').trigger("click");
+    // Ascending count: eu(2) before us(3).
+    expect(headerKeys(wrapper)).toEqual(["eu", "us"]);
+  });
+
+  it("adds a second group level and nests the sub-groups", async () => {
+    const wrapper = view();
+    await wrapper.get('[data-testid="groupings-add-level"]').trigger("click");
+    expect(
+      wrapper.findAll('[data-testid^="groupings-group-col"]').length,
+    ).toBe(2);
+    // Expand "us" → nested name groups instead of raw rows.
+    await wrapper
+      .findAll('[data-testid="groupings-group-header"]')[0]!
+      .trigger("click");
+    expect(headerKeys(wrapper)).toEqual(["us", "alice", "cara", "eve", "eu"]);
+    expect(wrapper.find('[data-testid="groupings-subgrid"]').exists()).toBe(false);
+    // Expand a nested group → its raw rows.
+    await wrapper
+      .findAll('[data-testid="groupings-group-header"]')[1]!
+      .trigger("click");
+    const subgrid = wrapper.get('[data-testid="groupings-subgrid"]');
+    expect(subgrid.text()).toContain("alice");
+  });
+
+  it("copies the pivot summary to the clipboard", async () => {
+    const wrapper = view();
+    await wrapper.get('[data-testid="groupings-copy-csv"]').trigger("click");
+    expect(clipboard.writeText).toHaveBeenCalledTimes(1);
+    const csv = clipboard.writeText.mock.calls[0]![0] as string;
+    expect(csv.startsWith("Group Key,Count,Percentage,Aggregate")).toBe(true);
+    expect(csv).toContain('"us",3,60.00%,3.00');
+  });
+
+  it("shows the empty state without rows", () => {
+    const wrapper = view({ rows: [] });
+    expect(wrapper.text()).toContain("No data to group");
+  });
+});
