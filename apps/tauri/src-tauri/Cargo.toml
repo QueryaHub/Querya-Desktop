@@ -47,7 +47,6 @@ serde = { version = "1", features = ["derive"] }
 # serde_json's default BTreeMap would sort them alphabetically.
 serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-libc = "0.2"
 semver = "1"
 rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 dirs = "5"
@@ -86,6 +85,24 @@ mongodb = "3.10.1"
 russh = { version = "0.65.1", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
+
+[target.'cfg(unix)'.dependencies]
+# The setsid/PDEATHSIG/kill(-pgid) group machinery (#2299) — the unix-only
+# half of the group-kill story; #2380's windows half rides the `windows`
+# target section below.
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# #2380: the Job Object group kill — a windows-only surface, kept out of
+# the unix builds entirely. 0.62 matches the version already in the lock
+# (tauri/tao pull it transitively).
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp",
+] }
 
 [features]
 # Tauri v2 template feature: embeds the frontend (frontendDist) and switches

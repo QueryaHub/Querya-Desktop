@@ -3,6 +3,10 @@
 pub mod driver_session;
 pub mod host;
 pub mod installer;
+/// #2380: the Windows Job Object group kill — the unix half lives in
+/// host.rs (setsid + kill(-pgid)).
+#[cfg(windows)]
+pub mod job;
 pub mod manifest;
 pub mod marketplace;
 pub mod paths;

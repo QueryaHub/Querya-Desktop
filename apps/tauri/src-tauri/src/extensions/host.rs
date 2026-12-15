@@ -5,8 +5,12 @@
 //! the ExitStatus to `stop()` through a buffered channel, so a crash that
 //! preceded stop() still reports Exited/Crashed instead of a fabricated
 //! Killed. Children spawn in their own process group (setsid + PDEATHSIG on
-//! unix) so stop() kills the grandchildren through the group.
+//! unix) so stop() kills the grandchildren through the group. #2380: the
+//! Windows half is a Job Object with KILL_ON_JOB_CLOSE — the whole tree
+//! dies together, at the sweep and at app quit (`extensions::job`).
 
+#[cfg(windows)]
+use super::job::{resume_after_assign, ChildJob};
 use super::manifest::ExtensionManifest;
 use super::rpc::{JsonRpcStdioClient, RpcError};
 use super::sandbox::{self, SandboxSpec};
@@ -23,6 +27,8 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex};
+#[cfg(windows)]
+use windows::Win32::System::Threading::CREATE_SUSPENDED;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// The JSON-RPC protocol this host speaks (#2300): a child declaring
@@ -164,6 +170,11 @@ struct LiveSession {
     rpc: Arc<JsonRpcStdioClient>,
     /// Bounded tail of the child's stderr, fed by the drain task (#2023).
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// #2380: the direct-launch honesty note (a declared `network: none`
+    /// is not enforced there) — a DEDICATED field, not ring content: the
+    /// ring is bounded and a chatty extension evicts it, the note must
+    /// not. `stderr_tail()` prepends it.
+    sandbox_note: Option<String>,
     /// The drain task's handle: a grandchild process can inherit the stderr
     /// fd and keep the read alive after the child exits, so `stop` aborts
     /// it instead of waiting for EOF that may never come (#2023 review).
@@ -173,9 +184,13 @@ struct LiveSession {
     dead: Arc<AtomicBool>,
     /// #2299: stop() owns the outcome now — the watchdog stops restarting.
     stopping: Arc<AtomicBool>,
-    /// Current child pid (updated on every auto-restart) — the group kill
-    /// targets it.
+    /// Current child pid (updated on every auto-restart) — the unix group
+    /// sweep targets it. Windows keeps it for `child_pid()` diagnostics;
+    /// its sweep rides the Job Object (#2380).
     pid: Arc<AtomicUsize>,
+    /// The session's killable process group (#2299 unix / #2380 windows):
+    /// the sweep + the app-quit kill hang off it.
+    group: ProcessGroup,
     /// #2299: the watchdog is the ONLY reaper — it reports the ExitStatus
     /// here (buffered: a crash that preceded stop() still reports
     /// Exited/Crashed, never a fabricated Killed). `None` = the status is
@@ -202,12 +217,15 @@ pub struct ExtensionHost {
 
 /// Spawn an extension child: its own process group (setsid — stop() kills
 /// the GROUP so grandchildren die too, #2299) and PDEATHSIG so a dead
-/// parent never orphans it (unix; Windows keeps single-pid kill — the Job
-/// Object deferral is noted in #2299).
+/// parent never orphans it (unix). #2380: the Windows half is a Job
+/// Object — the child spawns SUSPENDED, joins the session's job (the
+/// group), then resumes: a suspended child cannot orphan a grandchild
+/// before the assignment.
 fn spawn_extension(
     executable: &Path,
     args: &[String],
     spec: &SandboxSpec,
+    group: &ProcessGroup,
 ) -> std::io::Result<Child> {
     // #2300: bwrap / sandbox-exec wrap the plugin; the fallback (Windows,
     // probe failure) launches the binary directly.
@@ -223,6 +241,13 @@ fn spawn_extension(
         .env_clear()
         .envs(sandbox::sanitized_env(spec))
         .current_dir(&spec.scratch);
+    // #2380: the suspended spawn is the Windows half of the group story —
+    // the job assignment below lands before the child can spawn anything.
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_SUSPENDED.0);
+    // unix: the setsid below IS the group; the sweep targets its pid.
+    #[cfg(unix)]
+    let _ = group;
     #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
@@ -244,12 +269,60 @@ fn spawn_extension(
             Ok(())
         });
     }
-    cmd.spawn()
+    let child = cmd.spawn()?;
+    #[cfg(windows)]
+    resume_after_assign(&child, group.job())?;
+    Ok(child)
 }
 
-/// Group kill: the negative pid addresses the child's process group, so a
-/// grandchild that inherited the pipes dies with it (#2299). Windows has no
-/// group primitive here — single-pid kill_on_drop stays the fallback.
+/// #2299 (unix) / #2380 (windows): the session's sweepable process group.
+///
+/// unix — the child's pid: setsid gave it its own group, so kill(-pgid)
+/// reaches the grandchildren. The Arc is the SAME one `child_pid()` and
+/// the watchdog's restart bookkeeping use (the sweep reads the CURRENT
+/// pid — a restart swaps the target).
+///
+/// windows — the session's Job Object: TerminateJobObject reaches child
+/// and grandchildren, and closing the job's LAST handle
+/// (KILL_ON_JOB_CLOSE) takes them down at app quit too. The job is
+/// per-session: a crash-restart terminates the old members, then the
+/// respawned child joins the SAME job.
+#[derive(Clone)]
+enum ProcessGroup {
+    #[cfg(unix)]
+    Pid(Arc<AtomicUsize>),
+    #[cfg(windows)]
+    Job(Arc<ChildJob>),
+}
+
+impl ProcessGroup {
+    /// The group sweep at the reap / stop (#2299/#2380): unix kills the
+    /// process group, Windows terminates the job.
+    fn sweep(&self) {
+        #[cfg(unix)]
+        match self {
+            Self::Pid(pid) => kill_group(pid.load(Ordering::SeqCst) as u32),
+        }
+        #[cfg(windows)]
+        match self {
+            Self::Job(job) => job.terminate(),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl ProcessGroup {
+    fn job(&self) -> &ChildJob {
+        match self {
+            Self::Job(job) => job,
+        }
+    }
+}
+
+/// Group kill (#2299): the negative pid addresses the child's process
+/// group, so a grandchild that inherited the pipes dies with it. The
+/// Windows half is the Job Object (`extensions::job`); `ProcessGroup`
+/// picks the mechanism per platform.
 #[cfg(unix)]
 fn kill_group(pid: u32) {
     if pid == 0 {
@@ -261,12 +334,6 @@ fn kill_group(pid: u32) {
         libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
     }
 }
-
-/// The Windows half of `kill_group`: no process-group primitive yet (the
-/// Job Object deferral, #2299 → #2380) — single-pid kill_on_drop at the
-/// spawn stays the documented fallback, and the call sites stay ungated.
-#[cfg(not(unix))]
-fn kill_group(_pid: u32) {}
 
 /// Take the three stdio pipes — a missing pipe is a protocol failure, and
 /// the caller cleans the scratch (the child is dropped: kill_on_drop).
@@ -407,6 +474,7 @@ fn spawn_watchdog(
     dead: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     pid: Arc<AtomicUsize>,
+    group: ProcessGroup,
     sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
     status_tx: mpsc::Sender<Option<ExitStatus>>,
     generation: u64,
@@ -434,7 +502,9 @@ fn spawn_watchdog(
             // still unrecycled, so kill(-pgid) cannot hit a stranger's
             // group (stop() would race the recycling; #2300 review).
             // Grandchildren holding the pipes die with the child.
-            kill_group(pid.load(Ordering::SeqCst) as u32);
+            // #2380 windows: TerminateJobObject on the session's job —
+            // the same sweep, the job IS the group there.
+            group.sweep();
             if stopping.load(Ordering::SeqCst) {
                 // stop() owns the outcome — report, exit.
                 let _ = status_tx.send(Some(status)).await;
@@ -458,6 +528,7 @@ fn spawn_watchdog(
                 &session_id,
                 generation,
                 &spec,
+                &group,
             )
             .await
             {
@@ -493,10 +564,12 @@ async fn respawn_extension(
     session_id: &str,
     generation: u64,
     spec: &SandboxSpec,
+    group: &ProcessGroup,
 ) -> Option<Child> {
     // The SAME scratch survives the restart — sandbox state persists
-    // across a crash (#2300).
-    let mut child = spawn_extension(executable, args, spec)
+    // across a crash (#2300). #2380: the respawned child joins the SAME
+    // job — the sweep already terminated the dead child's members.
+    let mut child = spawn_extension(executable, args, spec, group)
         .map_err(|e| ExtHostError::Spawn {
             message: format!("respawn extension process: {e}"),
         })
@@ -576,6 +649,23 @@ impl ExtensionHost {
         // One generation per start — the watchdog's swap key AND the
         // scratch directory's uniqueness (#2299/#2300 review rounds).
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        // The pid Arc: seeded once the child exists — the unix sweep and
+        // child_pid() read it (0 = the unseeded sentinel). Created FIRST
+        // so every failure below drops only what it made: a failed job
+        // creation leaks no scratch, a failed scratch creation drops an
+        // empty job (#2380 security review).
+        let pid = Arc::new(AtomicUsize::new(0));
+        // #2380: the session's group — Windows creates the Job Object
+        // here (the sweep AND the app-quit kill hang off it); the unix
+        // sweep targets the pid Arc (the setsid group IS the pid).
+        #[cfg(unix)]
+        let group = ProcessGroup::Pid(Arc::clone(&pid));
+        #[cfg(windows)]
+        let group = ProcessGroup::Job(Arc::new(ChildJob::create().map_err(|e| {
+            ExtHostError::Spawn {
+                message: format!("create job object: {e}"),
+            }
+        })?));
         // Per-session scratch: the child's cwd and read-write zone (#2300).
         // The generation rides the directory name — a restart under the
         // same session id gets a FRESH scratch, so the collect path below
@@ -613,7 +703,7 @@ impl ExtensionHost {
             network,
         };
 
-        let mut child = match spawn_extension(&executable, &args, &spec) {
+        let mut child = match spawn_extension(&executable, &args, &spec, &group) {
             Ok(child) => child,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&spec.scratch);
@@ -638,6 +728,16 @@ impl ExtensionHost {
 
         let stderr_tail: Arc<Mutex<VecDeque<String>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        // #2380 parity audit (security review R2/R3): the wrapped
+        // launches ENFORCE a declared `network: none`; the direct path
+        // cannot — the note rides a DEDICATED LiveSession field that
+        // `stderr_tail()` prepends (the UI reads it via
+        // ext_host_stderr_tail), NOT the bounded ring: a chatty
+        // extension evicts the ring, and the honesty signal must
+        // survive the eviction.
+        let sandbox_note = (!network && !sandbox::wraps_launch()).then(|| {
+            String::from("querya: sandbox — network policy 'none' is not enforced (direct launch)")
+        });
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
@@ -674,7 +774,6 @@ impl ExtensionHost {
 
         let dead = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
-        let pid = Arc::new(AtomicUsize::new(0));
         // Seed the pid NOW — the watchdog's first poll can land after
         // `start()` returns, and stop()/child_pid must never read 0.
         pid.store(child.id().map_or(0, |id| id as usize), Ordering::SeqCst);
@@ -693,7 +792,10 @@ impl ExtensionHost {
         // old watcher's send simply fails.
         if let Some(old) = guard.remove(&session_id) {
             old.drain.abort();
-            kill_group(old.pid.load(Ordering::SeqCst) as u32);
+            // #2380: the group sweep — unix kills the old pid's group,
+            // Windows terminates the old job (its last handle closes
+            // with the entry: KILL_ON_JOB_CLOSE finishes the job).
+            old.group.sweep();
             let _ = std::fs::remove_dir_all(&old.scratch);
         }
         guard.insert(
@@ -703,10 +805,12 @@ impl ExtensionHost {
                 call_timeout,
                 rpc: Arc::clone(&rpc),
                 stderr_tail,
+                sandbox_note,
                 drain,
                 dead: Arc::clone(&dead),
                 stopping: Arc::clone(&stopping),
                 pid: Arc::clone(&pid),
+                group: group.clone(),
                 status_rx,
                 generation,
                 scratch: scratch_for_session,
@@ -724,6 +828,7 @@ impl ExtensionHost {
             dead,
             stopping,
             pid,
+            group,
             Arc::clone(&self.sessions),
             status_tx,
             generation,
@@ -737,7 +842,13 @@ impl ExtensionHost {
     pub async fn stderr_tail(&self, session_id: &str) -> Vec<String> {
         let guard = self.sessions.lock().await;
         match guard.get(session_id) {
-            Some(session) => session.stderr_tail.lock().await.iter().cloned().collect(),
+            Some(session) => {
+                // The honesty note rides AHEAD of the bounded ring (#2380):
+                // eviction can never take it.
+                let mut out: Vec<String> = session.sandbox_note.iter().cloned().collect();
+                out.extend(session.stderr_tail.lock().await.iter().cloned());
+                out
+            }
             None => Vec::new(),
         }
     }
@@ -790,7 +901,7 @@ impl ExtensionHost {
     }
 
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
-        let (rpc, stopping, pid, mut status_rx, drain, scratch) = {
+        let (rpc, stopping, group, mut status_rx, drain, scratch) = {
             let mut guard = self.sessions.lock().await;
             let session = guard
                 .remove(session_id)
@@ -800,7 +911,7 @@ impl ExtensionHost {
             (
                 session.rpc,
                 session.stopping,
-                session.pid,
+                session.group,
                 session.status_rx,
                 session.drain,
                 session.scratch,
@@ -829,7 +940,7 @@ impl ExtensionHost {
             // read as a clean goodbye (review round). The group sweep
             // still runs: the grandchildren may be holding the pipes.
             Ok(Some(None)) => {
-                kill_group(pid.load(Ordering::SeqCst) as u32);
+                group.sweep();
                 ExtensionStopOutcome::Crashed {
                     code: None,
                     signal: None,
@@ -838,7 +949,7 @@ impl ExtensionHost {
             // No report coming (the watcher died or never reaped): kill
             // the group and report what stop() knows.
             Ok(None) | Err(_) => {
-                kill_group(pid.load(Ordering::SeqCst) as u32);
+                group.sweep();
                 // Best effort: wait the short window for the post-kill
                 // report, then report the kill either way.
                 let _ = tokio::time::timeout(KILL_REPORT_TIMEOUT, status_rx.recv()).await;
