@@ -21,6 +21,7 @@ export type CommandHandlers = {
   openTour: () => void;
   openAbout: () => void;
   openSduiSample: () => void;
+  openGlassSpike: () => void;
   openHelloPanel: () => void;
   openPalette: () => void;
   openQuickSwitcher: () => void;
@@ -150,6 +151,22 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       keywords: ["extension", "sdui", "hello", "panel"],
       run: h.openSduiSample,
     },
+    // #2593: the glass spike's demo surface — dev-only; the production
+    // build (import.meta.env.DEV = false) drops the command and its lazy
+    // chunk with it.
+    ...(import.meta.env.DEV
+      ? ([
+          {
+            id: "glass.spike",
+            title: "Open Glass Spike",
+            subtitle: "@bitoflab/liquid-glass-vue demo",
+            category: "Application",
+            icon: "sparkles",
+            keywords: ["glass", "liquid", "bitoflab", "spike"],
+            run: h.openGlassSpike,
+          },
+        ] as AppCommand[])
+      : []),
     {
       // The id mirrors the hello-panel manifest's contribution
       // (extensions/hello-panel/manifest.json) — #2304 keeps the palette

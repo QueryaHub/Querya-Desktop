@@ -78,6 +78,12 @@ const AboutDialog = defineAsyncComponent(() => import("./ui/AboutDialog.vue"));
 const SduiSampleDialog = defineAsyncComponent(
   () => import("./ui/sdui/SduiSampleDialog.vue"),
 );
+// #2593: the glass spike's demo surface — the DEV gate on BOTH the palette
+// command and this import keeps the bitoflab chunk out of the production
+// build entirely (the `false` branch tree-shakes before rollup sees it).
+const GlassSpikeDialog = import.meta.env.DEV
+  ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
+  : null;
 const ExtensionPanelDialog = defineAsyncComponent(
   () => import("./ui/sdui/ExtensionPanelDialog.vue"),
 );
@@ -253,6 +259,7 @@ const switcherInitialQuery = ref("");
 const tourOpen = ref(false);
 const aboutOpen = ref(false);
 const sduiSampleOpen = ref(false);
+const glassSpikeOpen = ref(false);
 // #2374: one generic extension-panel dialog — the id it mounts is state;
 // null = closed. The hello sample and any sduiPanels extension share it.
 const extensionPanelId = ref<string | null>(null);
@@ -616,6 +623,10 @@ function onOpenSduiSample() {
   sduiSampleOpen.value = true;
 }
 
+function onOpenGlassSpike() {
+  glassSpikeOpen.value = true;
+}
+
 function onOpenHelloPanel() {
   // The palette command keeps its handler name (commands/registry.ts
   // mirrors the manifest contribution id); it now opens the GENERIC
@@ -837,6 +848,7 @@ const commands = computed<AppCommand[]>(() =>
     openTour: onOpenTour,
     openAbout: onOpenAbout,
     openSduiSample: onOpenSduiSample,
+    openGlassSpike: onOpenGlassSpike,
     openHelloPanel: onOpenHelloPanel,
     openPalette: onOpenPalette,
     openQuickSwitcher: onOpenQuickSwitcher,
@@ -1102,6 +1114,13 @@ onUnmounted(() => {
     />
     <AboutDialog :open="aboutOpen" @close="aboutOpen = false" />
     <SduiSampleDialog :open="sduiSampleOpen" @close="sduiSampleOpen = false" />
+    <!-- #2593: the glass spike — dev-only; prod has no component to render. -->
+    <component
+      :is="GlassSpikeDialog"
+      v-if="glassSpikeOpen && GlassSpikeDialog"
+      :open="glassSpikeOpen"
+      @close="glassSpikeOpen = false"
+    />
     <ExtensionPanelDialog
       :open="extensionPanelId !== null"
       :extension-id="extensionPanelId ?? HELLO_PANEL_ID"
