@@ -14,6 +14,13 @@
 //! | `sandbox-exec` | macOS | SBPL deny-default; `/Users` denied; scratch RW; extension root ro | none (SBPL profile, no namespaces) | manifest mode (allow/deny `network*`) | sanitized | setsid group |
 //! | direct | Windows + probe failure | none — the child has the host user's full privileges | none | none | sanitized | #2380: Job Object on Windows; `kill_on_drop` elsewhere |
 //!
+//! #2537: the manifest's `resources` are ENFORCED on unix —
+//! `memory_mb`/`max_open_files` ride `RLIMIT_AS`/`RLIMIT_NOFILE` in the
+//! spawn's pre_exec (both wrapped and direct launches), clamped to the
+//! manifest policy caps at the host. Windows has no pre_exec: there the
+//! declared policy is advisory and the `QUERYA_SANDBOX_MAX_OPEN_FILES`
+//! env hint is the child's floor (the session's honesty note says so).
+//!
 //! The Windows direct path **lacks** filesystem, namespace and network
 //! isolation — a child may read anything the host user may and open any
 //! socket; the sanitized env and the scratch cwd are the only bounds.

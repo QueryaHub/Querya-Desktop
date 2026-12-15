@@ -735,8 +735,19 @@ impl ExtensionHost {
                 .map(|(m, _)| m.id.clone())
                 .unwrap_or_else(|| session_id.clone()),
             network,
-            memory_mb: resources.and_then(|r| r.memory_mb).filter(|mb| *mb > 0),
-            max_open_files: resources.and_then(|r| r.max_open_files).filter(|f| *f > 0),
+            // #2537 review: clamp at the host exactly like the #2376
+            // timeout clamp — the manifest caps are enforced at
+            // install/scan, but a dev-catalog manifest never passes
+            // through them, and a hostile `memory_mb: 999999` must not
+            // hand the child an RLIMIT_AS of a year.
+            memory_mb: resources
+                .and_then(|r| r.memory_mb)
+                .filter(|mb| *mb > 0)
+                .map(|mb| mb.min(super::manifest::MAX_SANDBOX_MEMORY_MB)),
+            max_open_files: resources
+                .and_then(|r| r.max_open_files)
+                .filter(|f| *f > 0)
+                .map(|f| f.min(super::manifest::MAX_SANDBOX_MAX_OPEN_FILES)),
         };
 
         let mut child = match spawn_extension(&executable, &args, &spec, &group) {
@@ -771,9 +782,24 @@ impl ExtensionHost {
         // ext_host_stderr_tail), NOT the bounded ring: a chatty
         // extension evicts the ring, and the honesty signal must
         // survive the eviction.
-        let sandbox_note = (!network && !sandbox::wraps_launch()).then(|| {
-            String::from("querya: sandbox — network policy 'none' is not enforced (direct launch)")
-        });
+        let mut sandbox_notes: Vec<String> = Vec::new();
+        if !network && !sandbox::wraps_launch() {
+            sandbox_notes.push(String::from(
+                "querya: sandbox — network policy 'none' is not enforced (direct launch)",
+            ));
+        }
+        // #2537 review: windows has no pre_exec — the declared resource
+        // policy (RLIMIT_*) is ADVISORY there; the env fd-hint is the
+        // child's floor, and the honesty note says so. (Unix applies the
+        // rlimits on BOTH the wrapped and the direct path — pre_exec runs
+        // in the spawn either way.)
+        #[cfg(windows)]
+        if spec.memory_mb.is_some() || spec.max_open_files.is_some() {
+            sandbox_notes.push(String::from(
+                "querya: sandbox — resource limits (memory_mb/max_open_files) are advisory on windows (env fd-hint only, no setrlimit)",
+            ));
+        }
+        let sandbox_note = (!sandbox_notes.is_empty()).then(|| sandbox_notes.join(" "));
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
