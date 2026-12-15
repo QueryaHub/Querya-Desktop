@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, shallowRef, computed } from "vue";
-import {
-  dbErdSchema,
-  formatConnectionError,
-  type ErdSchema,
-} from "../../api/connection";
+import { dbErdSchema, type ErdSchema } from "../../api/connection";
+import { useConnectionsStore } from "../../stores/connections";
 import { demoErdSchema } from "../../mock/demoCatalog";
 import ErdCanvas from "./ErdCanvas.vue";
 
@@ -23,6 +20,10 @@ const props = defineProps<{
   /** #2094: the export save dialog's default name (`<database>-erd`). */
   fileStem?: string | null;
 }>();
+
+// #2587: the row's tunnel-death surface — a mock row short-circuits
+// inside surfaceTunnelDeath, and an absent row fails open to formatConnectionError.
+const connections = useConnectionsStore();
 
 // #2287 G6: the catalog is replaced wholesale, never mutated in place —
 // a deep ref would proxy the whole schema (every column read through the
@@ -71,8 +72,16 @@ async function load() {
     catalog.value = res;
   } catch (err) {
     if (gen !== loadGen) return;
+    // #2587: a dead tunnel un-marks the row and replaces the driver error.
+    const death = await connections.surfaceDriverError(
+      err,
+      props.connectionId,
+    );
+    // #2587 review: the liveness await can let a newer selection in —
+    // the #2577 precedent re-checks the token BEFORE the stale write.
+    if (gen !== loadGen) return;
     catalog.value = null;
-    error.value = formatConnectionError(err);
+    error.value = death;
   } finally {
     if (gen === loadGen) loading.value = false;
   }

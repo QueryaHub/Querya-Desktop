@@ -12,7 +12,6 @@ import {
   dbDescribeObject,
   dbListColumns,
   dbObjectDdl,
-  formatConnectionError,
 } from "../api/connection";
 import {
   extDriverCapabilities,
@@ -97,7 +96,15 @@ async function openDdl() {
     ddlText.value = ddl;
     ddlOpen.value = true;
   } catch (err) {
-    status.setError(formatConnectionError(err));
+    // #2587: the row's tunnel death replaces the opaque driver error.
+    const death = await connections.surfaceDriverError(err, c.id);
+    // #2587 review: a selection that moved on mid-liveness-await owns
+    // its own surfacing — the stale error must not paint the new object.
+    const moved =
+      selectedObject.value?.objectId !== objectId ||
+      selectedObject.value?.connectionId !== connectionId;
+    if (moved) return;
+    status.setError(death);
   } finally {
     ddlLoading.value = false;
   }
@@ -183,7 +190,11 @@ async function resolvePrimaryKeys(
       : await dbListColumns(connectionId, tableName);
     return { pks: schema.primary_keys ?? [], error: null };
   } catch (err) {
-    return { pks: [], error: formatConnectionError(err) };
+    return {
+      pks: [],
+      // #2587: un-mark a row whose tunnel died mid schema-ride.
+      error: await connections.surfaceDriverError(err, connectionId),
+    };
   }
 }
 
@@ -355,7 +366,15 @@ async function loadTableData() {
     );
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
-    status.setError(formatConnectionError(err));
+    // #2587: un-mark a row whose tunnel died mid preview-run.
+    const death = await connections.surfaceDriverError(
+      err,
+      obj.connectionId,
+    );
+    // #2587 review: the liveness await can let a newer selection in —
+    // the #2577 precedent re-checks the token BEFORE the stale write.
+    if (query.generation !== gen) return;
+    status.setError(death);
   } finally {
     if (query.generation === gen) query.running = false;
   }
