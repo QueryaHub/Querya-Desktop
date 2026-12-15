@@ -5,9 +5,9 @@ use crate::connection::url_sanitize::{
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
-    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisKeyMeta, RedisKeyView,
-    RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind, SqlObjectKind,
-    SqlObjectNode, SqliteOverview, TableSchema,
+    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta,
+    RedisKeyView, RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind,
+    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -441,10 +441,83 @@ pub async fn mongo_find(
     collection: String,
     filter_json: Option<String>,
     limit: Option<i64>,
+    skip: Option<i64>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<MongoFindResult, ConnectionError> {
     registry.with_mongo(&id, |s| {
-        s.find(&database, &collection, filter_json.as_deref(), None, limit)
+        // The explorer pages in natural order — no sort input (the MCP
+        // `find_documents` tool is the sorted path, #2097).
+        s.find(
+            &database,
+            &collection,
+            filter_json.as_deref(),
+            None,
+            limit,
+            skip,
+        )
+    })
+}
+
+/// #2090: the collection's match count — the explorer's pagination total
+/// (the same session method the MCP `count_documents` tool uses, #2097).
+#[tauri::command]
+pub async fn mongo_count_documents(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<i64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.count(&database, &collection, filter_json.as_deref())
+    })
+}
+
+/// #2090: insert an Extended-JSON document — returns the new `_id`.
+#[tauri::command]
+pub async fn mongo_insert_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    document_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<String, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.insert_document(&database, &collection, &document_json)
+    })
+}
+
+/// #2090: replace the document matching `filter_json` — the editor's save.
+#[tauri::command]
+pub async fn mongo_replace_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    document_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<u64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.replace_document(
+            &database,
+            &collection,
+            filter_json.as_deref(),
+            &document_json,
+        )
+    })
+}
+
+/// #2090: delete the document matching `filter_json`.
+#[tauri::command]
+pub async fn mongo_delete_document(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    filter_json: Option<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<u64, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.delete_document(&database, &collection, filter_json.as_deref())
     })
 }
 
@@ -558,6 +631,20 @@ pub async fn redis_read_key(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<RedisKeyView, ConnectionError> {
     registry.with_redis(&id, |s| s.read_key(db, &key, key_type.as_deref()))
+}
+
+/// #2089 CLI console: runs one parsed command line and returns the
+/// rendered reply (Flutter `RedisCliWorkspace` parity — the client
+/// tokenizes, the host forwards). `db: None` keeps the session's own db;
+/// a typed `SELECT n` switches it for subsequent console commands.
+#[tauri::command]
+pub async fn redis_exec(
+    id: ConnectionId,
+    db: Option<u16>,
+    args: Vec<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<RedisExecOutput, ConnectionError> {
+    registry.with_redis(&id, |s| s.exec(db, &args))
 }
 
 #[tauri::command]

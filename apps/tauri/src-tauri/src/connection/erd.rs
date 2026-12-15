@@ -74,6 +74,12 @@ impl ErdSchema {
             fk_cols.insert((r.from_table.clone(), r.from_column.clone()));
         }
         for t in &mut self.tables {
+            // A view never takes the badge: a relation source is always a
+            // table. A catalog can pair table+view under one name — the
+            // case variant MySQL's CI collation allows (#2282).
+            if t.is_view {
+                continue;
+            }
             for c in &mut t.columns {
                 if fk_cols.contains(&(t.name.clone(), c.name.clone())) {
                     c.is_foreign_key = true;
@@ -85,7 +91,10 @@ impl ErdSchema {
     /// Fill `optional` / `one_to_one` from column nullability / uniqueness / PK.
     pub fn annotate_relations(&mut self) {
         let mut by_name: HashMap<&str, &ErdTable> = HashMap::new();
-        for t in &self.tables {
+        // Same reason as `mark_foreign_keys`: the relation sources are
+        // tables — a same-named view (#2282) must not shadow the table's
+        // columns the annotation reads.
+        for t in self.tables.iter().filter(|t| !t.is_view) {
             by_name.insert(t.name.as_str(), t);
         }
         for r in &mut self.relations {
@@ -220,5 +229,57 @@ mod tests {
         assert!(schema.tables[0].columns[1].is_foreign_key);
         assert!(schema.relations[0].optional);
         assert!(!schema.relations[0].one_to_one);
+    }
+
+    /// A table and a view sharing one name (#2282): the relation source is
+    /// the TABLE — the view's columns must not shadow it in the annotation
+    /// or take the FK badge.
+    #[test]
+    fn same_name_table_view_prefers_table() {
+        let col = |name: &str, nullable: bool| ErdColumn {
+            name: name.into(),
+            data_type: "INTEGER".into(),
+            is_primary_key: false,
+            is_foreign_key: false,
+            is_nullable: nullable,
+            is_unique: false,
+            default_value: None,
+            is_identity: false,
+        };
+        let mut schema = ErdSchema {
+            tables: vec![
+                // The table first — the loader sorts tables before views.
+                ErdTable {
+                    name: "foo".into(),
+                    schema: None,
+                    is_view: false,
+                    columns: vec![col("x", false)],
+                },
+                ErdTable {
+                    name: "foo".into(),
+                    schema: None,
+                    is_view: true,
+                    columns: vec![col("x", true)],
+                },
+            ],
+            relations: vec![ErdRelation {
+                from_table: "foo".into(),
+                from_column: "x".into(),
+                to_table: "bar".into(),
+                to_column: "id".into(),
+                optional: false,
+                one_to_one: false,
+            }],
+            truncated: false,
+        };
+        schema.mark_foreign_keys();
+        schema.annotate_relations();
+        // The table's x is NOT NULL — reading the view's nullable x would
+        // flip `optional` to true.
+        assert!(!schema.relations[0].optional);
+        let table = schema.tables.iter().find(|t| !t.is_view).unwrap();
+        let view = schema.tables.iter().find(|t| t.is_view).unwrap();
+        assert!(table.columns.iter().any(|c| c.is_foreign_key));
+        assert!(!view.columns.iter().any(|c| c.is_foreign_key));
     }
 }
