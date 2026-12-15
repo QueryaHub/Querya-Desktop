@@ -3,10 +3,11 @@
 //! prefilled (Flutter promptEditConnection wiring).
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { provideQueryaMotion } from "../motion";
 import { useConnectionsStore, type LiveConnection } from "../stores/connections";
+import { useFoldersStore } from "../stores/folders";
 import ConnectionsPanel from "./ConnectionsPanel.vue";
 
 // The node test env has no localStorage (the shell/folders stores read
@@ -32,6 +33,15 @@ if (typeof window.matchMedia !== "function") {
   })) as unknown as typeof window.matchMedia;
 }
 
+/* #2075: folders.rename() is optimistic — a REJECTED persist restores the
+ * old name, and the node test env has no __TAURI_INTERNALS__, so every
+ * invoke would reject. Stub the folder wire (folders.test.ts precedent). */
+vi.mock("../api/folders", () => ({
+  foldersList: vi.fn(async () => []),
+  foldersUpsert: vi.fn(async () => undefined),
+  foldersDelete: vi.fn(async () => true),
+}));
+
 const PG: LiveConnection = {
   id: "pg1",
   driver: "postgres",
@@ -56,6 +66,12 @@ const TestHost = defineComponent({
   },
 });
 
+/** #2075: unmount every host between tests — a stale panel's context menu
+ * is TELEPORTED to body and listens on window; `innerHTML = ""` alone
+ * detaches its DOM under the still-mounted component, and the next test's
+ * keydown then patches the teleport against a null anchor. */
+const mounted: { unmount: () => void }[] = [];
+
 async function panelWithRow(conn: LiveConnection = { ...PG }) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -63,6 +79,7 @@ async function panelWithRow(conn: LiveConnection = { ...PG }) {
     global: { plugins: [pinia] },
     attachTo: document.body,
   });
+  mounted.push(wrapper);
   useConnectionsStore().items.push({ ...conn });
   await flushPromises();
   return wrapper;
@@ -81,6 +98,7 @@ describe("ConnectionsPanel — context-menu Edit (#2103)", () => {
   });
 
   afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount());
     document.body.innerHTML = "";
   });
 
@@ -123,6 +141,148 @@ describe("ConnectionsPanel — context-menu Edit (#2103)", () => {
   });
 });
 
+/** #2075: the drag tests seed the store the way the app does — moveToFolder
+ * reads the byId map, so items alone would no-op. */
+async function panelWithFolder(connFolderId: string | null = null) {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const wrapper = mount(TestHost, {
+    global: { plugins: [pinia] },
+    attachTo: document.body,
+  });
+  const connections = useConnectionsStore();
+  const c: LiveConnection = { ...PG, folderId: connFolderId };
+  mounted.push(wrapper);
+  connections.items.push(c);
+  connections.byId.set(c.id, c);
+  const foldersStore = useFoldersStore();
+  foldersStore.folders.push({ id: "f1", name: "Prod", expanded: true });
+  await flushPromises();
+  return { wrapper, connections, foldersStore };
+}
+
+describe("ConnectionsPanel — drag & drop into folders (#2075)", () => {
+  beforeEach(() => {
+    mem.clear();
+    editEvents.length = 0;
+  });
+
+  afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount());
+    document.body.innerHTML = "";
+  });
+
+  it("dims the dragged card while the pointer carries it", async () => {
+    const { wrapper } = await panelWithFolder();
+    await wrapper.get(".conn-row").trigger("dragstart");
+    expect(wrapper.get(".conn").classes()).toContain("drag-src");
+  });
+
+  it("highlights the folder on drag-over and moves the connection on drop", async () => {
+    const { wrapper, connections } = await panelWithFolder();
+    const tile = wrapper.get('[data-testid="folder-tile"]');
+    await wrapper.get(".conn-row").trigger("dragstart");
+    await tile.trigger("dragover");
+    expect(tile.classes()).toContain("drop-target");
+    await tile.trigger("drop");
+    await flushPromises();
+    expect(connections.items[0].folderId).toBe("f1");
+    // Flutter _dropConnection expands the target folder.
+    expect(useFoldersStore().folders[0].expanded).toBe(true);
+  });
+
+  it("does not highlight the folder the connection already sits in", async () => {
+    const { wrapper } = await panelWithFolder("f1");
+    const tile = wrapper.get('[data-testid="folder-tile"]');
+    await wrapper.get(".conn-row").trigger("dragstart");
+    await tile.trigger("dragover");
+    expect(tile.classes()).not.toContain("drop-target");
+  });
+
+  it("offers the labelled drop-out slot and takes the connection out", async () => {
+    const { wrapper, connections } = await panelWithFolder("f1");
+    await wrapper.get(".conn-row").trigger("dragstart");
+    const slot = document.body.querySelector('[data-testid="drop-out-slot"]');
+    expect(slot).toBeTruthy();
+    await wrapper
+      .get('[data-testid="drop-out-slot"]')
+      .trigger("dragover");
+    expect(
+      document.body.querySelector(".drop-out")?.classList.contains("over"),
+    ).toBe(true);
+    await wrapper.get('[data-testid="drop-out-slot"]').trigger("drop");
+    await flushPromises();
+    expect(connections.items[0].folderId).toBeNull();
+  });
+
+  it("a root connection sees no drop-out slot", async () => {
+    const { wrapper } = await panelWithFolder(null);
+    await wrapper.get(".conn-row").trigger("dragstart");
+    expect(
+      document.body.querySelector('[data-testid="drop-out-slot"]'),
+    ).toBeNull();
+  });
+});
+
+describe("ConnectionsPanel — folder rename (#2075)", () => {
+  beforeEach(() => {
+    mem.clear();
+    editEvents.length = 0;
+  });
+
+  afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount());
+    document.body.innerHTML = "";
+  });
+
+  async function openFolderMenu(wrapper: ReturnType<typeof mount>) {
+    const row = wrapper.get(".folder-row");
+    await row.trigger("contextmenu", { clientX: 50, clientY: 50 });
+    await flushPromises();
+  }
+
+  it("renames via the context menu's inline edit", async () => {
+    const { wrapper, foldersStore } = await panelWithFolder();
+    await openFolderMenu(wrapper);
+    ctxButton("rename-folder")?.click();
+    await flushPromises();
+    const input = wrapper.get('[data-testid="folder-rename-input"]');
+    expect((input.element as HTMLInputElement).value).toBe("Prod");
+    await input.setValue("Staging");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(foldersStore.folders[0].name).toBe("Staging");
+    expect(
+      document.body.querySelector('[data-testid="folder-rename-input"]'),
+    ).toBeNull();
+  });
+
+  it("a duplicate name keeps the old one", async () => {
+    const { wrapper, foldersStore } = await panelWithFolder();
+    foldersStore.folders.push({ id: "f2", name: "Staging", expanded: true });
+    await openFolderMenu(wrapper);
+    ctxButton("rename-folder")?.click();
+    await flushPromises();
+    const input = wrapper.get('[data-testid="folder-rename-input"]');
+    await input.setValue("staging");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(foldersStore.folders[0].name).toBe("Prod");
+  });
+
+  it("Escape cancels without writing", async () => {
+    const { wrapper, foldersStore } = await panelWithFolder();
+    await openFolderMenu(wrapper);
+    ctxButton("rename-folder")?.click();
+    await flushPromises();
+    const input = wrapper.get('[data-testid="folder-rename-input"]');
+    await input.setValue("Whatever");
+    await input.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(foldersStore.folders[0].name).toBe("Prod");
+  });
+});
+
 describe("ConnectionsPanel — extension-driver row (#2448)", () => {
   const DRIVER: LiveConnection = {
     id: "ch1",
@@ -141,6 +301,7 @@ describe("ConnectionsPanel — extension-driver row (#2448)", () => {
   });
 
   afterEach(() => {
+    mounted.splice(0).forEach((w) => w.unmount());
     document.body.innerHTML = "";
   });
 
