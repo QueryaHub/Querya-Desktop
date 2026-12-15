@@ -532,6 +532,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // genuine error as "Cancelled".
         if (cancelRequested.value) {
           await finishShown(gen);
+          // #2033: finishShown awaits (staging describe) — a run superseded
+          // during that await must not paint its «Cancelled».
+          if (!isCurrent(gen)) return;
           error.value = "Cancelled";
           status.setDone(error.value);
           return;
@@ -580,6 +583,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // report Cancelled, not a k-of-n failure.
         if (failure != null && cancelRequested.value) {
           await finishShown(gen);
+          // #2033: finishShown awaits (staging describe) — a run superseded
+          // during that await must not paint its «Cancelled».
+          if (!isCurrent(gen)) return;
           error.value = "Cancelled";
           status.setDone(error.value);
           return;
@@ -625,6 +631,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       // the apply of the shown result (lastRunSql + staging wiring) lives
       // in finishShown, shared with the cancel branches.
       const elapsed = await finishShown(gen);
+      // #2033: the staging-await inside finishShown can be superseded —
+      // the history/status tail paints only while this run still owns the
+      // store.
+      if (!isCurrent(gen)) return;
       if (elapsed != null) {
         // #2081: one history entry per run, with the text that ran.
         historyRecord(id, scriptSql.trim(), prefs.state.historyMax).catch(
