@@ -132,6 +132,8 @@ describe("driverCatalog (#2395)", () => {
     expect(dialectFamily("sloppy", entries)).toBe("mysql");
     // Blank-after-trim counts as absent → the driver id stays its own family.
     expect(dialectFamily("blank", entries)).toBe("blank");
+    // The fallback branch normalizes too — one vocabulary on every branch.
+    expect(dialectFamily(" MySQL ", entries)).toBe("mysql");
   });
 
   it("keeps the scan's order — install shadows catalog upstream", () => {
