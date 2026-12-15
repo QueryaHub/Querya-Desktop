@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@bitoflab/liquid-glass-vue':
+        specifier: ^0.5.0
+        version: 0.5.0(vue@3.5.45(typescript@5.8.3))
       '@codemirror/commands':
         specifier: ^6.11.1
         version: 6.11.1
@@ -207,6 +210,14 @@ packages:
   '@babel/types@7.29.14':
     resolution: {integrity: sha512-UjI/dKmwJwT9pOszJitq2G6EObZPnsZUfdCr92z2TlF3EZK9J3EdfOKUrCzHl6wFthbzwhzl1Soc/UIwxRiq6w==}
     engines: {node: '>=6.9.0'}
+
+  '@bitoflab/liquid-glass-core@0.5.0':
+    resolution: {integrity: sha512-uPGWSf0SvPh8mlKRzmn2WGcQ33FCsBsKft1rIGDC+hDTV0I4oaypMzRdD9KBNTKdHQt3yVKlu2qnd1wRwycEtw==}
+
+  '@bitoflab/liquid-glass-vue@0.5.0':
+    resolution: {integrity: sha512-R3GxLs0RbUcGcQ/VpSTr+Mu7AEoX4uaZ4+McfVEluKJVGHWvbVG1CvjU3y7Ijt96kZ9iUCOOvt9ALKcOQUulBw==}
+    peerDependencies:
+      vue: ^3.5.0
 
   '@codemirror/autocomplete@6.20.4':
     resolution: {integrity: sha512-yF8RhOf2SXlg00+qtupzLhrglcas61boqaONiNcbPIebHCpJocpqTBA6dyrtUrQO47hqyTdeob/3XnYilT7TaQ==}
@@ -1711,6 +1722,13 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.14
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@bitoflab/liquid-glass-core@0.5.0': {}
+
+  '@bitoflab/liquid-glass-vue@0.5.0(vue@3.5.45(typescript@5.8.3))':
+    dependencies:
+      '@bitoflab/liquid-glass-core': 0.5.0
+      vue: 3.5.45(typescript@5.8.3)
 
   '@codemirror/autocomplete@6.20.4':
     dependencies:
