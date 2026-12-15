@@ -1521,7 +1521,15 @@ export const useConnectionsStore = defineStore("connections", () => {
         next?.name ?? null,
         next ? endpointLabel(next) : null,
       );
-      status.setDone(next ? `Connected · ${next.name}` : "No connection");
+      // #2465: the successor may be disconnected (or hidden in a collapsed
+      // folder) — only claim "Connected" when the row actually is.
+      status.setDone(
+        next
+          ? next.connected
+            ? `Connected · ${next.name}`
+            : `Selected · ${next.name}`
+          : "No connection",
+      );
     }
   }
 
