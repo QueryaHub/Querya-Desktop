@@ -27,8 +27,8 @@ pub fn execute_streaming(
     limit: Option<usize>,
     // #2039: the per-driver statement budget from the frontend preference
     // — `Some(secs)` overrides the session's `max_execution_time` for this
-    // query, `Some(0)` disables it ("No limit"), `None` keeps the
-    // after_connect default (#2022).
+    // query, `Some(0)` disables it ("No limit"), `None` re-asserts the
+    // global default (#2022).
     timeout_secs: Option<u64>,
     batch_size: Option<usize>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
@@ -51,18 +51,18 @@ pub fn execute_streaming(
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
         // #2039: apply the preference's budget for this query — `0` ms
-        // disables `max_execution_time` (the UI's "No limit"). Every UI
-        // query re-sends it, so a pooled connection cannot keep a stale
-        // budget across runs.
-        if let Some(secs) = timeout_secs {
-            sqlx::query(&format!(
-                "SET SESSION max_execution_time = {}",
-                secs.saturating_mul(1_000)
-            ))
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
-        }
+        // disables `max_execution_time` (the UI's "No limit"). The budget
+        // is ALWAYS re-sent (security review): `None` re-asserts the global
+        // default, so a pooled connection cannot carry a stale override
+        // into a caller that passed `None`.
+        let secs = timeout_secs.unwrap_or_else(|| super::query_timeout().as_secs());
+        sqlx::query(&format!(
+            "SET SESSION max_execution_time = {}",
+            secs.saturating_mul(1_000)
+        ))
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
         // #2281 R8: the cached statement's metadata replaces the describe
         // round-trip — a repeated SELECT no longer re-parses. Freshness
