@@ -409,15 +409,19 @@ impl ConnectionRegistry {
 
     /// Stream a query through the SQLite session API (commands stay thin).
     /// `read_only` opens the stream handle without write access (#2026).
+    /// `timeout_secs` (#2039): the preference's statement budget.
     pub fn execute_sqlite_query(
         &self,
         id: &ConnectionId,
         sql: &str,
         limit: Option<usize>,
+        timeout_secs: Option<u64>,
         read_only: bool,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
-        self.with_sqlite(id, |s| s.execute_streaming(sql, limit, read_only, emit))
+        self.with_sqlite(id, |s| {
+            s.execute_streaming(sql, limit, timeout_secs, read_only, emit)
+        })
     }
 
     pub fn with_postgres<T>(
@@ -517,6 +521,10 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         sql: &str,
         limit: Option<usize>,
+        // #2039: the per-driver statement budget from the frontend
+        // preference — `Some(secs)`, `Some(0)` = "No limit", `None` =
+        // the global default (`super::query_timeout`, #2022).
+        timeout_secs: Option<u64>,
         confirmed: bool,
         read_only: bool,
         database: Option<&str>,
@@ -536,7 +544,9 @@ impl ConnectionRegistry {
         // Extension(String) variant, #2375).
         super::sql_guard::assert_query_allowed(sql, driver.clone(), confirmed)?;
         match driver {
-            DriverKind::Sqlite => self.execute_sqlite_query(id, sql, limit, read_only, emit),
+            DriverKind::Sqlite => {
+                self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, emit)
+            }
             // Server drivers: `read_only` is intentionally not plumbed —
             // pooled sessions are shared with UI writes, so the SQL-level
             // assert_read_only above is the only gate (#2026 review).
@@ -544,11 +554,13 @@ impl ConnectionRegistry {
                 // #2109: a db-scoped object id runs the stream on that
                 // database's pool — `pool_for` hands back the main pool
                 // when it IS the connected database.
-                Some(db) => s.execute_streaming_in(db, sql, limit, emit),
-                None => s.execute_streaming(sql, limit, emit),
+                Some(db) => s.execute_streaming_in(db, sql, limit, timeout_secs, emit),
+                None => s.execute_streaming(sql, limit, timeout_secs, emit),
             }),
             // MySQL ids stay flat — `database` is ignored.
-            DriverKind::Mysql => self.with_mysql(id, |s| s.execute_streaming(sql, limit, emit)),
+            DriverKind::Mysql => {
+                self.with_mysql(id, |s| s.execute_streaming(sql, limit, timeout_secs, emit))
+            }
             DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -1127,7 +1139,7 @@ mod tests {
             })
             .unwrap();
         let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, false, false, None, |_| {
+            .execute_query(&id, "SELECT 1; SELECT 2", None, None, false, false, None, |_| {
                 Ok(())
             })
             .unwrap_err();
@@ -1163,7 +1175,7 @@ mod tests {
             })
             .unwrap();
         let mut events = Vec::new();
-        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), false, |ev| {
+        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), None, false, |ev| {
             events.push(ev);
             Ok(())
         })

@@ -246,8 +246,24 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       const prefs = usePreferencesStore();
       // Pref off → skip dialog and send confirmed on the first attempt.
       let confirmed = !prefs.state.confirmDestructive;
+      // #2039: `maxResultRows` caps the stream (the backend's DEFAULT_LIMIT
+      // was the only bound), and the per-driver statement timeout comes
+      // from the prefs — `null` ("No limit") maps to `0` = unlimited.
+      const timeoutKey =
+        conn.driver === "postgres"
+          ? "pgTimeoutSec"
+          : conn.driver === "mysql"
+            ? "mysqlTimeoutSec"
+            : conn.driver === "sqlite"
+              ? "sqliteTimeoutSec"
+              : null;
+      const queryOpts = {
+        confirmed,
+        limit: prefs.state.maxResultRows,
+        timeoutSecs: timeoutKey ? (prefs.state[timeoutKey] ?? 0) : undefined,
+      };
       try {
-        await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
+        await dbExecuteQuery(id, trimmed, guardFeed(gen), queryOpts);
       } catch (err) {
         const needs = asConnectionError(err);
         if (needs?.kind !== "needs_confirmation" || confirmed) throw err;
@@ -278,14 +294,19 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // reset() releases `running` with the generation — re-arm it, the
         // retry is this run's stream now (security review on #2033).
         running.value = true;
-        await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
+        await dbExecuteQuery(id, trimmed, guardFeed(gen), {
+          ...queryOpts,
+          confirmed,
+        });
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
       // #2081: one history entry per successful run, with the text that ran
       // — Flutter generic_sql_workspace's recordSqlQueryHistory parity.
       // Fire-and-forget: a failed persist must not fail the run.
       if (!error.value) {
-        historyRecord(id, trimmed).catch((err) =>
+        // #2039: the `historyMax` preference rides the record as the prune
+        // cap; the backend falls back to its default when null.
+        historyRecord(id, trimmed, prefs.state.historyMax).catch((err) =>
           console.warn("querya.history: record failed", err),
         );
       }
