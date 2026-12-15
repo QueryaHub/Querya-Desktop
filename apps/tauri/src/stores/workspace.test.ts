@@ -43,6 +43,8 @@ describe("workspace dirty registry (#2076)", () => {
     // Accepted → gone, buffer + snapshot dropped.
     ws.requestClose(tab.id);
     expect(dlg.request?.confirmLabel).toBe("Discard & close");
+    // #2467: the close guard must not inherit the destructive-run hold.
+    expect(dlg.request?.holdSeconds).toBe(0);
     dlg.settle(true);
     await settle();
     expect(ws.tabs.some((t) => t.id === tab.id)).toBe(false);
