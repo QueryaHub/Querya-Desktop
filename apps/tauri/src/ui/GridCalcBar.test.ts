@@ -1,8 +1,10 @@
 //! #2083: the calc-bar footer — Flutter DataGridCalcBar parity: the
 //! visibility rule, the stat badges and click-to-copy.
+import { createPinia, setActivePinia } from "pinia";
 import { mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GridCalcBar from "./GridCalcBar.vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 import {
   computeGridCalcStats,
   emptyGridCalcStats,
@@ -67,5 +69,23 @@ describe("GridCalcBar (#2083)", () => {
     expect(clipboard.writeText).toHaveBeenCalledWith("6");
     await wrapper.get("[data-testid='calc-copy-stats']").trigger("click");
     expect(clipboard.writeText).toHaveBeenCalledWith(toSummaryString(stats));
+  });
+
+  /// #2570: a denied clipboard permission is the named voice via the shell
+  /// status store (the #2565 parity) — the old `void` left the rejection
+  /// unhandled with no UI signal.
+  it("a clipboard rejection names the voice", async () => {
+    setActivePinia(createPinia());
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error("denied");
+        }),
+      },
+      configurable: true,
+    });
+    const wrapper = bar(computeGridCalcStats(["1", "2", "3"]));
+    await wrapper.get("[data-testid='calc-badge-sum']").trigger("click");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });

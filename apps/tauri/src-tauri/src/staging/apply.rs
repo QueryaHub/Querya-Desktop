@@ -29,6 +29,26 @@ type ColumnTypes = BTreeMap<String, String>;
 #[serde(rename_all = "camelCase")]
 pub struct ApplyResult {
     pub statements_applied: usize,
+    /**
+     * Sum of every `execute()`'s rowcount (#2545) — the per-statement
+     * rowcounts the wire used to discard.
+     *
+     * Dialect caveat (#2545 review): MySQL reports CHANGED rows, not WHERE
+     * matches — sqlx never sets CLIENT_FOUND_ROWS — so a same-value UPDATE
+     * counts 0 there. The gate then errs toward keeping the buffer: a
+     * visible false positive, never a silent wipe.
+     */
+    pub rows_affected: u64,
+    /**
+     * Statements whose `execute()` reported 0 rows (#2545 review). The SUM
+     * hides a partial miss — one concurrent change among several statements
+     * still totals > 0 — so the caller gates on this count, not the sum:
+     * any 0-row statement keeps the buffer instead of wiping the user's
+     * edits silently. An EDITED script's own statements can also match 0
+     * rows by intent (#2545 review) — counting them errs toward keeping
+     * the buffer, the same visible-not-silent direction.
+     */
+    pub unmatched_statements: usize,
 }
 
 /// Typed apply failure (transaction already rolled back).
@@ -103,12 +123,20 @@ pub fn apply_plan_sqlite(
             message: e.to_string(),
         })?;
 
+    let mut rows_affected: u64 = 0;
+    let mut unmatched = 0usize;
     for (i, stmt) in plan.statements.iter().enumerate() {
-        tx.execute(&stmt.sql, []).map_err(|e| ApplyError::Execute {
-            statement_index: i,
-            sql: stmt.sql.clone(),
-            message: e.to_string(),
-        })?;
+        let rows = tx
+            .execute(&stmt.sql, [])
+            .map_err(|e| ApplyError::Execute {
+                statement_index: i,
+                sql: stmt.sql.clone(),
+                message: e.to_string(),
+            })? as u64;
+        rows_affected += rows;
+        if rows == 0 {
+            unmatched += 1;
+        }
     }
 
     tx.commit().map_err(|e| ApplyError::Transaction {
@@ -117,6 +145,8 @@ pub fn apply_plan_sqlite(
 
     Ok(ApplyResult {
         statements_applied: plan.statements.len(),
+        rows_affected,
+        unmatched_statements: unmatched,
     })
 }
 
@@ -163,21 +193,30 @@ pub fn apply_plan_postgres(
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
+        let mut rows_affected: u64 = 0;
+        let mut unmatched = 0usize;
         for (i, stmt) in plan.statements.iter().enumerate() {
-            sqlx::query(&stmt.sql)
+            let rows = sqlx::query(&stmt.sql)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.sql.clone(),
                     message: e.to_string(),
-                })?;
+                })?
+                .rows_affected();
+            rows_affected += rows;
+            if rows == 0 {
+                unmatched += 1;
+            }
         }
         tx.commit().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
         Ok(ApplyResult {
             statements_applied: plan.statements.len(),
+            rows_affected,
+            unmatched_statements: unmatched,
         })
     })
 }
@@ -223,21 +262,30 @@ pub fn apply_plan_mysql(
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
+        let mut rows_affected: u64 = 0;
+        let mut unmatched = 0usize;
         for (i, stmt) in plan.statements.iter().enumerate() {
-            sqlx::query(&stmt.sql)
+            let rows = sqlx::query(&stmt.sql)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.sql.clone(),
                     message: e.to_string(),
-                })?;
+                })?
+                .rows_affected();
+            rows_affected += rows;
+            if rows == 0 {
+                unmatched += 1;
+            }
         }
         tx.commit().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
         Ok(ApplyResult {
             statements_applied: plan.statements.len(),
+            rows_affected,
+            unmatched_statements: unmatched,
         })
     })
 }
@@ -338,18 +386,28 @@ pub fn apply_script_sqlite(
         .map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
+    let mut rows_affected: u64 = 0;
+    let mut unmatched = 0usize;
     for (i, stmt) in statements.iter().enumerate() {
-        tx.execute(stmt, []).map_err(|e| ApplyError::Execute {
-            statement_index: i,
-            sql: stmt.clone(),
-            message: e.to_string(),
-        })?;
+        let rows = tx
+            .execute(stmt, [])
+            .map_err(|e| ApplyError::Execute {
+                statement_index: i,
+                sql: stmt.clone(),
+                message: e.to_string(),
+            })? as u64;
+        rows_affected += rows;
+        if rows == 0 {
+            unmatched += 1;
+        }
     }
     tx.commit().map_err(|e| ApplyError::Transaction {
         message: e.to_string(),
     })?;
     Ok(ApplyResult {
         statements_applied: statements.len(),
+        rows_affected,
+        unmatched_statements: unmatched,
     })
 }
 
@@ -367,21 +425,30 @@ pub fn apply_script_postgres(
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
+        let mut rows_affected: u64 = 0;
+        let mut unmatched = 0usize;
         for (i, stmt) in statements.iter().enumerate() {
-            sqlx::query(stmt)
+            let rows = sqlx::query(stmt)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.clone(),
                     message: e.to_string(),
-                })?;
+                })?
+                .rows_affected();
+            rows_affected += rows;
+            if rows == 0 {
+                unmatched += 1;
+            }
         }
         tx.commit().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
         Ok(ApplyResult {
             statements_applied: statements.len(),
+            rows_affected,
+            unmatched_statements: unmatched,
         })
     })
 }
@@ -400,21 +467,30 @@ pub fn apply_script_mysql(
         let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
+        let mut rows_affected: u64 = 0;
+        let mut unmatched = 0usize;
         for (i, stmt) in statements.iter().enumerate() {
-            sqlx::query(stmt)
+            let rows = sqlx::query(stmt)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.clone(),
                     message: e.to_string(),
-                })?;
+                })?
+                .rows_affected();
+            rows_affected += rows;
+            if rows == 0 {
+                unmatched += 1;
+            }
         }
         tx.commit().await.map_err(|e| ApplyError::Transaction {
             message: e.to_string(),
         })?;
         Ok(ApplyResult {
             statements_applied: statements.len(),
+            rows_affected,
+            unmatched_statements: unmatched,
         })
     })
 }
@@ -680,6 +756,8 @@ mod tests {
 
         let result = apply_staging_sqlite(&conn, &mut buf, "users", None).unwrap();
         assert_eq!(result.statements_applied, 3);
+        assert_eq!(result.rows_affected, 3); // update + delete + insert, each 1 row
+        assert_eq!(result.unmatched_statements, 0);
         assert!(!buf.is_dirty());
         assert_eq!(buf.total_row_count(), 3); // reverted to original snapshot length
         assert_eq!(buf.row_status(0), StagedRowStatus::Unchanged);
@@ -752,6 +830,40 @@ mod tests {
 
         let users = read_users(&conn);
         assert_eq!(users[2], (3, "Charlie".into(), None));
+    }
+
+    /// #2545: a row deleted concurrently between the grid's load and the
+    /// save makes the UPDATE's WHERE match nothing — the wire carries the
+    /// summed rowcount, so a silent 0-row apply is visible to the caller
+    /// instead of hiding behind `statements_applied`.
+    #[test]
+    fn e2e_zero_row_match_reports_rows_affected() {
+        let conn = open_users_db();
+        let mut buf = load_buffer(&conn);
+        buf.set_cell(1, 1, "Bobby"); // Bob's row
+        conn.execute("DELETE FROM users WHERE id = 2", []).unwrap();
+
+        let result = apply_staging_sqlite(&conn, &mut buf, "users", None).unwrap();
+        assert_eq!(result.statements_applied, 1);
+        assert_eq!(result.rows_affected, 0);
+        assert_eq!(result.unmatched_statements, 1);
+    }
+
+    /// #2545 review: the summed rowcount hides a PARTIAL miss — one
+    /// statement among several still totals > 0. The per-statement count
+    /// is what the caller gates on.
+    #[test]
+    fn e2e_partial_miss_counts_unmatched_statements() {
+        let conn = open_users_db();
+        let mut buf = load_buffer(&conn);
+        buf.set_cell(0, 1, "Alice Cooper"); // id = 1 — still there
+        buf.set_cell(1, 1, "Bobby"); // id = 2 — deleted concurrently
+        conn.execute("DELETE FROM users WHERE id = 2", []).unwrap();
+
+        let result = apply_staging_sqlite(&conn, &mut buf, "users", None).unwrap();
+        assert_eq!(result.statements_applied, 2);
+        assert_eq!(result.rows_affected, 1); // the sum would pass a 0-gate…
+        assert_eq!(result.unmatched_statements, 1); // …this count does not
     }
 
     /// #2025: a varchar column holding the literal string "NULL" survives
@@ -909,6 +1021,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ok.statements_applied, 2);
+        assert_eq!(ok.rows_affected, 2); // both WHEREs match one row each
+        assert_eq!(ok.unmatched_statements, 0);
         let users = read_users(&conn);
         assert_eq!(users[0], (1, "Ada".into(), Some("alice@test.com".into())));
         assert_eq!(users[1], (2, "Bobby".into(), Some("bob@test.com".into())));

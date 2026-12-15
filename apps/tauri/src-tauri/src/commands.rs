@@ -2081,6 +2081,16 @@ pub fn ssh_tunnel_close(
     tunnels.close(&id)
 }
 
+/// The registry's live view (#2540) — `list` merges the liveness flags,
+/// so a zombie tunnel reports `dead` + its first error instead of hiding
+/// behind the open's stale `info`.
+#[tauri::command]
+pub fn ssh_tunnel_list(
+    tunnels: State<'_, crate::ssh_tunnel::SshTunnelRegistry>,
+) -> Result<Vec<crate::ssh_tunnel::SshTunnelInfo>, crate::ssh_tunnel::SshTunnelError> {
+    tunnels.list()
+}
+
 /// Start the in-process MCP loopback server and write the endpoint file (#1900).
 #[tauri::command]
 pub fn mcp_start(
