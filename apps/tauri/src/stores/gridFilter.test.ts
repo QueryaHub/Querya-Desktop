@@ -46,6 +46,12 @@ describe("gridFilter store (#2084)", () => {
     filter.setText("name = ada");
     expect(filter.filteredRows).toEqual([["1", "ada"]]);
     expect(filter.totalRowCount).toBe(3);
+    // The match index maps display row → buffer row (the grid's edit path).
+    expect(filter.filteredIndices).toEqual([0]);
+    filter.setText("name = cara");
+    expect(filter.filteredIndices).toEqual([2]);
+    filter.setText("");
+    expect(filter.filteredIndices).toBeNull();
   });
 
   it("a broken predicate does not crash — the grid keeps its rows", () => {
