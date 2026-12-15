@@ -265,6 +265,29 @@ describe("UI e2e — core happy path (#2111)", () => {
     expect(useShellNavStore().selectedConnectionId).toBe("e2e-conn");
   });
 
+  /* #2080: the toolbar Format button (the Flutter format_button parity)
+     routes through the workspace store — the same action Shift+Alt+F and
+     the palette's "Format SQL Query" use. */
+  it("SQL workspace — the toolbar Format button formats the active tab", { timeout: 20000 }, async () => {
+    await connectShop(app);
+    app.byTestId("home-tab-sql")!.click();
+    await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
+    app.byTestId("tab-add")!.click();
+    await app.settle();
+    const workspace = useWorkspaceStore();
+    const activeId = workspace.activeId;
+    workspace.setSql(activeId, "select name from customers where status = 'not null'");
+    await app.settle();
+
+    const format = app.byTestId("sql-format")!;
+    expect(format.textContent).toContain("Format");
+    format.click();
+    await app.settle();
+    expect(workspace.sqlFor(activeId)).toBe(
+      "SELECT name FROM customers WHERE status = 'not null'",
+    );
+  });
+
   /* #2087: the SQL workspace wires its result's staging target (the Flutter
      SqlTableTargetExtractor parity), Ctrl+S applies through the editable
      DML preview, and the grid refreshes after the apply. */

@@ -42,6 +42,7 @@ export type CommandHandlers = {
   newQueryTab: () => void;
   closeQueryTab: () => void;
   clearEditor: () => void;
+  formatSql: () => void;
   copyResult: (format: ResultExportFormat) => void;
   saveResultExport: () => void;
   applyStagedEdits: () => void;
@@ -255,6 +256,17 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       icon: "close",
       keywords: ["close tab"],
       run: h.closeQueryTab,
+    },
+    {
+      // #2080: the Flutter `querya.sql.format` command — the #2099
+      // palette's deferred "Format SQL" now has its backing feature.
+      id: "querya.sql.format",
+      title: "Format SQL Query",
+      subtitle: "Shift+Alt+F",
+      category: "SQL",
+      icon: "sparkles",
+      keywords: ["pretty", "indent"],
+      run: h.formatSql,
     },
     {
       id: "querya.sql.clear",

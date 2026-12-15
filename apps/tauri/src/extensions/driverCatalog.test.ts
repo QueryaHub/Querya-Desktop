@@ -1,8 +1,16 @@
 /// #2395: the driver catalog — the dialog's driver choices resolve from
 /// the SAME registry scan the runtime uses.
-import { describe, expect, it } from "vitest";
-import { dialectFamily, driverCatalog } from "./driverCatalog";
-import type { InstalledExtension } from "../api/extensions";
+import { describe, expect, it, vi } from "vitest";
+import { dialectFamily, driverCatalog, sqlBackslashEscapes } from "./driverCatalog";
+import { extRegistryScan, type InstalledExtension } from "../api/extensions";
+import type { LiveConnection } from "../stores/connections";
+
+// #2080: the dialect axis of the SQL formatter needs the registry scan
+// for extension drivers only — the built-ins short-circuit it.
+vi.mock("../api/extensions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/extensions")>()),
+  extRegistryScan: vi.fn(),
+}));
 
 function ext(overrides: Partial<InstalledExtension>): InstalledExtension {
   return {
@@ -147,5 +155,77 @@ describe("driverCatalog (#2395)", () => {
       ],
     });
     expect(entries.map((e) => e.driverId)).toEqual(["first", "second", "third"]);
+  });
+});
+
+describe("sqlBackslashEscapes (#2080)", () => {
+  function conn(overrides: Partial<LiveConnection>): LiveConnection {
+    return {
+      id: "c1",
+      name: "Test",
+      ...overrides,
+    } as LiveConnection;
+  }
+
+  it("no connection keeps the escapes — Flutter's unknown-dialect rule", async () => {
+    expect(await sqlBackslashEscapes(null)).toBe(true);
+    expect(await sqlBackslashEscapes(undefined)).toBe(true);
+  });
+
+  it("postgres and sqlite: off; mysql and unknown drivers: on", async () => {
+    expect(
+      await sqlBackslashEscapes(
+        conn({ driver: "postgres", host: "h", port: 5432, database: "d", user: "u" }),
+      ),
+    ).toBe(false);
+    expect(
+      await sqlBackslashEscapes(conn({ driver: "sqlite", path: "/tmp/x.db" })),
+    ).toBe(false);
+    expect(
+      await sqlBackslashEscapes(
+        conn({ driver: "mysql", host: "h", port: 3306, database: "d", user: "u" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("an extension driver rides the manifest family", async () => {
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [
+        ext({
+          id: "q.pg",
+          drivers: [{ driverId: "pgx", family: "postgres" }],
+        }),
+      ],
+      skipped: [],
+      warnings: [],
+    });
+    expect(
+      await sqlBackslashEscapes(
+        conn({
+          driver: "pgx",
+          extensionId: "q.pg",
+          host: "h",
+          port: 5432,
+          database: "d",
+          user: "u",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("a failed scan degrades to the driver-id axis", async () => {
+    vi.mocked(extRegistryScan).mockRejectedValue(new Error("scan boom"));
+    expect(
+      await sqlBackslashEscapes(
+        conn({
+          driver: "pgx",
+          extensionId: "q.pg",
+          host: "h",
+          port: 5432,
+          database: "d",
+          user: "u",
+        }),
+      ),
+    ).toBe(true);
   });
 });
