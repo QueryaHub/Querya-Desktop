@@ -438,6 +438,15 @@ export const useConnectionsStore = defineStore("connections", () => {
     };
   }
 
+  /** #2448: the session a connect tail / teardown closes — a driver row's
+   * session lives in the DriverSessionManager (ext_driver_stop, which
+   * also evicts the tree cache), every other row's in the Connection
+   * Registry (db_disconnect would answer NotFound on a driver row). */
+  async function closeRowSession(conn: LiveConnection): Promise<void> {
+    if ("extensionId" in conn) await extDriverStop(conn.id);
+    else await dbDisconnect(conn.id);
+  }
+
   /** #2109 review: the connect tails' shared gate. Verdicts:
    * - "closed" — this run lost (deleted id, or a superseded select-
    *   driven run): its session+tunnel close, and on a same-id double
@@ -463,7 +472,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       // (#2109 review round 4, finding 4): remove() clears them too, but
       // an in-flight run seeds AFTER remove() executed.
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
-      await dbDisconnect(conn.id).catch(() => undefined);
+      await closeRowSession(conn).catch(() => undefined);
       sessionPasswords.delete(conn.id);
       sessionSshForms.delete(conn.id);
       return "closed";
@@ -486,7 +495,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       if (row?.sshTunnelId && row.sshTunnelId !== tunnelId) {
         await sshTunnelClose(row.sshTunnelId).catch(() => undefined);
       }
-      await dbDisconnect(conn.id).catch(() => undefined);
+      await closeRowSession(conn).catch(() => undefined);
       // Un-mark the row this run's dbDisconnect just emptied — the
       // winner's upsert may have re-marked it, and a "connected" row
       // over a closed session never reconnects (ensureConnected would
@@ -596,13 +605,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     // The row must not claim a session the close just ended — on a failed
     // re-connect ensureConnected would otherwise short-circuit on it.
     prev.connected = false;
-    // #2448: a driver row's session lives in the DriverSessionManager,
-    // not the ConnectionRegistry — its teardown is ext_driver_stop.
-    if ("extensionId" in prev) {
-      await extDriverStop(prev.id).catch(() => undefined);
-    } else {
-      await dbDisconnect(prev.id).catch(() => undefined);
-    }
+    // #2448: driver rows tear down through ext_driver_stop (closeRowSession).
+    await closeRowSession(prev).catch(() => undefined);
   }
 
   /** #2103: a blank password field means "the saved one" (Flutter
@@ -1173,6 +1177,11 @@ export const useConnectionsStore = defineStore("connections", () => {
       updated_at: now,
       read_only: false,
     };
+    // #2109 gate parity: capture the delete epoch BEFORE the awaits below
+    // — a remove() mid-flight must still trip the tail's gate. The
+    // dialog passes no initiating generation (a fresh row goes live even
+    // when a tree click bumped selectGen mid-connect).
+    const entry = connectEntryGates(opts.id);
     status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
     // #2103 parity for the edit path: the live session belongs to the
     // pre-edit config — close it so ext_driver_start respawns.
@@ -1186,17 +1195,23 @@ export const useConnectionsStore = defineStore("connections", () => {
       try {
         await extDriverStart(saved.id);
       } catch (err) {
-        // A failed first connect leaves nothing behind: the profile row
+        // A failed FIRST connect leaves nothing behind: the profile row
         // and both keyring slots go with it (#2395 review — fail-open
         // partial persistence otherwise strands a profile with no
-        // session). profiles_delete clears both keyring slots.
-        await profilesDelete(saved.id).catch(() => undefined);
-        sessionPasswords.delete(saved.id);
+        // session). profiles_delete clears both keyring slots. An EDIT
+        // keeps its profile — the row was saved before this dialog, and
+        // a transient start failure must not delete it; the next
+        // ensureConnected retries the session under the new config.
+        if (opts.id == null) {
+          await profilesDelete(saved.id).catch(() => undefined);
+          sessionPasswords.delete(saved.id);
+        }
         throw err;
       }
       // #2448: materialize the row — the sidebar/tree render the store,
       // and a driver session has no ConnectionRegistry entry to appear
-      // through. The tail mirrors the built-in connect helpers.
+      // through. The tail mirrors the built-in connect helpers: the gate
+      // closes this run's session when a deletion superseded it.
       const conn: LiveConnection = {
         id: saved.id,
         driver: saved.driver,
@@ -1211,7 +1226,10 @@ export const useConnectionsStore = defineStore("connections", () => {
         driverOptions: saved.driver_options ?? null,
         connected: true,
       };
+      const gate = await connectTailGate(conn, null, entry);
+      if (gate === "closed") return saved;
       upsert(conn);
+      if (gate === "upsert-only") return saved;
       const nav = useShellNavStore();
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
@@ -1240,7 +1258,24 @@ export const useConnectionsStore = defineStore("connections", () => {
     if ("extensionId" in conn) {
       const status = useShellStatusStore();
       status.setBusy(`Connecting ${conn.name}…`);
+      // The re-auth dialog's fresh secret lands in the session cache and
+      // the built-in helpers ride it into profiles_connect (Rust writes
+      // the keyring there). ext_driver_start reads the keyring via
+      // driver_inputs — push the cached secret first or a db-reauth
+      // dead-ends against the old one.
+      const cachedSecret = sessionPasswords.get(conn.id);
+      if (cachedSecret != null) {
+        await profilesSetPassword(conn.id, cachedSecret);
+      }
       await extDriverStart(conn.id);
+      // The row can be removed DURING the start await — a detached row
+      // must not claim a live session; close it and let select()'s
+      // tombstone see the vanish (the built-in tails gate the same
+      // deletion, #2109).
+      if (!byId.has(id) || (deleteEpoch.get(id) ?? 0) !== initiatingEpoch) {
+        await closeRowSession(conn).catch(() => undefined);
+        return null;
+      }
       conn.connected = true;
       return conn;
     }
@@ -1327,11 +1362,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     const conn = byId.get(id);
     let failed = false;
     try {
+      // #2448: driver rows tear down through ext_driver_stop.
       if (conn && !conn.mock && conn.connected) {
-        // #2448: a driver row's session lives in the DriverSessionManager
-        // — db_disconnect would miss NotFound on it.
-        if ("extensionId" in conn) await extDriverStop(id);
-        else await dbDisconnect(id);
+        await closeRowSession(conn);
       }
     } catch (err) {
       // #2129: the finally below still cleans the UI; say why it failed —
@@ -1370,8 +1403,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         if (conn.connected) {
           try {
             // #2448: driver rows tear down through ext_driver_stop.
-            if ("extensionId" in conn) await extDriverStop(id);
-            else await dbDisconnect(id);
+            await closeRowSession(conn);
           } catch {
             /* already closed */
           }
