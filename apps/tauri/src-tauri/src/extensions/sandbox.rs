@@ -80,7 +80,22 @@ pub fn fd_budget(spec: &SandboxSpec) -> i64 {
 /// windows or after a linux probe failure.) `start` reads this to say
 /// when a declared `network: none` goes unenforced — the audit table
 /// in the module doc is the long form.
+///
+/// Test override (#2563): `QUERYA_FORCE_NO_SANDBOX=1` simulates the
+/// probe-failure direct path (and the Windows shape) on any host;
+/// `QUERYA_FORCE_SANDBOX=1` simulates the wrapped path (for the
+/// no-dialog negative test). The env is process-global and the lib
+/// tests run concurrently, so the two knobs are mutually exclusive:
+/// a non-empty `QUERYA_FORCE_SANDBOX` wins, else
+/// `QUERYA_FORCE_NO_SANDBOX`, else the real probe.
 pub fn wraps_launch() -> bool {
+    let forced_sandbox = std::env::var("QUERYA_FORCE_SANDBOX").unwrap_or_default();
+    if !forced_sandbox.is_empty() {
+        return true;
+    }
+    if std::env::var_os("QUERYA_FORCE_NO_SANDBOX").is_some() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         sandbox_available()

@@ -13,6 +13,7 @@ import {
   mountExtensionPanel,
 } from "../../api/extensions";
 import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "../../sdui/sampleHelloPanel";
+import { useConfirmStore } from "../../stores/confirm";
 import ExtensionPanelDialog from "./ExtensionPanelDialog.vue";
 
 const HELLO_ID = "querya.hello-panel";
@@ -102,6 +103,7 @@ describe("ExtensionPanelDialog", () => {
     expect(mountExtensionPanel).toHaveBeenCalledWith(
       HELLO_ID,
       `${HELLO_ID}-g1`,
+      expect.any(Function),
     );
   });
 
@@ -130,10 +132,12 @@ describe("ExtensionPanelDialog", () => {
     expect(wrapper.find("[data-panel-id='querya.hello-panel']").exists()).toBe(
       true,
     );
-    // The second boot keyed its own session (#2302 per-mount session).
+    // The second boot keyed its own session (#2302 per-mount session);
+    // the third argument is the #2563 consent hook.
     expect(mountExtensionPanel).toHaveBeenLastCalledWith(
       HELLO_ID,
       `${HELLO_ID}-g2`,
+      expect.any(Function),
     );
   });
 
@@ -301,5 +305,28 @@ describe("ExtensionPanelDialog", () => {
     await wrapper.setProps({ open: false });
     await flushPromises();
     expect(extHostStop).toHaveBeenCalledWith("boot-b");
+  });
+  it("hands the mount a consent hook the dialog settles (#2563)", async () => {
+    // The hook is the shared confirm dialog's request (#2104 family):
+    // the mount calls it ONLY when the Rust gate is pending, and the
+    // dialog's answer settles it (approve → true, cancel → false).
+    const wrapper = dialog();
+    await open(wrapper);
+    const [, , onConsent] = vi.mocked(mountExtensionPanel).mock.calls[0]!;
+    expect(onConsent).toBeTypeOf("function");
+    const ask = onConsent!;
+
+    // Approve path: the confirm store's request settles true.
+    const approved = ask();
+    const request = useConfirmStore().request;
+    expect(request?.title).toContain("Run without OS sandbox");
+    request?.resolve(true);
+    await expect(approved).resolves.toBe(true);
+
+    // Cancel path: the same request settles false.
+    const denied = ask();
+    const second = useConfirmStore().request;
+    second?.resolve(false);
+    await expect(denied).resolves.toBe(false);
   });
 });
