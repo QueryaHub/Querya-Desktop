@@ -374,7 +374,10 @@ mod tests {
                 let pool = pool.clone();
                 runtime::block_on_handed_off(async move {
                     for stmt in &stmts {
-                        sqlx::query(stmt).execute(&pool).await.map_err(mysql_err)?;
+                        sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
+                            .execute(&pool)
+                            .await
+                            .map_err(mysql_err)?;
                     }
                     Ok::<(), ConnectionError>(())
                 })

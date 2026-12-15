@@ -10,7 +10,7 @@ use crate::connection::manager::ConnectionSession;
 use crate::connection::mysql::{open_mysql, MySqlPool, MysqlConnectParams, MysqlSession};
 use crate::connection::postgres::{open_postgres, PgPool, PostgresConnectParams, PostgresSession};
 use crate::connection::runtime;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn unique_table(prefix: &str) -> String {
@@ -101,12 +101,15 @@ impl PgHarness {
         if let Err(e) = session.with_pool(|pool| {
             runtime::block_on(async {
                 for stmt in &stmts {
-                    sqlx::query(stmt).execute(pool).await.map_err(|e| {
-                        crate::connection::ConnectionError::driver(
-                            crate::connection::DriverKind::Postgres,
-                            e.to_string(),
-                        )
-                    })?;
+                    sqlx::query(AssertSqlSafe(stmt.as_str()))
+                        .execute(pool)
+                        .await
+                        .map_err(|e| {
+                            crate::connection::ConnectionError::driver(
+                                crate::connection::DriverKind::Postgres,
+                                e.to_string(),
+                            )
+                        })?;
                 }
                 Ok(())
             })
@@ -129,7 +132,10 @@ impl PgHarness {
         );
         let pool = self.pool();
         let rows = runtime::block_on(async {
-            let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .fetch_all(&pool)
+                .await
+                .expect("select");
             rows.iter()
                 .map(|r| {
                     vec![
@@ -150,7 +156,10 @@ impl PgHarness {
         );
         let pool = self.pool();
         runtime::block_on(async {
-            let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .fetch_all(&pool)
+                .await
+                .expect("select");
             rows.iter()
                 .map(|r| {
                     (
@@ -169,7 +178,9 @@ impl Drop for PgHarness {
         let drop = format!("DROP TABLE IF EXISTS public.{}", self.table);
         let _ = self.session.with_pool(|pool| {
             runtime::block_on(async {
-                let _ = sqlx::query(&drop).execute(pool).await;
+                let _ = sqlx::query(AssertSqlSafe(drop.as_str()))
+                    .execute(pool)
+                    .await;
                 Ok(())
             })
         });
@@ -210,12 +221,15 @@ impl MysqlHarness {
             runtime::block_on(async {
                 // MySQL may need separate statements.
                 for stmt in create.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                    sqlx::query(stmt).execute(pool).await.map_err(|e| {
-                        crate::connection::ConnectionError::driver(
-                            crate::connection::DriverKind::Mysql,
-                            e.to_string(),
-                        )
-                    })?;
+                    sqlx::query(AssertSqlSafe(stmt))
+                        .execute(pool)
+                        .await
+                        .map_err(|e| {
+                            crate::connection::ConnectionError::driver(
+                                crate::connection::DriverKind::Mysql,
+                                e.to_string(),
+                            )
+                        })?;
                 }
                 Ok(())
             })
@@ -235,7 +249,10 @@ impl MysqlHarness {
         let sql = format!("SELECT id, name, email FROM `{}` ORDER BY id", self.table);
         let pool = self.pool();
         let rows = runtime::block_on(async {
-            let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .fetch_all(&pool)
+                .await
+                .expect("select");
             rows.iter()
                 .map(|r| {
                     vec![
@@ -253,7 +270,10 @@ impl MysqlHarness {
         let sql = format!("SELECT id, name, email FROM `{}` ORDER BY id", self.table);
         let pool = self.pool();
         runtime::block_on(async {
-            let rows = sqlx::query(&sql).fetch_all(&pool).await.expect("select");
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .fetch_all(&pool)
+                .await
+                .expect("select");
             rows.iter()
                 .map(|r| {
                     (
@@ -272,7 +292,9 @@ impl Drop for MysqlHarness {
         let drop = format!("DROP TABLE IF EXISTS `{}`", self.table);
         let _ = self.session.with_pool(|pool| {
             runtime::block_on(async {
-                let _ = sqlx::query(&drop).execute(pool).await;
+                let _ = sqlx::query(AssertSqlSafe(drop.as_str()))
+                    .execute(pool)
+                    .await;
                 Ok(())
             })
         });

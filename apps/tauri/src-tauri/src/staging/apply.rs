@@ -15,7 +15,7 @@ use crate::connection::postgres::PgPool;
 use crate::connection::runtime;
 use rusqlite::Connection;
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -196,7 +196,7 @@ pub fn apply_plan_postgres(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in plan.statements.iter().enumerate() {
-            let rows = sqlx::query(&stmt.sql)
+            let rows = sqlx::query(AssertSqlSafe(stmt.sql.as_str()))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
@@ -265,7 +265,7 @@ pub fn apply_plan_mysql(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in plan.statements.iter().enumerate() {
-            let rows = sqlx::query(&stmt.sql)
+            let rows = sqlx::query(AssertSqlSafe(stmt.sql.as_str()))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
@@ -428,7 +428,7 @@ pub fn apply_script_postgres(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in statements.iter().enumerate() {
-            let rows = sqlx::query(stmt)
+            let rows = sqlx::query(AssertSqlSafe(stmt.as_str()))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
@@ -470,7 +470,7 @@ pub fn apply_script_mysql(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in statements.iter().enumerate() {
-            let rows = sqlx::query(stmt)
+            let rows = sqlx::query(AssertSqlSafe(stmt.as_str()))
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ApplyError::Execute {
