@@ -53,6 +53,12 @@ describe("booleanCellFor", () => {
     expect(booleanCellFor("can_edit", false)).toEqual(checkbox(false));
   });
 
+  it("renders true/false string raws too (shared paste vocabulary)", () => {
+    expect(booleanCellFor("is_active", "true")).toEqual(checkbox(true));
+    expect(booleanCellFor("is_active", "False")).toEqual(checkbox(false));
+    expect(booleanCellFor("is_active", " 1 ")).toEqual(checkbox(true));
+  });
+
   it("is editable when the grid is editable (staging parity)", () => {
     expect(
       booleanCellFor("is_active", 1, true),
