@@ -2005,6 +2005,18 @@ h2 {
   pointer-events: none;
 }
 
+/* MongoDB's wordmark is dark brown and vanishes on the dark card
+   (#2584) — same dark-theme lift as the MySQL icon in QueryaDriverIcon. */
+:root[data-theme="dark"] [data-driver-id="mongodb"] .card-icon img {
+  filter: brightness(1.9) contrast(1.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-driver-id="mongodb"] .card-icon img {
+    filter: brightness(1.9) contrast(1.05);
+  }
+}
+
 .glyph {
   font-size: 28px;
   font-weight: 700;
