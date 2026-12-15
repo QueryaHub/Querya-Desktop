@@ -73,7 +73,9 @@ watch(
  * sqlite variant carries a path, no database; only the redis branch of
  * the tree calls this. */
 function profileDb(conn: LiveConnection): number {
-  return conn.driver === "sqlite" ? 0 : Number(conn.database) || 0;
+  // `"path" in conn` ⇔ the sqlite variant — the extension variant's open
+  // driver id defeats the literal comparison's narrowing (#2448).
+  return "path" in conn ? 0 : Number(conn.database) || 0;
 }
 
 function isRedisDbSelected(db: number): boolean {
@@ -237,7 +239,12 @@ function treeState(connId: string) {
         <span class="tree-label">DATABASE</span>
       </div>
       <ul class="nodes">
-        <li class="redis-db">{{ conn.database ?? "querya" }}</li>
+        <!-- "database" in conn ⇔ not the sqlite variant — the extension
+             variant's open driver id defeats the driver comparison's
+             narrowing (#2448). -->
+        <li class="redis-db">{{
+          "database" in conn ? conn.database : "querya"
+        }}</li>
       </ul>
     </div>
     <div v-else-if="expanded" class="tree" data-testid="sqlite-object-tree">

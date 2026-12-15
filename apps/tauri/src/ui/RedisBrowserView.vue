@@ -44,9 +44,11 @@ const activeDb = computed(() => {
   const id = selectedConnectionId.value;
   if (!id) return 0;
   const conn = connections.byId.get(id);
-  // The sqlite variant carries a path, no database (#2270).
+  // The sqlite variant carries a path, no database (#2270). The `in`
+  // check doubles as the narrowing — the extension variant's open driver
+  // id defeats the literal comparison (#2448).
   const fallback =
-    conn && conn.driver !== "sqlite" ? Number(conn.database) || 0 : 0;
+    conn && !("path" in conn) ? Number(conn.database) || 0 : 0;
   return redisDb.selectedDb(id, fallback);
 });
 
@@ -155,7 +157,11 @@ const cliKeys = computed(() => metas.value.map((m) => m.key));
 const connLabel = computed(() => {
   const id = selectedConnectionId.value;
   const conn = id ? connections.byId.get(id) : undefined;
-  return conn && conn.driver === "redis" ? `${conn.host}:${conn.port}` : "";
+  // The extension variant's open driver id defeats literal narrowing —
+  // the `in` exclusion restores it (#2448).
+  return conn && !("extensionId" in conn) && conn.driver === "redis"
+    ? `${conn.host}:${conn.port}`
+    : "";
 });
 
 const canSave = computed(
