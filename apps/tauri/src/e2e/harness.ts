@@ -595,6 +595,22 @@ export function installDomStubs() {
     portal.id = "portal";
     document.body.append(portal);
   }
+  // jsdom ships no navigator.clipboard — the grid's copy-as flows (#2082)
+  // record what they wrote so a test can assert the TSV/CSV/JSON text.
+  if (typeof globalThis.navigator.clipboard === "undefined") {
+    const writes: string[] = [];
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => {
+          writes.push(text);
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    (window as unknown as Record<string, unknown>).__CLIPBOARD_WRITES__ = writes;
+  }
   // The webview's runtime object. "@tauri-apps/api/event" (and anything
   // else reaching past the mocked "@tauri-apps/api/core" module — pnpm
   // hands the package's internal relative imports a separate module
