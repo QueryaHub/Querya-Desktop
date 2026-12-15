@@ -99,6 +99,50 @@ describe("UI e2e — core happy path (#2111)", () => {
     expect(query.rows).toHaveLength(3);
     expect(app.byTestId("result-grid-wrap")).not.toBeNull();
 
+    /* #2082: the grid's right-click menu — Copy as TSV/CSV/JSON + Export
+       CSV/JSON/Markdown/SQL dump. The copy lands in the harness's
+       clipboard recorder; the export menu items exist with their
+       format labels (the save wire is unit-tested in gridExport.test). */
+    const writes = (window as unknown as Record<string, unknown>)
+      .__CLIPBOARD_WRITES__ as string[];
+    writes.length = 0;
+    app
+      .byTestId("result-grid")!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", {
+          clientX: 300,
+          clientY: 200,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await app.until(
+      () => document.querySelector('[data-testid="querya-context-menu"]'),
+      "the grid context menu",
+    );
+    const menu = document.querySelector(
+      '[data-testid="querya-context-menu"]',
+    )!;
+    const labels = Array.from(
+      menu.querySelectorAll(".row > button.q-menu-item"),
+    ).map((b) => b.textContent);
+    expect(labels).toContain("Copy as TSV");
+    expect(labels).toContain("Copy as CSV");
+    expect(labels).toContain("Copy as JSON");
+    expect(labels).toContain("Export as CSV");
+    expect(labels).toContain("Export as JSON");
+    expect(labels).toContain("Export as Markdown");
+    expect(labels).toContain("Export as SQL Dump");
+    Array.from(menu.querySelectorAll<HTMLElement>(".row > button.q-menu-item"))
+      .find((b) => b.textContent === "Copy as TSV")!
+      .click();
+    await app.settle();
+    expect(writes.join("")).toBe(
+      ["id\tname\temail", "1\tada\tada@ex.com", "2\tbob\tbob@ex.com", "3\tcara\tcara@ex.com"].join(
+        "\n",
+      ),
+    );
+
     /* 4. STAGE — the glide cell editor through real DOM events: the first
        click selects the name cell, glide's second-click activation opens
        the overlay editor, typing + Enter commits through ResultGrid's

@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  open as pickSqliteFile,
-  save as pickSavePath,
-} from "@tauri-apps/plugin-dialog";
+import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "./stores/shell";
 import { useShellStatusStore } from "./stores/shellStatus";
@@ -22,7 +19,8 @@ import { useFoldersStore } from "./stores/folders";
 import { useWorkspaceStore } from "./stores/workspace";
 import { useQueryResultStore } from "./stores/queryResult";
 import { useGridStagingStore } from "./stores/gridStaging";
-import { formatResult, type ResultExportFormat } from "./commands/exportFormat";
+import type { ResultExportFormat } from "./commands/exportFormat";
+import { useGridExport } from "./ui/gridExport";
 import {
   applyTheme,
   readStoredTheme,
@@ -742,47 +740,17 @@ function onFormatSql() {
   void workspace.formatActiveSql(conn);
 }
 
-/** The grid's export rows — staging-aware, the Flutter `_exportRows` parity. */
-function exportGridData(): { columns: string[]; rows: unknown[][] } {
-  return {
-    columns: queryResult.columns,
-    rows:
-      gridStaging.isDirty && gridStaging.rowCount > 0
-        ? gridStaging.effectiveRows()
-        : queryResult.rows,
-  };
-}
+/* #2082: the palette's Copy/Save commands and the grid's context menu
+   share one implementation (`useGridExport`) — no duplicated wire. */
+const gridExport = useGridExport();
 
 function onCopyResult(format: ResultExportFormat) {
-  const { columns, rows } = exportGridData();
-  void navigator.clipboard
-    .writeText(formatResult(columns, rows, format))
-    .then(() =>
-      status.setDone(
-        `Copied ${rows.length} rows as ${format.toUpperCase()}`,
-      ),
-    )
-    .catch(() => status.setError("Clipboard unavailable"));
+  void gridExport.copyAs(format);
 }
 
 /** Save Export File — CSV through the native dialog + the Rust write. */
-async function onSaveResultExport() {
-  const { columns, rows } = exportGridData();
-  const stamp = new Date().toISOString().replace(/:/g, "-").split(".")[0];
-  const path = await pickSavePath({
-    defaultPath: `export_${stamp}.csv`,
-    filters: [{ name: "CSV", extensions: ["csv"] }],
-  });
-  if (!path) return;
-  try {
-    await invoke("write_text_file", {
-      path,
-      contents: formatResult(columns, rows, "csv"),
-    });
-    status.setDone(`Exported ${rows.length} rows`);
-  } catch (err) {
-    status.setError(err instanceof Error ? err.message : String(err));
-  }
+function onSaveResultExport() {
+  void gridExport.saveAs("csv");
 }
 
 function onApplyStagedEdits() {

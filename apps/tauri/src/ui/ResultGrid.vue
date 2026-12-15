@@ -15,6 +15,9 @@ import {
 } from "./glide/queryaGlideTheme";
 import { sortRowsWithIndices, type GridSortOrder } from "./glide/gridSorting";
 import GridStagingToolbar from "./GridStagingToolbar.vue";
+import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
+import { useGridExport } from "./gridExport";
+import type { ResultExportFormat } from "../commands/exportFormat";
 import "@glideapps/glide-data-grid/dist/index.css";
 
 const emit = defineEmits<{
@@ -73,6 +76,35 @@ watch(columns, () => {
   sortColumn.value = null;
   sortOrder.value = "ascending";
 });
+
+/* #2082: the grid's right-click export/copy menu — the copy-as + export
+   flows share `useGridExport` with the palette commands (#2099), so the
+   wire (clipboard, save dialog, status) lives in exactly one place. */
+const gridExport = useGridExport();
+const ctx = ref({ open: false, x: 0, y: 0 });
+
+const ctxItems: CtxItem[] = [
+  { id: "copy:tsv", label: "Copy as TSV" },
+  { id: "copy:csv", label: "Copy as CSV" },
+  { id: "copy:json", label: "Copy as JSON" },
+  { id: "export:csv", label: "Export as CSV", divider: true },
+  { id: "export:json", label: "Export as JSON" },
+  { id: "export:markdown", label: "Export as Markdown" },
+  { id: "export:sqlDump", label: "Export as SQL Dump" },
+];
+
+function onGridContextMenu(e: MouseEvent) {
+  ctx.value = { open: true, x: e.clientX, y: e.clientY };
+}
+
+function onCtxSelect(id: string) {
+  const [kind, format] = id.split(":") as [
+    "copy" | "export",
+    ResultExportFormat,
+  ];
+  if (kind === "copy") void gridExport.copyAs(format);
+  else void gridExport.saveAs(format);
+}
 
 const sortedView = computed(() => {
   const base = displayRows.value;
@@ -202,6 +234,15 @@ onBeforeUnmount(() => {
           ? `Query results, ${changeCount} staged change(s)`
           : 'Query results'
       "
+      @contextmenu.prevent="onGridContextMenu"
+    />
+    <QueryaContextMenu
+      :open="ctx.open"
+      :x="ctx.x"
+      :y="ctx.y"
+      :items="ctxItems"
+      @close="ctx.open = false"
+      @select="onCtxSelect"
     />
   </div>
 </template>
