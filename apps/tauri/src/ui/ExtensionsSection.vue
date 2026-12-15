@@ -167,16 +167,27 @@ async function openExtensionsFolder() {
   }
 }
 
+// The listen() promise resolves ASYNC — a dialog close before it resolves
+// would leak the listener (onUnmounted already ran, unlisten is still
+// null), so a late resolution tears itself down (#2464; the
+// PreferencesDialog themesUnmounted pattern).
+let extUnmounted = false;
 let unlisten: UnlistenFn | null = null;
 onMounted(async () => {
-  unlisten = await listen<InstallProgress>("ext-install-progress", (event) => {
-    // Progress only paints while an operation is in flight — a stray
-    // event after the fact must not resurrect a dead bar.
-    if (busyId.value) progress.value = event.payload;
-  });
+  const lateUnlisten = await listen<InstallProgress>(
+    "ext-install-progress",
+    (event) => {
+      // Progress only paints while an operation is in flight — a stray
+      // event after the fact must not resurrect a dead bar.
+      if (busyId.value) progress.value = event.payload;
+    },
+  );
+  if (extUnmounted) lateUnlisten();
+  else unlisten = lateUnlisten;
   await Promise.all([loadInstalled(), loadCatalog()]);
 });
 onUnmounted(() => {
+  extUnmounted = true;
   unlisten?.();
   unlisten = null;
 });
