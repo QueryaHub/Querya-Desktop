@@ -75,9 +75,13 @@ const TEST_ROW = {
   mock: false,
   connected: true,
 };
+// #2540: the tunnel-death surfacing hook — the dead-tunnel case sets the
+// error text, every other test keeps it null (the driver error shows).
+const tunnelDeaths = { value: null as string | null };
 vi.mock("./connections", () => ({
   useConnectionsStore: () => ({
     byId: new Map([["c1", TEST_ROW]]),
+    surfaceTunnelDeath: async () => tunnelDeaths.value,
   }),
 }));
 vi.mock("./shellNav", () => ({
@@ -446,6 +450,50 @@ describe("disconnected row gate (#2462)", () => {
     expect(status.statusMessage).toContain("Disconnected");
     expect(streams).toHaveLength(0);
     TEST_ROW.connected = true;
+  });
+});
+
+/* #2540: a tunnel that died mid-session — the status bar carries the
+   tunnel's relay/session error, not the opaque driver failure. */
+describe("dead tunnel surfacing (#2540)", () => {
+  it("run() surfaces the tunnel error over the driver failure", async () => {
+    setActivePinia(createPinia());
+    streams = [];
+    tunnelDeaths.value = "session closed";
+
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.run("SELECT a");
+    expect(streams).toHaveLength(1);
+    streams[0].reject(new Error("channel closed"));
+    await p;
+
+    expect(query.error).toBe("session closed");
+    expect(status.statusMessage).toBe("session closed");
+    tunnelDeaths.value = null;
+  });
+
+  it("the mid-stream error event surfaces the tunnel death too (#2540)", async () => {
+    setActivePinia(createPinia());
+    streams = [];
+    tunnelDeaths.value = "accept: io error";
+
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.run("SELECT a");
+    expect(streams).toHaveLength(1);
+    // The backend can deliver the failure as a stream event and resolve —
+    // the success tail must surface the death like the reject path does.
+    streams[0].onEvent({
+      type: "error",
+      error: { kind: "io", message: "channel closed" },
+    } as QueryEvent);
+    streams[0].resolve();
+    await p;
+
+    expect(query.error).toBe("accept: io error");
+    expect(status.statusMessage).toBe("accept: io error");
+    tunnelDeaths.value = null;
   });
 });
 
