@@ -2236,6 +2236,21 @@ pub async fn ext_host_start(
     .await
 }
 
+/// #2581: the command-layer half of the consent handshake — request the
+/// dialog for `executable`'s launch shape BEFORE `ext_host_start`, so a
+/// FIRST launch of a `network: none` manifest parks the gate at `Pending`
+/// and the UI's settle lands before `start` reads the gate (the pre-#2581
+/// order raced: the UI's pending-check saw `Fresh`, and `start`'s own
+/// request then self-released its wait). `false` = no dialog requested
+/// (enforced sandbox, network wanted, no gate, or already moved).
+#[tauri::command]
+pub fn ext_host_request_consent(
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    executable: String,
+) -> bool {
+    host.request_consent(std::path::Path::new(&executable))
+}
+
 /// #2563: whether the sandbox consent dialog is owed RIGHT NOW — a
 /// DIRECT launch of a `network: none` manifest parks on the gate; the
 /// UI shows the dialog only while the gate is `Pending` (an enforced
