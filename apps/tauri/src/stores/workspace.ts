@@ -15,6 +15,9 @@ import type { ShellStatus } from "./shellStatus";
  * and every write replaces the record.
  */
 export type SurfaceSnapshot = {
+  /** #2550 review: the connection the surface was produced on — a snapshot
+   * from another connection is stale (#2247's latch axis) and resets. */
+  connectionId: string | null;
   query: QuerySurfaceSnapshot;
   staging: StagingSurfaceSnapshot;
   status: ShellStatus;
