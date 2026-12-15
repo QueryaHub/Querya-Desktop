@@ -593,6 +593,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #2485: the dialect family rides the scan — a MySQL-family
+    /// extension driver names `family` so the quoting axis (sqlIdent)
+    /// can pick backticks; a driver that omits it parses as None (the
+    /// driver id stays its own family).
+    #[test]
+    fn a_driver_family_is_parsed_from_the_manifest() {
+        let dir = std::env::temp_dir().join(format!(
+            "querya-registry-family-{}",
+            std::process::id()
+        ));
+        write_manifest(
+            &dir.join("tidb"),
+            "querya.tidb",
+            r#","type":"database_driver","contributions":{"drivers":[{"driverId":"tidb","family":"mysql"},{"driverId":"bare"}]}"#,
+        );
+
+        let (installed, _, _) = scan_directory(&dir, Source::Install, "0.1.0");
+        assert_eq!(installed.len(), 1);
+        let drivers = &installed[0].drivers;
+        assert_eq!(drivers[0].driver_id, "tidb");
+        assert_eq!(drivers[0].family.as_deref(), Some("mysql"));
+        assert_eq!(drivers[1].family, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #2376: the docs contract is the allowlist — unknown fields and a
     /// missing/unknown `type` are WARNINGS: the extension still installs
     /// (the complaint rides along), but nothing is silent.

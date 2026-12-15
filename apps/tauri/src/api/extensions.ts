@@ -81,6 +81,10 @@ export interface DriverContribution {
    * carried; the form renderer itself is a filed follow-up (#2375). */
   connectionFormSchema?: string;
   icon?: string;
+  /** Dialect family (#2485) — the quoting axis's input: a MySQL-family
+   * extension driver names "mysql" so sqlIdent gives it backticks.
+   * Absent means the driver id IS its own family. */
+  family?: string;
 }
 
 export interface InstalledExtension {
