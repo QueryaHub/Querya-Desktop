@@ -6,6 +6,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redisExec } from "../api/redis";
 import { useConfirmStore } from "../stores/confirm";
+import { useShellStatusStore } from "../stores/shellStatus";
 import RedisCliConsole from "./RedisCliConsole.vue";
 
 vi.mock("../api/redis", async (importOriginal) => {
@@ -193,5 +194,30 @@ describe("RedisCliConsole (#2089)", () => {
     expect(before).toBe(1); // the banner only
     await typeAndEnter(wrapper, "clear");
     expect(wrapper.findAll(".entry")).toHaveLength(0);
+  });
+
+  /// #2570: a denied clipboard permission is the named voice via the shell
+  /// status store (the #2565 parity) — the old `!navigator.clipboard`
+  /// guard only muted the missing API, never the denied permission.
+  it("a clipboard rejection names the voice instead of marking Copied", async () => {
+    vi.mocked(redisExec).mockResolvedValue({
+      output: "PONG",
+      isError: false,
+      latencyMs: 3,
+    });
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error("denied");
+        }),
+      },
+      configurable: true,
+    });
+    const wrapper = await mountConsole();
+    await typeAndEnter(wrapper, "PING");
+    await wrapper.get("[data-testid='entry-copy']").trigger("click");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
+    // The success indicator stays off — nothing was copied.
+    expect(wrapper.find(".copied").exists()).toBe(false);
   });
 });

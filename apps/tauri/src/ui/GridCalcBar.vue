@@ -7,6 +7,7 @@
  * cell (Flutter `visible` rule). The maths lives in glide/gridCalc.
  */
 import { computed } from "vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 import {
   type GridCalcStats,
   formatNum,
@@ -38,8 +39,15 @@ function badges(): { label: string; value: string }[] {
   return out;
 }
 
-function copy(text: string) {
-  void navigator.clipboard?.writeText(text);
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Denied permission (or a missing API) — the same voice
+    // ConfirmDialog/DdlDialog use (#2471/#2533/#2565); the old `void`
+    // left the rejection unhandled with no UI signal (#2570).
+    useShellStatusStore().setError("Clipboard unavailable");
+  }
 }
 </script>
 
