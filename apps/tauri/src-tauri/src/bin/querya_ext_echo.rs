@@ -119,6 +119,11 @@ fn main() {
     // The handshake params this child actually received — `echo.lastHandshake`
     // reports them so the host-side injection (#2300) is testable.
     let mut last_handshake_params: Option<Value> = None;
+    // #2536: the fake driver's connection state — the clickhouse driver
+    // answers an unknown connectionId with a plain Rpc error, and a
+    // watchdog-respawned child starts with an EMPTY pool (#2457's
+    // inject+connect arms are what fill it).
+    let mut connected = false;
 
     let mut answered = 0usize;
     for line in stdin.lock().lines() {
@@ -165,9 +170,23 @@ fn main() {
             "system.ping" => ok(id, json!("pong")),
             // #2457: the minimal driver surface — the manager's
             // inject+connect path against the echo bin as a fake driver.
-            "system.injectCredentials" => ok(id, json!({ "ok": true })),
-            "db.connect" => ok(id, json!({ "serverVersion": "fake-1" })),
-            "db.query" => ok(id, json!({ "rows": [] })),
+            "system.injectCredentials" => {
+                connected = true;
+                ok(id, json!({ "ok": true }))
+            }
+            "db.connect" => {
+                connected = true;
+                ok(id, json!({ "serverVersion": "fake-1" }))
+            }
+            "db.query" => {
+                if connected {
+                    ok(id, json!({ "rows": [] }))
+                } else {
+                    // #2536: no pool yet (a respawned child) — the plain
+                    // Rpc error the eviction match never catches.
+                    err(id, -32000, "unknown connectionId".to_owned())
+                }
+            }
             "echo.lastHandshake" => ok(id, last_handshake_params.clone().unwrap_or(Value::Null)),
             "echo.echo" => match flood_stdout_bytes {
                 Some(n) => ok(id, json!("x".repeat(n))),

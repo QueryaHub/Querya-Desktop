@@ -104,7 +104,9 @@ pub enum ExtHostError {
     Spawn { message: String },
     /// `system.handshake` failed, timed out, or answered without an id.
     Handshake { message: String },
-    /// A stdio pipe was unavailable at spawn time.
+    /// A stdio pipe was unavailable at spawn time — or a wire param bag
+    /// was malformed where the wire expected one (#2536: the driver
+    /// session's connect params).
     Protocol { message: String },
     /// A JSON-RPC call round-tripped an error. `code` is the JSON-RPC
     /// error code (-32601 for "method not found", application codes for
@@ -198,6 +200,13 @@ struct LiveSession {
     status_rx: mpsc::Receiver<Option<ExitStatus>>,
     /// #2299 review: this session's start generation (see ExtensionHost).
     generation: u64,
+    /// #2536: how many times the watchdog has respawned the child under
+    /// this session_id. The driver session watches this counter — a bump
+    /// means the live child never received `injectCredentials`/`db.connect`
+    /// (the respawn swapped the rpc in place; #2299), so its answers to
+    /// the old connectionId are plain Rpc errors the dead-window eviction
+    /// never sees. Bumped under the registry lock, at the rpc swap.
+    respawns: AtomicU64,
     /// Per-session sandbox scratch (#2300) — removed on stop().
     scratch: PathBuf,
 }
@@ -621,6 +630,7 @@ async fn respawn_extension(
             let old_drain = std::mem::replace(&mut sess.drain, drain);
             old_drain.abort();
             sess.rpc = new_rpc;
+            sess.respawns.fetch_add(1, Ordering::SeqCst);
         }
         _ => {
             drain.abort();
@@ -874,6 +884,7 @@ impl ExtensionHost {
                 group: group.clone(),
                 status_rx,
                 generation,
+                respawns: AtomicU64::new(0),
                 scratch: scratch_for_session,
             },
         );
@@ -1024,6 +1035,17 @@ impl ExtensionHost {
         // best effort, a parked fd may only release it a moment later.
         let _ = std::fs::remove_dir_all(&scratch);
         Ok(outcome)
+    }
+
+    /// #2536: the session's watchdog-respawn counter — a value above the
+    /// one a driver session recorded at connect time means the live child
+    /// is fresh and holds no injected credentials yet. `None` once the
+    /// session is gone.
+    pub async fn respawn_count(&self, session_id: &str) -> Option<u64> {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .map(|s| s.respawns.load(Ordering::SeqCst))
     }
 
     /// The current child pid of a session (#2299's group-kill target;

@@ -989,16 +989,20 @@ async fn stalled_handshake_times_out_and_pending_drains() {
     let _ = child.kill().await;
 }
 
-/// #2457: a child crash evicts the manager's session, but the watchdog
-/// respawns under the SAME session_id — the reconnect must reuse the wire
-/// instead of colliding with `AlreadyRunning`. The echo bin doubles as a
-/// FAKE driver (its `system.injectCredentials` / `db.connect` arms answer
-/// the manager's inject+connect path).
+/// #2457/#2536: a temp catalog with the echo bin posing as a FAKE driver
+/// (its `system.injectCredentials` / `db.connect` arms answer the
+/// manager's inject+connect path; `db.query` before either is the plain
+/// unknown-connectionId Rpc error a respawned child would answer).
+/// QUERYA_EXTENSIONS_DIR is process-global — the two fake-driver tests
+/// (#2457/#2536) run serialized so one's teardown cannot pull the
+/// catalog out from under the other's resolve_driver scan.
 #[cfg(unix)]
-#[tokio::test]
-async fn crashed_driver_child_reconnects_instead_of_colliding() {
+static FAKE_DRIVER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+fn fake_driver_catalog(prefix: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
-        "querya_driver_crash_{}_{}",
+        "querya_{prefix}_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1014,6 +1018,20 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
     .unwrap();
     std::fs::copy(echo_bin(), ext_dir.join("bin").join("fake_rpc_server")).unwrap();
     std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
+    root
+}
+
+/// #2457: a child crash evicts the manager's session, but the watchdog
+/// respawns under the SAME session_id — the reconnect must reuse the wire
+/// instead of colliding with `AlreadyRunning`.
+#[cfg(unix)]
+#[tokio::test]
+// The env-var catalog lock is held across the test's awaits ON PURPOSE —
+// it serializes the two fake-driver tests (process-global env).
+#[allow(clippy::await_holding_lock)]
+async fn crashed_driver_child_reconnects_instead_of_colliding() {
+    let _guard = FAKE_DRIVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = fake_driver_catalog("driver_crash");
 
     let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-test.db");
     p.id = "crashy".to_owned();
@@ -1036,6 +1054,10 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
         if let Some(pid) = host.child_pid(&session.session_id).await {
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
+        // Let the signal land and the watchdog's 250 ms tick run — without
+        // the pause a fast query round-trips the UNREAPED child (the kill
+        // is pending, not delivered) and every iteration "succeeds".
+        tokio::time::sleep(Duration::from_millis(120)).await;
         if manager.query("crashy", "SELECT 1", None).await.is_err() {
             evicted = true;
             break;
@@ -1061,6 +1083,66 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
             .is_ok(),
         "the reconnected session answers queries"
     );
+
+    std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #2536: the post-respawn window — the watchdog respawns the crashed
+/// child under the SAME session_id and swaps the rpc, so the live child
+/// holds no injected credentials and answers the old connectionId with a
+/// plain Rpc error (unknown connectionId) — neither Crashed nor
+/// UnknownSession, so the dead-window eviction never saw it and
+/// ensure_connected kept returning the stale session forever. The manager
+/// must heal in place: re-run inject+connect against the fresh child and
+/// the call succeeds — no eviction, no manual restart.
+#[cfg(unix)]
+#[tokio::test]
+// The env-var catalog lock is held across the test's awaits ON PURPOSE —
+// it serializes the two fake-driver tests (process-global env).
+#[allow(clippy::await_holding_lock)]
+async fn respawned_driver_child_heals_instead_of_going_stale() {
+    let _guard = FAKE_DRIVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = fake_driver_catalog("driver_stale");
+
+    let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-test.db");
+    p.id = "staley".to_owned();
+    p.driver = DriverKind::Extension("fake".into());
+
+    let host = std::sync::Arc::new(ExtensionHost::new());
+    let manager = DriverSessionManager::new(std::sync::Arc::clone(&host));
+    let session = manager
+        .ensure_connected(&p, None)
+        .await
+        .expect("ensure_connected on the fake driver");
+
+    // Kill the child and wait for the watchdog's bounded auto-restart —
+    // the respawn swaps the rpc under the same session_id (dead → false).
+    if let Some(pid) = host.child_pid(&session.session_id).await {
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+    let mut respawns = None;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if host.respawn_count(&session.session_id).await == Some(1) {
+            respawns = Some(1);
+            break;
+        }
+    }
+    assert_eq!(respawns, Some(1), "the watchdog respawned the child");
+
+    // The pre-fix shape: the call landed on the fresh child's plain
+    // Rpc error, the session stayed stale, and ensure_connected kept
+    // handing it back. The healed call answers instead.
+    let result = manager.query("staley", "SELECT 1", None).await;
+    assert!(result.is_ok(), "the healed session answers: {result:?}");
+    assert!(
+        manager.status("staley").connected,
+        "healed in place — not evicted"
+    );
+    // The healed child keeps answering (the counter is recorded once —
+    // no re-heal loop).
+    assert!(manager.query("staley", "SELECT 1", None).await.is_ok());
 
     std::env::remove_var("QUERYA_EXTENSIONS_DIR");
     let _ = std::fs::remove_dir_all(&root);

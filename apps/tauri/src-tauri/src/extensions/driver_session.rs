@@ -151,7 +151,23 @@ pub struct DriverStatus {
 
 pub struct DriverSessionManager {
     host: Arc<ExtensionHost>,
-    sessions: Mutex<HashMap<String, DriverSession>>,
+    sessions: Mutex<HashMap<String, LiveEntry>>,
+}
+
+/// One registered session plus the recipe needed to RE-inject it (#2536):
+/// the watchdog respawns a crashed child under the same session_id and
+/// swaps the rpc in place, so the fresh child holds no injected
+/// credentials and answers the old connectionId with a plain Rpc error —
+/// an error shape the dead-window eviction (#2457) never sees. The
+/// recorded `connected_respawns` counter (vs the host's live one) is how
+/// `dispatch` notices the window and re-runs `inject_and_connect`.
+#[derive(Clone)]
+struct LiveEntry {
+    session: DriverSession,
+    profile: ConnectionProfile,
+    password: Option<String>,
+    default_port: Option<i64>,
+    connected_respawns: u64,
 }
 
 impl DriverSessionManager {
@@ -162,7 +178,7 @@ impl DriverSessionManager {
         }
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, DriverSession>>, String> {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, LiveEntry>>, String> {
         self.sessions
             .lock()
             .map_err(|_| "driver session lock poisoned".to_owned())
@@ -170,13 +186,13 @@ impl DriverSessionManager {
 
     /// The live session of a connection, if any.
     pub fn session(&self, connection_id: &str) -> Option<DriverSession> {
-        self.lock().ok()?.get(connection_id).cloned()
+        self.lock().ok()?.get(connection_id).map(|e| e.session.clone())
     }
 
     /// Every live session — the status UI's list.
     pub fn sessions(&self) -> Vec<DriverSession> {
         self.lock()
-            .map(|m| m.values().cloned().collect())
+            .map(|m| m.values().map(|e| e.session.clone()).collect())
             .unwrap_or_default()
     }
 
@@ -195,7 +211,7 @@ impl DriverSessionManager {
         self.lock()
             .ok()?
             .get(connection_id)
-            .map(|s| s.driver_id.clone())
+            .map(|e| e.session.driver_id.clone())
     }
 
     pub fn status(&self, connection_id: &str) -> DriverStatus {
@@ -259,6 +275,12 @@ impl DriverSessionManager {
             )
             .await
             .map_err(|e| e.to_string())?;
+        // #2536 review: read the respawn counter HERE — before the
+        // inject+connect sequence — so a respawn that lands mid-connect
+        // still leaves the host counter strictly above the recorded one
+        // and the next dispatch heals (a late read could record the bump
+        // itself and miss the un-injected child).
+        let connected_respawns = self.host.respawn_count(&session_id).await.unwrap_or(0);
 
         let connect_result = self
             .inject_and_connect(
@@ -275,7 +297,7 @@ impl DriverSessionManager {
                 // ensureConnected parity: the child that failed to connect
                 // is torn down, never left half-alive.
                 let _ = self.host.stop(&session_id).await;
-                return Err(err);
+                return Err(err.to_string());
             }
         };
         let server_version = connect_result
@@ -290,13 +312,24 @@ impl DriverSessionManager {
             driver_id,
             server_version,
         };
-        self.lock()?
-            .insert(session.connection_id.clone(), session.clone());
+        self.lock()?.insert(
+            session.connection_id.clone(),
+            LiveEntry {
+                session: session.clone(),
+                profile: profile.clone(),
+                password: password.map(str::to_owned),
+                default_port: contribution.default_port,
+                connected_respawns,
+            },
+        );
         Ok(session)
     }
 
     /// `system.injectCredentials` + `db.connect` — the two calls
     /// `ensureConnected`'s `_injectAndConnect` makes, in that order.
+    // #2536 review: the error stays TYPED — dispatch's heal path routes a
+    // Crashed/UnknownSession answer through the same eviction gate the
+    // call path uses, and a String would have hidden the variant.
     async fn inject_and_connect(
         &self,
         session_id: &str,
@@ -304,20 +337,33 @@ impl DriverSessionManager {
         profile: &ConnectionProfile,
         password: Option<&str>,
         default_port: Option<i64>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, ExtHostError> {
         let mut credentials = json!({ "connectionId": wire_id });
         if let Some(pw) = trimmed_nonempty(password) {
             credentials["password"] = json!(pw);
         }
         self.host
             .call(session_id, "system.injectCredentials", Some(credentials))
-            .await
-            .map_err(|e| e.to_string())?;
-        let params = build_connect_params(profile, wire_id, default_port)?;
+            .await?;
+        let params = build_connect_params(profile, wire_id, default_port)
+            .map_err(|message| ExtHostError::Protocol { message })?;
         self.host
             .call(session_id, "db.connect", Some(params))
             .await
-            .map_err(|e| e.to_string())
+    }
+
+    /// #2457/#2536: the single eviction gate — a DEAD answer (the child
+    /// crashed, or the session is gone) drops the manager's entry and
+    /// stops the host in lockstep: the watchdog may have respawned the
+    /// child under the SAME session_id, and a live host entry would make
+    /// the next `ensure_connected` collide with AlreadyRunning instead of
+    /// reconnecting.
+    async fn evict(&self, connection_id: &str, session_id: &str, err: &ExtHostError) -> String {
+        if let Ok(mut guard) = self.lock() {
+            guard.remove(connection_id);
+        }
+        let _ = self.host.stop(session_id).await;
+        format!("the driver session died: {err}")
     }
 
     /// One method round-trip through the connection's session — every typed
@@ -342,23 +388,56 @@ impl DriverSessionManager {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        let session = self
-            .session(connection_id)
+        let entry = self
+            .lock()?
+            .get(connection_id)
+            .cloned()
             .ok_or_else(|| format!("no live driver session for connection {connection_id:?}"))?;
+        // #2536: the post-respawn window — the watchdog respawned the
+        // child under the SAME session_id and swapped the rpc, so the
+        // live child never received injectCredentials/db.connect and the
+        // driver answers the old connectionId with a plain Rpc error
+        // (neither Crashed nor UnknownSession — the eviction below never
+        // sees it, and ensure_connected kept returning the stale
+        // session). Heal BEFORE the call: re-run inject+connect against
+        // the respawned child, once.
+        if let Some(respawns) = self.host.respawn_count(&entry.session.session_id).await {
+            // `>` — the recorded counter is the connect-time snapshot; a
+            // live counter can only move up for this session_id.
+            if respawns > entry.connected_respawns {
+                if let Err(err) = self
+                    .inject_and_connect(
+                        &entry.session.session_id,
+                        entry.session.wire_id,
+                        &entry.profile,
+                        entry.password.as_deref(),
+                        entry.default_port,
+                    )
+                    .await
+                {
+                    // #2536 review: a DEAD heal takes the same eviction
+                    // gate as a dead call — the session is gone, not
+                    // merely un-connected.
+                    return Err(match &err {
+                        ExtHostError::Crashed { .. } | ExtHostError::UnknownSession { .. } => {
+                            self.evict(connection_id, &entry.session.session_id, &err).await
+                        }
+                        other => other.to_string(),
+                    });
+                }
+                if let Some(live) = self.lock()?.get_mut(connection_id) {
+                    live.connected_respawns = respawns;
+                }
+            }
+        }
         match self
             .host
-            .call(&session.session_id, method, Some(params))
+            .call(&entry.session.session_id, method, Some(params))
             .await
         {
             Ok(value) => Ok(value),
             Err(err @ (ExtHostError::Crashed { .. } | ExtHostError::UnknownSession { .. })) => {
-                self.lock()?.remove(connection_id);
-                // #2457: keep the host in lockstep — the watchdog may have
-                // respawned the child under the SAME session_id, and a live
-                // host entry would make the next ensure_connected collide
-                // with AlreadyRunning instead of reconnecting.
-                let _ = self.host.stop(&session.session_id).await;
-                Err(format!("the driver session died: {err}"))
+                Err(self.evict(connection_id, &entry.session.session_id, &err).await)
             }
             Err(err) => Err(err.to_string()),
         }
@@ -525,10 +604,11 @@ impl DriverSessionManager {
     /// `disconnect` — the Flutter teardown: `db.disconnect` errors are
     /// logged, never thrown, and the child shuts down either way.
     pub async fn disconnect(&self, connection_id: &str) -> Result<(), String> {
-        let session = self.lock()?.remove(connection_id);
-        let Some(session) = session else {
+        let entry = self.lock()?.remove(connection_id);
+        let Some(entry) = entry else {
             return Ok(()); // nothing live — nothing to do (Flutter parity).
         };
+        let session = entry.session;
         let _ = self
             .host
             .call(
@@ -611,7 +691,7 @@ impl DriverSessionManager {
             )
             .await;
         let _ = self.host.stop(&session_id).await;
-        outcome?;
+        outcome.map_err(|e| e.to_string())?;
         Ok(version)
     }
 }
