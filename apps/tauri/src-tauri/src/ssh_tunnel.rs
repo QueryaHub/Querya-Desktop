@@ -81,8 +81,10 @@ pub struct SshTunnelInfo {
     /// `open` purges it, so `list` tells the truth instead of showing a
     /// zombie tunnel alive.
     pub dead: bool,
-    /// #2034: the first relay/accept error that killed the tunnel — the
-    /// list output is the UI surface (was stderr-only).
+    /// #2034: the first relay/accept/session error the tunnel saw — the
+    /// list output is the UI surface (was stderr-only). An error does NOT
+    /// imply death: a per-connection relay failure leaves the tunnel alive
+    /// (review round) — key liveness off `dead`.
     pub error: Option<String>,
 }
 
@@ -193,6 +195,9 @@ struct LiveTunnel {
     /// #2292 R14: wakes the accept loop on close — no idle polling.
     stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
+    /// #2034 review: the session-death watcher — `retire` aborts it, so
+    /// the task can never outlive the tunnel.
+    watcher: JoinHandle<()>,
     /// The session chain (#2102): jump hosts first, the bastion LAST (the
     /// relay opens its forwards on it). Every handle is kept alive so an
     /// intermediate session outlives the channels it drives.
@@ -209,6 +214,7 @@ fn retire(live: LiveTunnel) {
     live.stop.store(true, Ordering::SeqCst);
     live.stop_notify.notify_waiters();
     live.accept_task.abort();
+    live.watcher.abort();
     let sessions = live.sessions;
     // Disconnect off the caller's thread so `close` is safe from inside
     // `runtime::block_on` (nested block_on panics). The chain unwinds
@@ -473,8 +479,11 @@ async fn open_tunnel(
     // `list` reads — a dead session surfaces instead of a silent zombie.
     let dead = Arc::new(AtomicBool::new(false));
     let last_error = Arc::new(Mutex::new(None::<String>));
-    // The accept loop's closure moves `handle`; the watcher keeps its own.
+    // The accept loop's closure moves `handle`, `stop_flag` and
+    // `stop_notify`; the watcher keeps its own clones.
     let watch_handle = Arc::clone(&handle);
+    let watch_stop = Arc::clone(&stop_flag);
+    let watch_notify = Arc::clone(&stop_notify);
     let accept_task = {
         let dead = Arc::clone(&dead);
         let last_error = Arc::clone(&last_error);
@@ -538,18 +547,32 @@ async fn open_tunnel(
     // inactivity timeout closes the session, and relays only notice while
     // pumping a connection; this flags the tunnel dead while idle too.
     // russh's Handle exposes no awaitable close — poll `is_closed`.
-    let _session_watcher = {
+    let session_watcher = {
         let dead = Arc::clone(&dead);
         let last_error = Arc::clone(&last_error);
         let watch = watch_handle;
+        let stop_watcher = watch_stop;
+        let stop_notify_watcher = watch_notify;
         tokio::spawn(async move {
-            while !watch.is_closed() {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-            dead.store(true, Ordering::SeqCst);
-            if let Ok(mut guard) = last_error.lock() {
-                if guard.is_none() {
-                    *guard = Some("session closed".into());
+            loop {
+                // #2034 review: bounded by the tunnel's lifetime — the
+                // close notify (or the stop flag) ends the watcher even
+                // when the session lingers.
+                tokio::select! {
+                    _ = stop_notify_watcher.notified() => break,
+                    _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                }
+                if stop_watcher.load(Ordering::SeqCst) {
+                    break;
+                }
+                if watch.is_closed() {
+                    dead.store(true, Ordering::SeqCst);
+                    if let Ok(mut guard) = last_error.lock() {
+                        if guard.is_none() {
+                            *guard = Some("session closed".into());
+                        }
+                    }
+                    break;
                 }
             }
         })
@@ -560,6 +583,7 @@ async fn open_tunnel(
         stop,
         stop_notify,
         accept_task,
+        watcher: session_watcher,
         sessions,
         dead,
         last_error,
@@ -1082,6 +1106,7 @@ mod tests {
                 stop: Arc::new(AtomicBool::new(false)),
                 stop_notify: Arc::new(tokio::sync::Notify::new()),
                 accept_task: tokio::spawn(async {}),
+                watcher: tokio::spawn(async {}),
                 sessions: Vec::new(),
                 dead: Arc::new(AtomicBool::new(true)),
                 last_error: Arc::new(Mutex::new(Some("relay died".into()))),
