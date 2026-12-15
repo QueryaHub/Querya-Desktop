@@ -146,3 +146,25 @@ describe("format shortcut (#2080)", () => {
     expect(w.emitted("format")).toBeUndefined();
   });
 });
+
+describe("history shortcut (#2081)", () => {
+  function press(w: VueWrapper, init: KeyboardEventInit) {
+    w.find("[data-testid=sql-editor]")
+      .element.querySelector(".cm-content")!
+      .dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  }
+
+  it("Ctrl+H emits history", async () => {
+    const w = mountEditor();
+    await vi.advanceTimersByTimeAsync(10);
+    press(w, { key: "h", ctrlKey: true });
+    expect(w.emitted("history")).toHaveLength(1);
+  });
+
+  it("a bare H does not", async () => {
+    const w = mountEditor();
+    await vi.advanceTimersByTimeAsync(10);
+    press(w, { key: "h" });
+    expect(w.emitted("history")).toBeUndefined();
+  });
+});

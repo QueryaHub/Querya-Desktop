@@ -80,6 +80,16 @@ vi.mock("./shellNav", () => ({
   useShellNavStore: () => ({ selectedConnectionId: "c1" }),
 }));
 
+/* #2081: the history wire — a module-level spy whose call bodies reference
+   it (the gridSchemas TDZ pattern above). */
+const historyCalls: [string, string][] = [];
+vi.mock("../api/queryHistory", () => ({
+  historyRecord: vi.fn(async (id: string, sql: string) => {
+    historyCalls.push([id, sql]);
+  }),
+}));
+
+import { flushPromises } from "@vue/test-utils";
 import { useQueryResultStore } from "./queryResult";
 import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
@@ -396,5 +406,24 @@ describe("staging target wiring (#2087)", () => {
     query.refreshLastRun();
     await new Promise((r) => setTimeout(r, 0));
     expect(streams).toHaveLength(2);
+  });
+});
+
+describe("history recording (#2081)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+    historyCalls.length = 0;
+  });
+
+  it("a successful run records the SQL that ran for the connection", async () => {
+    const query = useQueryResultStore();
+    const p = query.run("SELECT 1");
+    streams[0]!.onEvent({ type: "columns", names: ["A"] });
+    streams[0]!.onEvent(done(1, 2));
+    streams[0]!.resolve();
+    await p;
+    await flushPromises(); // the fire-and-forget record wire
+    expect(historyCalls).toEqual([["c1", "SELECT 1"]]);
   });
 });
