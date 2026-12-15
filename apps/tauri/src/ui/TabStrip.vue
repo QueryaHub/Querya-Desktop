@@ -101,7 +101,7 @@ function onTabKey(e: KeyboardEvent, id: string) {
 </script>
 
 <template>
-  <div class="tabstrip" data-testid="tab-strip" :style="stripStyle">
+  <div class="tabstrip q-glass-bar" data-testid="tab-strip" :style="stripStyle">
     <div ref="tabsEl" class="tabs" role="tablist" aria-label="Workspace tabs">
       <span ref="pillEl" class="q-tab-pill" aria-hidden="true" />
       <div v-for="tab in workspace.tabs" :key="tab.id" class="tab-wrap">
@@ -162,7 +162,8 @@ function onTabKey(e: KeyboardEvent, id: string) {
   min-height: 36px;
   padding: var(--q-space-1) var(--q-space-2) 0;
   border-bottom: 1px solid var(--q-border);
-  background: color-mix(in srgb, var(--q-card) 70%, transparent);
+  /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`
+     (--q-glass-* tokens + backdrop fallback). */
   transition-property: background-color, border-color;
 }
 

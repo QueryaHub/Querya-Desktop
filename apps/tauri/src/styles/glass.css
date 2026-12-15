@@ -71,6 +71,39 @@
 }
 
 /**
+ * Wave 1 (#2612): chrome + overlay material — sidebar, tab strip, toolbar,
+ * status bar and the dialog/menu/toast cards. Same --q-glass-* tokens as
+ * .q-glass, but background/backdrop only: each surface keeps its own border
+ * sides, radius and shadow (bars are flush, cards rounded), and the
+ * platform blur-reduction + motion-flatten above flow through the tokens.
+ * The @supports-not fallback paints the solid card, like .q-glass.
+ */
+.q-glass-bar {
+  background: var(--q-glass-bg);
+}
+
+.q-glass-card {
+  background: var(--q-glass-bg-strong);
+  border-color: var(--q-glass-border);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass-bar,
+  .q-glass-card {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass-bar,
+  .q-glass-card {
+    background: var(--q-glass-bg-strong);
+  }
+}
+
+/**
  * Frosted modal scrim (Flutter `app_dialog` bokeh): constant blur sigma ≈ 8
  * + dim tint. Tint only fades; blur stays fixed so enter/exit stay cheap (#1341).
  */

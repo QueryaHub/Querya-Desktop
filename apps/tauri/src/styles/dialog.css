@@ -6,11 +6,22 @@
  */
 
 .q-dialog-card {
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-glass-border);
   border-radius: var(--q-radius-surface);
-  background: var(--q-surface);
+  /* Glass overlay material (#2612 wave 1) — strong tint for text contrast
+     over the frosted scrim; the no-backdrop fallback swaps to the solid
+     card via glass.css' @supports-not. */
+  background: var(--q-glass-bg-strong);
   color: var(--q-foreground);
   box-shadow: none;
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-dialog-card {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
 }
 
 .q-dialog-title {
@@ -38,9 +49,17 @@
   gap: 12px;
   padding: 20px;
   border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
+  border: 1px solid var(--q-glass-border);
+  background: var(--q-glass-bg-strong);
   width: min(520px, 100%);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .overlay .shell {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
 }
 
 .eyebrow {

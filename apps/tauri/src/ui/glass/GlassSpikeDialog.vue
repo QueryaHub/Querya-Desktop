@@ -15,13 +15,13 @@ import {
 } from "@bitoflab/liquid-glass-vue";
 import QueryaButton from "../QueryaButton.vue";
 import { useFocusTrap } from "../useFocusTrap";
-import { subscribeThemeChanges } from "../glide/queryaGlideTheme";
 import { useQueryaMotion } from "../../motion";
 import {
   effectiveGlassTheme,
   frostForMotionLevel,
   glassLensSupported,
   readTokenColor,
+  subscribeGlassTheme,
 } from "./glassBridge";
 
 const props = defineProps<{ open: boolean }>();
@@ -41,12 +41,11 @@ onMounted(() => window.addEventListener("keydown", onKey));
 onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 /* Theme bridge — data-theme light/dark (system → OS preference) drives the
-   package's theme prop; subscribeThemeChanges is the glide precedent for
-   watching the attribute + the OS media query. */
+   package's theme prop through the shared glassBridge helper (#2612). */
 const motion = useQueryaMotion();
 const theme = ref(effectiveGlassTheme());
-const unsubTheme = subscribeThemeChanges(() => {
-  theme.value = effectiveGlassTheme();
+const unsubTheme = subscribeGlassTheme((next) => {
+  theme.value = next;
 });
 onUnmounted(unsubTheme);
 

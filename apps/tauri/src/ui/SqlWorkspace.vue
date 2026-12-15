@@ -263,7 +263,7 @@ const resultSummary = computed(() =>
 
 <template>
   <div class="sql-workspace" data-testid="sql-workspace">
-    <div class="toolbar">
+    <div class="toolbar q-glass-bar">
       <button
         type="button"
         class="run"
@@ -365,7 +365,7 @@ const resultSummary = computed(() =>
       var(--q-border) calc(var(--q-hairline-alpha) * 100%),
       transparent
     );
-  background: var(--q-sidebar-bg);
+  /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
 }
 
 .run {
