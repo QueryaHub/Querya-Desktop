@@ -129,11 +129,12 @@ a.q-btn {
   );
 }
 
-/* secondary — outlined neutral: transparent fill + borderSubtle outline.
-   The --q-border pair IS the borderSubtle light/dark values. */
+/* secondary — outlined neutral: transparent fill + the control-outline
+   step (#2635; was full-strength borderSubtle — inputs now share this
+   step, one border language for controls). */
 .q-btn--secondary {
   background: transparent;
-  border-color: var(--q-border);
+  border-color: var(--q-border-strong);
   color: var(--q-foreground);
 }
 

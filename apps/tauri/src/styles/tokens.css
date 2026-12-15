@@ -27,7 +27,6 @@
   /* Sidebar widths are owned by stores/shell.ts (SIDEBAR_*); this is the
    * CSS floor ConnectionsPanel clamps to (#2058). */
   --q-sidebar-min: 180px;
-  --q-hairline-alpha: 0.22;
   /* Border & line scale (#2635) — one intensity scale over the per-theme
      --q-border for every rule, guide and control outline. Retires the
      scattered color-mix alphas (15–80%) and the #2063 0.22/0.28 pair;

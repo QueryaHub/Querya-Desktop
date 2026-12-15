@@ -86,12 +86,7 @@ const isFiltered = () => props.modelValue.trim() !== "";
   height: 34px;
   padding: 0 10px;
   background: var(--q-card, var(--q-surface));
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 0.35),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-guide);
 }
 
 .filter-bar .q-icon,

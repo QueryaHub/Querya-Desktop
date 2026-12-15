@@ -854,7 +854,7 @@ watch(
   font-size: 0.85rem;
   color: var(--q-foreground);
   background: var(--q-surface);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 0.35rem 0.5rem;
 }
@@ -947,7 +947,7 @@ watch(
   font-size: 0.8rem;
   color: var(--q-foreground);
   background: var(--q-surface);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 0.3rem 0.45rem;
 }
