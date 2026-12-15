@@ -4,10 +4,11 @@ use crate::connection::url_sanitize::{
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
-    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta,
-    RedisKeyView, RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind,
-    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema, Ttl,
+    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoMqlResult, MqlStatement,
+    MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview, RedisDbKeyspace,
+    RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
+    RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode,
+    SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -518,6 +519,25 @@ pub async fn mongo_delete_document(
 ) -> Result<u64, ConnectionError> {
     registry.with_mongo(&id, |s| {
         s.delete_document(&database, &collection, filter_json.as_deref())
+    })
+}
+
+/// #2091: the MQL console's executor — one parsed statement (the webview's
+/// `mqlParser.ts` output, `mongo_query_executor.dart` parity) against
+/// `database`; `default_collection` is the explorer's selection the
+/// statement falls back to.
+#[tauri::command]
+pub async fn mongo_mql_execute(
+    id: ConnectionId,
+    database: String,
+    default_collection: Option<String>,
+    statement_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MongoMqlResult, ConnectionError> {
+    let statement: MqlStatement = serde_json::from_str(&statement_json)
+        .map_err(|e| ConnectionError::invalid_config(format!("invalid MQL statement: {e}")))?;
+    registry.with_mongo(&id, |s| {
+        s.execute_mql(&database, default_collection.as_deref(), &statement)
     })
 }
 
@@ -1868,6 +1888,29 @@ pub async fn db_erd_schema(
     )
 }
 
+/// The stored ER diagram layout JSON for one connection + scope (#2093),
+/// or null when never saved — Flutter `LocalDbErdLayoutStore.read` parity.
+#[tauri::command]
+pub fn erd_layout_read(
+    id: String,
+    scope: String,
+    store: State<'_, ProfileStore>,
+) -> Result<Option<String>, ProfileStoreError> {
+    store.read_erd_layout(&id, &scope)
+}
+
+/// Insert or replace the stored ER diagram layout JSON (#2093). The payload
+/// is the TS side's `v1` document; Rust stores it verbatim.
+#[tauri::command]
+pub fn erd_layout_write(
+    id: String,
+    scope: String,
+    payload: String,
+    store: State<'_, ProfileStore>,
+) -> Result<(), ProfileStoreError> {
+    store.write_erd_layout(&id, &scope, &payload)
+}
+
 /// Execute SQL and stream `QueryEvent` batches over `on_event`.
 /// Failures return as the invoke `Err` only (no dual channel `Error` event).
 ///
@@ -1956,6 +1999,18 @@ pub async fn db_grid_schema(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<TableSchema, ConnectionError> {
     registry.grid_schema(&id, schema.as_deref(), &table)
+}
+
+/// #2100: the QuickSwitcher's row-count batch for a live connection —
+/// one catalog read per driver instead of a COUNT round trip per row.
+/// Async on purpose (the #2042 lesson): the pg/mysql reads must not
+/// freeze the window repaint like a sync command would.
+#[tauri::command]
+pub async fn db_table_row_counts(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Vec<RelationRowCount>, ConnectionError> {
+    registry.table_row_counts(&id)
 }
 
 /// Open a local SSH forward (`ssh -L`) for SQL drivers behind a bastion (#1894).

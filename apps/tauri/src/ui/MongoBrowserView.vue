@@ -2,8 +2,9 @@
 //! The Mongo workspace shell: a database/collection picker, a filter +
 //! skip/limit pager and the three document views (table / tree / JSON) with
 //! insert, edit and delete over them (#2090, Flutter `mongo_documents_view.dart`
-//! parity). The views themselves live in `./mongo/`.
-import { computed, ref, watch } from "vue";
+//! parity), plus the MQL console (#2091, Flutter `mongo_query_workspace.dart`
+//! parity) behind the toolbar toggle. The views themselves live in `./mongo/`.
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { formatConnectionError } from "../api/connection";
 import {
@@ -26,9 +27,26 @@ import MongoDocumentsTable from "./mongo/MongoDocumentsTable.vue";
 import MongoDocumentsTree from "./mongo/MongoDocumentsTree.vue";
 import { mongoCellText } from "./mongo/mongoValueDisplay";
 
+/** #2091: async — the console drags the CodeMirror editor along, and the
+ * explorer must not pay for it until the toggle is pressed. */
+const MongoMqlConsole = defineAsyncComponent(
+  () => import("./mongo/MongoMqlConsole.vue"),
+);
+
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
 const { selectedConnectionId } = storeToRefs(nav);
+
+/** #2091: the console body swap (RedisBrowserView's showCli pattern). The
+ * key mirrors Flutter's `ValueKey('mql_<db>_<coll>')`: a collection switch
+ * remounts the console, so its starter text follows the selection. */
+const showConsole = ref(false);
+/** `host:port` — the console's header chip (connLabel parity). */
+const endpointLabel = computed(() => {
+  const id = selectedConnectionId.value;
+  const conn = id ? connections.byId.get(id) : undefined;
+  return conn && conn.driver === "mongo" ? `${conn.host}:${conn.port}` : "";
+});
 
 type ViewMode = "table" | "tree" | "json";
 const VIEW_MODES: { label: string; mode: ViewMode }[] = [
@@ -408,6 +426,19 @@ watch(
     </aside>
 
     <section class="main">
+      <!-- #2091: the console body swap — the sidebar keeps working, so
+           the collection picker retargets a remounted console. -->
+      <div v-if="showConsole" class="console-host" data-testid="mongo-mql-host">
+        <MongoMqlConsole
+          :key="`${selectedConnectionId}:${selectedDb}:${selectedColl}`"
+          :connection-id="selectedConnectionId ?? ''"
+          :database="selectedDb"
+          :endpoint="endpointLabel"
+          :default-collection="selectedColl"
+          @close="showConsole = false"
+        />
+      </div>
+      <template v-else>
       <header class="toolbar">
         <h2 data-testid="mongo-selected-coll">
           {{ selectedColl ?? "Select a collection" }}
@@ -449,6 +480,15 @@ watch(
           @click="clearFilter"
         >
           Clear
+        </QueryaButton>
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          :active="showConsole"
+          data-testid="mongo-console-toggle"
+          @click="showConsole = !showConsole"
+        >
+          MQL Console
         </QueryaButton>
         <QueryaButtonGroup
           :items="VIEW_MODES.map((m) => ({
@@ -527,6 +567,7 @@ watch(
           Next ›
         </button>
       </footer>
+      </template>
     </section>
 
     <MongoDocumentDialog
@@ -583,6 +624,13 @@ watch(
   padding: 0.75rem 1rem;
   min-height: 0;
   overflow: auto;
+}
+
+/* #2091: the console fills the main pane (RedisBrowserView's cli-host). */
+.console-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .toolbar {
