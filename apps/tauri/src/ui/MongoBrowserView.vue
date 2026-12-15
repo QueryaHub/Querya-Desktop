@@ -153,6 +153,14 @@ const deletePreview = computed(
     `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${deleteTarget.value?.label ?? ""} })`,
 );
 
+/* C45/#2461: the db and collection loads race when the connection
+   switches fast — a slow `mongoListDatabases` for A resolving after a
+   fast run for B painted A's list under B's connect. Each load keeps a
+   generation token and drops the stragglers (PgObjectView's loadGen
+   pattern). */
+let dbGen = 0;
+let collGen = 0;
+
 async function loadDatabases() {
   const id = selectedConnectionId.value;
   if (!id) return;
@@ -161,12 +169,14 @@ async function loadDatabases() {
   // the `in` exclusion restores it (#2448).
   if (!conn || "extensionId" in conn || conn.driver !== "mongo") return;
 
+  const gen = ++dbGen;
   /* The db switch supersedes any find in flight (#2249 review). */
   findGen++;
   loadingDbs.value = true;
   error.value = null;
   try {
     const names = await mongoListDatabases(id);
+    if (gen !== dbGen) return;
     databases.value = names.filter((n) => !n.startsWith("system.")).sort();
     const preferred = conn.database?.trim();
     selectedDb.value =
@@ -175,11 +185,12 @@ async function loadDatabases() {
         : (databases.value[0] ?? preferred ?? "");
     await loadCollections();
   } catch (err) {
+    if (gen !== dbGen) return;
     error.value = formatConnectionError(err);
     databases.value = [];
     collections.value = [];
   } finally {
-    loadingDbs.value = false;
+    if (gen === dbGen) loadingDbs.value = false;
   }
 }
 
@@ -190,6 +201,7 @@ async function loadCollections() {
     collStats.value = {};
     return;
   }
+  const gen = ++collGen;
   /* Same for the collection reset — a stale find must not paint the
      new collection's header (#2249 review). */
   findGen++;
@@ -200,17 +212,20 @@ async function loadCollections() {
   total.value = null;
   skip.value = 0;
   try {
-    collections.value = (await mongoListCollections(id, selectedDb.value)).sort();
+    const names = await mongoListCollections(id, selectedDb.value);
+    if (gen !== collGen) return;
+    collections.value = names.sort();
     // #2092: the counts ride a second, non-blocking call — the tree lists
     // names first and fills the count column when collStats lands.
     statsGen++;
     void loadCollStats(id, statsGen);
   } catch (err) {
+    if (gen !== collGen) return;
     error.value = formatConnectionError(err);
     collections.value = [];
     collStats.value = {};
   } finally {
-    loadingCols.value = false;
+    if (gen === collGen) loadingCols.value = false;
   }
 }
 
