@@ -15,8 +15,16 @@ const props = withDefaults(
   defineProps<{
     modelValue: string;
     disabled?: boolean;
+    /** #2091: the MQL console reuses this editor for non-SQL statements —
+     * the copy defaults stay the SQL one. */
+    placeholder?: string;
+    ariaLabel?: string;
   }>(),
-  { disabled: false },
+  {
+    disabled: false,
+    placeholder: "SELECT …  (Ctrl/Cmd+Enter to run)",
+    ariaLabel: "SQL editor — Ctrl/Cmd+Enter to run",
+  },
 );
 
 const emit = defineEmits<{
@@ -117,10 +125,8 @@ onMounted(() => {
         // The CM6 textbox is otherwise unnamed; the placeholder vanishes
         // once the editor has content, so the label carries the hint too
         // (#2146).
-        EditorView.contentAttributes.of({
-          "aria-label": "SQL editor — Ctrl/Cmd+Enter to run",
-        }),
-        placeholder("SELECT …  (Ctrl/Cmd+Enter to run)"),
+        EditorView.contentAttributes.of({ "aria-label": props.ariaLabel }),
+        placeholder(props.placeholder),
         editable.of(EditorView.editable.of(!props.disabled)),
         keymap.of([
           {

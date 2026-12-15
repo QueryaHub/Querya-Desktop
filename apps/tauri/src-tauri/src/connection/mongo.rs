@@ -10,9 +10,9 @@ use mongodb::bson::{doc, oid::ObjectId, Bson, Document};
 use mongodb::options::{ClientOptions, FindOptions, Tls, TlsOptions};
 use mongodb::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{json, Value as JsonValue};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Flutter `kMongoDefaultFindLimit` parity.
 pub const DEFAULT_FIND_LIMIT: i64 = 1000;
@@ -146,6 +146,27 @@ impl MongoSession {
         // An absent sort is an empty document — natural order, as before.
         let sort = parse_document(sort_json, "sort", false)?;
 
+        let (documents, truncated) = self.find_cursor(db, coll, filter, sort, None, limit, skip)?;
+        Ok(MongoFindResult {
+            documents,
+            truncated,
+        })
+    }
+
+    /// The one find: options + cursor drain + the Extended-JSON wire text.
+    /// The explorer (#2090) passes `None` projection and its own limit
+    /// clamp; the MQL console (#2091) its statement's.
+    #[allow(clippy::too_many_arguments)]
+    fn find_cursor(
+        &self,
+        db: &str,
+        coll: &str,
+        filter: Document,
+        sort: Document,
+        projection: Option<Document>,
+        limit: i64,
+        skip: i64,
+    ) -> ConnectionResult<(Vec<String>, bool)> {
         self.with_client(|client| {
             let client = client.clone();
             // #2267: the hand-off future must be Send + 'static — the
@@ -153,11 +174,21 @@ impl MongoSession {
             let db = db.to_owned();
             let coll = coll.to_owned();
             runtime::block_on_handed_off(async move {
-                let options = FindOptions::builder()
-                    .limit(limit)
-                    .sort(sort)
-                    .skip(skip as u64)
-                    .build();
+                // TypedBuilder is typestate — the projection has to ride
+                // the same chain, not a reassignment.
+                let options = match projection {
+                    Some(projection) => FindOptions::builder()
+                        .limit(limit)
+                        .sort(sort)
+                        .skip(skip as u64)
+                        .projection(projection)
+                        .build(),
+                    None => FindOptions::builder()
+                        .limit(limit)
+                        .sort(sort)
+                        .skip(skip as u64)
+                        .build(),
+                };
                 let mut cursor = client
                     .database(&db)
                     .collection::<Document>(&coll)
@@ -176,10 +207,7 @@ impl MongoSession {
                     documents.push(bson_to_ejson_text(Bson::Document(doc))?);
                 }
                 let truncated = documents.len() as i64 >= limit;
-                Ok(MongoFindResult {
-                    documents,
-                    truncated,
-                })
+                Ok((documents, truncated))
             })
         })
     }
@@ -195,6 +223,12 @@ impl MongoSession {
     ) -> ConnectionResult<i64> {
         let (db, coll) = target(database, collection)?;
         let filter = parse_document(filter_json, "filter", true)?;
+        self.count_documents(db, coll, filter)
+    }
+
+    /// The driver call behind [`Self::count`] — the MQL console (#2091)
+    /// hands it the statement's already-converted filter.
+    fn count_documents(&self, db: &str, coll: &str, filter: Document) -> ConnectionResult<i64> {
         self.with_client(|client| {
             let client = client.clone();
             let db = db.to_owned();
@@ -297,6 +331,527 @@ impl MongoSession {
             })
         })
     }
+
+    /* ── #2091: MQL console executor ─────────────────────────────────
+     *
+     * Statements are PARSED webview-side (`src/ui/mongo/mqlParser.ts`, a
+     * port of Flutter `mql_parser.dart`) and arrive as [`MqlStatement`];
+     * [`MongoSession::execute_mql`] mirrors Flutter
+     * `DefaultMongoQueryExecutor.execute` — same methods, same summary
+     * strings, same result documents. Documents ride out as the explorer's
+     * relaxed Extended-JSON text, so the console's grid reads the #2090
+     * wire verbatim. */
+
+    /// #2091: run one parsed MQL statement — a statement without a
+    /// collection falls back to `default_collection` (the explorer's
+    /// selection), Flutter `defaultCollection` parity.
+    pub fn execute_mql(
+        &self,
+        database: &str,
+        default_collection: Option<&str>,
+        statement: &MqlStatement,
+    ) -> ConnectionResult<MongoMqlResult> {
+        let db = database.trim();
+        if db.is_empty() {
+            return Err(ConnectionError::invalid_config(
+                "mongo database is required",
+            ));
+        }
+        let started = Instant::now();
+        let (documents, summary, is_mutation) =
+            self.run_statement(db, default_collection, statement)?;
+        Ok(MongoMqlResult {
+            documents,
+            summary,
+            is_mutation,
+            elapsed_ms: started.elapsed().as_millis(),
+        })
+    }
+
+    /// The method dispatch — one arm per [`MqlMethod`], each shaped after
+    /// its `mongo_query_executor.dart` case.
+    fn run_statement(
+        &self,
+        db: &str,
+        default_collection: Option<&str>,
+        statement: &MqlStatement,
+    ) -> ConnectionResult<(Vec<String>, String, bool)> {
+        match statement.method {
+            MqlMethod::Find => {
+                let coll = statement_collection(statement, default_collection, "find")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let sort = statement_doc(statement.sort.as_ref(), "sort", false)?;
+                let projection = match statement.projection.as_ref() {
+                    Some(projection) => Some(statement_doc(Some(projection), "projection", false)?),
+                    None => None,
+                };
+                // Flutter's console find defaults to 100 documents (the
+                // explorer's 1000 is its own), and `.limit(0)` means "no
+                // limit" — the cursor cuts at DEFAULT_FIND_LIMIT and the
+                // summary says so (`mongoFindSummary` parity).
+                let limit = match statement.limit {
+                    None => CONSOLE_FIND_LIMIT,
+                    Some(0) => DEFAULT_FIND_LIMIT,
+                    Some(n) => n.clamp(1, DEFAULT_FIND_LIMIT),
+                };
+                let skip = statement.skip.unwrap_or(0).max(0);
+                let (documents, _) =
+                    self.find_cursor(db, &coll, filter, sort, projection, limit, skip)?;
+                let capped =
+                    statement.limit == Some(0) && documents.len() as i64 >= DEFAULT_FIND_LIMIT;
+                let summary = if capped {
+                    format!(
+                        "Fetched {} documents (capped at {DEFAULT_FIND_LIMIT}; \
+                         give .limit(n) for more)",
+                        documents.len()
+                    )
+                } else {
+                    format!("Fetched {} documents", documents.len())
+                };
+                Ok((documents, summary, false))
+            }
+            MqlMethod::FindOne => {
+                let coll = statement_collection(statement, default_collection, "findOne")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                // Flutter's findOne passes the filter alone — the parsed
+                // projection is dropped and the limit is pinned to 1.
+                let (documents, _) =
+                    self.find_cursor(db, &coll, filter, Document::new(), None, 1, 0)?;
+                let summary = if documents.is_empty() {
+                    "No document found".to_owned()
+                } else {
+                    "Fetched 1 document".to_owned()
+                };
+                Ok((documents, summary, false))
+            }
+            MqlMethod::Count | MqlMethod::CountDocuments => {
+                let coll = statement_collection(statement, default_collection, "count")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let count = self.count_documents(db, &coll, filter)?;
+                Ok((
+                    vec![json_text(&json!({ "count": count }))],
+                    format!("Count: {count}"),
+                    false,
+                ))
+            }
+            MqlMethod::Aggregate => {
+                let coll = statement_collection(statement, default_collection, "aggregate")?;
+                let stages: Vec<Document> = match statement.pipeline.as_ref() {
+                    Some(pipeline) => pipeline
+                        .iter()
+                        .map(|stage| statement_doc(Some(stage), "pipeline stage", false))
+                        .collect::<ConnectionResult<Vec<_>>>()?,
+                    // Flutter: `command.pipeline ?? []`.
+                    None => Vec::new(),
+                };
+                self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        let cursor = client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .aggregate(stages)
+                            .await
+                            .map_err(|e| {
+                                ConnectionError::driver(DriverKind::Mongo, e.to_string())
+                            })?;
+                        let docs = cursor.try_collect::<Vec<Document>>().await.map_err(|e| {
+                            ConnectionError::driver(DriverKind::Mongo, e.to_string())
+                        })?;
+                        let mut documents = Vec::with_capacity(docs.len());
+                        for doc in docs {
+                            documents.push(bson_to_ejson_text(Bson::Document(doc))?);
+                        }
+                        let summary = format!("Pipeline returned {} documents", documents.len());
+                        Ok((documents, summary, false))
+                    })
+                })
+            }
+            MqlMethod::InsertOne => {
+                let coll = statement_collection(statement, default_collection, "insertOne")?;
+                let document = match statement.document.as_ref() {
+                    Some(document) => statement_doc(Some(document), "document", false)?,
+                    // Flutter: `command.document ?? {}`.
+                    None => Document::new(),
+                };
+                self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .insert_one(document)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                // Flutter echoes the INSERTED document — the statement's own
+                // map, not the server's `_id`.
+                let echo = match statement.document.as_ref() {
+                    Some(document) => json_text(document),
+                    None => "{}".to_owned(),
+                };
+                Ok((vec![echo], "Inserted 1 document".to_owned(), true))
+            }
+            MqlMethod::InsertMany => {
+                let coll = statement_collection(statement, default_collection, "insertMany")?;
+                let documents: &[JsonValue] = match statement.documents.as_ref() {
+                    Some(documents) => documents,
+                    None => &[],
+                };
+                let converted: Vec<Document> = documents
+                    .iter()
+                    .map(|document| statement_doc(Some(document), "document", false))
+                    .collect::<ConnectionResult<Vec<_>>>()?;
+                let count = converted.len();
+                if count > 0 {
+                    self.with_client(|client| {
+                        let client = client.clone();
+                        let db = db.to_owned();
+                        let coll = coll.to_owned();
+                        runtime::block_on_handed_off(async move {
+                            client
+                                .database(&db)
+                                .collection::<Document>(&coll)
+                                .insert_many(converted)
+                                .await
+                                .map_err(|e| {
+                                    ConnectionError::driver(DriverKind::Mongo, e.to_string())
+                                })
+                        })
+                    })?;
+                }
+                let echoes = documents.iter().map(json_text).collect::<Vec<String>>();
+                Ok((echoes, format!("Inserted {count} documents"), true))
+            }
+            MqlMethod::UpdateOne => {
+                let coll = statement_collection(statement, default_collection, "updateOne")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let update = statement_doc(statement.update.as_ref(), "update", false)?;
+                self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .update_one(filter, update)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                // Flutter's fixed copy — the summary does not read the
+                // counts (`mongo_query_executor.dart`).
+                Ok((
+                    vec![json_text(&json!({ "acknowledged": true, "ok": 1 }))],
+                    "Updated successfully".to_owned(),
+                    true,
+                ))
+            }
+            MqlMethod::UpdateMany => {
+                let coll = statement_collection(statement, default_collection, "updateMany")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let update = statement_doc(statement.update.as_ref(), "update", false)?;
+                let upsert = statement.upsert;
+                let result = self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .update_many(filter, update)
+                            .upsert(upsert)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                // Flutter reads the command reply's `nModified ?? n` — the
+                // driver's `modified_count` is the same number.
+                Ok((
+                    vec![json_text(&json!({
+                        "n": result.matched_count,
+                        "nModified": result.modified_count,
+                    }))],
+                    format!("Updated {} documents", result.modified_count),
+                    true,
+                ))
+            }
+            MqlMethod::DeleteOne => {
+                let coll = statement_collection(statement, default_collection, "deleteOne")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let result = self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .delete_one(filter)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                // Flutter hard-codes 1 here; the driver knows better.
+                let deleted = result.deleted_count as i64;
+                Ok((
+                    vec![json_text(&json!({
+                        "acknowledged": true,
+                        "deletedCount": deleted,
+                    }))],
+                    format!(
+                        "Deleted {deleted} document{}",
+                        if deleted == 1 { "" } else { "s" }
+                    ),
+                    true,
+                ))
+            }
+            MqlMethod::DeleteMany => {
+                let coll = statement_collection(statement, default_collection, "deleteMany")?;
+                let filter = statement_doc(statement.filter.as_ref(), "filter", true)?;
+                let result = self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .delete_many(filter)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                let deleted = result.deleted_count as i64;
+                Ok((
+                    vec![json_text(&json!({ "n": deleted }))],
+                    format!("Deleted {deleted} documents"),
+                    true,
+                ))
+            }
+            MqlMethod::Drop => {
+                let coll = statement_collection(statement, default_collection, "drop")?;
+                self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    let coll = coll.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .collection::<Document>(&coll)
+                            .drop()
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                Ok((
+                    vec![json_text(&json!({ "dropped": coll, "ok": 1 }))],
+                    format!("Collection \"{coll}\" dropped"),
+                    true,
+                ))
+            }
+            MqlMethod::Stats => {
+                let coll = statement_collection(statement, default_collection, "stats")?;
+                // Flutter `getCollectionStats`: `runCommand({collStats})`.
+                let command = doc! { "collStats": coll.as_str() };
+                self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        let res = client
+                            .database(&db)
+                            .run_command(command)
+                            .await
+                            .map_err(|e| {
+                                ConnectionError::driver(DriverKind::Mongo, e.to_string())
+                            })?;
+                        Ok((
+                            vec![bson_to_ejson_text(Bson::Document(res))?],
+                            "Collection stats retrieved".to_owned(),
+                            false,
+                        ))
+                    })
+                })
+            }
+            MqlMethod::RunCommand => {
+                let command = match statement.command_map.as_ref() {
+                    Some(map) => statement_doc(Some(map), "command", false)?,
+                    // Flutter: `command.commandMap ?? {}`.
+                    None => Document::new(),
+                };
+                // Flutter times the command itself — the summary carries
+                // its own milliseconds.
+                let started = Instant::now();
+                let res = self.with_client(|client| {
+                    let client = client.clone();
+                    let db = db.to_owned();
+                    runtime::block_on_handed_off(async move {
+                        client
+                            .database(&db)
+                            .run_command(command)
+                            .await
+                            .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+                    })
+                })?;
+                let summary = format!("Command executed in {}ms", started.elapsed().as_millis());
+                Ok((
+                    vec![bson_to_ejson_text(Bson::Document(res))?],
+                    summary,
+                    false,
+                ))
+            }
+            MqlMethod::GetCollectionNames => {
+                let names = self.list_collections(db)?;
+                let documents = names
+                    .iter()
+                    .map(|name| json_text(&json!({ "name": name })))
+                    .collect();
+                Ok((
+                    documents,
+                    format!("Found {} collections", names.len()),
+                    false,
+                ))
+            }
+            MqlMethod::Unknown => Err(ConnectionError::invalid_config(
+                "Unknown or unsupported MQL method",
+            )),
+        }
+    }
+}
+
+/* ── #2091: the MQL console's wire contract ─────────────────────────── */
+
+/// Flutter's console find default (`limit: command.limit ?? 100` in
+/// `mongo_query_executor.dart`) — the explorer's 1000 is its own.
+const CONSOLE_FIND_LIMIT: i64 = 100;
+
+/// One parsed MQL statement — the webview parser's output
+/// (`src/ui/mongo/mqlParser.ts`, Flutter `mql_parser.dart` parity).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MqlStatement {
+    pub method: MqlMethod,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub filter: Option<JsonValue>,
+    #[serde(default)]
+    pub projection: Option<JsonValue>,
+    #[serde(default)]
+    pub sort: Option<JsonValue>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub skip: Option<i64>,
+    #[serde(default)]
+    pub pipeline: Option<Vec<JsonValue>>,
+    #[serde(default)]
+    pub document: Option<JsonValue>,
+    #[serde(default)]
+    pub documents: Option<Vec<JsonValue>>,
+    #[serde(default)]
+    pub update: Option<JsonValue>,
+    #[serde(default)]
+    pub upsert: bool,
+    #[serde(default)]
+    pub command_map: Option<JsonValue>,
+    /// The statement text — the parser's own error surface keeps it; the
+    /// executor never reads it.
+    #[serde(default)]
+    pub raw_text: String,
+}
+
+/// `MqlMethod` on the wire — camelCase, `mql_parser.dart`'s enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MqlMethod {
+    Find,
+    FindOne,
+    Count,
+    CountDocuments,
+    Aggregate,
+    InsertOne,
+    InsertMany,
+    UpdateOne,
+    UpdateMany,
+    DeleteOne,
+    DeleteMany,
+    Drop,
+    Stats,
+    RunCommand,
+    GetCollectionNames,
+    Unknown,
+}
+
+/// The executor's reply — Flutter `MongoQueryResult` on the wire: each
+/// document as JSON text (relaxed Extended JSON, `Int64` tagged — the
+/// #2090 contract), plus the human summary and the elapsed milliseconds.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MongoMqlResult {
+    pub documents: Vec<String>,
+    pub summary: String,
+    pub is_mutation: bool,
+    pub elapsed_ms: u128,
+}
+
+/// `command.collection ?? defaultCollection` with the per-method refusal
+/// Flutter throws when neither names one.
+fn statement_collection(
+    statement: &MqlStatement,
+    default_collection: Option<&str>,
+    verb: &str,
+) -> ConnectionResult<String> {
+    let named = statement
+        .collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let fallback = default_collection
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    match named.or(fallback) {
+        Some(name) => Ok(name.to_owned()),
+        None => Err(ConnectionError::invalid_config(format!(
+            "{verb}() requires a target collection"
+        ))),
+    }
+}
+
+/// A statement field → BSON through the shared guard (the same gate the
+/// explorer's filter and the MCP tools use, #2090/#2097). The FILTER is
+/// what the user typed, so it gets the hex-`_id` wrap; every other field
+/// keeps its literal type.
+fn statement_doc(
+    value: Option<&JsonValue>,
+    what: &str,
+    wrap_hex_id: bool,
+) -> ConnectionResult<Document> {
+    match value {
+        Some(value) => {
+            mongo_guard(value, what)?;
+            bson_of_value(value, wrap_hex_id)?
+                .as_document()
+                .cloned()
+                .ok_or_else(|| {
+                    ConnectionError::invalid_config(format!("mongo {what} must be an object"))
+                })
+        }
+        None => Ok(Document::new()),
+    }
+}
+
+/// A constructed result document as JSON text — the `documents` wire is
+/// JSON text like the driver's own.
+fn json_text(value: &JsonValue) -> String {
+    serde_json::to_string(value).unwrap_or_default()
 }
 
 const MONGO_BANNED_OPERATORS: [&str; 3] = ["$where", "$function", "$accumulator"];
@@ -922,6 +1477,7 @@ mod tests {
         live_pagination(&session);
         live_typed_documents(&session);
         live_document_crud(&session);
+        live_mql_console(&session);
         session.disconnect().unwrap();
     }
 
@@ -1005,5 +1561,201 @@ mod tests {
             .unwrap();
         assert_eq!(deleted, 1);
         assert_eq!(session.count(COLL, "probe", None).unwrap(), 0);
+    }
+
+    /// #2091: the MQL console's executor — the statement round trip on a
+    /// scratch collection: insertMany → find/findOne/count → update →
+    /// aggregate → delete → drop, plus a runCommand. Flutter's
+    /// `DefaultMongoQueryExecutor` is the shape being mirrored.
+    fn live_mql_console(session: &MongoSession) {
+        let parse =
+            |raw: &str| serde_json::from_str::<MqlStatement>(raw).expect("the statement parses");
+        let run = |statement: &MqlStatement| {
+            session
+                .execute_mql("querya", Some("mql_probe"), statement)
+                .expect("the statement executes")
+        };
+
+        let inserted = run(&parse(
+            r#"{"method":"insertMany","collection":"mql_probe",
+                 "documents":[{"name":"a","score":1},{"name":"b","score":2}]}"#,
+        ));
+        assert!(inserted.is_mutation);
+        assert_eq!(inserted.summary, "Inserted 2 documents");
+
+        let found = run(&parse(
+            r#"{"method":"find","collection":"mql_probe","filter":{"name":"a"}}"#,
+        ));
+        assert_eq!(found.summary, "Fetched 1 documents");
+        assert!(
+            found.documents[0].contains(r#""name":"a""#),
+            "{}",
+            found.documents[0]
+        );
+
+        // The console's sort + limit + skip fields reach the driver.
+        let sorted = run(&parse(
+            r#"{"method":"find","collection":"mql_probe",
+                 "sort":{"score":-1},"limit":1}"#,
+        ));
+        assert_eq!(sorted.documents.len(), 1);
+        assert!(
+            sorted.documents[0].contains(r#""name":"b""#),
+            "{}",
+            sorted.documents[0]
+        );
+
+        let one = run(&parse(
+            r#"{"method":"findOne","collection":"mql_probe","filter":{"name":"b"}}"#,
+        ));
+        assert_eq!(one.summary, "Fetched 1 document");
+
+        let counted = run(&parse(
+            r#"{"method":"countDocuments","collection":"mql_probe"}"#,
+        ));
+        assert_eq!(counted.summary, "Count: 2");
+
+        let updated = run(&parse(
+            r#"{"method":"updateOne","collection":"mql_probe",
+                 "filter":{"name":"a"},"update":{"$set":{"score":10}}}"#,
+        ));
+        assert_eq!(updated.summary, "Updated successfully");
+
+        let updated_many = run(&parse(
+            r#"{"method":"updateMany","collection":"mql_probe",
+                 "filter":{},"update":{"$set":{"score":100}}}"#,
+        ));
+        assert_eq!(updated_many.summary, "Updated 2 documents");
+
+        let aggregated = run(&parse(
+            r#"{"method":"aggregate","collection":"mql_probe",
+                 "pipeline":[{"$match":{"score":100}},{"$count":"matched"}]}"#,
+        ));
+        assert!(
+            aggregated.summary.starts_with("Pipeline returned"),
+            "{}",
+            aggregated.summary
+        );
+
+        // The stats command's reply is the wire's EJSON text like any
+        // document's; the summary is Flutter's fixed copy.
+        let stats = run(&parse(r#"{"method":"stats","collection":"mql_probe"}"#));
+        assert_eq!(stats.summary, "Collection stats retrieved");
+        assert!(!stats.documents.is_empty());
+
+        let pinged = run(&parse(r#"{"method":"runCommand","commandMap":{"ping":1}}"#));
+        assert!(
+            pinged.summary.starts_with("Command executed in"),
+            "{}",
+            pinged.summary
+        );
+
+        let named = session.list_collections("querya").unwrap();
+        assert!(named.iter().any(|c| c == "mql_probe"), "{named:?}");
+
+        let deleted_one = run(&parse(
+            r#"{"method":"deleteOne","collection":"mql_probe","filter":{"name":"a"}}"#,
+        ));
+        assert_eq!(deleted_one.summary, "Deleted 1 document");
+        let deleted_many = run(&parse(
+            r#"{"method":"deleteMany","collection":"mql_probe","filter":{}}"#,
+        ));
+        assert_eq!(deleted_many.summary, "Deleted 1 documents");
+
+        let dropped = run(&parse(r#"{"method":"drop","collection":"mql_probe"}"#));
+        assert!(dropped.summary.contains("dropped"), "{}", dropped.summary);
+    }
+
+    /// #2091: the parser's statement JSON deserializes into the executor's
+    /// contract — camelCase methods, absent optionals defaulted, the
+    /// parser's `rawText` ignored. Pure: no live server.
+    #[test]
+    fn mql_statements_deserialize_from_parser_json() {
+        let statement: MqlStatement = serde_json::from_str(
+            r#"{"method":"find","collection":"users","filter":{"role":"admin"},
+                 "sort":{"name":1},"projection":{"role":1},"limit":2,"skip":4,
+                 "rawText":"db.users.find({ role: 'admin' }).limit(2)"}"#,
+        )
+        .unwrap();
+        assert_eq!(statement.method, MqlMethod::Find);
+        assert_eq!(statement.collection.as_deref(), Some("users"));
+        assert_eq!(statement.limit, Some(2));
+        assert_eq!(statement.skip, Some(4));
+        assert!(statement.filter.is_some());
+        assert!(statement.sort.is_some());
+        assert!(statement.projection.is_some());
+
+        // The wire's camelCase method names, and a bare statement's absent
+        // optionals.
+        for (method, expected) in [
+            ("findOne", MqlMethod::FindOne),
+            ("countDocuments", MqlMethod::CountDocuments),
+            ("insertMany", MqlMethod::InsertMany),
+            ("updateMany", MqlMethod::UpdateMany),
+            ("deleteOne", MqlMethod::DeleteOne),
+            ("runCommand", MqlMethod::RunCommand),
+            ("getCollectionNames", MqlMethod::GetCollectionNames),
+            ("stats", MqlMethod::Stats),
+        ] {
+            let statement: MqlStatement =
+                serde_json::from_str(&format!(r#"{{"method":"{method}"}}"#)).unwrap();
+            assert_eq!(statement.method, expected);
+            assert!(statement.collection.is_none());
+            assert!(!statement.upsert);
+        }
+    }
+
+    /// #2091: `command.collection ?? defaultCollection` — the per-method
+    /// refusal names the method, and the fallback answers when the
+    /// statement names nothing. Pure: no live server.
+    #[test]
+    fn statement_collection_falls_back_and_refuses() {
+        let statement: MqlStatement =
+            serde_json::from_str(r#"{"method":"aggregate","pipeline":[]}"#).unwrap();
+        let refusal = statement_collection(&statement, None, "aggregate")
+            .expect_err("no collection anywhere")
+            .to_string();
+        assert!(
+            refusal.contains("aggregate() requires a target collection"),
+            "{refusal}"
+        );
+        assert_eq!(
+            statement_collection(&statement, Some("users"), "aggregate").unwrap(),
+            "users"
+        );
+        // The statement's own collection wins over the fallback.
+        let named: MqlStatement =
+            serde_json::from_str(r#"{"method":"find","collection":"orders"}"#).unwrap();
+        assert_eq!(
+            statement_collection(&named, Some("users"), "find").unwrap(),
+            "orders"
+        );
+    }
+
+    /// #2091: the console's filters go through the shared guard — a
+    /// `$where` statement filter is refused like the explorer's. Pure.
+    #[test]
+    fn statement_documents_share_the_guard() {
+        let refusal = statement_doc(Some(&json!({ "$where": "this.age > 21" })), "filter", true)
+            .expect_err("a $where filter is refused")
+            .to_string();
+        assert!(refusal.contains("JavaScript"), "{refusal}");
+        // The user-typed filter still gets the hex-`_id` wrap.
+        let wrapped = statement_doc(
+            Some(&json!({ "_id": "507f1f77bcf86cd799439011" })),
+            "filter",
+            true,
+        )
+        .unwrap();
+        assert!(matches!(wrapped.get("_id"), Some(Bson::ObjectId(_))));
+        let literal = statement_doc(
+            Some(&json!({ "_id": "507f1f77bcf86cd799439011" })),
+            "filter",
+            false,
+        )
+        .unwrap();
+        assert!(matches!(literal.get("_id"), Some(Bson::String(_))));
+        // An absent field is the empty document, never an error.
+        assert!(statement_doc(None, "filter", true).unwrap().is_empty());
     }
 }
