@@ -56,8 +56,20 @@ const stripStyle = computed(() => ({
   transitionTimingFunction: motion.easing("standard"),
 }));
 
-function onClose(id: string) {
-  workspace.requestClose(id); // unsaved-changes guard (#2076)
+async function onClose(id: string) {
+  // Unsaved-changes guard (#2076); the promise resolves with the tab that
+  // takes over (closeTab's fallback, workspace.ts).
+  const landed = await workspace.requestClose(id);
+  if (landed == null) return;
+  await nextTick();
+  // #2471: closing the focused tab drops focus to <body> — keyboard users
+  // lose their place in the strip. Only restore when focus actually left
+  // the tabs (a background-tab close keeps it where it was).
+  const el = document.activeElement;
+  if (el && tabsEl.value?.contains(el)) return;
+  tabsEl.value
+    ?.querySelector<HTMLElement>(`[data-testid="tab-${CSS.escape(landed)}"]`)
+    ?.focus();
 }
 
 /**
