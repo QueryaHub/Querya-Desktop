@@ -329,9 +329,10 @@ impl QueryaMcpServer {
     /// `schema://<connection_id>` — the full catalog as the Flutter
     /// `schemaOverview` JSON: one entry per table/view with its columns
     /// (primary keys, references, unique/identity flags, defaults) and
-    /// indexes. Foreign keys come from the ER catalog where a loader
-    /// exists (sqlite, pg); drivers without one (mysql) fall back to the
-    /// object tree's describe — columns, keys, defaults.
+    /// indexes. Foreign keys come from the ER catalog, which is
+    /// ER-backed for sqlite, pg and — since #2452 — mysql; drivers
+    /// without an ER loader (redis) and the catalog-error path fall back
+    /// to the object tree's describe — columns, keys, defaults.
     fn schema_overview(&self, id: &ConnectionId) -> Result<serde_json::Value, String> {
         if let Ok(erd) = self.registry.erd_schema(id, None, None, None, None) {
             let references: HashMap<(&str, &str), String> = erd
