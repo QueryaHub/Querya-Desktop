@@ -57,6 +57,9 @@ export interface BuildGroupsOptions {
  * parseThousandsSeparated); upgrade if European-format cells appear. */
 function parseNumber(cell: string): number | null {
   const trimmed = cell.trim();
+  // `Number("")` is 0 — Dart's `double.tryParse("")` is null, so an empty
+  // cell must be skipped, not summed as zero (AVG would shift).
+  if (trimmed === "") return null;
   const n = Number(trimmed.includes(",") ? trimmed.replace(/,/g, "") : trimmed);
   return Number.isFinite(n) ? n : null;
 }

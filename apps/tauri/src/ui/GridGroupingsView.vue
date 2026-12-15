@@ -65,20 +65,24 @@ type GroupRow = {
 type SubtableRow = { kind: "subtable"; path: string; rows: string[][] };
 
 /** Flatten the group tree into render rows — expanded parents contribute
- * their sub-groups, expanded leaves their raw-rows subtable. */
+ * their sub-groups, expanded leaves their raw-rows subtable. The expand
+ * key is the JSON of the segment array: a joined string would let a key
+ * containing "/" collide with a nested path ("x/y" ≡ "x" > "y"). */
 const renderRows = computed<(GroupRow | SubtableRow)[]>(() => {
   const out: (GroupRow | SubtableRow)[] = [];
-  const walk = (cats: GroupedCategory[], parentPath: string) => {
+  const walk = (cats: GroupedCategory[], parentSegs: string[]) => {
     for (const cat of cats) {
-      const path = parentPath === "" ? cat.groupKey : `${parentPath}/${cat.groupKey}`;
+      const segs = [...parentSegs, cat.groupKey];
+      const path = JSON.stringify(segs);
       const expanded = expandedKeys.value.has(path);
       out.push({ kind: "group", path, cat, expanded });
       if (!expanded) continue;
-      if (cat.subGroups.length > 0) walk(cat.subGroups, path);
-      else out.push({ kind: "subtable", path: `${path}/rows`, rows: cat.rows });
+      if (cat.subGroups.length > 0) walk(cat.subGroups, segs);
+      // The "|rows" suffix can never equal a group path: those end in a quote.
+      else out.push({ kind: "subtable", path: `${path}|rows`, rows: cat.rows });
     }
   };
-  walk(groups.value, "");
+  walk(groups.value, []);
   return out;
 });
 
