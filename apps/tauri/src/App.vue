@@ -664,7 +664,9 @@ function onReconnectSelected() {
 async function onToggleReadOnly() {
   const id = nav.selectedConnectionId;
   const conn = id ? connections.byId.get(id) : null;
-  if (!conn || conn.driver !== "sqlite") {
+  // `"path" in conn` ⇔ the sqlite variant — the extension variant's wide
+  // driver string would not narrow the literal comparison (#2448).
+  if (!conn || !("path" in conn)) {
     status.setError("Read-only applies to SQLite connections");
     return;
   }
