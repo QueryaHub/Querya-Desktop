@@ -20,6 +20,8 @@ const props = defineProps<{
    * that object's PG database. Absent (ConnectionHome's workspace ERD) →
    * the connection's own database. */
   objectId?: string | null;
+  /** #2094: the export save dialog's default name (`<database>-erd`). */
+  fileStem?: string | null;
 }>();
 
 // #2287 G6: the catalog is replaced wholesale, never mutated in place —
@@ -87,7 +89,12 @@ defineExpose({ reload: load });
 
 <template>
   <div class="erd-view" data-testid="erd-view">
-    <ErdCanvas :schema="catalog" :loading="loading" :error="error" />
+    <ErdCanvas
+      :schema="catalog"
+      :loading="loading"
+      :error="error"
+      :file-stem="props.fileStem ?? undefined"
+    />
   </div>
 </template>
 

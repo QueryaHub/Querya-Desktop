@@ -451,6 +451,7 @@ watch(
         :mock="!!conn.mock"
         :schema="selectedObject.schema"
         :object-id="selectedObject.objectId ?? null"
+        :file-stem="`${selectedObject.name}-erd`"
       />
     </div>
 
