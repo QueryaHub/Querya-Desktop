@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -67,5 +68,55 @@ describe("workspace dirty registry (#2076)", () => {
     const second = ws.addTab();
     expect(second.id).not.toBe(first.id);
     expect(ws.isDirty(second.id)).toBe(false);
+  });
+});
+
+describe("workspace.formatActiveSql (#2080)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it("uppercases keywords in the active sql tab — unknown dialect keeps the escapes", async () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab();
+    ws.setSql(tab.id, "select a from t where b = 'it\\'s or not'");
+    await ws.formatActiveSql(null);
+    expect(ws.sqlFor(tab.id)).toBe("SELECT a FROM t WHERE b = 'it\\'s or not'");
+  });
+
+  it("a postgres connection turns the backslash escapes off", async () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab();
+    ws.setSql(tab.id, "select 'C:\\', 'not null' from t");
+    await ws.formatActiveSql({
+      id: "c1",
+      name: "pg",
+      driver: "postgres",
+      host: "h",
+      port: 5432,
+      database: "d",
+      user: "u",
+    });
+    expect(ws.sqlFor(tab.id)).toBe("SELECT 'C:\\', 'not null' FROM t");
+  });
+
+  it("is idempotent on the fixture script", async () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab();
+    ws.setSql(
+      tab.id,
+      readFileSync(`${process.cwd()}/fixtures/format/script.sql`, "utf8"),
+    );
+    await ws.formatActiveSql(null);
+    const once = ws.sqlFor(tab.id);
+    await ws.formatActiveSql(null);
+    expect(ws.sqlFor(tab.id)).toBe(once);
+  });
+
+  it("ignores non-sql tabs", async () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab({ kind: "welcome" });
+    await ws.formatActiveSql(null);
+    expect(tab.id in ws.sqlBuffers).toBe(false);
   });
 });
