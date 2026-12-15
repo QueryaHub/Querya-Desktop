@@ -51,7 +51,7 @@ watch(
 
 async function onRun() {
   // #2462: Ctrl/Cmd+Enter bypasses the disabled button — same gate.
-  if (!hasLiveConnection.value) return;
+  if (running.value || !hasLiveConnection.value) return;
   const text = editorRef.value?.getRunnableSql() ?? sql.value;
   await query.run(text);
 }
