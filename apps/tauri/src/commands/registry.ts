@@ -41,6 +41,10 @@ export type CommandHandlers = {
   executeQuery: () => void;
   newQueryTab: () => void;
   closeQueryTab: () => void;
+  // #2079: the file-menu path for .sql.
+  openSqlFile: () => void;
+  saveSqlFile: () => void;
+  saveSqlFileAs: () => void;
   clearEditor: () => void;
   formatSql: () => void;
   copyResult: (format: ResultExportFormat) => void;
@@ -280,6 +284,33 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       icon: "backspace",
       keywords: ["empty", "reset editor"],
       run: h.clearEditor,
+    },
+
+    // #2079: Open/Save .sql — the file-menu path the Tauri app lacked.
+    {
+      id: "querya.sql.openFile",
+      title: "Open SQL File…",
+      subtitle: "Ctrl/Cmd+O",
+      category: "SQL",
+      icon: "folderOpen",
+      keywords: ["file", "load", "sql"],
+      run: h.openSqlFile,
+    },
+    {
+      id: "querya.sql.saveFile",
+      title: "Save SQL File",
+      category: "SQL",
+      icon: "save",
+      keywords: ["file", "write", "sql"],
+      run: h.saveSqlFile,
+    },
+    {
+      id: "querya.sql.saveFileAs",
+      title: "Save SQL File As…",
+      category: "SQL",
+      icon: "save",
+      keywords: ["file", "write", "sql", "save as"],
+      run: h.saveSqlFileAs,
     },
 
     // Data Grid
