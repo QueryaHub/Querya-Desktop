@@ -267,7 +267,9 @@ async function copyPivotCsv() {
               {{ row.cat.aggValue!.toFixed(2) }}
             </span>
             <span class="count-chip" data-testid="groupings-count-chip">
-              {{ row.cat.count }} rows ({{ row.cat.percentage.toFixed(1) }}%)
+              {{ row.cat.count }} row{{ row.cat.count === 1 ? "" : "s" }} ({{
+                row.cat.percentage.toFixed(1)
+              }}%)
             </span>
           </button>
           <div v-else class="subgrid" data-testid="groupings-subgrid">

@@ -161,7 +161,7 @@ function onTabKey(e: KeyboardEvent, id: string) {
   gap: var(--q-space-1);
   min-height: 36px;
   padding: var(--q-space-1) var(--q-space-2) 0;
-  border-bottom: 1px solid var(--q-border);
+  border-bottom: 1px solid var(--q-glass-border);
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`
      (--q-glass-* tokens + backdrop fallback). */
   transition-property: background-color, border-color;

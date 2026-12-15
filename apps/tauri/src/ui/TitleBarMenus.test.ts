@@ -176,3 +176,36 @@ describe("TitleBarMenus — Connection menu (#2105)", () => {
     expect(wrapper.emitted("newConnectionFromUrl")).toHaveLength(1);
   });
 });
+
+//! #2596: the menu-bar redistribution — Edit keeps Command Palette and
+//! Preferences; Go to Object moved to View so neither menu is a stub.
+describe("TitleBarMenus — Edit/View split (#2596)", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  async function openTopMenu(name: string): Promise<VueWrapper> {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const wrapper = mount(TitleBarMenus, {
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    const trigger = wrapper
+      .findAll("button.top")
+      .find((b) => b.text() === name);
+    expect(trigger).toBeTruthy();
+    await trigger!.trigger("click");
+    return wrapper;
+  }
+
+  it("Edit keeps Command Palette and Preferences", async () => {
+    const wrapper = await openTopMenu("Edit");
+    expect(envLabels(wrapper)).toEqual(["Command Palette…", "Preferences…"]);
+  });
+
+  it("View carries Go to Object and Toggle Sidebar", async () => {
+    const wrapper = await openTopMenu("View");
+    expect(envLabels(wrapper)).toEqual(["Go to Object…", "Toggle Sidebar"]);
+  });
+});

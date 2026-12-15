@@ -77,8 +77,16 @@ function onKey(e: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* #2597: a floating card — bg + border + shadow — so the overlay reads as
+   its own surface instead of an input bleeding into the node header under
+   it, plus the issue's 8–12 px offset off the canvas edge. */
 .search-panel {
   width: 260px;
+  padding: 8px;
+  background: var(--q-surface);
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-sm);
+  box-shadow: var(--q-shadow-sm);
 }
 
 .search-panel input {
