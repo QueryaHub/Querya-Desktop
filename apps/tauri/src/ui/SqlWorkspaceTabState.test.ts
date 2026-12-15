@@ -1,6 +1,8 @@
 //! #2470: the result surface (queryResult + gridStaging + shellStatus) is a
 //! singleton — a tab switch must hand it to the new tab instead of bleeding
 //! the previous tab's grid, staged edits and status into it.
+//! #2550: the lifetime half — the leaving tab's surface is preserved and
+//! restored on the way back; a tab close drops it.
 import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -160,7 +162,7 @@ describe("SqlWorkspace per-tab result handoff (#2470)", () => {
     ).toBeUndefined();
   });
 
-  it("switching back keeps the handoff symmetric — the cleared tab re-runs cleanly", async () => {
+  it("switching back restores the preserved surface — and a re-run stays clean", async () => {
     const query = useQueryResultStore();
     const ws = useWorkspaceStore();
     await wrapper.get("[data-testid='sql-run']").trigger("click");
@@ -169,14 +171,74 @@ describe("SqlWorkspace per-tab result handoff (#2470)", () => {
     await flushPromises();
     ws.activate(ws.tabs[0]!.id);
     await flushPromises();
-    // Tab 1's stale grid did not survive the handoff; a fresh run on it
-    // still works (no stuck generation/running state).
-    expect(query.columns).toEqual([]);
+    // #2550: tab 1's surface was preserved on the way out — switching back
+    // restores it (no re-run needed), and a fresh run on it still works
+    // (no stuck generation/running state).
+    expect(query.columns).toEqual(["name"]);
+    expect(query.rowCount).toBe(2);
     await wrapper.get("[data-testid='sql-run']").trigger("click");
     await flushPromises();
     expect(query.columns).toEqual(["name"]);
     expect(query.rowCount).toBe(2);
     expect(tab2.id).not.toBe(ws.tabs[0]!.id);
+  });
+
+  it("switch away → back preserves staged edits and status (#2550)", async () => {
+    const query = useQueryResultStore();
+    const staging = useGridStagingStore();
+    const status = useShellStatusStore();
+    const ws = useWorkspaceStore();
+    await wrapper.get("[data-testid='sql-run']").trigger("click");
+    await flushPromises();
+    expect(staging.isDirty).toBe(false);
+    // A staged edit on tab 1 — the preservation must carry it, not just
+    // the grid.
+    staging.setCell(0, 0, "edited");
+    expect(staging.changeCount).toBe(1);
+
+    ws.addTab();
+    await flushPromises();
+    expect(query.columns).toEqual([]); // tab 2 starts clean (the #2470 bleed fix)
+
+    ws.activate(ws.tabs[0]!.id);
+    await flushPromises();
+    expect(query.columns).toEqual(["name"]);
+    expect(query.rowCount).toBe(2);
+    expect(staging.changeCount).toBe(1);
+    expect(staging.getCellValue(0, 0)).toBe("edited");
+    expect(status.status.phase).toBe("done");
+  });
+
+  it("a tab close drops its preserved surface (#2550)", async () => {
+    const query = useQueryResultStore();
+    const ws = useWorkspaceStore();
+    await wrapper.get("[data-testid='sql-run']").trigger("click");
+    await flushPromises();
+    const tab2 = ws.addTab();
+    await flushPromises();
+    // Leaving tab 1 preserved its surface…
+    expect(ws.surfaceFor(ws.tabs[0]!.id)?.query.acc.columns).toEqual(["name"]);
+    // …closing the tab drops it; tab 2's own (never-preserved) surface
+    // stays untouched and clean.
+    ws.closeTab(ws.tabs[0]!.id);
+    expect(ws.surfaceFor(ws.tabs[0]!.id)).toBeUndefined();
+    expect(ws.surfaceFor(tab2.id)).toBeUndefined();
+    expect(query.columns).toEqual([]);
+  });
+
+  it("closing the OWNER tab does not re-preserve its surface (#2550 review)", async () => {
+    const query = useQueryResultStore();
+    const ws = useWorkspaceStore();
+    await wrapper.get("[data-testid='sql-run']").trigger("click");
+    await flushPromises();
+    const owner = ws.tabs[0]!.id;
+    // Close the owner while it is ACTIVE: closeTab replaces it with a
+    // fresh welcome tab and the handoff watch fires. The departing id is
+    // already closed — the preservation guard must skip re-freezing it.
+    ws.closeTab(owner);
+    await flushPromises();
+    expect(ws.surfaceFor(owner)).toBeUndefined();
+    expect(query.columns).toEqual([]);
   });
 
   /// #2470 review: a tab change that happened WHILE the workspace was

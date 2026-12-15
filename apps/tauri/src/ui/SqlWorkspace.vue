@@ -10,8 +10,9 @@ let surfaceOwnerTabId: string | null = null;
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
-import { useWorkspaceStore } from "../stores/workspace";
+import { useWorkspaceStore, type SurfaceSnapshot } from "../stores/workspace";
 import { useQueryResultStore } from "../stores/queryResult";
+import { useGridStagingStore } from "../stores/gridStaging";
 import { useShellNavStore } from "../stores/shellNav";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useConnectionsStore } from "../stores/connections";
@@ -124,8 +125,12 @@ watch(
    singleton — a tab switch hands it to the new tab: the previous tab's grid,
    staged edits and status leave the store and the new tab starts on a clean
    pane. An in-flight run's events die on the generation bump inside reset()
-   (#2033's guard). Per-tab result PRESERVATION across switches stays future
-   work; this fixes the bleed, not the lifetime. */
+   (#2033's guard).
+
+   #2550: the LIFETIME half — the leaving tab's surface is frozen into the
+   workspace store's preservation registry, so switching back restores it
+   (grid, staged edits, status) instead of resetting; a tab close drops the
+   frozen surface (closeTab). A never-visited tab still starts clean. */
 
 /* #2470 review: the handoff must ALSO cover a tab change that happened
    while this component was UNMOUNTED (the palette's tab commands run from
@@ -133,11 +138,49 @@ watch(
    block (script-setup declarations are per-instance) so it survives the
    remount gap. The first mount ADOPTS the active tab without resetting:
    the store may legitimately carry a table view's snapshot. */
+function takeSurfaceSnapshot(): SurfaceSnapshot {
+  return {
+    connectionId: nav.selectedConnectionId,
+    query: query.takeSurface(),
+    staging: useGridStagingStore().takeSurface(),
+    // Spread: the store's `status` ref is deep — freeze a raw copy.
+    status: { ...useShellStatusStore().status },
+  };
+}
+
+function restoreSurfaceSnapshot(snap: SurfaceSnapshot) {
+  useGridStagingStore().restoreSurface(snap.staging);
+  query.restoreSurface(snap.query);
+  useShellStatusStore().status = snap.status;
+}
+
 function handoffSurface() {
+  const prevId = surfaceOwnerTabId;
+  const nextId = activeTab.value?.id ?? null;
+  // #2550: freeze the leaving tab's surface BEFORE the incoming tab's
+  // state takes over the singleton stores. A closed owner's surface dies
+  // with the tab — closeTab already dropped it, the guard stops the
+  // handoff from re-preserving the departing id (security review).
+  if (
+    prevId != null &&
+    prevId !== nextId &&
+    surfaceOwnerStore === query &&
+    workspace.tabs.some((t) => t.id === prevId)
+  ) {
+    workspace.preserveSurface(prevId, takeSurfaceSnapshot());
+  }
   surfaceOwnerStore = query;
-  surfaceOwnerTabId = activeTab.value?.id ?? null;
-  query.reset();
-  useShellStatusStore().clear();
+  surfaceOwnerTabId = nextId;
+  const snap = nextId != null ? workspace.surfaceFor(nextId) : undefined;
+  // #2550 review: a preserved surface belongs to the connection it ran
+  // on (#2247's latch axis) — a stale one resets like an unvisited tab.
+  if (snap && snap.connectionId === nav.selectedConnectionId) {
+    restoreSurfaceSnapshot(snap);
+  } else {
+    if (snap != null && nextId != null) workspace.dropSurface(nextId);
+    query.reset();
+    useShellStatusStore().clear();
+  }
   everHadGrid.value = hasGrid.value;
 }
 
