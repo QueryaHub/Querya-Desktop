@@ -25,6 +25,7 @@ import {
 } from "./erdExport";
 import { schemaToFlow, type ErdTableNodeData } from "./layout";
 import type { Pt } from "./erdGeometry";
+import type { ErdGroupDoc, ErdNoteDoc } from "./erdModel";
 
 /** The Export menu entries (erd_export_menu.dart parity, minus the theme
  * toggle — the writers resolve the live theme tokens instead). */
@@ -43,6 +44,13 @@ export type ErdActionDeps = {
   getSchema(): ErdSchema | null;
   /** The live card positions (node positions after any drag). */
   getPositions(): Map<string, Pt>;
+  /** The user's table groups — DBML `TableGroup` blocks. */
+  getGroups(): ErdGroupDoc[];
+  /** The frames the canvas draws (the user's + the auto schema groups) —
+   * the SVG's `erd-group` frames. */
+  getFrameGroups(): ErdGroupDoc[];
+  /** The document's sticky notes — DBML `Note` + SVG sticky notes. */
+  getNotes(): ErdNoteDoc[];
   /** Fit → snapshot the canvas → restore the viewport (#2094 PNG/PDF). */
   captureCanvas(): Promise<HTMLCanvasElement | null>;
   /** Replace the flow with a fresh layout (the auto-layout re-run). */
@@ -132,7 +140,11 @@ export function createErdActions(deps: ErdActionDeps) {
             `${stem}.dbml`,
             "DBML",
             "dbml",
-            toDbml(schema, { headerColors: dbmlHeaderColors(schema) }),
+            toDbml(schema, {
+              headerColors: dbmlHeaderColors(schema),
+              groups: deps.getGroups(),
+              notes: deps.getNotes(),
+            }),
           );
           if (saved) useShellStatusStore().setDone(`Exported ${stem}.dbml`);
           return;
@@ -142,7 +154,11 @@ export function createErdActions(deps: ErdActionDeps) {
             `${stem}.svg`,
             "SVG",
             "svg",
-            toSvg(schema, { positions: deps.getPositions() }),
+            toSvg(schema, {
+              positions: deps.getPositions(),
+              groups: deps.getFrameGroups(),
+              notes: deps.getNotes(),
+            }),
           );
           if (saved) useShellStatusStore().setDone(`Exported ${stem}.svg`);
           return;
@@ -174,7 +190,11 @@ export function createErdActions(deps: ErdActionDeps) {
           const text =
             action === "copyMermaid"
               ? toMermaid(schema)
-              : toDbml(schema, { headerColors: dbmlHeaderColors(schema) });
+              : toDbml(schema, {
+                  headerColors: dbmlHeaderColors(schema),
+                  groups: deps.getGroups(),
+                  notes: deps.getNotes(),
+                });
           await navigator.clipboard.writeText(text);
           useShellStatusStore().setDone(
             `${action === "copyMermaid" ? "Mermaid" : "DBML"} copied to the clipboard`,
