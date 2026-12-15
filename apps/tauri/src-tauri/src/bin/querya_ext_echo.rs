@@ -152,6 +152,11 @@ fn main() {
                 }
             }
             "system.ping" => ok(id, json!("pong")),
+            // #2457: the minimal driver surface — the manager's
+            // inject+connect path against the echo bin as a fake driver.
+            "system.injectCredentials" => ok(id, json!({ "ok": true })),
+            "db.connect" => ok(id, json!({ "serverVersion": "fake-1" })),
+            "db.query" => ok(id, json!({ "rows": [] })),
             "echo.lastHandshake" => ok(id, last_handshake_params.clone().unwrap_or(Value::Null)),
             "echo.echo" => match flood_stdout_bytes {
                 Some(n) => ok(id, json!("x".repeat(n))),
