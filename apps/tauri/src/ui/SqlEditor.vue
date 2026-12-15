@@ -257,7 +257,19 @@ onBeforeUnmount(() => {
   view = null;
 });
 
-defineExpose({ getRunnableSql, getRunScope, run });
+/** #2078: the Flutter workspace collapses the caret onto the failed
+ * statement when a script stops at an error — the host calls this with the
+ * statement's document offset. */
+function reveal(offset: number) {
+  if (!view) return;
+  const pos = Math.min(Math.max(0, offset), view.state.doc.length);
+  view.dispatch({
+    selection: { anchor: pos },
+    effects: EditorView.scrollIntoView(pos),
+  });
+}
+
+defineExpose({ getRunnableSql, getRunScope, run, reveal });
 </script>
 
 <template>

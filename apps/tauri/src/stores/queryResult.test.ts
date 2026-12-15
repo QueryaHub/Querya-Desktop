@@ -517,9 +517,9 @@ describe("script execution (#2077)", () => {
     const status = useShellStatusStore();
     const p = query.runScript(
       [
-        { sql: "SELECT 1", line: 1 },
-        { sql: "SELECT 2", line: 3 },
-        { sql: "SELECT 3", line: 5 },
+        { sql: "SELECT 1", line: 1, offset: 0 },
+        { sql: "SELECT 2", line: 3, offset: 17 },
+        { sql: "SELECT 3", line: 5, offset: 27 },
       ],
       "SELECT 1;\n-- mid\nSELECT 2;\nSELECT 3;",
     );
@@ -530,10 +530,13 @@ describe("script execution (#2077)", () => {
     await tick();
     expect(streams.map((s) => s.sql)).toEqual(["SELECT 1", "SELECT 2"]);
     streams[1].reject(new Error("boom"));
-    await p;
+    const failedAt = await p;
 
     // The Flutter-parity failure surface, and statement three never ran.
     expect(query.error).toBe("Statement 2 of 3 failed (line 3): boom");
+    // #2078: the run resolves with the failed statement's offset — the
+    // host collapses the caret onto it.
+    expect(failedAt).toBe(17);
     expect(status.statusMessage).toContain("Statement 2 of 3 failed");
     expect(streams).toHaveLength(2);
     expect(query.running).toBe(false);
@@ -564,7 +567,8 @@ describe("script execution (#2077)", () => {
       elapsed_ms: 3,
     });
     streams[1].resolve();
-    await p;
+    // #2078: a clean run resolves with no failed offset.
+    expect(await p).toBeNull();
 
     // The first statement that returned columns keeps the grid (#2077 shown).
     expect(query.columns).toEqual(["id"]);
