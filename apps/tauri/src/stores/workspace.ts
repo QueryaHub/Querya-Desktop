@@ -29,6 +29,9 @@ export type WorkspaceTab = {
   id: string;
   title: string;
   kind: WorkspaceTabKind;
+  /** #2079: the .sql file a tab was opened from / last saved to — Save
+   * writes back here; Save As replaces it. */
+  filePath?: string;
 };
 
 let seq = 1;
@@ -95,8 +98,16 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     return sqlBuffers.value[id] !== base;
   }
 
-  function markSaved(id: string) {
-    if (id in sqlBuffers.value) savedSql.value[id] = sqlBuffers.value[id];
+  /** #2079 review: `contents` snapshots WHAT was persisted — a Save that
+   * awaited mid-edit must not mark a newer buffer as saved (TOCTOU). */
+  function markSaved(id: string, contents = sqlBuffers.value[id]) {
+    if (id in sqlBuffers.value) savedSql.value[id] = contents;
+  }
+
+  /** #2079: Save As rebinds a tab to the newly written file. */
+  function setTabFile(id: string, filePath: string) {
+    const tab = tabs.value.find((t) => t.id === id);
+    if (tab) tab.filePath = filePath;
   }
 
   /* #2550: the preservation registry — replace-on-write keeps the
@@ -161,9 +172,10 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   /** `initialSql` seeds a fresh SQL tab's buffer — the Flutter
-   * `addNewTab(initialSql:)` parity (#2081 history dialog's Open in New Tab). */
+   * `addNewTab(initialSql:)` parity (#2081 history dialog's Open in New Tab).
+   * #2079: `filePath` records the .sql file the tab is bound to (Open). */
   function addTab(
-    partial?: Partial<Pick<WorkspaceTab, "title" | "kind">> & {
+    partial?: Partial<Pick<WorkspaceTab, "title" | "kind" | "filePath">> & {
       initialSql?: string;
     },
   ) {
@@ -173,6 +185,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
       // blank titles fall back the same way.
       title: partial?.title?.trim() || `Untitled-${seq}`,
       kind: partial?.kind ?? "sql",
+      filePath: partial?.filePath,
     };
     tabs.value = [...tabs.value, tab];
     if (tab.kind === "sql")
@@ -220,6 +233,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     setSql,
     isDirty,
     markSaved,
+    setTabFile,
     formatActiveSql,
     surfaces,
     preserveSurface,
