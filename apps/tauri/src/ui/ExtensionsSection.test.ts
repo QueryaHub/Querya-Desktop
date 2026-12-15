@@ -15,6 +15,7 @@ import {
   type InstalledExtension,
   type MarketplaceEntry,
 } from "../api/extensions";
+import { listen } from "@tauri-apps/api/event";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import ExtensionsSection from "./ExtensionsSection.vue";
@@ -380,6 +381,24 @@ describe("ExtensionsSection (#2319)", () => {
     expect(
       noCallback.find("[data-testid='ext-open-panel-querya.hello-panel']").exists(),
     ).toBe(false);
+  });
+
+  it("a listen() resolving after unmount tears itself down (#2464)", async () => {
+    // The dialog can close while listen() is still pending — the late
+    // resolution must call its own unlisten, not leak the listener.
+    let resolveListen!: (fn: () => void) => void;
+    vi.mocked(listen).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveListen = r as (fn: () => void) => void;
+        }),
+    );
+    const lateUnlisten = vi.fn();
+    const wrapper = section();
+    wrapper.unmount();
+    resolveListen(lateUnlisten);
+    await flushPromises();
+    expect(lateUnlisten).toHaveBeenCalledTimes(1);
   });
 
   it("uninstall removes and rescans", async () => {

@@ -19,8 +19,11 @@ const props = withDefaults(
     preview?: string | null;
     confirmLabel: string;
     cancelLabel?: string;
+    /** #2467: seconds the accept button stays armed before firing; 0 arms
+     *  instantly (the dirty-tab-close guard). Default: the spec's 3s hold. */
+    holdSeconds?: number;
   }>(),
-  { preview: null, cancelLabel: "Cancel" },
+  { preview: null, cancelLabel: "Cancel", holdSeconds: 3 },
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
@@ -52,8 +55,9 @@ async function onCopy() {
 
 /* The spec's «таймер подтверждения на 3 секунды» (Миграция на Tauri,
    Глава 3): the destructive button arms after a 3s hold — a mistimed
-   click cannot fire the DROP. Cancel/Escape stay instant. */
-const HOLD_SECONDS = 3;
+   click cannot fire the DROP. Cancel/Escape stay instant. #2467: the
+   hold is an option — `holdSeconds: 0` arms the accept button at once
+   (the dirty-tab-close guard must not gate on the countdown). */
 const holdLeft = ref(0);
 let holdTimer: number | undefined;
 
@@ -67,11 +71,13 @@ watch(
       holdLeft.value = 0;
       return;
     }
-    holdLeft.value = HOLD_SECONDS;
-    holdTimer = window.setInterval(() => {
-      holdLeft.value -= 1;
-      if (holdLeft.value <= 0) window.clearInterval(holdTimer);
-    }, 1000);
+    holdLeft.value = props.holdSeconds;
+    if (props.holdSeconds > 0) {
+      holdTimer = window.setInterval(() => {
+        holdLeft.value -= 1;
+        if (holdLeft.value <= 0) window.clearInterval(holdTimer);
+      }, 1000);
+    }
   },
   { immediate: true },
 );

@@ -4,5 +4,6 @@
 mod store;
 
 pub use store::{
-    ConnectionProfile, Folder, McpActivityEntry, ProfileStore, ProfileStoreError, SqlHistoryEntry,
+    ConnectionProfile, Folder, McpActivityEntry, ProfileStore, ProfileStoreError, SHARED_KEY,
+    SqlHistoryEntry,
 };
