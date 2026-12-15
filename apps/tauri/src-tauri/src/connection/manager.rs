@@ -797,6 +797,28 @@ impl ConnectionRegistry {
         }
     }
 
+    /// #2100: the QuickSwitcher's row-count batch — one IPC instead of a
+    /// COUNT round trip per row. Redis/Mongo/extension connections expose
+    /// no SQL tree and answer empty (the switcher shows no counts there).
+    pub fn table_row_counts(
+        &self,
+        id: &ConnectionId,
+    ) -> ConnectionResult<Vec<super::introspect::RelationRowCount>> {
+        let driver = self
+            .driver_of(id)
+            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+        match driver {
+            DriverKind::Sqlite => self.with_sqlite(id, |s| {
+                s.with_connection(super::row_counts::sqlite_counts)
+            }),
+            DriverKind::Postgres => {
+                self.with_postgres(id, super::row_counts::postgres_counts)
+            }
+            DriverKind::Mysql => self.with_mysql(id, super::row_counts::mysql_counts),
+            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => Ok(vec![]),
+        }
+    }
+
     /// Table/view DDL text per driver (#2104): sqlite's stored
     /// `sqlite_master.sql`, mysql's `SHOW CREATE`, postgres viewdef /
     /// assembled CREATE TABLE. Extension drivers have no DDL source yet.
@@ -1014,6 +1036,42 @@ mod tests {
             .unwrap();
         assert_eq!(id.as_str(), "profile-stable");
         reg.disconnect(&id).unwrap();
+    }
+
+    /// #2100: the QuickSwitcher's count batch — exact SQLite counts keyed
+    /// to the tree's own identity segments (schema "main", no database).
+    #[test]
+    fn registry_sqlite_row_counts() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("querya_rowcounts_{nanos}.db"));
+        let path_str = path.to_string_lossy().to_string();
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE t (id INTEGER PRIMARY KEY);
+                 INSERT INTO t (id) VALUES (1), (2);",
+            )
+            .unwrap();
+        }
+        let reg = ConnectionRegistry::with_builtin_drivers();
+        let id = reg
+            .connect(ConnectionConfig::Sqlite {
+                path: path_str,
+                id: None,
+                read_only: false,
+            })
+            .unwrap();
+        let counts = reg.table_row_counts(&id).unwrap();
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[0].name, "t");
+        assert_eq!(counts[0].schema, "main");
+        assert_eq!(counts[0].database, None);
+        assert_eq!(counts[0].row_count, Some(2));
+        reg.disconnect(&id).unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

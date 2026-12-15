@@ -7,8 +7,8 @@ use crate::connection::{
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoMqlResult, MqlStatement,
     MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview, RedisDbKeyspace,
     RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
-    SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
-    Ttl,
+    RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode,
+    SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -1999,6 +1999,18 @@ pub async fn db_grid_schema(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<TableSchema, ConnectionError> {
     registry.grid_schema(&id, schema.as_deref(), &table)
+}
+
+/// #2100: the QuickSwitcher's row-count batch for a live connection —
+/// one catalog read per driver instead of a COUNT round trip per row.
+/// Async on purpose (the #2042 lesson): the pg/mysql reads must not
+/// freeze the window repaint like a sync command would.
+#[tauri::command]
+pub async fn db_table_row_counts(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Vec<RelationRowCount>, ConnectionError> {
+    registry.table_row_counts(&id)
 }
 
 /// Open a local SSH forward (`ssh -L`) for SQL drivers behind a bastion (#1894).
