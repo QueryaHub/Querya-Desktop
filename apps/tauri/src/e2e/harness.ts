@@ -291,7 +291,13 @@ function applyScriptStatement(t: FixtureTable, stmt: string): void {
 
 export type Backend = ReturnType<typeof createBackend>;
 
-export function createBackend() {
+export type BackendOverrides = {
+  /** The saved profiles `profiles_list` answers with — an empty list is
+   * the first launch (the welcome tour's auto-open condition, #2100). */
+  profiles?: ConnectionProfile[];
+};
+
+export function createBackend(overrides?: BackendOverrides) {
   const calls: BackendCall[] = [];
   const catalog = fixtureCatalog();
 
@@ -316,7 +322,7 @@ export function createBackend() {
 
       /* --- profiles ------------------------------------------------ */
       case "profiles_list":
-        return [FIXTURE_PROFILE];
+        return overrides?.profiles ?? [FIXTURE_PROFILE];
       case "profiles_connect_sqlite":
         return FIXTURE_PROFILE;
       case "db_disconnect":
@@ -526,8 +532,8 @@ export function getBackend(): Backend {
   return backend;
 }
 
-export function resetBackend(): Backend {
-  backend = createBackend();
+export function resetBackend(overrides?: BackendOverrides): Backend {
+  backend = createBackend(overrides);
   return backend;
 }
 
@@ -742,9 +748,11 @@ export type E2eApp = {
   allByTestId: (testId: string) => HTMLElement[];
 };
 
-export async function mountE2eApp(): Promise<E2eApp> {
+export async function mountE2eApp(
+  overrides?: BackendOverrides,
+): Promise<E2eApp> {
   installDomStubs();
-  const backend = resetBackend();
+  const backend = resetBackend(overrides);
   const pinia = createPinia();
   setActivePinia(pinia);
   const { default: App } = await import("../App.vue");
