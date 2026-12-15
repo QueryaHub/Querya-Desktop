@@ -171,11 +171,12 @@ impl PostgresSession {
         &self,
         sql: &str,
         limit: Option<usize>,
+        timeout_secs: Option<u64>,
         // #2267: the bound comes from the query-side hand-off future.
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         self.with_pool(|pool| {
-            super::postgres_query::execute_streaming(pool, sql, limit, None, emit)
+            super::postgres_query::execute_streaming(pool, sql, limit, timeout_secs, None, emit)
         })
     }
 
@@ -193,6 +194,7 @@ impl PostgresSession {
         database: &str,
         sql: &str,
         limit: Option<usize>,
+        timeout_secs: Option<u64>,
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         let session = self.clone_handle();
@@ -200,7 +202,7 @@ impl PostgresSession {
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
-            super::postgres_query::execute_streaming(&pool, &sql, limit, None, emit)
+            super::postgres_query::execute_streaming(&pool, &sql, limit, timeout_secs, None, emit)
         })
     }
 

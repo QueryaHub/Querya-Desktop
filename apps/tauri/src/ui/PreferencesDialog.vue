@@ -15,6 +15,7 @@ import {
   mcpClientSnippet,
   mcpListActivity,
   mcpRegenerate,
+  mcpSetSharedIds,
   mcpShimExecutable,
   mcpStart,
   mcpStatus,
@@ -355,6 +356,11 @@ function setMcpShared(id: string, on: boolean) {
   if (on) set.add(id);
   else set.delete(id);
   prefs.state.mcpSharedIds = [...set];
+  // #2039: persist under the headless MCP's app_settings key — the
+  // headless process reads the list on its own startup.
+  mcpSetSharedIds(prefs.state.mcpSharedIds).catch((err: unknown) => {
+    mcpMsg.value = formatConnectionError(err);
+  });
 }
 
 const mcpStoppedLabel =
