@@ -137,6 +137,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 .dialog {
   width: min(640px, 92vw);
   padding: 18px 18px 14px;
+  /* Content-sized (#2629/ToSDialog pattern, #2636): the card hugs the
+     form; a long document scrolls INSIDE this band instead of pushing
+     the frame past a short window. */
+  max-height: min(640px, 92vh);
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog form {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 h2 {

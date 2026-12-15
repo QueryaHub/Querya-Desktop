@@ -135,6 +135,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  /* Content-sized (#2629/ToSDialog pattern, #2636): a long portable path
+     or update log scrolls inside the card instead of leaving the frame. */
+  max-height: 92vh;
+  overflow-y: auto;
 }
 
 .mark {
