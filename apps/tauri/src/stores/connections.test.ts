@@ -1746,4 +1746,72 @@ describe("connections store — query result on connection switch (#2460)", () =
     expect(status.statusMessage).toContain("Connected · second");
     expect(status.statusMessage).not.toContain("rows");
   });
+
+  /* #2460 review round (security): every selectedConnectionId write routes
+     through one gated mutator — the guard's retention side and the two
+     sibling mutators (reset-to-empty, selectObject hand-off) get the same
+     invalidation as the switch tail. */
+
+  it("a re-select of the SAME connection keeps its result", async () => {
+    const store = await connectedPair();
+    const query = useQueryResultStore();
+
+    vi.mocked(dbExecuteQuery).mockImplementation(async (_id, _sql, onEvent) => {
+      onEvent({ type: "columns", names: ["id"] });
+      onEvent({ type: "rows", rows: [[1]], offset: 0 });
+      onEvent({ type: "done", row_count: 1, truncated: false, elapsed_ms: 2 });
+    });
+    await query.run("SELECT id FROM t");
+    expect(query.columns).toEqual(["id"]);
+
+    await store.select("pg1"); // same id — not a switch
+    expect(query.columns).toEqual(["id"]);
+    expect(query.rowCount).toBe(1);
+  });
+
+  it("removing the last connection resets its result (reset-to-empty)", async () => {
+    const store = useConnectionsStore();
+    const query = useQueryResultStore();
+    const nav = useShellNavStore();
+
+    vi.mocked(dbExecuteQuery).mockImplementation(async (_id, _sql, onEvent) => {
+      onEvent({ type: "columns", names: ["id"] });
+      onEvent({ type: "rows", rows: [[1]], offset: 0 });
+      onEvent({ type: "done", row_count: 1, truncated: false, elapsed_ms: 2 });
+    });
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    }); // its tail selects pg1
+    await query.run("SELECT id FROM t");
+    expect(query.columns).toEqual(["id"]);
+
+    await store.removeConnection("pg1"); // no next — nav.reset()
+    expect(nav.selectedConnectionId).toBeNull();
+    expect(query.columns).toEqual([]);
+    expect(query.rowCount).toBe(0);
+  });
+
+  it("an object hand-off to another connection resets the old result", async () => {
+    await connectedPair();
+    const query = useQueryResultStore();
+    const nav = useShellNavStore();
+
+    vi.mocked(dbExecuteQuery).mockImplementation(async (_id, _sql, onEvent) => {
+      onEvent({ type: "columns", names: ["id"] });
+      onEvent({ type: "rows", rows: [[1]], offset: 0 });
+      onEvent({ type: "done", row_count: 1, truncated: false, elapsed_ms: 2 });
+    });
+    await query.run("SELECT id FROM t");
+    expect(query.columns).toEqual(["id"]);
+
+    nav.selectObject({ connectionId: "pg2", name: "t", kind: "table" });
+    expect(query.columns).toEqual([]);
+    expect(query.rowCount).toBe(0);
+    expect(nav.selectedConnectionId).toBe("pg2");
+  });
 });

@@ -2,8 +2,9 @@ import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import type { SqlObjectKind } from "../api/connection";
 // #2460: the result store owns its own invalidation on a connection
-// switch — lazy use inside selectConnection, so the shellNav↔queryResult
-// import cycle stays call-time (the gridStaging↔queryResult pattern).
+// switch — lazy use inside setSelectedConnection, so the shellNav↔
+// queryResult import cycle stays call-time (the gridStaging↔queryResult
+// pattern).
 import { useQueryResultStore } from "./queryResult";
 
 /** Flutter MainScreen workspace selection — chrome routing, not DB. */
@@ -121,22 +122,30 @@ export const useShellNavStore = defineStore("shellNav", () => {
     return expanded[id] === true;
   }
 
-  function selectConnection(id: string | null) {
+  /**
+   * The ONE write path for the selected connection id. #2460: a
+   * different connection is a different result source — the old grid and
+   * its in-flight stream belong to the previous one, so any id change
+   * (switch, object hand-off, reset-to-empty) resets the store; its
+   * generation bump lets the existing guards drop the stale run's feeds
+   * and post-await status writes (#2033). Guarded: a re-write of the
+   * SAME id must not wipe its result.
+   */
+  function setSelectedConnection(id: string | null) {
     if (selectedConnectionId.value !== id) {
-      // #2460: a different connection is a different result source — the
-      // old grid and its in-flight stream belong to the previous one.
-      // reset() bumps the generation, so the stale run's feeds and
-      // post-await status writes drop themselves (#2033). Guarded: a
-      // re-select of the SAME connection must not wipe its result.
       useQueryResultStore().reset();
     }
     selectedConnectionId.value = id;
+  }
+
+  function selectConnection(id: string | null) {
+    setSelectedConnection(id);
     selectedObject.value = null;
     homeTab.value = "overview";
   }
 
   function selectObject(obj: SelectedObject) {
-    selectedConnectionId.value = obj.connectionId;
+    setSelectedConnection(obj.connectionId);
     selectedObject.value = obj;
     objectTab.value = "data";
   }
@@ -157,7 +166,9 @@ export const useShellNavStore = defineStore("shellNav", () => {
   }
 
   function reset() {
-    selectedConnectionId.value = null;
+    // #2460 review parity: reset-to-empty is an id change too (the
+    // deleted/closed workspace's result must not outlive it).
+    setSelectedConnection(null);
     selectedObject.value = null;
     homeTab.value = "overview";
     objectTab.value = "data";
