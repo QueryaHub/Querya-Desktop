@@ -94,6 +94,9 @@ const ctxItems: CtxItem[] = [
 ];
 
 function onGridContextMenu(e: MouseEvent) {
+  // An empty result has nothing to copy/export — no menu (the native
+  // contextmenu default is still prevented to avoid the OS menu flash).
+  if (columns.value.length === 0) return;
   ctx.value = { open: true, x: e.clientX, y: e.clientY };
 }
 
