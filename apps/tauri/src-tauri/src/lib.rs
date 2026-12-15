@@ -58,6 +58,7 @@ use commands::{
     mongo_mql_execute, mongo_replace_document, profiles_backup_database,
     profiles_bastion_form, profiles_connect_mongo, profiles_connect_mysql,
     profiles_connect_postgres, profiles_connect_redis, profiles_connect_sqlite, profiles_delete,
+    read_text_file,
     profiles_list, profiles_retry_open, profiles_safe_mode, profiles_set_password,
     profiles_startup_error, profiles_unlock_database, profiles_upsert, recent_connections,
     record_recent_connection, redis_del, redis_exec, redis_expire, redis_key_metas,
@@ -314,6 +315,7 @@ pub fn run() {
             themes_copy,
             themes_install_url,
             themes_dir,
+            read_text_file,
             write_text_file,
             write_bytes_file,
         ])
