@@ -328,6 +328,9 @@ function settleKids(html: HTMLElement, done: () => void) {
         <!-- Tooltip when the label is long enough to truncate
              (querya_connection_tree_row.dart:30,40 — _tooltipMinLength 28). -->
         <span class="name" :title="node.name.length >= 28 ? node.name : undefined">{{ node.name }}</span>
+        <!-- #2624 — the driver's metadata badge (key type, doc count,
+             key count): data on the node, never a per-driver row fork. -->
+        <span v-if="node.badge" class="badge">{{ node.badge }}</span>
       </button>
       <!-- #2109 — Flutter's _PgDbToolRow trails a muted expandClosed
            chevron (connections_panel_pg_tree.dart:248-253): decorative —
@@ -581,6 +584,16 @@ function settleKids(html: HTMLElement, done: () => void) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* #2624 — the driver metadata badge (key type, doc count): muted,
+ * tabular, never wrapping — the name keeps the ellipsis priority. */
+.badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted-foreground);
   white-space: nowrap;
 }
 
