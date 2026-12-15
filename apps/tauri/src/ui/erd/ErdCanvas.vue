@@ -57,6 +57,7 @@ import {
   type ErdNoteNodeData,
 } from "./layout";
 import { erdLayoutRead, erdLayoutWrite } from "../../api/erdLayout";
+import { useShellStatusStore } from "../../stores/shellStatus";
 import { useQueryaMotion } from "../../motion";
 import QueryaContextMenu, { type CtxItem } from "../QueryaContextMenu.vue";
 import ErdEdge from "./ErdEdge.vue";
@@ -741,7 +742,12 @@ function onMenuSelect(id: string) {
 
 function onTableMenuSelect(id: string, table: string) {
   if (id === "copy") {
-    void navigator.clipboard?.writeText(table);
+    // Denied permission (or a missing API) — the same voice
+    // ConfirmDialog/DdlDialog use (#2471/#2533/#2565), instead of an
+    // unhandled rejection (#2573).
+    void navigator.clipboard
+      ?.writeText(table)
+      .catch(() => useShellStatusStore().setError("Clipboard unavailable"));
     return;
   }
   if (id === "collapse") {
