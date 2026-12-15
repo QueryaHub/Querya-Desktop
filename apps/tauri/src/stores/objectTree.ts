@@ -91,7 +91,9 @@ export function globToRegExp(pattern: string): RegExp {
           cls += pattern[j];
         }
       }
-      if (closed) {
+      // An empty class (`[]`, `[^]`) stays a literal: JS reads `[]` as
+      // never-matching and `[^]` as any-char — neither is SCAN MATCH.
+      if (closed && cls !== "") {
         body += `[${neg}${cls}]`;
         i = j;
       } else {
@@ -101,7 +103,14 @@ export function globToRegExp(pattern: string): RegExp {
       body += globEscape(ch);
     }
   }
-  return new RegExp(`^${body}$`);
+  try {
+    return new RegExp(`^${body}$`);
+  } catch {
+    // A bad class range (`[z-a]`) throws RangeError — the server's MATCH
+    // would reject it too, so the reshape degrades to never-matching
+    // instead of throwing out of the toolbar's v-model setter.
+    return /(?!)/;
+  }
 }
 
 /** #2624 — one redis key row: the full key is the label (selection and
