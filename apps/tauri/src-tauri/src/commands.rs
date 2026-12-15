@@ -2226,6 +2226,30 @@ pub async fn ext_host_start(
     .await
 }
 
+/// #2563: whether the sandbox consent dialog is owed RIGHT NOW — a
+/// DIRECT launch of a `network: none` manifest parks on the gate; the
+/// UI shows the dialog only while the gate is `Pending` (an enforced
+/// sandbox, an approved gate or a denied fallback never show it).
+#[tauri::command]
+pub fn ext_host_consent_pending(
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+) -> bool {
+    host.consent()
+        .map(|gate| gate.state() == crate::extensions::ConsentState::Pending)
+        .unwrap_or(false)
+}
+
+/// #2563: settle the sandbox consent dialog — `approve` lets the
+/// unenforced launch proceed (and every later one skips the dialog);
+/// `deny` falls back to the R1-R3 sandbox_note.
+#[tauri::command]
+pub fn ext_host_consent_settle(
+    host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
+    approved: bool,
+) {
+    host.settle_consent(approved);
+}
+
 #[tauri::command]
 pub async fn ext_host_call(
     host: State<'_, std::sync::Arc<crate::extensions::ExtensionHost>>,
