@@ -7,7 +7,7 @@ use crate::connection::{
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
     PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta,
     RedisKeyView, RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind,
-    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
+    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -645,6 +645,33 @@ pub async fn redis_exec(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<RedisExecOutput, ConnectionError> {
     registry.with_redis(&id, |s| s.exec(db, &args))
+}
+
+/// #2088 delete key(s): one DEL for the whole set — the reply counts how
+/// many keys existed. The browser's delete button, the key-row ✕ and the
+/// tree folder's multi-delete all ride it.
+#[tauri::command]
+pub async fn redis_del(
+    id: ConnectionId,
+    db: Option<u16>,
+    keys: Vec<String>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<i64, ConnectionError> {
+    registry.with_redis(&id, |s| s.del(db, &keys))
+}
+
+/// #2088 TTL edit (Flutter `_setTtl` parity): seconds > 0 runs EXPIRE,
+/// 0 clears the expiry with PERSIST; the reply carries the post-write
+/// `Ttl` so the browser patches its label without a second round-trip.
+#[tauri::command]
+pub async fn redis_expire(
+    id: ConnectionId,
+    db: Option<u16>,
+    key: String,
+    seconds: i64,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Ttl, ConnectionError> {
+    registry.with_redis(&id, |s| s.set_ttl(db, &key, seconds))
 }
 
 #[tauri::command]
@@ -2397,6 +2424,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
 /// this is the file write.
 #[tauri::command]
 pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
+}
+
+/// #2094: the binary twin — the ERD PNG/PDF exports hand canvas bytes
+/// over the same save-dialog + write wire.
+#[tauri::command]
+pub fn write_bytes_file(path: String, contents: Vec<u8>) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
 }
 

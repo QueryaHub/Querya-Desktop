@@ -18,8 +18,11 @@ export type ErdTableNodeData = {
 const CARD_W = 220;
 const MIN_CARD_W = 160;
 const MAX_CARD_W = 360;
-const HEADER_H = 34;
-const COL_ROW_H = 22;
+export const HEADER_H = 34;
+export const COL_ROW_H = 22;
+/** Top padding of the column list (`.cols { padding: 3px 0 }`) — the SVG
+ * export places column handles/rows from it (erdExport.ts). */
+export const COLS_PAD_TOP = 3;
 const CARD_PAD_H = 6;
 
 /* Glyph widths the card's text needs (erd_layout.dart:36-38). */

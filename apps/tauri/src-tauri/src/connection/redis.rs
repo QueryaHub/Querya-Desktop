@@ -154,6 +154,51 @@ impl RedisSession {
         })
     }
 
+    /// #2088 delete key(s): one DEL for the whole set — the browser's
+    /// delete button, the key-row ✕ and the tree folder's multi-delete
+    /// all ride it, and the reply counts how many keys existed. Flutter's
+    /// `del` (single) and `delMany` (folder) merge into this one path;
+    /// shortcut: UNLINK's background-free (Flutter delMany) is skipped —
+    /// DEL is correct on every server version and one round-trip either way.
+    pub fn del(&self, db: Option<u16>, keys: &[String]) -> ConnectionResult<i64> {
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        self.with_connection(|c| {
+            Self::select_db(c, db)?;
+            let mut cmd = redis::cmd("DEL");
+            for key in keys {
+                cmd.arg(key.as_str());
+            }
+            cmd.query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))
+        })
+    }
+
+    /// #2088 TTL edit (Flutter `_setTtl` parity): a positive seconds value
+    /// runs EXPIRE, zero (or less) clears the expiry with PERSIST. The
+    /// post-write TTL rides back in the reply (the `Ttl` enum keeps the
+    /// -1/-2 magic numbers out of the client), so the browser patches its
+    /// label without a second round-trip.
+    pub fn set_ttl(&self, db: Option<u16>, key: &str, seconds: i64) -> ConnectionResult<Ttl> {
+        self.with_connection(|c| {
+            Self::select_db(c, db)?;
+            let mut cmd = redis::cmd(if seconds > 0 { "EXPIRE" } else { "PERSIST" });
+            cmd.arg(key);
+            if seconds > 0 {
+                cmd.arg(seconds);
+            }
+            let _: () = cmd
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let raw: i64 = redis::cmd("TTL")
+                .arg(key)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            Ok(Ttl::from_redis(raw))
+        })
+    }
+
     pub fn key_type(&self, db: Option<u16>, key: &str) -> ConnectionResult<String> {
         self.with_connection(|c| {
             Self::select_db(c, db)?;
@@ -1396,5 +1441,46 @@ mod tests {
             session.exec(None, &[]),
             Err(ConnectionError::InvalidConfig { .. })
         ));
+    }
+
+    /// #2088: the delete count and the TTL edit's EXPIRE/PERSIST branch —
+    /// the reply's `Ttl` is what the browser's label renders, so the
+    /// magic numbers must land on their enum arms (-1 → NoExpiry,
+    /// -2 → Absent) and a bounded TTL on Seconds.
+    #[test]
+    fn live_del_counts_and_set_ttl_edits() {
+        if skip_live() {
+            return;
+        }
+        let session = live_session();
+        let prefix = format!("querya:2088:{}", uuid::Uuid::new_v4());
+        let a = format!("{prefix}:a");
+        let b = format!("{prefix}:b");
+        let gone = format!("{prefix}:gone");
+        session.set(None, &a, "1").unwrap();
+        session.set(None, &b, "2").unwrap();
+
+        // The delete counts every existing key of the one DEL; an empty
+        // set short-circuits without touching the connection.
+        assert_eq!(session.del(None, &[a.clone(), b.clone(), gone.clone()]).unwrap(), 2);
+        assert_eq!(session.del(None, &[]).unwrap(), 0);
+
+        // EXPIRE branch — the bounded TTL is the label's input.
+        session.set(None, &a, "1").unwrap();
+        let ttl = session.set_ttl(None, &a, 120).unwrap();
+        assert!(
+            matches!(ttl, Ttl::Seconds { seconds } if (1..=120).contains(&seconds)),
+            "expected a bounded TTL, got {ttl:?}"
+        );
+
+        // PERSIST branch — 0 clears the expiry (the label then reads
+        // "No expiry", never -1's magic number).
+        assert_eq!(session.set_ttl(None, &a, 0).unwrap(), Ttl::NoExpiry);
+
+        // A TTL edit on a missing key still answers (-2 → Absent).
+        assert_eq!(session.set_ttl(None, &gone, 30).unwrap(), Ttl::Absent);
+
+        let _ = session.del(None, &[a, b]);
+        session.disconnect().unwrap();
     }
 }
