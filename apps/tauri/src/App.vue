@@ -29,6 +29,7 @@ import {
   withThemeFade,
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
+import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
   extPaletteCommands,
@@ -825,32 +826,22 @@ const commands = computed<AppCommand[]>(() =>
 
 /** #2466: an open dialog owns the keyboard — mod keys behind it stacked
  * a second overlay (two focus traps eating Arrow/Enter) and re-entering
- * the connection dialogs clobbered the folder id they captured (#2253). */
-const dialogOpen = computed(
-  () =>
-    prefsOpen.value ||
-    themeStudioOpen.value ||
-    paletteOpen.value ||
-    pickerOpen.value ||
-    switcherOpen.value ||
-    tourOpen.value ||
-    aboutOpen.value ||
-    sduiSampleOpen.value ||
-    newFolderOpen.value ||
-    newConnectionOpen.value ||
-    newConnectionUrlOpen.value ||
-    extensionPanelId.value !== null ||
-    connections.reauthTarget != null ||
-    confirmStore.request != null ||
-    dmlPreview.request != null,
-);
+ * the connection dialogs clobbered the folder id they captured (#2253).
+ * #2543: single-sourced from useFocusTrap's open-trap registry — every
+ * overlay this gate used to enumerate registers a trap there, so this and
+ * ConnectionHome's workspace-hotkey gate read the SAME counter and can
+ * never disagree (the registry also covers dialogs the old enumeration
+ * missed: DDL, SQL history, cell inspector, ERD prompt, Mongo dialogs). */
+function dialogOpen() {
+  return anyTrapOpen();
+}
 
 function onKeydown(e: KeyboardEvent) {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod) return;
   // #2466: early return while any dialog is open — the hotkeys below
   // target the workspace, not the dialog stack.
-  if (dialogOpen.value) return;
+  if (dialogOpen()) return;
   const key = e.key.toLowerCase();
   if (key === "b") {
     e.preventDefault();

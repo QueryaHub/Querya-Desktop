@@ -1,4 +1,4 @@
-import { nextTick, onUnmounted, watch, type Ref } from "vue";
+import { nextTick, onUnmounted, ref, watch, type Ref } from "vue";
 
 const FOCUSABLE = [
   "a[href]",
@@ -16,13 +16,15 @@ function focusablesIn(root: HTMLElement): HTMLElement[] {
 }
 
 /** #2543: how many traps are open right now — every overlay/palette/
- * switcher registers through useFocusTrap, so workspace hotkeys (and
- * anything else listening on window) gate on this instead of re-enumerating
- * the dialog stack (the keyboard-ownership rule of App.vue's #2466 gate). */
-let openTraps = 0;
+ * switcher registers through useFocusTrap, so window-level hotkeys gate on
+ * this single registry instead of re-enumerating the dialog stack (the
+ * keyboard-ownership rule of App.vue's #2466 gate, which reads the same
+ * counter and can never disagree). A `ref` so consumers' computeds stay
+ * reactive. */
+const openTraps = ref(0);
 
 export function anyTrapOpen() {
-  return openTraps > 0;
+  return openTraps.value > 0;
 }
 
 /**
@@ -86,7 +88,7 @@ export function useFocusTrap(
             ? document.activeElement
             : null;
         trapped = true;
-        openTraps += 1;
+        openTraps.value += 1;
         window.addEventListener("keydown", onKeydown);
         void nextTick(() => {
           const root = overlayRef.value;
@@ -98,7 +100,7 @@ export function useFocusTrap(
       } else {
         if (trapped) {
           trapped = false;
-          openTraps -= 1;
+          openTraps.value -= 1;
         }
         window.removeEventListener("keydown", onKeydown);
         const target = previous;
@@ -114,7 +116,7 @@ export function useFocusTrap(
   onUnmounted(() => {
     if (trapped) {
       trapped = false;
-      openTraps -= 1;
+      openTraps.value -= 1;
     }
     window.removeEventListener("keydown", onKeydown);
   });
