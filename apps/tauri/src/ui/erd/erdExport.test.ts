@@ -1,0 +1,320 @@
+//! #2094: the export writers — the Mermaid/DBML ports against the Flutter
+//! fixtures' shape, the SVG writer's structure, the color blend and the
+//! hand-written PDF (plan fit + byte layout).
+import { describe, expect, it } from "vitest";
+import type { ErdSchema } from "../../api/connection";
+import {
+  PDF_A4,
+  PDF_A3,
+  buildJpegPdf,
+  jpegBytesFromDataUrl,
+  mixColor,
+  pdfPagePlanFit,
+  toDbml,
+  toMermaid,
+  toSvg,
+} from "./erdExport";
+
+const fixture: ErdSchema = {
+  tables: [
+    {
+      name: "users",
+      columns: [
+        {
+          name: "id",
+          dataType: "INTEGER",
+          isPrimaryKey: true,
+          isForeignKey: false,
+          isNullable: false,
+        },
+      ],
+    },
+    {
+      name: "orders",
+      columns: [
+        {
+          name: "id",
+          dataType: "INTEGER",
+          isPrimaryKey: true,
+          isForeignKey: false,
+          isNullable: false,
+        },
+        {
+          name: "user_id",
+          dataType: "INTEGER",
+          isPrimaryKey: false,
+          isForeignKey: true,
+          isNullable: false,
+        },
+      ],
+    },
+  ],
+  relations: [
+    {
+      fromTable: "orders",
+      fromColumn: "user_id",
+      toTable: "users",
+      toColumn: "id",
+    },
+  ],
+};
+
+const POSITIONS = new Map([
+  ["users", { x: 0, y: 0 }],
+  ["orders", { x: 600, y: 300 }],
+]);
+
+describe("toMermaid", () => {
+  it("writes the erDiagram with PK/FK keys and the cardinality relation", () => {
+    const out = toMermaid(fixture);
+    expect(out.startsWith("erDiagram\n")).toBe(true);
+    expect(out).toContain("  users {\n    INTEGER id PK\n  }");
+    expect(out).toContain("  orders {\n    INTEGER id PK\n    INTEGER user_id FK\n  }");
+    // A nullable FK column is zero-or-many; the label is the FK column.
+    const nullable: ErdSchema = {
+      ...fixture,
+      relations: [
+        { ...fixture.relations[0]!, optional: true },
+      ],
+    };
+    expect(toMermaid(nullable)).toContain('  users ||--o{ orders : "user_id"');
+  });
+
+  it("uses one-or-many when the FK column is not nullable", () => {
+    expect(toMermaid(fixture)).toContain("  users ||--|{ orders : \"user_id\"");
+  });
+
+  it("falls back to `unknown` for an empty type and `_` for an empty name", () => {
+    const odd: ErdSchema = {
+      tables: [
+        {
+          name: "",
+          columns: [
+            { name: "c", dataType: "  ", isPrimaryKey: false, isForeignKey: false, isNullable: true },
+          ],
+        },
+      ],
+      relations: [],
+    };
+    const out = toMermaid(odd);
+    expect(out).toContain("  _ {");
+    expect(out).toContain("    unknown c");
+  });
+});
+
+describe("toDbml", () => {
+  it("writes tables with pk/not-null/increment/unique/default attrs", () => {
+    const out = toDbml(fixture);
+    expect(out.startsWith("// Exported from Querya\n")).toBe(true);
+    expect(out).toContain('Table "users" {\n  "id" INTEGER [pk]\n}');
+    expect(out).toContain('"user_id" INTEGER [not null]');
+
+    const rich: ErdSchema = {
+      tables: [
+        {
+          name: "t",
+          columns: [
+            { name: "id", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false, isIdentity: true },
+            { name: "code", dataType: "VARCHAR(8)", isPrimaryKey: false, isForeignKey: false, isNullable: false, isUnique: true, defaultValue: "'A'::bpchar" },
+          ],
+        },
+      ],
+      relations: [],
+    };
+    const richOut = toDbml(rich);
+    expect(richOut).toContain('"id" INTEGER [pk, increment]');
+    expect(richOut).toContain('"code" VARCHAR(8) [not null, unique, default: \'A\']');
+  });
+
+  it("quotes multi-word types, splits schema.table and writes Refs", () => {
+    const out = toDbml({
+      tables: [
+        {
+          name: "sales.orders",
+          columns: [
+            { name: "id", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+            { name: "at", dataType: "timestamp with time zone", isPrimaryKey: false, isForeignKey: false, isNullable: true },
+          ],
+        },
+        {
+          name: "sales.users",
+          columns: [
+            { name: "id", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+          ],
+        },
+      ],
+      relations: [
+        { fromTable: "sales.orders", fromColumn: "id", toTable: "sales.users", toColumn: "id", oneToOne: true },
+      ],
+    });
+    expect(out).toContain('Table "sales"."orders" {');
+    expect(out).toContain('"at" "timestamp with time zone"');
+    expect(out).toContain('Ref: "sales"."orders"."id" - "sales"."users"."id"');
+  });
+
+  it("puts a composite primary key in an indexes block", () => {
+    const out = toDbml({
+      tables: [
+        {
+          name: "pair",
+          columns: [
+            { name: "a", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+            { name: "b", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+          ],
+        },
+      ],
+      relations: [],
+    });
+    expect(out).toContain('indexes {\n    ("a", "b") [pk]\n  }');
+    expect(out).not.toContain("[pk, not null]");
+    expect(out).toContain('"a" INTEGER [not null]');
+  });
+
+  it("carries the header colors as settings", () => {
+    const out = toDbml(fixture, { headerColors: { orders: "#2eb88a" } });
+    expect(out).toContain('Table "orders" [headercolor: #2eb88a] {');
+    expect(out).toContain('Table "users" {');
+  });
+});
+
+describe("toSvg", () => {
+  it("draws a card per table at the given positions", () => {
+    const svg = toSvg(fixture, { positions: POSITIONS });
+    expect(svg.startsWith("<svg")).toBe(true);
+    // Content bounds + the 24px margin: orders sits at (600, 300).
+    expect(svg).toContain('viewBox="-24.0 -24.0');
+    expect(svg).toContain(">users</text>");
+    expect(svg).toContain(">orders</text>");
+    // The card rect of users starts at its position.
+    expect(svg).toContain(`<rect x="0.0" y="0.0"`);
+    // PK pill on the key row.
+    expect(svg).toContain(">PK</text>");
+  });
+
+  it("routes one edge per relation with crow's feet and labels", () => {
+    const svg = toSvg(fixture, { positions: POSITIONS });
+    expect(svg).toContain('class="erd-edge"');
+    expect(svg).toContain("<title>orders.user_id → users.id</title>");
+    // crow's foot (3 prongs) + the non-optional bar + the referenced bar.
+    const lines = svg.match(/<line /g) ?? [];
+    expect(lines).toHaveLength(5);
+    expect(svg).toContain(">*</text>");
+    expect(svg).toContain(">1</text>");
+  });
+
+  it("marks the optional end with the circle and a one-to-one with a bar", () => {
+    const opt = toSvg(
+      {
+        ...fixture,
+        relations: [{ ...fixture.relations[0]!, optional: true }],
+      },
+      { positions: POSITIONS },
+    );
+    expect(opt).toContain("<circle");
+    const oneToOne = toSvg(
+      {
+        ...fixture,
+        relations: [
+          { fromTable: "orders", fromColumn: "user_id", toTable: "users", toColumn: "id", oneToOne: true, optional: false },
+        ],
+      },
+      { positions: POSITIONS },
+    );
+    expect(oneToOne).not.toContain("<circle");
+    // one-to-one: bar at the FK end instead of the foot — 2 bars + 1 bar.
+    expect((oneToOne.match(/<line /g) ?? []).length).toBe(3);
+  });
+
+  it("skips relations whose cards have no position and ellipsizes long names", () => {
+    const svg = toSvg(fixture, { positions: new Map([["users", { x: 0, y: 0 }]]) });
+    expect(svg).not.toContain("erd-edge");
+    const longName = "x".repeat(80);
+    const out = toSvg(
+      {
+        tables: [
+          {
+            name: longName,
+            columns: [
+              { name: "id", dataType: "INTEGER", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+            ],
+          },
+        ],
+        relations: [],
+      },
+      { positions: new Map([[longName, { x: 0, y: 0 }]]) },
+    );
+    expect(out).toContain("…</text>");
+  });
+});
+
+describe("mixColor", () => {
+  it("blends hex, short hex and rgb() inputs", () => {
+    expect(mixColor("#000000", "#ffffff", 0.5)).toBe("#808080");
+    expect(mixColor("#fff", "#000", 0)).toBe("#000000");
+    expect(mixColor("rgb(255, 0, 0)", "#0000ff", 0.25)).toBe("#4000bf");
+  });
+
+  it("falls back to the second color when a side does not parse", () => {
+    expect(mixColor("oklch(0.5 0.1 200)", "#123456", 0.5)).toBe("#123456");
+  });
+});
+
+describe("pdfPagePlanFit", () => {
+  it("keeps portrait content on the portrait page, fitted and centred", () => {
+    const plan = pdfPagePlanFit(400, 800, PDF_A4);
+    expect(plan.pageWidth).toBeCloseTo(595.28);
+    expect(plan.pageHeight).toBeCloseTo(841.89);
+    const s = (841.89 - 56) / 800;
+    expect(plan.drawWidth).toBeCloseTo(400 * s);
+    expect(plan.drawHeight).toBeCloseTo(800 * s);
+    expect(plan.x).toBeCloseTo((595.28 - plan.drawWidth) / 2);
+    expect(plan.y).toBeCloseTo((841.89 - plan.drawHeight) / 2);
+  });
+
+  it("rotates the page for landscape content", () => {
+    const plan = pdfPagePlanFit(800, 400, PDF_A4);
+    expect(plan.pageWidth).toBeCloseTo(841.89);
+    expect(plan.pageHeight).toBeCloseTo(595.28);
+  });
+
+  it("uses the A3 sheet when asked", () => {
+    const plan = pdfPagePlanFit(600, 800, PDF_A3);
+    expect(plan.pageWidth).toBeCloseTo(841.89);
+    expect(plan.pageHeight).toBeCloseTo(1190.55);
+  });
+});
+
+describe("buildJpegPdf", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 1, 2, 3]);
+  const plan = pdfPagePlanFit(1000, 800, PDF_A4);
+  const bytes = buildJpegPdf(jpeg, 1000, 800, plan);
+  const text = new TextDecoder().decode(bytes);
+
+  it("writes a parseable one-page PDF", () => {
+    expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(text).toContain("/MediaBox [0 0 841.89 595.28]");
+    // The JPEG stream embeds verbatim under DCTDecode with its own length.
+    expect(text).toContain("/Filter /DCTDecode");
+    expect(text).toContain(`/Length ${jpeg.length} >>`);
+    expect(text).toContain("/Im0 Do Q");
+  });
+
+  it("points the xref at every object header", () => {
+    const offsets = [...text.matchAll(/(\d{10}) 00000 n /g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(offsets).toHaveLength(5);
+    for (const o of offsets) {
+      expect(text.slice(o)).toMatch(/^\d+ 0 obj\n/);
+    }
+    const startxref = Number(/startxref\n(\d+)/.exec(text)![1]);
+    expect(text.slice(startxref)).toMatch(/^xref\n0 6\n/);
+  });
+
+  it("round-trips a data URL", () => {
+    const b64 = "AAECAwQF";
+    const back = jpegBytesFromDataUrl(`data:image/jpeg;base64,${b64}`);
+    expect([...back]).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+});

@@ -55,7 +55,7 @@ use commands::{
     redis_keyspace, redis_ping, redis_read_key, redis_scan, redis_scan_page, redis_set,
     ssh_tunnel_close, ssh_tunnel_list,
     ssh_tunnel_open, themes_copy, themes_dir, themes_install_url, themes_list, themes_read,
-    write_text_file,
+    write_bytes_file, write_text_file,
 };
 use updates::update_check;
 
@@ -246,6 +246,7 @@ pub fn run() {
             themes_install_url,
             themes_dir,
             write_text_file,
+            write_bytes_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
