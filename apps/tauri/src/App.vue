@@ -21,6 +21,7 @@ import { useQueryResultStore } from "./stores/queryResult";
 import { useGridStagingStore } from "./stores/gridStaging";
 import type { ResultExportFormat } from "./commands/exportFormat";
 import { useGridExport } from "./ui/gridExport";
+import { splitStatements } from "./ui/sqlStatementSplitter";
 import { useGridFilterStore } from "./stores/gridFilter";
 import {
   applyTheme,
@@ -722,9 +723,36 @@ function onShowData() {
   nav.objectTab = "data";
 }
 
+/** #2590: the palette's Execute Query — the Flutter `invokeExecute()`
+ * whole-script parity. Split the tab's text first: a multi-statement script
+ * goes through `runScript` (the statement at a time loop, k-of-n), because
+ * the drivers only prepare a single statement — pg rejects the whole text
+ * with «cannot insert multiple commands into a prepared statement» and
+ * rusqlite silently drops everything after the first statement. Single
+ * text keeps the one-shot `run` path untouched.
+ * shortcut: no statement-at-caret mode here — the palette always runs the
+ * whole scope, like Flutter; the editor's Ctrl/Cmd+Enter covers the caret. */
 function onExecuteQuery() {
   const id = workspace.activeId;
-  void queryResult.run(id ? workspace.sqlFor(id) : "");
+  const text = id ? workspace.sqlFor(id) : "";
+  const conn = nav.selectedConnectionId
+    ? connections.byId.get(nav.selectedConnectionId)
+    : null;
+  const backslashEscapes = conn?.driver === "mysql";
+  const spans = splitStatements(text, backslashEscapes);
+  if (spans.length === 0) {
+    void queryResult.run(text); // the store reports "SQL is empty"
+    return;
+  }
+  const statements = spans.map((s) => ({
+    sql: text.slice(s.start, s.end),
+    line: s.line,
+  }));
+  if (statements.length === 1) {
+    void queryResult.run(statements[0].sql);
+    return;
+  }
+  void queryResult.runScript(statements, text);
 }
 
 function onNewQueryTab() {
