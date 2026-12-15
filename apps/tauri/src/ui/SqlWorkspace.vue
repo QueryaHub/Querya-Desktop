@@ -110,7 +110,11 @@ async function onRun(mode: SqlRunMode = "script") {
   // Flutter workspace collapses the caret onto it (generic_sql_workspace's
   // `selection = collapsed(offset: at)`).
   const failedAt = await query.runScript(statements, text);
-  if (failedAt != null) editorRef.value?.reveal(failedAt);
+  // #2078: the offset indexes the RUN-START document — a tab swapped or
+  // edited mid-run would misplace the caret, so reveal only on a match.
+  if (failedAt != null && editorRef.value?.getRunScope().text === text) {
+    editorRef.value.reveal(failedAt);
+  }
 }
 
 /* #2036: the cancel control — the store sets the backend cancel flag and

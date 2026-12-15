@@ -602,7 +602,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           const death = await connections.surfaceTunnelDeath(id);
           if (isCurrent(gen) && death) error.value = death;
           status.setError(error.value);
-          // #2078: the host collapses the caret onto the failed statement.
+          // #2078: the host collapses the caret onto the failed statement —
+          // but a run superseded during the tunnel-death await must not
+          // drive the editor.
+          if (!isCurrent(gen)) return null;
           return stmt.offset ?? null;
         }
         // A mid-stream error event (#2116/#2540) resolves the promise —
@@ -611,6 +614,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           const death = await connections.surfaceTunnelDeath(id);
           if (isCurrent(gen) && death) error.value = death;
           status.setError(error.value);
+          if (!isCurrent(gen)) return null;
           return stmt.offset ?? null;
         }
         if (affectedRows.value != null) {
