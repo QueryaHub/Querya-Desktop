@@ -21,6 +21,7 @@ import { useGridExport } from "./gridExport";
 import type { ResultExportFormat } from "../commands/exportFormat";
 import GridFilterBar from "./GridFilterBar.vue";
 import GridCalcBar from "./GridCalcBar.vue";
+import CellInspectorDialog from "./CellInspectorDialog.vue";
 import {
   computeGridCalcStats,
   emptyGridCalcStats,
@@ -85,6 +86,8 @@ function onSortHeaderClicked(col: number) {
 watch(columns, () => {
   sortColumn.value = null;
   sortOrder.value = "ascending";
+  // #2086: the open inspector's cell coordinates go stale with the buffer.
+  inspecting.value = null;
 });
 
 /* #2082: the grid's right-click export/copy menu — the copy-as + export
@@ -156,6 +159,26 @@ function onCellClicked(row: number) {
   staging.selectedRowIndex = modelRow(row);
 }
 
+/* #2086: the cell inspector — Space / Enter / double click on a cell opens
+   the formatted view (Flutter grid_view_builder's Space/Ctrl+I parity) with
+   the grid row remembered; the raw value is read from the sorted display
+   row, the title's row number from the model row (staging coordinates). */
+const inspecting = ref<{ gridRow: number; col: number } | null>(null);
+
+function onCellInspect(gridRow: number, col: number) {
+  inspecting.value = { gridRow, col };
+}
+
+const inspectCell = computed(() => {
+  const ins = inspecting.value;
+  if (ins === null) return null;
+  return {
+    columnName: columns.value[ins.col] ?? "",
+    rowIndex: modelRow(ins.gridRow),
+    value: sortedView.value.rows[ins.gridRow]?.[ins.col] ?? null,
+  };
+});
+
 /* #2083: the selection calc bar — aggregates recompute after a short
    pause (Flutter kSelectionStatsDebounce, 60ms), so a drag does not run
    the maths on every selection step. */
@@ -193,6 +216,7 @@ function render() {
       rowStatus: (r) => staging.rowStatus(modelRow(r)),
       onCellEdited,
       onRowActivated: onCellClicked,
+      onCellInspect,
       onSelectionValuesChanged,
     }),
   );
@@ -318,6 +342,15 @@ onBeforeUnmount(() => {
       :items="ctxItems"
       @close="ctx.open = false"
       @select="onCtxSelect"
+    />
+    <!-- #2086: the per-cell inspector (Flutter grid_cell_popover_inspector
+         parity) — opens on cell activation, closes on Close/Escape/scrim. -->
+    <CellInspectorDialog
+      :open="inspecting !== null"
+      :column-name="inspectCell?.columnName ?? ''"
+      :row-index="inspectCell?.rowIndex ?? null"
+      :value="inspectCell?.value ?? null"
+      @close="inspecting = null"
     />
   </div>
 </template>
