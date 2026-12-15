@@ -1530,8 +1530,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   padding: 16px 16px 12px 20px;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--q-border) 28%, transparent);
+  border-bottom: 1px solid var(--q-border-hairline);
   flex: 0 0 auto;
 }
 
@@ -1559,7 +1558,7 @@ onUnmounted(() => {
   margin-left: 20px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--q-muted-foreground) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--q-border) 25%, transparent);
+  border: 1px solid var(--q-border-hairline);
 }
 
 .search-wrap.active {
@@ -1615,8 +1614,7 @@ onUnmounted(() => {
 .rail {
   overflow: auto;
   padding: 10px 8px;
-  border-right: 1px solid
-    color-mix(in srgb, var(--q-border) 28%, transparent);
+  border-right: 1px solid var(--q-border-hairline);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1763,7 +1761,7 @@ onUnmounted(() => {
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1783,7 +1781,7 @@ onUnmounted(() => {
   margin: 12px 0;
   padding: 14px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 6%, transparent);
 }
 
@@ -1845,7 +1843,7 @@ onUnmounted(() => {
 
 .url-install input {
   height: var(--q-control-h-lg);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1919,7 +1917,7 @@ onUnmounted(() => {
 .theme-row-badge {
   font-size: 11px;
   color: var(--q-muted-foreground);
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   border-radius: 999px;
   padding: 1px 8px;
   white-space: nowrap;
@@ -1968,7 +1966,7 @@ onUnmounted(() => {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -1979,8 +1977,7 @@ onUnmounted(() => {
   gap: 16px;
   align-items: center;
   padding: 10px 12px;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--q-border) 40%, transparent);
+  border-bottom: 1px solid var(--q-border-strong);
 }
 
 .sc-row:last-child {
@@ -2013,7 +2010,7 @@ kbd {
   font-weight: 600;
   padding: 2px 6px;
   border-radius: 4px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 80%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
 }
 
@@ -2107,7 +2104,7 @@ kbd {
   align-items: flex-start;
   gap: 10px;
   padding: 8px 0;
-  border-top: 1px solid color-mix(in srgb, var(--q-border) 55%, transparent);
+  border-top: 1px solid var(--q-border-strong);
 }
 
 .activity-row--first {
@@ -2209,8 +2206,7 @@ kbd {
   justify-content: space-between;
   gap: 16px;
   padding: 12px 16px 14px 20px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--q-border) 28%, transparent);
+  border-top: 1px solid var(--q-border-hairline);
 }
 
 .foot-hint {

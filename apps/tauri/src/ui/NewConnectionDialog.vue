@@ -1870,7 +1870,7 @@ h2 {
   gap: 8px;
   padding: 0 12px;
   border-radius: var(--q-radius-control);
-  border: 1px solid color-mix(in srgb, var(--q-border) 55%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
 }
 
@@ -1919,7 +1919,7 @@ h2 {
 .filter select {
   height: var(--q-control-h-lg);
   border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;
@@ -1968,7 +1968,7 @@ h2 {
   min-height: 138px;
   padding: 10px 8px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 35%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
   color: var(--q-foreground);
   cursor: pointer;
@@ -2092,7 +2092,7 @@ h2 {
 .form-body label select {
   height: 36px;
   border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;
@@ -2148,7 +2148,7 @@ footer {
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 24px;
-  border-top: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  border-top: 1px solid var(--q-border-hairline);
 }
 
 </style>

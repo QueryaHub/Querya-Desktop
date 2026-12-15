@@ -505,12 +505,7 @@ select {
   max-width: 160px;
   padding: 3px 6px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
 }

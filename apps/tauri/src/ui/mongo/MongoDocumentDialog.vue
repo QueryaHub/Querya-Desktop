@@ -162,7 +162,7 @@ h2 {
   min-height: 200px;
   resize: vertical;
   border-radius: 6px;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 10px;

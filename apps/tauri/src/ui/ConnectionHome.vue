@@ -720,12 +720,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   gap: 8px;
   flex-wrap: wrap;
   padding: 12px 14px 8px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
 
@@ -751,12 +746,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   display: flex;
   gap: 2px;
   padding: 6px 10px 0;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
 
@@ -899,7 +889,7 @@ h1 {
   padding: 12px 16px;
   border-radius: 10px;
   background: var(--q-card);
-  border: 1px solid color-mix(in srgb, var(--q-border) 50%, transparent);
+  border: 1px solid var(--q-border-strong);
 }
 
 .chip-ico {
@@ -945,7 +935,7 @@ h1 {
   padding: 20px;
   border-radius: 12px;
   background: var(--q-card);
-  border: 1px solid color-mix(in srgb, var(--q-border) 50%, transparent);
+  border: 1px solid var(--q-border-strong);
 }
 
 .stats-h {
@@ -972,7 +962,7 @@ h1 {
   gap: 12px;
   font-size: 12px;
   padding: 4px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  border-bottom: 1px solid var(--q-border-hairline);
 }
 
 .stats-grid dt {
@@ -1002,13 +992,13 @@ h1 {
   font-weight: 600;
   color: var(--q-muted-foreground);
   padding: 6px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 60%, transparent);
+  border-bottom: 1px solid var(--q-border-strong);
   white-space: nowrap;
 }
 
 .stats-table td {
   padding: 6px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  border-bottom: 1px solid var(--q-border-hairline);
   color: var(--q-foreground);
 }
 
@@ -1022,7 +1012,7 @@ h1 {
   padding: 20px;
   border-radius: 12px;
   background: var(--q-card);
-  border: 1px solid color-mix(in srgb, var(--q-border) 50%, transparent);
+  border: 1px solid var(--q-border-strong);
 }
 
 .card-head {
@@ -1074,7 +1064,7 @@ h1 {
   gap: 6px;
   padding: 6px 10px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  border: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-muted) 40%, transparent);
   color: var(--q-foreground);
   font: inherit;

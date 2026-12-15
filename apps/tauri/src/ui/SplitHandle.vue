@@ -30,11 +30,7 @@ const emit = defineEmits<{
   content: "";
   position: absolute;
   inset: 0 2px;
-  background: color-mix(
-    in srgb,
-    var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-    transparent
-  );
+  background: var(--q-border-hairline);
   transition: background var(--q-motion-fast) var(--q-motion-ease);
 }
 

@@ -120,12 +120,7 @@ function badgeColor(b: string): string {
 .erd-table {
   width: 100%;
   background: var(--q-card);
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100% + 40%),
-      transparent
-    );
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-md);
   box-shadow: var(--q-shadow-sm);
   color: var(--q-card-foreground);
@@ -144,12 +139,7 @@ function badgeColor(b: string): string {
   height: 34px;
   padding: 0 10px;
   /* background comes from headStyle — the palette slot @ 0.10. */
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   font-weight: 600;
   font-size: 13px;
 }

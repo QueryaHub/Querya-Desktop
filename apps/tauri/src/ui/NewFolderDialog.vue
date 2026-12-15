@@ -127,7 +127,7 @@ h2 {
 .field input {
   height: 32px;
   border-radius: 6px;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 10px;

@@ -84,7 +84,7 @@ function onKey(e: KeyboardEvent) {
   width: 260px;
   padding: 8px;
   background: var(--q-surface);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
   box-shadow: var(--q-shadow-sm);
 }
@@ -95,7 +95,7 @@ function onKey(e: KeyboardEvent) {
   font-size: 12px;
   color: var(--q-foreground);
   background: var(--q-surface);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
   padding: 6px 9px;
 }
@@ -133,10 +133,6 @@ function onKey(e: KeyboardEvent) {
 }
 
 .row:hover {
-  background: color-mix(
-    in srgb,
-    var(--q-primary) calc(var(--q-hairline-alpha) * 100% + 8%),
-    transparent
-  );
+  background: color-mix(in srgb, var(--q-primary) 30%, transparent);
 }
 </style>

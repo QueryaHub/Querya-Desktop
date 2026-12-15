@@ -27,7 +27,20 @@
   /* Sidebar widths are owned by stores/shell.ts (SIDEBAR_*); this is the
    * CSS floor ConnectionsPanel clamps to (#2058). */
   --q-sidebar-min: 180px;
-  --q-hairline-alpha: 0.22;
+  /* Border & line scale (#2635) — one intensity scale over the per-theme
+     --q-border for every rule, guide and control outline. Retires the
+     scattered color-mix alphas (15–80%) and the #2063 0.22/0.28 pair;
+     widths stay 1px everywhere (the scale varies intensity, never
+     thickness). Deliberately OUTSIDE the scale: --q-glass-border (glass
+     material, waves 1/2a), full-strength --q-border (Flutter borderSubtle
+     parity, e.g. .q-btn--secondary) and the Glide canvas cell lines
+     (queryaGlideTheme.ts reads --q-border directly). */
+  --q-border-guide: color-mix(in srgb, var(--q-border) 15%, transparent);
+  --q-border-hairline: color-mix(in srgb, var(--q-border) 22%, transparent);
+  --q-border-strong: color-mix(in srgb, var(--q-border) 55%, transparent);
+  /* Focus ring (#2632/#2635): the one outline language for controls
+     (querya_button.dart draws a 2px ring on the ring color, inset). */
+  --q-focus-ring: 2px solid var(--q-ring);
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
@@ -85,8 +98,9 @@
   --q-tree-row-h: 28px; /* kConnectionTreeRowExtent — fixed row extent */
   --q-tree-guide-inset: 8px; /* QueryaTreeTokens.guideInset */
 
-  /* Indent guides: 1px lines on borderSubtle @ guideAlpha (0.15). */
-  --q-tree-guide: color-mix(in srgb, var(--q-border) 15%, transparent);
+  /* Indent guides: 1px lines on the border-guide scale step (#2635;
+     was borderSubtle @ guideAlpha 0.15 — same value, now shared). */
+  --q-tree-guide: var(--q-border-guide);
 
   /* Row states: InkWell hover primary@0.07; _selectionChrome selected
    * fill primary@0.12 + 1px border primary@0.35 on radius 4; keyboard

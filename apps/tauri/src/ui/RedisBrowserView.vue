@@ -958,12 +958,7 @@ watch(showCli, (open) => {
   padding: 0 10px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--q-foreground) 5%, transparent);
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
 }
 
 .crumb-ico {
@@ -1093,12 +1088,7 @@ watch(showCli, (open) => {
   text-align: center;
   padding: 3px 4px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
@@ -1129,12 +1119,7 @@ watch(showCli, (open) => {
   font-size: 12px;
   padding: 4px 8px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
@@ -1239,12 +1224,7 @@ watch(showCli, (open) => {
   font-size: 11px;
   padding: 3px 6px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
@@ -1282,12 +1262,7 @@ watch(showCli, (open) => {
   font-family: var(--q-font-mono);
   padding: 10px;
   border-radius: 6px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
 }
@@ -1309,12 +1284,7 @@ th,
 td {
   text-align: left;
   padding: 6px 8px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   vertical-align: top;
   word-break: break-word;
 }
@@ -1338,12 +1308,7 @@ th {
 
 .members li {
   padding: 5px 4px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 50%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-guide);
 }
 
 .idx {
@@ -1477,12 +1442,7 @@ th {
   font-family: var(--q-font-mono);
   padding: 4px 8px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
