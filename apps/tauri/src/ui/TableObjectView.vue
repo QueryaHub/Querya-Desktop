@@ -170,9 +170,10 @@ async function resolvePrimaryKeys(
 ): Promise<{ pks: string[]; error: string | null }> {
   // #2403 (supersedes #2130's propagation): the schema error is
   // non-blocking — Flutter ExtensionTableView.loadSchema parity. The
-  // describe ride'сит db.getTableSchema в режиме «err-is-answer»: a
-  // driver without the method answers an error, and the table still
-  // loads with PK=[] + the recommended-methods fallback below. The
+  // schema ride (dbDescribeObject / dbListColumns) runs in
+  // "error-is-answer" mode: a driver without the method answers an
+  // error, and the table still loads with PK=[] + the recommended-
+  // methods fallback below. The
   // degraded [] vs a genuinely PK-less table is the notice's job (the
   // schemaError state), exactly like Flutter's `_primaryKeys = const []`
   // + `TableDataSchemaInfo(schemaError:)` degradation.

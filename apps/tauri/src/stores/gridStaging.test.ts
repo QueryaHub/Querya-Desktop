@@ -231,4 +231,40 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     expect(await store.applyChangesReviewed()).toBeNull();
     expect(useDmlPreviewStore().request).toBeNull();
   });
+
+  /// #2471: a failed apply's error must not outlive the edit that would
+  /// change the outcome — setCell / addRow / toggleDeleteSelected / a
+  /// resolved PK target all retire it.
+  it("edits retire a stale apply error", async () => {
+    applyFails = true;
+    const store = dirtyStore();
+    expect(await store.applyChanges()).toBeNull();
+    expect(store.applyError).toContain("apply exploded");
+
+    store.setCell(0, 1, "C");
+    expect(store.applyError).toBeNull();
+
+    // The "Primary key required" path: a PK-less target fails the apply;
+    // adding a row retires the voice.
+    store.setTarget({
+      connectionId: "c1",
+      tableName: "users",
+      primaryKeys: [],
+    });
+    expect(await store.applyChanges()).toBeNull();
+    expect(store.applyError).toBe("Primary key required to save changes");
+    store.addRow();
+    expect(store.applyError).toBeNull();
+
+    store.setTarget({
+      connectionId: "c1",
+      tableName: "users",
+      primaryKeys: [],
+    });
+    expect(await store.applyChanges()).toBeNull();
+    store.selectedRowIndex = 0;
+    store.toggleDeleteSelected();
+    expect(store.applyError).toBeNull();
+    applyFails = false;
+  });
 });
