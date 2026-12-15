@@ -284,11 +284,14 @@ impl SandboxConsent {
             .unwrap_or(ConsentState::Fresh)
     }
 
-    /// #2563: park until the state leaves `Fresh` — a fresh unenforced
-    /// launch requests the dialog by moving to `Pending`; the caller
-    /// (the command layer) then settles it with `settle`. Returns the
-    /// settled state. The notify is enabled BEFORE the re-check so a
-    /// settle landing between the check and the enable is never missed.
+    /// #2563: park until the user SETTLES the dialog (Approved/Denied) —
+    /// `Pending` alone does not release the park: it only means a dialog
+    /// request is live (possibly this caller's own `request_dialog`,
+    /// which used to self-release the wait — #2581's first-launch bug).
+    /// The caller (the command layer, or `start`'s gate) settles it with
+    /// `settle`. Returns the settled state. The notify is enabled BEFORE
+    /// the re-check so a settle landing between the check and the enable
+    /// is never missed.
     pub async fn wait(&self) -> ConsentState {
         loop {
             // The notify future REGISTERS on `enable()` — before the
@@ -301,7 +304,10 @@ impl SandboxConsent {
             notified.as_mut().enable();
             let settled = {
                 let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                (*guard != ConsentState::Fresh).then(|| *guard)
+                match *guard {
+                    ConsentState::Approved | ConsentState::Denied => Some(*guard),
+                    ConsentState::Fresh | ConsentState::Pending => None,
+                }
             };
             if let Some(state) = settled {
                 return state;
@@ -776,6 +782,30 @@ impl ExtensionHost {
         self.consent.as_ref()
     }
 
+    /// #2581: request the consent dialog for `executable`'s launch
+    /// shape — the command-layer half of the handshake. Parses the
+    /// manifest beside the executable and, for a DIRECT launch of a
+    /// `network: none` manifest, parks the shared gate at `Pending` so
+    /// the UI settles it BEFORE `start` reads the gate (the first-launch
+    /// fix: `start`'s own `request_dialog` used to race the UI's
+    /// pre-start pending-check, and `wait` self-released on the Pending
+    /// `request_dialog` had just set). `false` = no dialog requested
+    /// (no gate, enforced sandbox, network wanted, or already moved).
+    pub fn request_consent(&self, executable: &Path) -> bool {
+        let Some(consent) = &self.consent else {
+            return false;
+        };
+        if sandbox::wraps_launch() {
+            return false;
+        }
+        let unenforced = ExtensionManifest::find_near(executable)
+            .ok()
+            .flatten()
+            .and_then(|(m, _)| m.sandbox)
+            .is_some_and(|sandbox| !sandbox.wants_network());
+        unenforced && consent.request_dialog()
+    }
+
     /// #2563: the gate's view — `true` when a dialog is live (the UI
     /// must show it); `false` when no gate is attached, the policy is
     /// enforced, or the user already settled it.
@@ -884,8 +914,16 @@ impl ExtensionHost {
         // enforce the policy — the consent gate decides whether the UI
         // already confirmed the launch shape (approve) or declined it
         // (the R1-R3 sandbox_note stays the only honesty signal). An
-        // enforced sandbox needs no consent; no gate attached (the
-        // driver path) proceeds untouched.
+        // enforced sandbox needs no consent. The gate itself is
+        // attached to the ONE shared ExtensionHost the driver session
+        // clones too (#2581: not a driver-path special case) — the
+        // driver path proceeds untouched only because driver
+        // manifests never declare `network: none`. #2581: the UI
+        // normally requested and settled the dialog BEFORE this start
+        // (the command layer's `request_consent`); the request+park
+        // below remains for racing starts and gate-less callers —
+        // `wait` then returns the state another start landed, not a
+        // fresh request's own Pending.
         let unenforced = !network && !sandbox::wraps_launch();
         if unenforced {
             if let Some(consent) = &self.consent {
@@ -1308,9 +1346,11 @@ mod tests {
         (dir, exe)
     }
 
-    /// #2563 positive: a DIRECT launch of a `network: none` manifest
-    /// parks on the consent gate until the UI settles it — and once the
-    /// gate says approved, the launch proceeds.
+    /// #2563/#2581 positive: the REAL first-launch sequence — the gate
+    /// starts `Fresh`, the command layer's `request_consent` (the UI's
+    /// pre-start check) parks it at `Pending`, and a `start` running in
+    /// that window PARKS on `wait` until the user settles: the child
+    /// never spawns before the decision. Approve → the launch proceeds.
     #[tokio::test]
     async fn an_unenforced_network_policy_asks_consent_before_launching() {
         let _guard = ENV_GUARD.get_or_init(|| Mutex::new(())).lock().await;
@@ -1320,8 +1360,22 @@ mod tests {
         let consent = Arc::new(SandboxConsent::default());
         let host = ExtensionHost::new().with_consent(Arc::clone(&consent));
 
-        let launching = tokio::spawn({
+        // #2581: the first launch begins on a FRESH gate — the
+        // pre-#2581 order read `consent_pending` here, saw false, and
+        // skipped the dialog entirely.
+        assert_eq!(consent.state(), ConsentState::Fresh);
+        assert!(
+            host.request_consent(&exe),
+            "the command layer must request the dialog for network:none"
+        );
+        assert_eq!(consent.state(), ConsentState::Pending);
+
+        // A start running while the dialog is unanswered PARKS — the
+        // `Pending` request_dialog moved to no longer self-releases the
+        // wait (#2581): the child stays spawned-less until settle.
+        let mut launching = tokio::spawn({
             let host = host.clone();
+            let exe = exe.clone();
             async move {
                 host.start(
                     "consent-1".to_string(),
@@ -1332,21 +1386,48 @@ mod tests {
                 .await
             }
         });
-        // The spawned start parks on the gate — poll until it requests
-        // the dialog (the UI would show it here).
-        let mut asked = false;
-        for _ in 0..100 {
-            if consent.state() == ConsentState::Pending {
-                asked = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(asked, "the direct launch must request the dialog");
+        let parked = tokio::time::timeout(Duration::from_millis(250), &mut launching)
+            .await
+            .is_err();
+        assert!(parked, "an unanswered gate must park the start");
+
+        // The UI settles — approve — and the parked start proceeds.
         consent.settle(true);
         let info = launching.await.expect("join").expect("start after consent");
         assert_eq!(info.extension_id, "querya.ext-echo");
         host.stop("consent-1").await.expect("stop");
+        let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2563 denied semantics: a declined dialog does NOT block the
+    /// launch — the noted fallback (spawn without network, the R1-R3
+    /// sandbox_note as the only honesty signal) still runs, and the gate
+    /// never re-asks.
+    #[tokio::test]
+    async fn a_denied_consent_launches_with_the_noted_fallback() {
+        let _guard = ENV_GUARD.get_or_init(|| Mutex::new(())).lock().await;
+        std::env::set_var("QUERYA_FORCE_NO_SANDBOX", "1");
+        std::env::set_var("QUERYA_FORCE_SANDBOX", "");
+        let (_dir, exe) = fixture_dir("querya-consent-deny", true);
+        let consent = Arc::new(SandboxConsent::default());
+        let host = ExtensionHost::new().with_consent(Arc::clone(&consent));
+
+        assert!(host.request_consent(&exe));
+        consent.settle(false);
+        let info = host
+            .start(
+                "consent-deny".to_string(),
+                exe.clone(),
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            )
+            .await
+            .expect("a denied launch still spawns (the noted fallback)");
+        assert_eq!(info.extension_id, "querya.ext-echo");
+        // Denied is final — a second start never re-asks.
+        assert!(!host.request_consent(&exe));
+        assert_eq!(consent.state(), ConsentState::Denied);
+        host.stop("consent-deny").await.expect("stop");
         let _ = std::fs::remove_dir_all(_dir);
     }
 
@@ -1366,6 +1447,9 @@ mod tests {
         let (_dir, exe) = fixture_dir("querya-consent-none", true);
         let consent = Arc::new(SandboxConsent::default());
         let host = ExtensionHost::new().with_consent(Arc::clone(&consent));
+        // #2581: the command-layer request is a no-op too — an enforced
+        // sandbox never asks, at either layer.
+        assert!(!host.request_consent(&exe));
         let info = host
             .start(
                 "consent-2".to_string(),
