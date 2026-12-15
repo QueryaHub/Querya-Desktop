@@ -12,7 +12,6 @@ import {
   dbDescribeObject,
   dbListColumns,
   dbObjectDdl,
-  formatConnectionError,
 } from "../api/connection";
 import {
   extDriverCapabilities,
@@ -97,7 +96,8 @@ async function openDdl() {
     ddlText.value = ddl;
     ddlOpen.value = true;
   } catch (err) {
-    status.setError(formatConnectionError(err));
+    // #2587: the row's tunnel death replaces the opaque driver error.
+    status.setError(await connections.surfaceDriverError(err, c.id));
   } finally {
     ddlLoading.value = false;
   }
@@ -183,7 +183,11 @@ async function resolvePrimaryKeys(
       : await dbListColumns(connectionId, tableName);
     return { pks: schema.primary_keys ?? [], error: null };
   } catch (err) {
-    return { pks: [], error: formatConnectionError(err) };
+    return {
+      pks: [],
+      // #2587: un-mark a row whose tunnel died mid schema-ride.
+      error: await connections.surfaceDriverError(err, connectionId),
+    };
   }
 }
 
@@ -355,7 +359,8 @@ async function loadTableData() {
     );
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
-    status.setError(formatConnectionError(err));
+    // #2587: un-mark a row whose tunnel died mid preview-run.
+    status.setError(await connections.surfaceDriverError(err, obj.connectionId));
   } finally {
     if (query.generation === gen) query.running = false;
   }
