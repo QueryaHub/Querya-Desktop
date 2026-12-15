@@ -408,7 +408,7 @@ mod tests {
             let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let sink = std::sync::Arc::clone(&events);
             session
-                .execute_streaming(sql, Some(10), move |ev| {
+                .execute_streaming(sql, Some(10), None, move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 })
