@@ -333,6 +333,14 @@ export function createBackend(overrides?: BackendOverrides) {
       case "db_disconnect":
         return undefined;
 
+      /* --- SQL history (#2081) — fire-and-forget record, list reads --- */
+      case "history_record":
+        return undefined;
+      case "history_list":
+        return [];
+      case "history_clear":
+        return undefined;
+
       /* --- the event system behind ExtensionsSection's listen() ------ */
       case "plugin:event|listen":
         return "e2e-event"; // the unlisten handle
