@@ -56,6 +56,12 @@ describe("GridGroupingsView (#2085)", () => {
     expect(wrapper.find('[data-testid="groupings-subgrid"]').exists()).toBe(false);
   });
 
+  it("counts a one-row group in the singular (#2600)", () => {
+    const wrapper = view({ rows: [["us", "alice", "10"]] });
+    const chip = wrapper.get('[data-testid="groupings-count-chip"]');
+    expect(chip.text()).toBe("1 row (100.0%)");
+  });
+
   it("expands and collapses a group's rows on header click", async () => {
     const wrapper = view();
     await wrapper

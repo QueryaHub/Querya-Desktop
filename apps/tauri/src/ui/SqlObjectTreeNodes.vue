@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import {
   type SelectedObject,
   isRelationObjectKind,
@@ -35,15 +35,6 @@ const tree = useObjectTreeStore();
 const conns = useConnectionsStore();
 
 const showAll = ref(false);
-/* C43: filterTree hands every tree a fresh array on any deep mutation, so
-   the cap used to collapse on unrelated loads. Reset it when the search
-   term changes instead — the moment the result set truly differs. */
-watch(
-  () => tree.peek(props.connectionId)?.filter ?? "",
-  () => {
-    showAll.value = false;
-  },
-);
 const capped = computed(() => capNodes(props.nodes, showAll.value));
 const hiddenCount = computed(() =>
   capped.value.hidden > 0 ? capped.value.hidden : 0,
@@ -53,18 +44,6 @@ const emit = defineEmits<{
   toggle: [node: TreeUiNode, e: MouseEvent];
   selectRelation: [node: TreeUiNode];
 }>();
-
-/**
- * Active search term. filterTree prunes non-matching branches, so an
- * expandable node that survives with zero loaded children is a group
- * filtered to empty — it renders the "No matching …" row instead
- * (Flutter pg_tree.dart:880-886).
- */
-const q = computed(
-  () =>
-    (tree.peek(props.connectionId)?.filter ?? "").trim().toLowerCase(),
-);
-
 
 function isSelectable(node: TreeUiNode): boolean {
   // C50: one predicate, owned by shellNav — the panel and this tree no
@@ -153,9 +132,7 @@ function glyphSize(node: TreeUiNode): number {
 }
 
 /** TreeLoadError Retry — back to idle, then re-fetch. The store action
- * resolves the ORIGINAL node by id: a filtered tree renders clones
- * (filterTree spreads), so mutating the rendered node here would leave
- * the store untouched and the retry invisible (#2063 review). */
+ * resolves the ORIGINAL node by id (#2063 review). */
 function retryChildren(node: TreeUiNode) {
   void tree.retryNode(props.connectionId, node.id);
 }
@@ -396,12 +373,6 @@ function settleKids(html: HTMLElement, done: () => void) {
           @toggle="(n, e) => emit('toggle', n, e)"
           @select-relation="(n) => emit('selectRelation', n)"
         />
-        <li
-          v-else-if="node.children.s === 'loaded' && q"
-          class="empty-filter-row"
-        >
-          No matching {{ node.name.toLowerCase() }}
-        </li>
         <li v-else-if="node.children.s === 'loaded'" class="empty-db-row">
           Database is empty
         </li>
@@ -701,21 +672,6 @@ function settleKids(html: HTMLElement, done: () => void) {
 
 .err-retry {
   margin-top: 6px; /* SizedBox(height: 6) before the Retry button */
-}
-
-/* "No matching …" — 12px muted (xSmall), top 4 / bottom 6, at the
- * leafList indent (pg_tree.dart:880-886 emptyFilterPadding;
- * querya_text.dart:18). Depth-aware: --depth is inherited from the
- * group's node, and +1 band puts the row exactly on the leaf list it
- * would have shown — 26px (leafList) at the first band. */
-.empty-filter-row {
-  padding: 4px 4px 6px
-    calc(
-      (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
-        var(--q-tree-indent)
-    );
-  font-size: 12px;
-  color: var(--q-muted-foreground);
 }
 
 /* "Database is empty" — 12px muted, left 12 / top 4 / bottom 4

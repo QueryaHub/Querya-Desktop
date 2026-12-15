@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, reactive, watch, type ComputedRef } from "vue";
+import { computed, reactive, watch } from "vue";
 import {
   dbListChildren,
   formatConnectionError,
@@ -27,7 +27,6 @@ type ConnTreeState = {
   roots: TreeUiNode[];
   loading: boolean;
   error: string | null;
-  filter: string;
   loaded: boolean;
 };
 
@@ -36,7 +35,6 @@ function emptyState(): ConnTreeState {
     roots: [],
     loading: false,
     error: null,
-    filter: "",
     loaded: false,
   };
 }
@@ -58,37 +56,6 @@ function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
     }
   }
   return null;
-}
-
-/** Keep nodes that match `q` or have a matching descendant. */
-export function filterTree(nodes: TreeUiNode[], q: string): TreeUiNode[] {
-  if (!q) return nodes;
-  const out: TreeUiNode[] = [];
-  for (const n of nodes) {
-    const nameHit = n.name.toLowerCase().includes(q);
-    const kids =
-      n.children.s === "loaded"
-        ? filterTree(n.children.items, q)
-        : null;
-    const kidHit = (kids?.length ?? 0) > 0;
-    if (nameHit || kidHit) {
-      // #2286 S10: reuse the node when the projection is identical. A
-      // leaf carries no caret, so the forced `expanded` is a no-op there
-      // and a matching leaf goes out by reference — the spread clone per
-      // surviving node per keystroke was the cost the per-connection
-      // memo could not amortize.
-      const leaf = !n.expandable;
-      const expanded = leaf ? n.expanded : nameHit || kidHit || n.expanded;
-      const children =
-        !leaf && kids ? { s: "loaded" as const, items: kids } : n.children;
-      if (expanded === n.expanded && children === n.children) {
-        out.push(n);
-      } else {
-        out.push({ ...n, expanded, children });
-      }
-    }
-  }
-  return out;
 }
 
 /* C50: the relation-kind set lives in shellNav — one spelling. */
@@ -270,9 +237,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   }
 
   /** TreeLoadError Retry — reset the node to idle and re-fetch. Resolves
-   * the ORIGINAL by id like toggleExpand: a filtered tree renders clones
-   * (filterTree spreads), so mutating the rendered node would leave the
-   * store untouched and the retry invisible (#2063 review). */
+   * the ORIGINAL by id like toggleExpand (#2063 review). */
   async function retryNode(connId: string, nodeId: string) {
     const node = findNode(stateOf(connId).roots, nodeId);
     if (!node) return;
@@ -280,13 +245,8 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     await expandNode(connId, node);
   }
 
-  function setFilter(connId: string, value: string) {
-    stateOf(connId).filter = value;
-  }
-
   function drop(connId: string) {
     delete byConnection[connId];
-    filteredByConn.delete(connId);
   }
 
   function refresh(connId: string) {
@@ -309,16 +269,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   const error = computed(() => {
     const id = nav.selectedConnectionId;
     return (id ? byConnection[id]?.error : undefined) ?? null;
-  });
-  const filter = computed({
-    get: () => {
-      const id = nav.selectedConnectionId;
-      return (id ? byConnection[id]?.filter : undefined) ?? "";
-    },
-    set: (v: string) => {
-      const id = nav.selectedConnectionId;
-      if (id) setFilter(id, v);
-    },
   });
   const relations = computed(() => relationsOf(roots.value));
 
@@ -343,25 +293,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     { immediate: true },
   );
 
-  /** #2286 S2: one memo PER connection — the old single computed re-ran
-   * for ALL connections on any tree/filter change (ConnectionRow reads it
-   * per row, so one keystroke in one sidebar re-filtered every expanded
-   * tree). Each entry invalidates on its own connection's state only. */
-  const filteredByConn = new Map<string, ComputedRef<TreeUiNode[]>>();
-
-  function filteredRootsFor(connId: string): TreeUiNode[] {
-    let memo = filteredByConn.get(connId);
-    if (!memo) {
-      memo = computed(() => {
-        const st = byConnection[connId];
-        const q = st?.filter.trim().toLowerCase() ?? "";
-        return st && q ? filterTree(st.roots, q) : (st?.roots ?? []);
-      });
-      filteredByConn.set(connId, memo);
-    }
-    return memo.value;
-  }
-
   return {
     byConnection,
     connectionId,
@@ -369,8 +300,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     relations,
     loading,
     error,
-    filter,
-    filteredRootsFor,
     stateOf,
     peek,
     hasMultipleRootBranches,
@@ -379,7 +308,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     expandNode,
     toggleExpand,
     retryNode,
-    setFilter,
     drop,
     refresh,
     relationsOf,
