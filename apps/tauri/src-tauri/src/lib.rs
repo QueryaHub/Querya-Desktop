@@ -23,7 +23,7 @@ pub use extensions::{
     ExtensionSessionInfo, ExtensionStopOutcome,
 };
 pub use mcp::{McpController, McpError, McpStatus};
-pub use profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
+pub use profiles::{ConnectionProfile, McpActivityEntry, ProfileStore, ProfileStoreError};
 pub use secrets::{
     KeyringSecretStore, MemorySecretStore, SecretError, SecretStore, SharedSecretStore,
 };
@@ -49,7 +49,8 @@ use commands::{
     ext_extensions_dir, ext_hello_panel_executable, ext_host_call, ext_host_start,
     ext_host_stderr_tail, ext_host_stop, ext_install_archive, ext_install_marketplace,
     ext_marketplace_list, ext_palette_commands, ext_registry_scan, ext_uninstall,
-    mcp_shim_executable, mcp_start, mcp_status, mcp_stop, mongo_count_documents,
+    mcp_clear_activity, mcp_list_activity, mcp_regenerate, mcp_shim_executable,
+    mcp_start, mcp_status, mcp_stop, mongo_count_documents,
     mongo_delete_document, mongo_find, mongo_insert_document, mongo_list_collections,
     mongo_list_databases, mongo_mql_execute, mongo_ping, mongo_replace_document,
     profiles_bastion_form, profiles_connect_mongo, profiles_connect_mysql,
@@ -139,6 +140,12 @@ pub fn run() {
                 .join()
                 .map_err(|_| std::io::Error::other("profile store thread panicked"))?
                 .map_err(|e| std::io::Error::other(format!("open profile store: {e}")))?;
+            // #2098: the MCP activity log persists through the same
+            // app-data SQLite — the controller (managed earlier) gets the
+            // shared Arc, while Tauri commands keep `State<Arc<ProfileStore>>`.
+            let store = std::sync::Arc::new(store);
+            app.state::<McpController>()
+                .set_activity(std::sync::Arc::clone(&store), Some(app.handle().clone()));
             // #2372: env-gated MCP auto-start for the headless L2 runs —
             // the endpoint file is written before any client connects. The
             // gate is unset on a normal startup, which never gets here.
@@ -232,6 +239,9 @@ pub fn run() {
             mcp_stop,
             mcp_status,
             mcp_shim_executable,
+            mcp_regenerate,
+            mcp_list_activity,
+            mcp_clear_activity,
             ext_host_start,
             ext_host_call,
             ext_host_stop,
