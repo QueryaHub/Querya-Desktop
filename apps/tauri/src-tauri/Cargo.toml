@@ -65,12 +65,19 @@ semver = "1"
 # rewrite is 0.44-only, so connection/id.rs keeps ToSqlOutput until sqlx
 # relaxes.
 rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
-dirs = "5"
+# Wave 3 (#2451): 5 → 7. Only `dirs::data_dir` is used (portable.rs — the
+# profile/config root); the signature and the per-platform semantics are
+# unchanged, and the tauri stack already resolves dirs 7 — 5.0.1 dedupes.
+dirs = "7"
 # The marketplace pipeline (#2318): download with retries, checksums,
 # extraction. reqwest dedupes with the updater plugin's (rustls).
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# Wave 3 (#2451): 2 → 9 — dedupes with tauri-plugin-updater's transitive
+# zip 9.9.0 (one zip in the graph). The reader API the marketplace pipeline
+# uses (ZipArchive::new / by_index / len / enclosed_name / size) is unchanged;
+# the `deflate` feature keeps the same name (zopfli + flate2-zlib-rs backends).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "io-std", "process"] }
 # 0.9 split the runtime+TLS combo features: runtime-tokio + tls-rustls-ring
 # (plain `tls-rustls` is a back-compat alias for the ring variant — pinning
@@ -93,7 +100,12 @@ sqlx = { version = "0.9", default-features = false, features = [
 ] }
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native-sync-persistent"] }
+# Wave 3 (#2451): 3 → 4. The facade restructured: the old per-platform
+# features are gone — `v1` (the default) keeps the 3.x-shaped API
+# (Entry::new / set_password / get_password / delete_credential, Error::NoEntry)
+# and picks the store per platform (Keychain / Credential Manager / Secret
+# Service via zbus). secrets/store.rs is the only keyring call site.
+keyring = { version = "4", features = ["v1"] }
 sqlparser = { version = "0.64", features = ["visitor"] }
 regex = "1"
 rust_decimal = { version = "1", features = ["serde"] }
