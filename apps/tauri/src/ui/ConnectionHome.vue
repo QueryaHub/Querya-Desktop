@@ -23,6 +23,14 @@ import { useObjectTreeStore } from "../stores/objectTree";
 import { useRedisDbStore } from "../stores/redisDb";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
+// #2612 wave 2b: the home strip re-seats on the kit GlassTabs — the strip
+// keeps its house layout (`.strip` flex + hairline) and the kit renders
+// the tablist/panels inside it. Async: the bitoflab vue entry's CSS sheet
+// rides the strip's own chunk, not the boot chunk.
+const HomeTabStrip = defineAsyncComponent(
+  () => import("./HomeTabStrip.vue"),
+);
+import "./glass/glassShowcase.css";
 // CodeMirror / driver panes load on demand — the home surface must not
 // carry them in the initial chunk (#2048).
 const SqlWorkspace = defineAsyncComponent(
@@ -359,43 +367,12 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 
     <div
       v-else
-      class="strip q-glass-bar"
-      role="tablist"
-      aria-label="Connection workspace"
+      class="strip q-glass-bar q-glass-kit"
     >
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ active: homeTab === 'overview' }"
-        :aria-selected="homeTab === 'overview'"
-        data-testid="home-tab-overview"
-        @click="nav.homeTab = 'overview'"
-      >
-        Overview
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ active: homeTab === 'sql' }"
-        :aria-selected="homeTab === 'sql'"
-        data-testid="home-tab-sql"
-        @click="nav.homeTab = 'sql'"
-      >
-        SQL
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ active: homeTab === 'erd' }"
-        :aria-selected="homeTab === 'erd'"
-        data-testid="home-tab-erd"
-        @click="nav.homeTab = 'erd'"
-      >
-        ER Diagram
-      </button>
+      <HomeTabStrip
+        :model-value="homeTab"
+        @update:model-value="nav.homeTab = $event"
+      />
     </div>
 
     <div
@@ -750,24 +727,8 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
 
-.tab {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--q-muted-foreground);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 8px 12px;
-  cursor: pointer;
-  border-radius: var(--q-radius-control) var(--q-radius-control) 0 0;
-}
-
-.tab.active {
-  color: var(--q-foreground);
-  background: var(--q-canvas);
-  box-shadow: inset 0 -2px 0 var(--q-primary);
-}
+/* #2612 wave 2b: the tab styling moved to the kit GlassTabs — the house
+   active treatment lives in glassShowcase.css (.q-glass-kit.strip rules). */
 
 .overview {
   flex: 1;

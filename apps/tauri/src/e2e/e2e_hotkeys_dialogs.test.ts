@@ -68,6 +68,9 @@ describe("global hotkeys over dialogs (#2466)", () => {
      tabs while the focus trap is up. */
   it("workspace hotkeys stay below an open dialog (#2543)", async () => {
     await connectShop(app);
+    // #2612 wave 2b: the strip is the kit GlassTabs in an async chunk —
+    // wait for its tabs before clicking.
+    await app.until(() => app.byTestId("home-tab-sql"), "the kit tab strip");
     app.byTestId("home-tab-sql")!.click();
     await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
     const workspace = useWorkspaceStore(app.pinia);

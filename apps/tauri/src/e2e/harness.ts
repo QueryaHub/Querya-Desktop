@@ -719,6 +719,21 @@ export function installDomStubs() {
       dispatchEvent: () => false,
     })) as unknown as typeof window.matchMedia;
   }
+  // #2612 wave 2b: the bitoflab lens (attachGlass) gates its canvas on
+  // IntersectionObserver — jsdom ships neither, so the tab strip's lens
+  // attach threw on every home surface. Stubbed: the canvas stays
+  // "visible" (isIntersecting true), which is the only path the lens
+  // takes when it is ready to paint.
+  if (typeof window.IntersectionObserver !== "function") {
+    window.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof window.IntersectionObserver;
+  }
   // glide paints through a 2d context jsdom does not have.
   // `function` + `this`: glide calls getContext as a method on its canvases.
   HTMLCanvasElement.prototype.getContext = function getContext(

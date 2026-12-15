@@ -19,6 +19,7 @@ const noopHandlers: CommandHandlers = {
   openToS: noop,
   openSduiSample: noop,
   openGlassSpike: noop,
+  openGlassShowcase: noop,
   openHelloPanel: noop,
   openPalette: noop,
   openQuickSwitcher: noop,
@@ -62,6 +63,8 @@ describe("command registry", () => {
     // #2593: the glass spike command rides the import.meta.env.DEV gate —
     // vitest runs in dev, so it is present here and dropped from prod.
     expect(ids).toContain("glass.spike");
+    // #2612 wave 2b: same DEV gate for the controls-showcase command.
+    expect(ids).toContain("glass.showcase");
   });
 
   it("filters by title and keywords", () => {

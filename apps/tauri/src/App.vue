@@ -88,6 +88,11 @@ const SduiSampleDialog = defineAsyncComponent(
 const GlassSpikeDialog = import.meta.env.DEV
   ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
   : null;
+// #2612 wave 2b: the controls-showcase — same DEV gate; it is the first
+// consumer of the vue entry, so its async chunk carries the 257 kB sheet.
+const GlassControlsShowcase = import.meta.env.DEV
+  ? defineAsyncComponent(() => import("./ui/glass/GlassControlsShowcase.vue"))
+  : null;
 const ExtensionPanelDialog = defineAsyncComponent(
   () => import("./ui/sdui/ExtensionPanelDialog.vue"),
 );
@@ -265,6 +270,7 @@ const aboutOpen = ref(false);
 const tosOpen = ref(false);
 const sduiSampleOpen = ref(false);
 const glassSpikeOpen = ref(false);
+const glassShowcaseOpen = ref(false);
 // #2374: one generic extension-panel dialog — the id it mounts is state;
 // null = closed. The hello sample and any sduiPanels extension share it.
 const extensionPanelId = ref<string | null>(null);
@@ -639,6 +645,10 @@ function onOpenGlassSpike() {
   glassSpikeOpen.value = true;
 }
 
+function onOpenGlassShowcase() {
+  glassShowcaseOpen.value = true;
+}
+
 function onOpenHelloPanel() {
   // The palette command keeps its handler name (commands/registry.ts
   // mirrors the manifest contribution id); it now opens the GENERIC
@@ -862,6 +872,7 @@ const commands = computed<AppCommand[]>(() =>
     openToS: onOpenToS,
     openSduiSample: onOpenSduiSample,
     openGlassSpike: onOpenGlassSpike,
+    openGlassShowcase: onOpenGlassShowcase,
     openHelloPanel: onOpenHelloPanel,
     openPalette: onOpenPalette,
     openQuickSwitcher: onOpenQuickSwitcher,
@@ -1138,6 +1149,13 @@ onUnmounted(() => {
       v-if="glassSpikeOpen && GlassSpikeDialog"
       :open="glassSpikeOpen"
       @close="glassSpikeOpen = false"
+    />
+    <!-- #2612 wave 2b: the controls-showcase — dev-only. -->
+    <component
+      :is="GlassControlsShowcase"
+      v-if="glassShowcaseOpen && GlassControlsShowcase"
+      :open="glassShowcaseOpen"
+      @close="glassShowcaseOpen = false"
     />
     <ExtensionPanelDialog
       :open="extensionPanelId !== null"
