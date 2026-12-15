@@ -390,6 +390,9 @@ fn format_reply(v: &Value) -> String {
                 .collect();
             format_array(&rendered)
         }
+        // `Value` is #[non_exhaustive] since redis 1.0 — a reply type the
+        // crate adds later renders through Debug until we pin its shape.
+        other => format!("{other:?}"),
     }
 }
 
