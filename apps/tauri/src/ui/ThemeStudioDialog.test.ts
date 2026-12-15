@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { save as pickSavePath } from "@tauri-apps/plugin-dialog";
-import { themesList, themesRead, type ThemeEntry } from "../api/themes";
+import { themesList, themesRead, type ThemeEntry, type ThemeScan } from "../api/themes";
 import { useThemeStore } from "../stores/theme";
 import { provideQueryaMotion } from "../motion";
 import ThemeStudioDialog from "./ThemeStudioDialog.vue";
@@ -250,6 +250,54 @@ describe("ThemeStudioDialog (#2390)", () => {
       "my-theme.json",
     );
     expect(themesList).toHaveBeenCalled();
+  });
+
+  it("export during an in-flight scan says the catalog may miss the file, even if the scan lands first (#2469)", async () => {
+    // The race: the dialog-open rescan is in flight when export runs
+    // (refreshScan no-ops), and the scan finishes during export's own await.
+    // The saved message must still admit the write predates the scan —
+    // capturing `scanning` after the await would read false and lie "Saved".
+    let resolveList!: (v: ThemeScan) => void;
+    vi.mocked(themesList).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    let resolvePath!: (v: string | null) => void;
+    vi.mocked(pickSavePath).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePath = resolve;
+      }),
+    );
+    let resolveWrite!: () => void;
+    vi.mocked(invoke).mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveWrite = resolve;
+      }),
+    );
+    const { wrapper, store } = await studio((s) => {
+      // A scan is already in flight when export runs (its own refreshScan
+      // no-ops), started on a deferred list that has not landed yet.
+      void s.refreshScan();
+    });
+    expect(store.scanning).toBe(true);
+    await wrapper.get("[data-testid='studio-export']").trigger("click");
+    // The save dialog lands; export now waits on the write.
+    resolvePath("/home/u/.querya/themes/my-theme.json");
+    await flushPromises();
+    // The write resolves while the scan is still in flight; the scan lands
+    // in the same tick, just behind the write's continuation. Export's
+    // refreshScan no-ops (the scan WAS in flight), and the queue drains
+    // export-then-scan: the pre-fix code read `scanning` after the scan
+    // landed, saw false, and answered a plain "Saved" — hiding that the
+    // scan predates the write. The message must remember the capture.
+    resolveWrite();
+    resolveList({ themes: [], skipped: [] });
+    await flushPromises();
+    expect(store.scanning).toBe(false);
+    expect(wrapper.get("[data-testid='studio-saved']").text()).toContain(
+      "already in flight",
+    );
   });
 
   it("the save dialog's Cancel writes nothing", async () => {
