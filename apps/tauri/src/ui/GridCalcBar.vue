@@ -52,7 +52,7 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <div v-if="visible" class="calc-bar" data-testid="grid-calc-bar">
+  <div v-if="visible" class="calc-bar q-glass-bar" data-testid="grid-calc-bar">
     <div class="badges">
       <button
         v-for="b in badges()"
@@ -80,8 +80,9 @@ async function copy(text: string) {
 </template>
 
 <style scoped>
-/* Flutter DataGridCalcBar: 26px status-bar footer, card surface, hairline
-   top border, muted 11px badges. */
+/* Flutter DataGridCalcBar: 26px status-bar footer, hairline top border,
+   muted 11px badges. Glass chrome (#2626): the card fill rides
+   `.q-glass-bar`, so no scoped background here. */
 .calc-bar {
   flex: 0 0 auto;
   display: flex;
@@ -89,7 +90,6 @@ async function copy(text: string) {
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  background: var(--q-card, var(--q-surface));
   border-top: 1px solid var(--q-border-guide);
 }
 

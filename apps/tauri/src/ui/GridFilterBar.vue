@@ -30,7 +30,7 @@ const isFiltered = () => props.modelValue.trim() !== "";
 </script>
 
 <template>
-  <div class="filter-bar" data-testid="grid-filter-bar">
+  <div class="filter-bar q-glass-bar" data-testid="grid-filter-bar">
     <QueryaIcon
       name="filterAlt"
       :size="15"
@@ -85,7 +85,8 @@ const isFiltered = () => props.modelValue.trim() !== "";
   gap: 6px;
   height: 34px;
   padding: 0 10px;
-  background: var(--q-card, var(--q-surface));
+  /* Glass chrome (#2626): material rides `.q-glass-bar` — the scoped
+     background would outrank the class, so it stays off. */
   border-bottom: 1px solid var(--q-border-guide);
 }
 
@@ -117,11 +118,11 @@ const isFiltered = () => props.modelValue.trim() !== "";
 .count-badge {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   background: color-mix(in srgb, var(--q-primary) 15%, transparent);
   color: var(--q-primary);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .clear-btn {
@@ -135,7 +136,7 @@ const isFiltered = () => props.modelValue.trim() !== "";
   align-items: center;
   justify-content: center;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
 }
 
 .clear-btn:hover {

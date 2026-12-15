@@ -411,7 +411,7 @@ watch(
     class="table-view"
     data-testid="table-object-view"
   >
-    <header class="chrome">
+    <header class="chrome q-glass-bar">
       <button type="button" class="back" aria-label="Back" @click="nav.clearObject()">
         <QueryaIcon name="arrowLeft" :size="16" />
       </button>
@@ -552,7 +552,8 @@ watch(
   gap: 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--q-border-hairline);
-  background: var(--q-sidebar-bg);
+  /* Glass chrome (#2626): the material rides `.q-glass-bar` — the scoped
+     fill would outrank the class, so it stays off. */
 }
 
 .back {
@@ -580,7 +581,7 @@ watch(
 .titles h1 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
 }
 
 .sub {
@@ -597,7 +598,7 @@ watch(
   border-radius: 999px;
   background: color-mix(in srgb, var(--q-primary) 22%, transparent);
   color: var(--q-primary);
-  font-weight: 700;
+  font-weight: var(--q-weight-bold);
 }
 
 .strip {
@@ -612,7 +613,7 @@ watch(
   color: var(--q-muted-foreground);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   padding: 6px 10px;
   border-radius: var(--q-radius-control);
   cursor: pointer;
@@ -671,7 +672,7 @@ watch(
 .fallback-card h2 {
   margin: 0 0 4px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--q-weight-bold);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--q-muted-foreground);

@@ -16,12 +16,17 @@
   /* QueryaMotionEasing.enter — Flutter QueryaMotion.treeExpandCurve: the
    * chevron-rotation / height-morph curve (#2063). */
   --q-motion-ease-enter: cubic-bezier(0.33, 1, 0.68, 1);
+  /* Apple spring overshoot (#2626) — the CSS counterpart of QueryaSpring;
+   * springsEnabled() is Full-only, so Reduced/Off flatten it below. */
+  --q-motion-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 :root[data-motion="reduced"] {
   --q-motion-fast: 60ms;
   --q-motion-standard: 100ms;
   --q-motion-slow: 160ms;
+  /* No overshoot on Reduced — the spring collapses to the standard curve. */
+  --q-motion-spring: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 :root[data-motion="off"] {
@@ -31,4 +36,5 @@
   --q-motion-ease: linear;
   /* Flutter effectiveCurve → linear when motion is off (#2063). */
   --q-motion-ease-enter: linear;
+  --q-motion-spring: linear;
 }
