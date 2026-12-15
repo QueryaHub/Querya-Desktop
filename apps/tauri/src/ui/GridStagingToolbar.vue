@@ -4,10 +4,6 @@ import { storeToRefs } from "pinia";
 import { useGridStagingStore } from "../stores/gridStaging";
 import QueryaButton from "./QueryaButton.vue";
 
-const emit = defineEmits<{
-  applied: [];
-}>();
-
 const staging = useGridStagingStore();
 const {
   isDirty,
@@ -36,11 +32,11 @@ function onRevert() {
   staging.revertAll();
 }
 
-async function onApply() {
+function onApply() {
   // #2087: the reviewed apply — the DML preview dialog (editable script,
-  // Flutter dml_preview_dialog parity) gates the statements.
-  const applied = await staging.applyChangesReviewed();
-  if (applied !== null) emit("applied");
+  // Flutter dml_preview_dialog parity) gates the statements. #2539: the
+  // reload rides the store's appliedCount token, not an emit chain.
+  void staging.applyChangesReviewed();
 }
 </script>
 
