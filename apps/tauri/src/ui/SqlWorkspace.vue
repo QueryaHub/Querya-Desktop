@@ -4,6 +4,7 @@ import { storeToRefs } from "pinia";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useShellNavStore } from "../stores/shellNav";
+import { useShellStatusStore } from "../stores/shellStatus";
 import { useConnectionsStore } from "../stores/connections";
 import SqlEditor from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
@@ -106,6 +107,22 @@ watch(hasGrid, (v) => {
 watch(
   () => nav.selectedConnectionId,
   () => {
+    everHadGrid.value = hasGrid.value;
+  },
+);
+
+/* #2470: the result surface (queryResult + gridStaging + shellStatus) is a
+   singleton — a tab switch hands it to the new tab: the previous tab's grid,
+   staged edits and status leave the store and the new tab starts on a clean
+   pane. An in-flight run's events die on the generation bump inside reset()
+   (#2033's guard). Per-tab result PRESERVATION across switches stays future
+   work; this fixes the bleed, not the lifetime. */
+watch(
+  () => activeTab.value?.id,
+  (_id, prevId) => {
+    if (prevId == null) return;
+    query.reset();
+    useShellStatusStore().clear();
     everHadGrid.value = hasGrid.value;
   },
 );
