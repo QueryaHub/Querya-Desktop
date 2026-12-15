@@ -14,7 +14,7 @@ use super::object_tree::{parse_object_id, ParsedObjectId, SqlObjectKind};
 use super::postgres::PostgresSession;
 use super::runtime;
 use rusqlite::OptionalExtension;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 
 fn pg_err(message: impl std::fmt::Display) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, message.to_string())
@@ -90,11 +90,11 @@ pub fn mysql_object_ddl(session: &MysqlSession, object_id: &str) -> ConnectionRe
     session.with_pool(|pool| {
         let pool = pool.clone();
         runtime::block_on_handed_off(async move {
-            let rows = sqlx::query(&format!(
+            let rows = sqlx::query(AssertSqlSafe(format!(
                 "SHOW CREATE {kind_word} `{}`.`{}`",
                 schema.replace('`', "``"),
                 name.replace('`', "``"),
-            ))
+            )))
             .fetch_all(&pool)
             .await
             .map_err(mysql_err)?;
@@ -468,12 +468,12 @@ mod tests {
             .with_pool(|pool| {
                 let table = table.to_owned();
                 runtime::block_on(async {
-                    sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
+                    sqlx::query(AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
                         .execute(pool)
                         .await?;
-                    sqlx::query(&format!(
+                    sqlx::query(AssertSqlSafe(format!(
                         "CREATE TABLE {table} (id int PRIMARY KEY, note varchar(20))"
-                    ))
+                    )))
                     .execute(pool)
                     .await?;
                     Ok::<(), sqlx::Error>(())
@@ -492,7 +492,7 @@ mod tests {
             .with_pool(|pool| {
                 let table = table.to_owned();
                 runtime::block_on(async {
-                    sqlx::query(&format!("DROP TABLE IF EXISTS {table}"))
+                    sqlx::query(AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
                         .execute(pool)
                         .await?;
                     Ok::<(), sqlx::Error>(())

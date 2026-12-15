@@ -6,7 +6,10 @@ authors = ["QueryaHub"]
 edition = "2021"
 # Toolchain floor (#2059): CI tracks `dtolnay/rust-toolchain@stable`; the
 # pin catches a too-old local toolchain before it becomes a CI surprise.
-rust-version = "1.85"
+# Wave 2 (#2451) raises the floor to 1.94 — the highest MINOR in the dep
+# tree (mongodb 3.11 wants 1.94.1, sqlx 0.9 wants 1.94, tauri/wry/tao want
+# 1.92; cargo enforces each crate's own patch floor regardless).
+rust-version = "1.94"
 default-run = "querya_desktop_tauri"
 
 [lib]
@@ -57,8 +60,15 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "io-std", "process"] }
-sqlx = { version = "0.8", default-features = false, features = [
-  "runtime-tokio-rustls",
+# 0.9 split the runtime+TLS combo features: runtime-tokio + tls-rustls-ring
+# (plain `tls-rustls` is a back-compat alias for the ring variant — pinning
+# the explicit ring name; aws-lc is the alternative backend).
+# `mysql-rsa` (#2269): 0.9 requires it for the sha256/caching_sha2 RSA
+# password-encryption path on non-TLS MySQL connections.
+sqlx = { version = "0.9", default-features = false, features = [
+  "runtime-tokio",
+  "tls-rustls-ring",
+  "mysql-rsa",
   "postgres",
   "mysql",
   "json",
@@ -75,15 +85,16 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "linux-
 sqlparser = { version = "0.64", features = ["visitor"] }
 regex = "1"
 rust_decimal = { version = "1", features = ["serde"] }
-# Pin to sqlx 0.8's dependency versions so Decode impls match.
-ipnetwork = "0.20"
+# Pin to sqlx 0.9's dependency versions so Decode impls match (sqlx-core
+# 0.9 requires ipnetwork ^0.21.1, mac_address ^1.1.5, bit-vec ^0.8).
+ipnetwork = "0.21"
 mac_address = "1.1"
-bit-vec = "0.6.3"
+bit-vec = "0.8"
 # tokio-rustls-comp: `rediss://` session-layer TLS (#2415) — the rustls
-# backend matches sqlx (runtime-tokio-rustls) and mongodb's default.
+# backend matches sqlx (tls-rustls-ring) and mongodb's default.
 redis = { version = "0.27", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
 mongodb = "3.10.1"
-russh = { version = "0.65.1", features = ["default"] }
+russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
 
