@@ -7,7 +7,6 @@ import { useShellStatusStore } from "../stores/shellStatus";
 import {
   dbMysqlObjectDetail,
   dbPostgresObjectDetail,
-  formatConnectionError,
   type MysqlObjectDetail,
   type PostgresObjectDetail,
 } from "../api/connection";
@@ -103,7 +102,8 @@ async function load() {
   } catch (err) {
     if (gen !== loadGen) return;
     detail.value = null;
-    error.value = formatConnectionError(err);
+    // #2587: a dead tunnel un-marks the row and replaces the driver error.
+    error.value = await connections.surfaceDriverError(err, c.id);
     status.setError(error.value);
   } finally {
     if (gen === loadGen) loading.value = false;

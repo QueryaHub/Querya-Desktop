@@ -8,6 +8,10 @@ import {
 } from "../../api/extensions";
 /** #2301: a mount failure may carry the child's stderr tail. */
 type MountFailure = Error & { stderrTail?: string[] };
+// #2587 (non-session, вне класса): the dialog's failures are the extension
+// HOST session's (mount/ping of a child process keyed by extensionId, with
+// its own teardown) — not a connections-store row's driver session, so
+// there is no connected=true row for a dead tunnel to leave un-marked.
 import { formatConnectionError } from "../../api/connection";
 import { useConfirmStore } from "../../stores/confirm";
 import { useShellStatusStore } from "../../stores/shellStatus";
