@@ -609,12 +609,15 @@ function onThemeChange(e: Event) {
 /// preset pair, dark mode), while the scan survives.
 function onResetAppearance() {
   prefs.resetAppearance();
-  themeStore.clearSelection();
-  themeMode.value = "dark";
-  withThemeFade(
-    themeFadeDuration(motion.level.value, prefs.state.animateThemeChanges),
-    () => applyTheme("dark"),
+  const durMs = themeFadeDuration(
+    motion.level.value,
+    prefs.state.animateThemeChanges,
   );
+  themeMode.value = "dark";
+  // The colors fade too, not just the theme attribute (#2468): clearSelection
+  // takes the same duration as the applyTheme fade below.
+  themeStore.clearSelection(durMs);
+  withThemeFade(durMs, () => applyTheme("dark"));
 }
 
 function onMotionChange(e: Event) {
