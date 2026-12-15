@@ -282,7 +282,14 @@ impl SandboxConsent {
     /// settle landing between the check and the enable is never missed.
     pub async fn wait(&self) -> ConsentState {
         loop {
+            // The notify future REGISTERS on `enable()` — before the
+            // state check — so a settle landing between the check and
+            // the await can never be missed (the security review's
+            // missed-wakeup race). The registration is single-use; the
+            // loop re-creates it on every wake.
             let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let settled = {
                 let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 (*guard != ConsentState::Fresh).then(|| *guard)
