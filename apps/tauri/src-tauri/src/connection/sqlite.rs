@@ -427,11 +427,25 @@ fn stream_with_deadline(
     // a timeout over a committed effect, DML included) from "the wall
     // clock ran out with nothing to show".
     let emitted = Arc::new(AtomicUsize::new(0));
+    // #2459: a DML branch emits exactly one Done — with affected_rows
+    // attached. The backstop must skip the relabel on that branch even
+    // for a zero-affected DML (committed, but crossed the deadline in
+    // prepare/busy-wait): no Done at all means the run never reached
+    // its end, which is the only case the deadline owns.
+    let dml_done = Arc::new(AtomicBool::new(false));
     let emit_counted = {
         let counter = Arc::clone(&emitted);
+        let dml_flag = Arc::clone(&dml_done);
         move |event: QueryEvent| {
             if matches!(event, QueryEvent::Rows { .. } | QueryEvent::Done { .. }) {
                 counter.fetch_add(1, Ordering::Relaxed);
+            }
+            if let QueryEvent::Done {
+                affected_rows: Some(_),
+                ..
+            } = event
+            {
+                dml_flag.store(true, Ordering::SeqCst);
             }
             emit(event)
         }
@@ -487,7 +501,16 @@ fn stream_with_deadline(
     // timeout would report a deadline over committed work. Nothing
     // emitted + deadline elapsed = the unbounded run the handler cannot
     // see, reported as the timeout it became.
-    let mapped = if backstop && mapped.is_ok() && emitted.load(Ordering::Relaxed) == 0 {
+    // #2459: the DML Done branch is exempt — a zero-output DML that
+    // committed but crossed the deadline inside prepare/busy-wait emits
+    // its Done, and relabelling THAT as a timeout made the retry run the
+    // committed work a second time. A DML without Done never reached its
+    // end, so the relabel stays correct for it.
+    let mapped = if backstop
+        && mapped.is_ok()
+        && emitted.load(Ordering::Relaxed) == 0
+        && !dml_done.load(Ordering::SeqCst)
+    {
         Err(ConnectionError::driver(
             DriverKind::Sqlite,
             format!(
@@ -785,6 +808,46 @@ mod tests {
             waited < Duration::from_millis(250),
             "WAL readers must not wait for the writer, waited {waited:?}"
         );
+        session.disconnect().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2459: the backstop may only relabel a run the DML never reached
+    /// — a DML whose Done emitted keeps its result. Driven through the
+    /// real `stream_with_deadline` by pinning the query budget to the
+    /// floor (1s): the committed DML crosses the deadline in busy-wait,
+    /// the handler never ticks (no VDBE loop for a single-statement DML),
+    /// and the relabel would surface "timed out" over a committed row.
+    #[test]
+    fn backstop_does_not_relabel_a_committed_dml() {
+        let path = temp_db();
+        {
+            Connection::open(&path)
+                .unwrap()
+                .execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+                .unwrap();
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
+        let result = crate::connection::with_query_timeout_env("1", || {
+            session.execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, false, |_| {
+                Ok(())
+            })
+        });
+        match result {
+            Ok(()) => {}
+            Err(ConnectionError::Driver { message, .. }) => panic!(
+                "committed DML relabelled as a timeout: {message}"
+            ),
+            Err(other) => panic!("expected the committed DML to succeed, got {other}"),
+        }
+        let count: i64 = session
+            .with_connection(|c| {
+                c.query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+                    .map_err(ConnectionError::from)
+            })
+            .unwrap();
+        assert_eq!(count, 1, "the committed DML must run exactly once");
         session.disconnect().unwrap();
         let _ = std::fs::remove_file(&path);
     }
