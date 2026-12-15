@@ -20,7 +20,10 @@ name: Release hooks
 # job fails loudly — a green job used to hide the contour stopping (#2307 E10).
 on:
   workflow_run:
-    workflows: [Release]
+    # Both streams: Flutter `Release` (tags X.Y.Z / vX.Y.Z) and Tauri
+    # `Tauri Release` (tags querya-tauri-vX.Y.Z, #2501) — the registry and
+    # the template follow every release of either client.
+    workflows: [Release, Tauri Release]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -45,9 +48,11 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             VERSION="${{ inputs.version }}"
           else
-            # A tag push has the tag as head_branch.
+            # A tag push has the tag as head_branch — either stream:
+            # X.Y.Z / vX.Y.Z (Flutter) or querya-tauri-vX.Y.Z (Tauri, #2501).
             VERSION="${{ github.event.workflow_run.head_branch }}"
           fi
+          VERSION="${VERSION#querya-tauri-v}"
           VERSION="${VERSION#v}"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::notice::'$VERSION' is not a release tag, nothing to announce"
