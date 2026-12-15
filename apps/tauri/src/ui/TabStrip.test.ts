@@ -108,7 +108,7 @@ describe("TabStrip focus restore on close (#2471)", () => {
     await flushPromises();
 
     // Focus sits on the ACTIVE tab; close a background tab's × button.
-    const before = tabButton(tab2.id).element;
+    const before = tabButton(tab2.id).element as HTMLElement;
     before.focus();
     expect(document.activeElement).toBe(before);
     const wrap3 = tabButton(tab3.id).element.parentElement!;
