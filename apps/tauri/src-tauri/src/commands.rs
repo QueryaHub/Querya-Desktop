@@ -740,8 +740,10 @@ pub async fn redis_read_key(
 
 /// #2089 CLI console: runs one parsed command line and returns the
 /// rendered reply (Flutter `RedisCliWorkspace` parity — the client
-/// tokenizes, the host forwards). `db: None` keeps the session's own db;
-/// a typed `SELECT n` switches it for subsequent console commands.
+/// tokenizes, the host forwards). `db: None` targets the session's own db;
+/// a typed `SELECT n` switches the console's tracked db (#2456: the client
+/// passes the tracked db on every call, and the host re-SELECTs it, so the
+/// switch survives the per-call reset).
 #[tauri::command]
 pub async fn redis_exec(
     id: ConnectionId,

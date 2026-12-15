@@ -877,6 +877,18 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
         ));
     }
 
+    // #2456 (review): a pasted URL can carry its own `/N` path, so the
+    // socket may open on a db the profile field never named — and
+    // `select_db`'s None fallback now targets `self.db`, so the two sources
+    // of truth must agree. `CURRENT` is the only probe the redis crate
+    // leaves: the connection is idle and the round-trip is cheap; a server
+    // without it keeps the profile value.
+    let db = redis::cmd("CURRENT")
+        .query::<String>(&mut conn)
+        .ok()
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(db);
+
     let id = params
         .id
         .filter(|i| !i.as_str().trim().is_empty())
