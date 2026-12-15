@@ -497,6 +497,120 @@ describe("dead tunnel surfacing (#2540)", () => {
   });
 });
 
+/* #2077: script execute mode — the statements run one at a time, the run
+   stops at the first error with the Flutter-parity «Statement k of n failed
+   (line L)», and the grid keeps the first statement that returned columns. */
+describe("script execution (#2077)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+    historyCalls.length = 0;
+    gridSchemas.clear();
+  });
+
+  /** Let the run's promise chain reach the next statement (or settle). */
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("runs statements sequentially and stops at the first error", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.runScript(
+      [
+        { sql: "SELECT 1", line: 1 },
+        { sql: "SELECT 2", line: 3 },
+        { sql: "SELECT 3", line: 5 },
+      ],
+      "SELECT 1;\n-- mid\nSELECT 2;\nSELECT 3;",
+    );
+    expect(streams.map((s) => s.sql)).toEqual(["SELECT 1"]);
+    streams[0].onEvent({ type: "columns", names: ["A"] });
+    streams[0].onEvent(done(1, 1));
+    streams[0].resolve();
+    await tick();
+    expect(streams.map((s) => s.sql)).toEqual(["SELECT 1", "SELECT 2"]);
+    streams[1].reject(new Error("boom"));
+    await p;
+
+    // The Flutter-parity failure surface, and statement three never ran.
+    expect(query.error).toBe("Statement 2 of 3 failed (line 3): boom");
+    expect(status.statusMessage).toContain("Statement 2 of 3 failed");
+    expect(streams).toHaveLength(2);
+    expect(query.running).toBe(false);
+  });
+
+  it("shows the first statement's columns and reports the script summary", async () => {
+    gridSchemas.set("users", ["id"]);
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.runScript(
+      [
+        { sql: "SELECT id FROM users", line: 1 },
+        { sql: "UPDATE t SET x = 1", line: 4 },
+      ],
+      "SELECT id FROM users;\nUPDATE t SET x = 1;",
+    );
+    streams[0].onEvent({ type: "columns", names: ["id"] });
+    streams[0].onEvent({ type: "rows", rows: [[7]], offset: 0 });
+    streams[0].onEvent(done(1, 2));
+    streams[0].resolve();
+    await tick();
+    // The second statement is a write — its done event carries the count.
+    streams[1].onEvent({
+      type: "done",
+      row_count: 0,
+      truncated: false,
+      affected_rows: 1,
+      elapsed_ms: 3,
+    });
+    streams[1].resolve();
+    await p;
+
+    // The first statement that returned columns keeps the grid (#2077 shown).
+    expect(query.columns).toEqual(["id"]);
+    expect(query.rows).toEqual([[7]]);
+    expect(status.statusMessage).toMatch(/^2 statements · 1 rows affected · \d+ ms$/);
+    // #2081: one history entry, with the whole script text.
+    expect(historyCalls).toEqual([["c1", "SELECT id FROM users;\nUPDATE t SET x = 1;"]]);
+  });
+
+  it("confirms a destructive statement mid-script and retries it", async () => {
+    const query = useQueryResultStore();
+    const dlg = useConfirmStore();
+    const p = query.runScript(
+      [
+        { sql: "SELECT 1", line: 1 },
+        { sql: "DROP TABLE t", line: 2 },
+      ],
+      "SELECT 1;\nDROP TABLE t;",
+    );
+    streams[0].onEvent(done(0, 1));
+    streams[0].resolve();
+    await tick();
+    expect(streams).toHaveLength(2);
+    streams[1].reject({
+      kind: "needs_confirmation",
+      message: 'DROP TABLE "t" requires confirmation.',
+    });
+    for (let i = 0; i < 20 && dlg.request == null; i++) await tick();
+    expect(dlg.request?.title).toBe("Destructive statement");
+    expect(dlg.request?.preview).toBe("DROP TABLE t");
+    dlg.settle(true);
+    for (let i = 0; i < 20 && streams.length < 3; i++) await tick();
+    expect(streams[2].sql).toBe("DROP TABLE t");
+    expect(streams[2].confirmed).toBe(true);
+    streams[2].onEvent(done(0, 1));
+    streams[2].resolve();
+    await p;
+
+    expect(query.error).toBeNull();
+    expect(statusOf()).toMatch(/^2 statements/);
+  });
+
+  function statusOf() {
+    return useShellStatusStore().statusMessage;
+  }
+});
+
 describe("query cancellation (#2036)", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
