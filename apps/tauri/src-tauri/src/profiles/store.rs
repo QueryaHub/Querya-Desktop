@@ -14,7 +14,7 @@ use crate::connection::DriverKind;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -275,7 +275,7 @@ impl ConnectionProfile {
 
 /// Tagged like ConnectionError — the old manual Serialize flattened every
 /// variant to a bare string, so the UI could not branch on codes (#2126).
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileStoreError {
     Io { message: String },
@@ -338,9 +338,33 @@ pub struct McpActivityEntry {
 }
 
 /// LocalDb-equivalent profile store. Open once; share via Tauri `State`.
+///
+/// #2107: the connection is optional — a corrupt/locked `querya.db` at
+/// startup leaves the store DEFERRED ([`ProfileStore::deferred`]) instead of
+/// killing the app: every command then reports the saved open error (the
+/// Flutter recovery screen detects the failure through `LocalDb.open()`
+/// throwing), until a recovery action opens it. `startup_error` clones out
+/// through the commands; `conn`/`path` swap under their mutexes on
+/// [`try_open`](Self::try_open) / [`open_safe_mode`](Self::open_safe_mode).
+#[derive(Debug)]
 pub struct ProfileStore {
-    conn: Mutex<Connection>,
-    path: PathBuf,
+    conn: Mutex<Option<Connection>>,
+    path: Mutex<PathBuf>,
+    startup_error: Mutex<Option<ProfileStoreError>>,
+}
+
+/// Guard handed to store methods — derefs to the live connection, or the
+/// caller never gets one (a deferred store errors before this exists).
+struct ConnGuard<'a>(MutexGuard<'a, Option<Connection>>);
+
+impl std::ops::Deref for ConnGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.0
+            .as_ref()
+            .expect("ConnGuard is only built over a live connection")
+    }
 }
 
 impl ProfileStore {
@@ -357,25 +381,118 @@ impl ProfileStore {
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ProfileStoreError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let conn = Connection::open(&path)?;
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = WAL;
-             PRAGMA busy_timeout = 5000;
-             PRAGMA synchronous = NORMAL;",
-        )?;
-        migrate(&conn)?;
+        let conn = open_connection(&path)?;
         Ok(Self {
-            conn: Mutex::new(conn),
-            path,
+            conn: Mutex::new(Some(conn)),
+            path: Mutex::new(path),
+            startup_error: Mutex::new(None),
         })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// #2107: a store whose startup open failed — commands report `error`
+    /// until a recovery action ([`try_open`], [`unlock_and_open`],
+    /// [`open_safe_mode`]) opens the database.
+    pub fn deferred(path: PathBuf, error: ProfileStoreError) -> Self {
+        Self {
+            conn: Mutex::new(None),
+            path: Mutex::new(path),
+            startup_error: Mutex::new(Some(error)),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.locked_path().unwrap_or_default()
+    }
+
+    /// #2107: the startup open error, when the store is deferred. `None`
+    /// once a recovery action opened the database.
+    pub fn startup_error(&self) -> Option<ProfileStoreError> {
+        self.startup_error.lock().ok()?.clone()
+    }
+
+    /// #2107 retry (Flutter `LocalDb.open()` in the recovery screen): open
+    /// (or re-open) the database at the store's current path. Success
+    /// clears the startup error, so every command works again.
+    pub fn try_open(&self) -> Result<(), ProfileStoreError> {
+        let path = self.locked_path()?;
+        let conn = open_connection(&path)?;
+        *locked(&self.conn)? = Some(conn);
+        *locked(&self.startup_error)? = None;
+        Ok(())
+    }
+
+    /// #2107 unlock (Flutter `removeWalAndLockFiles` + reopen): drop stale
+    /// WAL/SHM/lock sidecars — a crash or a second instance can leave them
+    /// behind — then retry the open. Flutter parity: the sidecars go only
+    /// AFTER the connection closes (`LocalDb.removeWalAndLockFiles` calls
+    /// `close()` first) — a live WAL is never deleted under an open
+    /// connection. A failed reopen records its error as the startup error.
+    pub fn unlock_and_open(&self) -> Result<(), ProfileStoreError> {
+        *locked(&self.conn)? = None;
+        self.remove_lock_files();
+        match self.try_open() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                *locked(&self.startup_error)? = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// #2107 backup (Flutter `backupDatabaseFile`): copy `querya.db` (and
+    /// any `-wal`) to `querya.db.corrupted.<timestamp>.bak` next to it and
+    /// return the backup path.
+    pub fn backup_database_file(&self) -> Result<String, ProfileStoreError> {
+        let path = self.locked_path()?;
+        if !path.exists() {
+            return Err(ProfileStoreError::Io {
+                message: format!("Database file does not exist: {}", path.display()),
+            });
+        }
+        let timestamp = chrono::Local::now()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .replace(':', "-");
+        let backup = format!("{}.corrupted.{timestamp}.bak", path.display());
+        std::fs::copy(&path, &backup)?;
+        let wal = format!("{}-wal", path.display());
+        if Path::new(&wal).exists() {
+            // Flutter copies the WAL best-effort (logIgnored).
+            let _ = std::fs::copy(&wal, format!("{backup}-wal"));
+        }
+        Ok(backup)
+    }
+
+    /// #2107 safe mode (Flutter `AppDataRoot.setSafeModeRootPath` + reopen):
+    /// move the store to a fresh `{temp}/querya_safe_mode_<ts>/querya.db` —
+    /// the corrupt file stays untouched on disk.
+    pub fn open_safe_mode(&self) -> Result<(), ProfileStoreError> {
+        let timestamp = chrono::Local::now()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .replace(':', "-");
+        let dir = std::env::temp_dir().join(format!("querya_safe_mode_{timestamp}"));
+        let path = dir.join("querya.db");
+        let conn = open_connection(&path)?;
+        *locked(&self.path)? = path;
+        *locked(&self.conn)? = Some(conn);
+        *locked(&self.startup_error)? = None;
+        Ok(())
+    }
+
+    fn locked_path(&self) -> Result<PathBuf, ProfileStoreError> {
+        let path = locked(&self.path)?;
+        Ok(path.clone())
+    }
+
+    fn remove_lock_files(&self) {
+        let Ok(path) = self.locked_path() else {
+            return;
+        };
+        for suffix in ["-wal", "-shm", "-lock"] {
+            let sidecar = format!("{}{suffix}", path.display());
+            // Flutter deletes best-effort (logIgnored) — a missing sidecar
+            // is the normal case.
+            let _ = std::fs::remove_file(&sidecar);
+        }
     }
 
     /// Read one `app_settings` value (the headless MCP hook, #2372). The
@@ -662,11 +779,49 @@ impl ProfileStore {
         Ok(())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ProfileStoreError> {
-        self.conn.lock().map_err(|_| ProfileStoreError::Io {
-            message: "profile store lock poisoned".into(),
-        })
+    fn lock(&self) -> Result<ConnGuard<'_>, ProfileStoreError> {
+        let guard = locked(&self.conn)?;
+        if guard.is_none() {
+            return Err(self.current_error());
+        }
+        Ok(ConnGuard(guard))
     }
+
+    /// #2107: the error a deferred store reports — the saved startup open
+    /// error, or the plain "not open" fallback (a store that never tried).
+    fn current_error(&self) -> ProfileStoreError {
+        self.startup_error
+            .lock()
+            .ok()
+            .and_then(|e| e.clone())
+            .unwrap_or_else(|| ProfileStoreError::Db {
+                message: "profile store is not open".into(),
+            })
+    }
+}
+
+/// Lock a store mutex, mapping the poison like every other `lock` here.
+fn locked<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, ProfileStoreError> {
+    m.lock().map_err(|_| ProfileStoreError::Io {
+        message: "profile store lock poisoned".into(),
+    })
+}
+
+/// #2107: open + pragmas + migrations — the single open path shared by
+/// `ProfileStore::open`, the recovery `try_open` and safe mode.
+fn open_connection(path: &Path) -> Result<Connection, ProfileStoreError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = WAL;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA synchronous = NORMAL;",
+    )?;
+    migrate(&conn)?;
+    Ok(conn)
 }
 
 fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
@@ -1327,5 +1482,106 @@ mod tests {
         assert!(store.list_mcp_activity(50).unwrap().is_empty());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── #2107 startup recovery (the Flutter disaster-recovery parity) ──
+
+    fn recovery_temp_path(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("querya_profiles_{tag}_{nanos}.db"))
+    }
+
+    /// Corrupt querya.db: the open fails, the deferred store reports the
+    /// saved error on every command, and retry keeps failing while the file
+    /// stays corrupt — until safe mode moves the store to a fresh database.
+    #[test]
+    fn corrupt_db_defers_startup_and_safe_mode_recovers() {
+        let path = recovery_temp_path("corrupt");
+        std::fs::write(&path, b"this is not a sqlite database at all").unwrap();
+
+        let error = ProfileStore::open(&path).expect_err("corrupt file");
+        let store = ProfileStore::deferred(path.clone(), error);
+
+        assert!(store.startup_error().is_some());
+        assert!(matches!(store.list(), Err(ProfileStoreError::Db { .. })));
+        assert!(store.try_open().is_err());
+        assert!(store.startup_error().is_some());
+
+        // Safe mode: a fresh temp database — the store works, the error clears.
+        store.open_safe_mode().unwrap();
+        assert!(store.startup_error().is_none());
+        assert!(store.list().unwrap().is_empty());
+
+        let safe_dir = store.path().parent().expect("safe dir").to_path_buf();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(safe_dir);
+    }
+
+    /// Stale `-wal`/`-shm`/`-lock` sidecars after a crash: the unlock action
+    /// removes them and the open succeeds (Flutter `removeWalAndLockFiles`).
+    #[test]
+    fn unlock_and_open_clears_stale_sidecars() {
+        let path = recovery_temp_path("unlock");
+        ProfileStore::open(&path).unwrap();
+        for suffix in ["-wal", "-shm", "-lock"] {
+            std::fs::write(format!("{}{suffix}", path.display()), b"stale").unwrap();
+        }
+        let store = ProfileStore::deferred(
+            path.clone(),
+            ProfileStoreError::Db {
+                message: "database is locked".into(),
+            },
+        );
+
+        store.unlock_and_open().unwrap();
+        assert!(store.startup_error().is_none());
+        assert!(store.list().unwrap().is_empty());
+        // The stale sidecars are gone; whatever the reopen left is fresh.
+        for suffix in ["-wal", "-shm", "-lock"] {
+            let sidecar = std::fs::read(format!("{}{suffix}", path.display())).unwrap_or_default();
+            assert_ne!(sidecar, b"stale");
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Backup: the corrupt file is snapshotted to a timestamped `.bak` and the
+    /// path returned; the store stays deferred (the user decides what is next).
+    /// A missing database file is an error, not an empty backup.
+    #[test]
+    fn backup_database_file_snapshots_with_timestamp() {
+        let path = recovery_temp_path("backup");
+        let corrupt = b"this is not a sqlite database at all";
+        std::fs::write(&path, corrupt).unwrap();
+        let store = ProfileStore::deferred(
+            path.clone(),
+            ProfileStoreError::Db {
+                message: "file is not a database".into(),
+            },
+        );
+
+        let backup = store.backup_database_file().unwrap();
+        assert!(backup.contains(".corrupted."));
+        assert!(backup.ends_with(".bak"));
+        assert_eq!(std::fs::read(&backup).unwrap(), corrupt);
+        // The backup does not open the database.
+        assert!(store.startup_error().is_some());
+
+        let missing = ProfileStore::deferred(
+            recovery_temp_path("backup-missing"),
+            ProfileStoreError::Io {
+                message: "no such file".into(),
+            },
+        );
+        assert!(matches!(
+            missing.backup_database_file(),
+            Err(ProfileStoreError::Io { .. })
+        ));
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&backup);
     }
 }

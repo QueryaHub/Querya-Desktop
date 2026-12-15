@@ -315,6 +315,8 @@ export function createBackend(overrides?: BackendOverrides) {
         return "linux";
       case "update_check":
         return null; // describeUpdate → up-to-date
+      case "profiles_startup_error":
+        return null; // #2107: querya.db opened → no recovery screen
       case "ext_palette_commands":
         return [];
       case "ext_registry_scan":
