@@ -140,6 +140,7 @@ watch(
    the store may legitimately carry a table view's snapshot. */
 function takeSurfaceSnapshot(): SurfaceSnapshot {
   return {
+    connectionId: nav.selectedConnectionId,
     query: query.takeSurface(),
     staging: useGridStagingStore().takeSurface(),
     // Spread: the store's `status` ref is deep — freeze a raw copy.
@@ -157,16 +158,26 @@ function handoffSurface() {
   const prevId = surfaceOwnerTabId;
   const nextId = activeTab.value?.id ?? null;
   // #2550: freeze the leaving tab's surface BEFORE the incoming tab's
-  // state takes over the singleton stores.
-  if (prevId != null && prevId !== nextId && surfaceOwnerStore === query) {
+  // state takes over the singleton stores. A closed owner's surface dies
+  // with the tab — closeTab already dropped it, the guard stops the
+  // handoff from re-preserving the departing id (security review).
+  if (
+    prevId != null &&
+    prevId !== nextId &&
+    surfaceOwnerStore === query &&
+    workspace.tabs.some((t) => t.id === prevId)
+  ) {
     workspace.preserveSurface(prevId, takeSurfaceSnapshot());
   }
   surfaceOwnerStore = query;
   surfaceOwnerTabId = nextId;
   const snap = nextId != null ? workspace.surfaceFor(nextId) : undefined;
-  if (snap) {
+  // #2550 review: a preserved surface belongs to the connection it ran
+  // on (#2247's latch axis) — a stale one resets like an unvisited tab.
+  if (snap && snap.connectionId === nav.selectedConnectionId) {
     restoreSurfaceSnapshot(snap);
   } else {
+    if (snap != null && nextId != null) workspace.dropSurface(nextId);
     query.reset();
     useShellStatusStore().clear();
   }

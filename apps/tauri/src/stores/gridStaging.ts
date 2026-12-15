@@ -203,6 +203,11 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     }
     saving.value = true;
     applyError.value = null;
+    // #2550 review: the post-await refresh re-runs the SINGLETON's
+    // lastRunSql — only while the result store still belongs to this apply's
+    // surface. A tab switch mid-apply bumps the generation (#2470/#2550),
+    // retiring the refresh instead of resurrecting the new tab's grid.
+    const gen = useQueryResultStore().generation;
     try {
       // `captured` — the reviewed apply's gate/action parity (#2087
       // security review): the statements the user edited were generated
@@ -214,7 +219,8 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       );
       buf.revertAll();
       bump();
-      useQueryResultStore().refreshLastRun();
+      const qr = useQueryResultStore();
+      if (qr.generation === gen) qr.refreshLastRun();
       return result.statementsApplied;
     } catch (err) {
       applyError.value = formatConnectionError(err);
