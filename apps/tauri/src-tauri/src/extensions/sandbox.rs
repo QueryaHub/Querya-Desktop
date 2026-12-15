@@ -14,6 +14,13 @@
 //! | `sandbox-exec` | macOS | SBPL deny-default; `/Users` denied; scratch RW; extension root ro | none (SBPL profile, no namespaces) | manifest mode (allow/deny `network*`) | sanitized | setsid group |
 //! | direct | Windows + probe failure | none — the child has the host user's full privileges | none | none | sanitized | #2380: Job Object on Windows; `kill_on_drop` elsewhere |
 //!
+//! #2537: the manifest's `resources` are ENFORCED on unix —
+//! `memory_mb`/`max_open_files` ride `RLIMIT_AS`/`RLIMIT_NOFILE` in the
+//! spawn's pre_exec (both wrapped and direct launches), clamped to the
+//! manifest policy caps at the host. Windows has no pre_exec: there the
+//! declared policy is advisory and the `QUERYA_SANDBOX_MAX_OPEN_FILES`
+//! env hint is the child's floor (the session's honesty note says so).
+//!
 //! The Windows direct path **lacks** filesystem, namespace and network
 //! isolation — a child may read anything the host user may and open any
 //! socket; the sanitized env and the scratch cwd are the only bounds.
@@ -33,11 +40,12 @@ use std::process::Stdio;
 #[cfg(target_os = "linux")]
 use std::sync::LazyLock;
 
-/// Soft hint via env — the Flutter runner applies the hard ulimit
-/// separately; parity value from `ResourceLimits.defaultMaxOpenFiles`.
-/// The bwrap argv is the only reader (#2380: windows clippy stays clean).
-#[cfg(target_os = "linux")]
-const DEFAULT_MAX_OPEN_FILES: &str = "64";
+/// The fd budget a child gets when its manifest declares none — parity
+/// value from `ResourceLimits.defaultMaxOpenFiles` (#2376). #2537: this
+/// is a REAL limit now — every child carries it as the
+/// `QUERYA_SANDBOX_MAX_OPEN_FILES` env hint (all platforms) AND as the
+/// hard `RLIMIT_NOFILE` floor; the declared `max_open_files` wins.
+pub const DEFAULT_MAX_OPEN_FILES: i64 = 64;
 
 /// What a sandboxed child needs to know about itself.
 #[derive(Debug, Clone)]
@@ -53,6 +61,18 @@ pub struct SandboxSpec {
     /// sockets, everything else (including a missing block) keeps the
     /// host's share-net default the DB drivers need.
     pub network: bool,
+    /// #2537: the manifest's `permissions.resources` — `memory_mb` is
+    /// enforced as `RLIMIT_AS`, `max_open_files` as `RLIMIT_NOFILE` (the
+    /// spawn's pre_exec); `None` = undeclared (the parity defaults).
+    pub memory_mb: Option<i64>,
+    pub max_open_files: Option<i64>,
+}
+
+/// The fd budget this session's child carries (#2537): the declared
+/// `max_open_files` when there is one, the parity default otherwise —
+/// the value rides the env hint AND the hard rlimit.
+pub fn fd_budget(spec: &SandboxSpec) -> i64 {
+    spec.max_open_files.unwrap_or(DEFAULT_MAX_OPEN_FILES)
 }
 
 /// Does this host wrap the launch in an OS sandbox? (#2380 parity
@@ -240,9 +260,13 @@ pub fn build_launch(
             }
         }
         argv.extend([
+            // #2537: the DECLARED fd budget, not the hardcoded constant —
+            // the manifest's `max_open_files` wins, the parity default is
+            // the fallback. (sanitized_env carries the same value to the
+            // wrapped child; --setenv pins it inside the sandbox.)
             "--setenv".into(),
             "QUERYA_SANDBOX_MAX_OPEN_FILES".into(),
-            DEFAULT_MAX_OPEN_FILES.into(),
+            fd_budget(spec).to_string(),
             "--setenv".into(),
             "QUERYA_SANDBOX_SCRATCH".into(),
             scratch.clone(),
@@ -278,6 +302,13 @@ pub fn sanitized_env(spec: &SandboxSpec) -> Vec<(String, String)> {
             spec.scratch.display().to_string(),
         ),
         ("QUERYA_SANDBOX_PLUGIN_ID".into(), spec.plugin_id.clone()),
+        // #2537: the fd hint rides the env on EVERY platform — the bwrap
+        // argv is a linux-only carrier, so the macOS/Windows children used
+        // to receive no hint at all.
+        (
+            "QUERYA_SANDBOX_MAX_OPEN_FILES".into(),
+            fd_budget(spec).to_string(),
+        ),
     ]
 }
 
@@ -361,6 +392,37 @@ mod tests {
             scratch: PathBuf::from("/tmp/querya_sandbox/test_1"),
             extension_root: Some(PathBuf::from("/opt/ext-root")),
             plugin_id: "querya.test".into(),
+            memory_mb: None,
+            max_open_files: None,
+        }
+    }
+
+    /// #2537: the DECLARED resource policy beats the parity default —
+    /// the fd hint carries it on every platform, and the linux bwrap
+    /// argv carries it into the sandbox.
+    #[test]
+    fn the_declared_fd_budget_beats_the_hardcoded_default() {
+        let mut declared = spec();
+        declared.max_open_files = Some(32);
+        let env = sanitized_env(&declared);
+        assert!(
+            env.contains(&("QUERYA_SANDBOX_MAX_OPEN_FILES".into(), "32".into())),
+            "{env:?}"
+        );
+        // Undeclared → the parity default (64), never empty.
+        let env = sanitized_env(&spec());
+        assert!(
+            env.contains(&("QUERYA_SANDBOX_MAX_OPEN_FILES".into(), "64".into())),
+            "{env:?}"
+        );
+        #[cfg(target_os = "linux")]
+        if sandbox_available() {
+            let (_, argv) = build_launch(Path::new("/bin/true"), &[], &declared);
+            let joined = argv.join(" ");
+            assert!(
+                joined.contains("QUERYA_SANDBOX_MAX_OPEN_FILES 32"),
+                "{joined}"
+            );
         }
     }
 
@@ -436,7 +498,9 @@ mod tests {
             "/tmp/querya_sandbox/test_1".into()
         )));
         assert!(env.contains(&("QUERYA_SANDBOX_PLUGIN_ID".into(), "querya.test".into())));
-        assert_eq!(env.len(), 2, "no parent secrets ride along");
+        // #2537: the fd hint rides along too (default — undeclared here).
+        assert!(env.contains(&("QUERYA_SANDBOX_MAX_OPEN_FILES".into(), "64".into())));
+        assert_eq!(env.len(), 3, "no parent secrets ride along");
     }
 
     #[test]

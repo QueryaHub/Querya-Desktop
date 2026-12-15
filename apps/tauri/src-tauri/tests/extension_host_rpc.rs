@@ -14,6 +14,20 @@ fn echo_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_querya-ext-echo"))
 }
 
+/// `stderr_tail` PREPENDS the sandbox honesty note (a dedicated LiveSession
+/// field, #2380/#2537) ahead of the bounded ring — eviction can never drop
+/// it. On windows the resource note is UNCONDITIONAL, so a flood that fills
+/// the 200-line ring yields 201 entries. Tests that pin the RING invariant
+/// (bounded size, oldest-first ordering, the lossy-cut contract) filter the
+/// note out: the ring is the invariant, the note rides ahead of it by design.
+/// Both notes start with "querya: sandbox"; the flood and 'я' lines never do.
+fn ring_only(tail: &[String]) -> Vec<String> {
+    tail.iter()
+        .filter(|line| !line.starts_with("querya: sandbox"))
+        .cloned()
+        .collect()
+}
+
 #[tokio::test]
 async fn echo_extension_handshake_ping_roundtrip_shutdown() {
     let host = ExtensionHost::new();
@@ -163,16 +177,17 @@ async fn chatty_stderr_extension_stays_responsive() {
     for _ in 0..100 {
         attempts += 1;
         tail = host.stderr_tail("flood-1").await;
-        if !tail.is_empty() {
+        if !ring_only(&tail).is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let ring = ring_only(&tail);
     assert!(
-        !tail.is_empty(),
+        !ring.is_empty(),
         "drain task should capture stderr (budget exhausted after {attempts} polls)"
     );
-    assert!(tail.len() <= 200, "ring buffer must stay bounded");
+    assert!(ring.len() <= 200, "ring buffer must stay bounded");
 
     host.stop("flood-1").await.expect("stop");
     assert!(host.list().await.is_empty());
@@ -903,10 +918,10 @@ async fn stderr_tail_ordering_and_lossy_cut() {
     )
     .await
     .expect("start");
-    let tail = host.stderr_tail("tail-1").await;
+    let tail = ring_only(&host.stderr_tail("tail-1").await);
     assert!(!tail.is_empty(), "the flood landed somewhere");
     // The ring is bounded and ordered — check the invariant on whatever
-    // the flood produced.
+    // the flood produced (windows prepends the sandbox note ahead of it).
     assert!(tail.len() <= 200, "ring-bounded: {}", tail.len());
 
     // The lossy cut: ONE 10 000-byte line rides the 4096-byte read cap —
@@ -921,7 +936,9 @@ async fn stderr_tail_ordering_and_lossy_cut() {
     )
     .await
     .expect("start");
-    let long = host.stderr_tail("tail-2").await;
+    // The lossy-cut contract is about the RING: the note (windows) must not
+    // count as an entry, shift the head, or inflate the byte sum.
+    let long = ring_only(&host.stderr_tail("tail-2").await);
     assert!(
         long.len() >= 2,
         "one 10 KB line spans entries: {}",
