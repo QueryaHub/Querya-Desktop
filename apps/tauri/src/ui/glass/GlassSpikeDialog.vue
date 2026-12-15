@@ -20,7 +20,6 @@ import { useQueryaMotion } from "../../motion";
 import {
   effectiveGlassTheme,
   frostForMotionLevel,
-  GLASS_FROST_FULL,
   glassLensSupported,
   readTokenColor,
 } from "./glassBridge";
@@ -51,22 +50,25 @@ const unsubTheme = subscribeThemeChanges(() => {
 });
 onUnmounted(unsubTheme);
 
-/* The demo's own frost state — slider-driven, defaulting to the package's
-   0.35 so the first impression is GLASS, not a flattened card (#2593
-   review). The motion bridge is a labelled state below: Full → 0.35,
+/* The demo's frost state IS the sink: `glassSettings.frost` (the value the
+   package reads every frame) is the single source of truth, so caption,
+   slider and render can never drift apart (security review). It starts at
+   the package's 0.35 — the first impression is GLASS, not a flattened card
+   (#2593 review). The motion bridge is a labelled state below: Full → 0.35,
    Reduced/Off → 0 (the glass.css lesson, #1845) with an Apply button, so a
    reviewer can watch the glass flatten on demand instead of the demo
    mirroring the app's motion setting on boot. */
-const frost = ref(GLASS_FROST_FULL);
-function applyFrost(value: number) {
-  frost.value = value;
-  glassSettings.frost = value;
-}
+const frost = computed({
+  get: () => glassSettings.frost,
+  set: (value: number) => {
+    glassSettings.frost = value;
+  },
+});
 const bridgeFrost = computed(() =>
   frostForMotionLevel(motion.level.value),
 );
 function applyBridgeFrost() {
-  applyFrost(bridgeFrost.value);
+  frost.value = bridgeFrost.value;
 }
 
 /* The prominent button's tint reads our palette — the canvas colour parser
@@ -133,7 +135,6 @@ function showToast() {
               min="0"
               max="1"
               step="0.05"
-              @input="applyFrost(frost)"
             />
           </label>
 
@@ -149,7 +150,7 @@ function showToast() {
             <QueryaButton
               variant="ghost"
               size="sm"
-              :disabled="frost === bridgeFrost"
+              :disabled="Math.abs(frost - bridgeFrost) < 0.005"
               @click="applyBridgeFrost"
             >
               Apply {{ bridgeFrost.toFixed(2) }}{{ bridgeFrost === 0 ? " (flat — glass.css lesson)" : "" }}
