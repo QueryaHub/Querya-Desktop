@@ -7,7 +7,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import {
   dbDescribeObject,
   dbErdSchema,
@@ -180,6 +180,49 @@ describe("ErdView tunnel-death surfacing (#2587)", () => {
     expect(wrapper.text()).not.toContain("channel closed");
     expect(row.connected).toBe(false);
     expect(row.sshTunnelId).toBeNull();
+  });
+
+  /* #2587 review: the liveness await can let a newer selection in — the
+   * #2577 precedent re-checks the token BEFORE the stale write. */
+  it("a selection that moves mid-liveness-await drops the stale error", async () => {
+    seedRow();
+    vi.mocked(dbErdSchema)
+      .mockRejectedValueOnce(new Error("channel closed"))
+      .mockResolvedValueOnce({ tables: [], relations: [] } as never);
+    let release: () => void = () => undefined;
+    vi.mocked(sshTunnelList).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([DEAD_TUNNEL as never]);
+        }),
+    );
+
+    const { default: ErdView } = await import("./erd/ErdView.vue");
+    let swapConn: (v: string) => void = () => undefined;
+    const Host = defineComponent({
+      setup() {
+        provideQueryaMotion("off");
+        const cid = ref("c1");
+        swapConn = (v: string) => (cid.value = v);
+        return () => h(ErdView, { connectionId: cid.value });
+      },
+    });
+    const wrapper = mount(Host, { attachTo: document.body });
+    current = wrapper;
+    await flushPromises(); // gen-1 catch: frozen inside surfaceDriverError
+
+    // A newer selection supersedes the frozen run; it loads cleanly.
+    swapConn("c2");
+    await flushPromises();
+    release();
+    await flushPromises();
+
+    // The gen-1 error text must NOT paint the gen-2 canvas…
+    expect(wrapper.text()).not.toContain("session closed");
+    expect(wrapper.text()).not.toContain("channel closed");
+    // …while the un-mark side effect still landed on the row (#2577's
+    // invariant is the liveness check itself, not the write).
+    expect(useConnectionsStore().byId.get("c1")!.connected).toBe(false);
   });
 });
 
