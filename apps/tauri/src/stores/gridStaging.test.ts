@@ -180,6 +180,19 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     expect(await p).toBeNull();
   });
 
+  it("an emptied script reports without applying", async () => {
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    await dlg.confirm("BEGIN;\nCOMMIT;\n");
+    expect(dlg.request?.error).toContain("nothing to apply");
+    expect(applyRequests).toHaveLength(0);
+    expect(store.isDirty).toBe(true);
+    dlg.settle(false);
+    expect(await p).toBeNull();
+  });
+
   it("cancel applies nothing and keeps the buffer", async () => {
     const store = dirtyStore();
     const p = store.applyChangesReviewed();

@@ -221,7 +221,14 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     }
     let applied: number | null = null;
     const ok = await dlg.open(plan, async (script: string) => {
-      applied = await applyChanges(splitScript(script), request);
+      // The splitter must match the plan's string lexer: only MySQL
+      // escapes backslashes in literals (#2087 security review).
+      const statements = splitScript(script, plan.dialect === "mysql");
+      if (statements.length === 0) {
+        // An emptied script is an explicit choice, not the plan path.
+        return "The script is empty — nothing to apply.";
+      }
+      applied = await applyChanges(statements, request);
       // The dialog's error copy: applyChanges records a failure in
       // applyError — returning it keeps the dialog open, buffer intact.
       return applied === null ? (applyError.value ?? "Apply failed") : null;
