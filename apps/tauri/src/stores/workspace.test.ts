@@ -120,3 +120,17 @@ describe("workspace.formatActiveSql (#2080)", () => {
     expect(tab.id in ws.sqlBuffers).toBe(false);
   });
 });
+describe("workspace.addTab initialSql (#2510)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it("seeds the new tab's buffer and starts it clean", () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab({ initialSql: "SELECT 1\n  FROM t" });
+    expect(ws.activeId).toBe(tab.id); // the new tab activates
+    expect(tab.kind).toBe("sql");
+    expect(ws.sqlFor(tab.id)).toBe("SELECT 1\n  FROM t");
+    expect(ws.isDirty(tab.id)).toBe(false); // seeded text counts as saved
+  });
+});

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
+import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
 import {
   historyClear,
@@ -20,12 +21,17 @@ import {
 const props = defineProps<{
   open: boolean;
   connectionId: string | null;
+  /** The active editor's text — a differing non-empty editor triggers the
+   * Replace/Copy/Open-in-New-Tab confirm instead of a silent overwrite. */
+  currentSql: string;
 }>();
 
 const emit = defineEmits<{
   close: [];
   /** The chosen entry's SQL — the host inserts it into the active editor. */
   select: [sql: string];
+  /** The entry's SQL in a fresh tab — Flutter `onOpenInNewTab` parity. */
+  openInNewTab: [sql: string];
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
@@ -34,6 +40,8 @@ useFocusTrap(() => props.open, overlayRef);
 const entries = ref<SqlHistoryEntry[]>([]);
 const loading = ref(false);
 const busy = ref(false);
+/* #2510: the entry whose tap armed the Replace confirm (null = none). */
+const pending = ref<SqlHistoryEntry | null>(null);
 
 async function load() {
   if (!props.connectionId) return;
@@ -52,6 +60,7 @@ watch(
   () => [props.open, props.connectionId] as const,
   ([open]) => {
     if (open) void load();
+    else pending.value = null; // a reopened dialog never keeps a stale confirm
   },
   { immediate: true },
 );
@@ -72,6 +81,55 @@ function formatWhen(iso: string): string {
   if (Number.isNaN(t.getTime())) return "";
   const z = (n: number) => String(n).padStart(2, "0");
   return `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`;
+}
+
+/* #2510: the Flutter toast parity — copy feedback ("Query copied to
+   clipboard", AppToastVariant.success) rendered inside the dialog. */
+const toastMsg = ref<string | null>(null);
+let toastTimer: number | undefined;
+function showToast(text: string) {
+  toastMsg.value = text;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toastMsg.value = null), 2000);
+}
+
+async function copyEntry(sql: string) {
+  await navigator.clipboard.writeText(sql);
+  showToast("Query copied to clipboard");
+}
+
+/* #2510: the Flutter `_onEntryTapped` parity — a differing non-empty
+   editor arms the Replace confirm; empty/same applies directly. */
+function onEntryTapped(entry: SqlHistoryEntry) {
+  const current = props.currentSql.trim();
+  if (!current || current === entry.sql_text.trim()) {
+    emit("select", entry.sql_text);
+    return;
+  }
+  pending.value = entry;
+}
+
+/** Per-row Open-in-New-Tab — Flutter `_openInNewTab` pops the dialog. */
+function onRowOpenInNewTab(entry: SqlHistoryEntry) {
+  emit("openInNewTab", entry.sql_text);
+  emit("close");
+}
+
+function resolvePending(action: "replace" | "copy" | "openInNewTab") {
+  const entry = pending.value;
+  pending.value = null;
+  if (!entry) return;
+  if (action === "copy") {
+    void copyEntry(entry.sql_text);
+    return; // Flutter: the confirm closes, the list stays, the toast shows.
+  }
+  if (action === "openInNewTab") {
+    emit("openInNewTab", entry.sql_text);
+    emit("close");
+    return;
+  }
+  emit("select", entry.sql_text);
+  emit("close");
 }
 
 async function togglePin(entry: SqlHistoryEntry) {
@@ -109,11 +167,19 @@ async function onClear() {
 function onKey(e: KeyboardEvent) {
   if (props.open && e.key === "Escape") {
     e.preventDefault();
+    // Escape pops the topmost layer: the Replace confirm first (#2510).
+    if (pending.value) {
+      pending.value = null;
+      return;
+    }
     emit("close");
   }
 }
 onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey, true);
+  window.clearTimeout(toastTimer);
+});
 </script>
 
 <template>
@@ -157,7 +223,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 class="row-main"
                 data-testid="history-row"
                 :title="entry.sql_text"
-                @click="emit('select', entry.sql_text)"
+                @click="onEntryTapped(entry)"
               >
                 <span class="sql">{{ preview(entry.sql_text) }}</span>
                 <span class="when">{{ formatWhen(entry.recorded_at) }}</span>
@@ -173,6 +239,26 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               >
                 ★
               </button>
+              <!-- #2510: the Flutter per-row icon actions (copy → toast;
+                   open in a new tab). -->
+              <button
+                type="button"
+                class="row-act"
+                aria-label="Copy to clipboard"
+                data-testid="history-copy"
+                @click="copyEntry(entry.sql_text)"
+              >
+                <QueryaIcon name="copy" :size="13" />
+              </button>
+              <button
+                type="button"
+                class="row-act"
+                aria-label="Open in new tab"
+                data-testid="history-newtab"
+                @click="onRowOpenInNewTab(entry)"
+              >
+                <QueryaIcon name="openInNew" :size="13" />
+              </button>
             </li>
           </ul>
         </template>
@@ -185,7 +271,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 class="row-main"
                 data-testid="history-row"
                 :title="entry.sql_text"
-                @click="emit('select', entry.sql_text)"
+                @click="onEntryTapped(entry)"
               >
                 <span class="sql">{{ preview(entry.sql_text) }}</span>
                 <span class="when">{{ formatWhen(entry.recorded_at) }}</span>
@@ -200,6 +286,24 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 @click="togglePin(entry)"
               >
                 ☆
+              </button>
+              <button
+                type="button"
+                class="row-act"
+                aria-label="Copy to clipboard"
+                data-testid="history-copy"
+                @click="copyEntry(entry.sql_text)"
+              >
+                <QueryaIcon name="copy" :size="13" />
+              </button>
+              <button
+                type="button"
+                class="row-act"
+                aria-label="Open in new tab"
+                data-testid="history-newtab"
+                @click="onRowOpenInNewTab(entry)"
+              >
+                <QueryaIcon name="openInNew" :size="13" />
               </button>
             </li>
           </ul>
@@ -218,6 +322,78 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           Clear
         </QueryaButton>
       </footer>
+    </div>
+
+    <!-- #2510: the Flutter `_confirmOverwrite` card, layered over the
+         list. Own modal rather than the #2104 confirm store: that store
+         resolves one boolean with a 3s destructive hold, this needs the
+         Replace / Copy / Open-in-New-Tab / Cancel action set. -->
+    <div
+      v-if="pending"
+      class="overlay confirm q-modal-scrim"
+      data-testid="history-replace-confirm"
+      @click.self="pending = null"
+    >
+      <div
+        class="dialog confirm-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Replace editor content?"
+      >
+        <h2>Replace editor content?</h2>
+        <p class="msg">
+          The active tab already contains query text. Overwriting it will
+          discard unsaved text.
+        </p>
+        <footer>
+          <QueryaButton
+            variant="ghost"
+            size="lg"
+            type="button"
+            data-testid="replace-cancel"
+            @click="pending = null"
+          >
+            Cancel
+          </QueryaButton>
+          <QueryaButton
+            variant="secondary"
+            size="lg"
+            type="button"
+            data-testid="replace-copy"
+            @click="resolvePending('copy')"
+          >
+            Copy to Clipboard
+          </QueryaButton>
+          <QueryaButton
+            variant="secondary"
+            size="lg"
+            type="button"
+            data-testid="replace-newtab"
+            @click="resolvePending('openInNewTab')"
+          >
+            Open in New Tab
+          </QueryaButton>
+          <QueryaButton
+            variant="destructive"
+            size="lg"
+            type="button"
+            data-testid="replace-accept"
+            @click="resolvePending('replace')"
+          >
+            Replace
+          </QueryaButton>
+        </footer>
+      </div>
+    </div>
+
+    <!-- #2510: the copy success toast (Flutter `showAppToast`). -->
+    <div
+      v-if="toastMsg"
+      class="toast"
+      data-testid="history-toast"
+      role="status"
+    >
+      {{ toastMsg }}
     </div>
   </div>
 </template>
@@ -329,6 +505,66 @@ h2 {
 
 .pin.on {
   color: var(--q-primary);
+}
+
+/* #2510: per-row icon actions — the Flutter row's copy / open-in-new-tab
+   icon buttons. */
+.row-act {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+}
+
+.row-act:hover {
+  color: var(--q-foreground);
+}
+
+.confirm {
+  z-index: 2101;
+  place-items: center;
+}
+
+.confirm-card {
+  width: min(440px, 92vw);
+  padding: 18px 18px 14px;
+}
+
+.confirm-card h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.confirm-card .msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--q-muted-foreground);
+}
+
+.confirm-card footer {
+  margin-top: 16px;
+}
+
+/* #2510: the copy success toast — floats over the list, reverts in 2s. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 2102;
+  padding: 8px 14px;
+  border-radius: var(--q-radius-sm, 6px);
+  border: 1px solid var(--q-border);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 }
 
 footer {
