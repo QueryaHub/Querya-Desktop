@@ -6,7 +6,7 @@
  * palette in dev mode only; no production screen consumes it (the adoption
  * wave decides per surface).
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import {
   GlassButton,
   GlassSurface,
@@ -20,6 +20,7 @@ import { useQueryaMotion } from "../../motion";
 import {
   effectiveGlassTheme,
   frostForMotionLevel,
+  GLASS_FROST_FULL,
   glassLensSupported,
   readTokenColor,
 } from "./glassBridge";
@@ -50,16 +51,23 @@ const unsubTheme = subscribeThemeChanges(() => {
 });
 onUnmounted(unsubTheme);
 
-/* Motion bridge — Full keeps the package default, Reduced/Off flatten the
-   glass to frost 0 (the glass.css lesson, #1845). The slider lets a reviewer
-   feel the 0–1 range by hand; the motion level always re-asserts it. */
-const frost = ref(glassSettings.frost);
-function applyMotionFrost() {
-  frost.value = frostForMotionLevel(motion.level.value);
-  glassSettings.frost = frost.value;
+/* The demo's own frost state — slider-driven, defaulting to the package's
+   0.35 so the first impression is GLASS, not a flattened card (#2593
+   review). The motion bridge is a labelled state below: Full → 0.35,
+   Reduced/Off → 0 (the glass.css lesson, #1845) with an Apply button, so a
+   reviewer can watch the glass flatten on demand instead of the demo
+   mirroring the app's motion setting on boot. */
+const frost = ref(GLASS_FROST_FULL);
+function applyFrost(value: number) {
+  frost.value = value;
+  glassSettings.frost = value;
 }
-watch(() => motion.level.value, applyMotionFrost);
-onMounted(applyMotionFrost);
+const bridgeFrost = computed(() =>
+  frostForMotionLevel(motion.level.value),
+);
+function applyBridgeFrost() {
+  applyFrost(bridgeFrost.value);
+}
 
 /* The prominent button's tint reads our palette — the canvas colour parser
    does not resolve var(), so the token is read to a concrete colour. The
@@ -111,23 +119,41 @@ function showToast() {
             </div>
           </div>
 
+          <p class="spike-note spike-lens-note">
+            The tinted patches under the buttons are the lens' refraction
+            backdrop — the WebGL2 lens bends them; over the bare canvas the
+            glass would show nothing to refract.
+          </p>
+
           <label class="spike-frost">
-            <span>glassSettings.frost — {{ frost.toFixed(2) }}</span>
+            <span>demo frost (glassSettings.frost) — {{ frost.toFixed(2) }}</span>
             <input
               v-model.number="frost"
               type="range"
               min="0"
               max="1"
               step="0.05"
-              @input="glassSettings.frost = frost"
+              @input="applyFrost(frost)"
             />
           </label>
 
           <p class="spike-note">
-            theme <code>{{ theme }}</code> (from
-            <code>data-theme</code>) · motion
-            <code>{{ motion.level.value }}</code> → frost
-            <code>{{ frostForMotionLevel(motion.level.value) }}</code>
+            theme <code>{{ theme }}</code> (from <code>data-theme</code>)
+          </p>
+
+          <!-- The motion bridge as a labelled state (#2593 review): the
+               mapping is shown, Apply flattens the glass on demand. -->
+          <p class="spike-note spike-motion" data-testid="glass-motion-state">
+            motion <code>{{ motion.level.value }}</code> → bridge frost
+            <code>{{ bridgeFrost.toFixed(2) }}</code>
+            <QueryaButton
+              variant="ghost"
+              size="sm"
+              :disabled="frost === bridgeFrost"
+              @click="applyBridgeFrost"
+            >
+              Apply {{ bridgeFrost.toFixed(2) }}{{ bridgeFrost === 0 ? " (flat — glass.css lesson)" : "" }}
+            </QueryaButton>
           </p>
 
           <GlassToast
@@ -174,6 +200,10 @@ function showToast() {
   flex-direction: column;
   gap: 16px;
   padding: 20px;
+  /* The GlassToast lands in this reserved bottom band (the surface overlay
+     anchors it there) — without the band it ate the caption row (#2593
+     review). */
+  padding-bottom: 76px;
 }
 
 /* The demo backdrop: the lens refracts the content BEHIND the glass, so over
@@ -218,6 +248,17 @@ function showToast() {
   margin: 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
+}
+
+.spike-lens-note {
+  max-width: 46ch;
+}
+
+.spike-motion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .spike-note code {
