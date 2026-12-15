@@ -17,9 +17,12 @@
 //! #2537: the manifest's `resources` are ENFORCED on unix —
 //! `memory_mb`/`max_open_files` ride `RLIMIT_AS`/`RLIMIT_NOFILE` in the
 //! spawn's pre_exec (both wrapped and direct launches), clamped to the
-//! manifest policy caps at the host. Windows has no pre_exec: there the
-//! declared policy is advisory and the `QUERYA_SANDBOX_MAX_OPEN_FILES`
-//! env hint is the child's floor (the session's honesty note says so).
+//! manifest policy caps at the host. #2575: Windows has no pre_exec, but
+//! its per-session Job Object (#2380) carries the memory half —
+//! `JOB_OBJECT_LIMIT_PROCESS_MEMORY` is the RLIMIT_AS analogue, so a
+//! declared `memory_mb` is ENFORCED there too. The fd half has no job
+//! analogue: the `QUERYA_SANDBOX_MAX_OPEN_FILES` env hint stays the
+//! child's floor there (the session's honesty note says so, for fds only).
 //!
 //! The Windows direct path **lacks** filesystem, namespace and network
 //! isolation — a child may read anything the host user may and open any
@@ -62,8 +65,10 @@ pub struct SandboxSpec {
     /// host's share-net default the DB drivers need.
     pub network: bool,
     /// #2537: the manifest's `permissions.resources` — `memory_mb` is
-    /// enforced as `RLIMIT_AS`, `max_open_files` as `RLIMIT_NOFILE` (the
-    /// spawn's pre_exec); `None` = undeclared (the parity defaults).
+    /// enforced as `RLIMIT_AS` (unix pre_exec, #2567) and as the job
+    /// object's process-memory ceiling (windows, #2575); `max_open_files`
+    /// as `RLIMIT_NOFILE` (unix) / the env fd-hint floor (windows);
+    /// `None` = undeclared (the parity defaults).
     pub memory_mb: Option<i64>,
     pub max_open_files: Option<i64>,
 }
