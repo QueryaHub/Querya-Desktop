@@ -1393,4 +1393,26 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     // removeConnection's delete + the gate's compensation.
     expect(deletes.length).toBe(2);
   });
+
+  it("a deletion during the failed EDIT leaves no orphaned profile", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockRejectedValueOnce(new Error("start boom"));
+    vi.mocked(profilesUpsert).mockImplementationOnce(async (p) => {
+      // The remove lands between the entry capture and the profile
+      // write — the failed run must compensate the resurrected profile.
+      await store.removeConnection("ch1");
+      return { ...p };
+    });
+    await expect(
+      store.connectExtensionDriver({ ...connectOpts, id: "ch1" }),
+    ).rejects.toThrow("start boom");
+    expect(store.items.some((c) => c.id === "ch1")).toBe(false);
+    const deletes = vi
+      .mocked(profilesDelete)
+      .mock.calls.filter(([id]) => id === "ch1");
+    // removeConnection's delete + the failed-run compensation.
+    expect(deletes.length).toBe(2);
+  });
 });
