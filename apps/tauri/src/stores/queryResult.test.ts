@@ -577,6 +577,7 @@ describe("script execution (#2077)", () => {
      the DML ran to completion) must end the script instead of leaking the
      flag into a later statement's genuine error. */
   it("a cancel mid-script ends the script, keeping the shown result", async () => {
+    gridSchemas.set("t", ["id"]);
     const query = useQueryResultStore();
     const status = useShellStatusStore();
     const p = query.runScript(
@@ -604,6 +605,13 @@ describe("script execution (#2077)", () => {
     // cancel instead of the grid going empty.
     expect(query.columns).toEqual(["id"]);
     expect(query.rows).toEqual([[7]]);
+    // Round 3: the kept result also keeps its staging wiring — Save
+    // Changes targets the shown statement's table.
+    await flushPromises();
+    expect(useGridStagingStore().target).toMatchObject({
+      connectionId: "c1",
+      tableName: "t",
+    });
   });
 
   /* Security review / Flutter `lastExecutedSql`: the staged-apply re-run
