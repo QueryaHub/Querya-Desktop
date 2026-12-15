@@ -8,13 +8,17 @@ import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { formatConnectionError } from "../api/connection";
 import {
+  mongoCollectionStats,
   mongoCountDocuments,
+  mongoCreateCollection,
   mongoDeleteDocument,
+  mongoDropCollection,
   mongoFind,
   mongoInsertDocument,
   mongoListCollections,
   mongoListDatabases,
   mongoReplaceDocument,
+  type MongoCollectionStat,
   type MongoFindResult,
 } from "../api/mongo";
 import { useShellNavStore } from "../stores/shellNav";
@@ -25,6 +29,7 @@ import QueryaButtonGroup from "./QueryaButtonGroup.vue";
 import MongoDocumentDialog from "./mongo/MongoDocumentDialog.vue";
 import MongoDocumentsTable from "./mongo/MongoDocumentsTable.vue";
 import MongoDocumentsTree from "./mongo/MongoDocumentsTree.vue";
+import MongoIndexesPanel from "./mongo/MongoIndexesPanel.vue";
 import { mongoCellText } from "./mongo/mongoValueDisplay";
 
 /** #2091: async — the console drags the CodeMirror editor along, and the
@@ -52,11 +57,12 @@ const endpointLabel = computed(() => {
     : "";
 });
 
-type ViewMode = "table" | "tree" | "json";
+type ViewMode = "table" | "tree" | "json" | "indexes";
 const VIEW_MODES: { label: string; mode: ViewMode }[] = [
   { label: "Table", mode: "table" },
   { label: "Tree", mode: "tree" },
   { label: "JSON", mode: "json" },
+  { label: "Indexes", mode: "indexes" },
 ];
 /** The empty draft of the Add-Document dialog (Flutter
  * `kDefaultDraftMongoDocument` parity). */
@@ -64,6 +70,12 @@ const EMPTY_DOCUMENT = "{\n  \n}";
 
 const databases = ref<string[]>([]);
 const collections = ref<string[]>([]);
+/** #2092: per-collection doc counts and sizes — keyed by name, a missing
+ * entry (or null count) renders as "—" like Flutter's collStats fallback. */
+const collStats = ref<Record<string, MongoCollectionStat>>({});
+/** #2092: the tree's create-row draft and the drop confirm's target. */
+const newCollection = ref("");
+const collToDelete = ref<string | null>(null);
 const selectedDb = ref<string>("");
 const selectedColl = ref<string | null>(null);
 const filterJson = ref("{}");
@@ -175,6 +187,7 @@ async function loadCollections() {
   const id = selectedConnectionId.value;
   if (!id || !selectedDb.value) {
     collections.value = [];
+    collStats.value = {};
     return;
   }
   /* Same for the collection reset — a stale find must not paint the
@@ -188,12 +201,75 @@ async function loadCollections() {
   skip.value = 0;
   try {
     collections.value = (await mongoListCollections(id, selectedDb.value)).sort();
+    // #2092: the counts ride a second, non-blocking call — the tree lists
+    // names first and fills the count column when collStats lands.
+    statsGen++;
+    void loadCollStats(id, statsGen);
   } catch (err) {
     error.value = formatConnectionError(err);
     collections.value = [];
+    collStats.value = {};
   } finally {
     loadingCols.value = false;
   }
+}
+
+async function loadCollStats(id: string, gen: number) {
+  // C45 pattern: the db switch supersedes stats in flight — a stale
+  // answer must not paint the new database's counts.
+  try {
+    const stats = await mongoCollectionStats(id, selectedDb.value);
+    if (gen !== statsGen) return;
+    collStats.value = Object.fromEntries(stats.map((s) => [s.name, s]));
+  } catch {
+    // A failed stats call only blanks the count column — the list stays.
+    if (gen === statsGen) collStats.value = {};
+  }
+}
+
+/* ── Tree create / drop / refresh (#2092) ────────────────────────── */
+
+async function createCollection() {
+  const id = selectedConnectionId.value;
+  const name = newCollection.value.trim();
+  if (!id || !selectedDb.value || !name) return;
+  error.value = null;
+  try {
+    await mongoCreateCollection(id, selectedDb.value, name);
+  } catch (err) {
+    error.value = formatConnectionError(err);
+    return;
+  }
+  newCollection.value = "";
+  await loadCollections();
+}
+
+function requestDropCollection(name: string) {
+  collToDelete.value = name;
+}
+
+const dropCollPreview = computed(
+  () => `db.${collToDelete.value ?? ""}.drop()`,
+);
+
+async function confirmDropCollection() {
+  const id = selectedConnectionId.value;
+  const name = collToDelete.value;
+  collToDelete.value = null;
+  if (!id || !selectedDb.value || !name) return;
+  try {
+    await mongoDropCollection(id, selectedDb.value, name);
+  } catch (err) {
+    error.value = formatConnectionError(err);
+    return;
+  }
+  await loadCollections();
+}
+
+/** The count cell — "—" until (or unless) collStats lands for the row. */
+function collCount(name: string): string {
+  const stat = collStats.value[name];
+  return stat?.count === null || stat?.count === undefined ? "—" : String(stat.count);
 }
 
 async function selectCollection(name: string) {
@@ -205,6 +281,9 @@ async function selectCollection(name: string) {
 /* C45: a find in flight when the collection changes must not paint the
    new collection's name with the old collection's documents. */
 let findGen = 0;
+/* #2092: the same guard for collStats — a db switch supersedes stats
+   in flight (loadCollections bumps the generation). */
+let statsGen = 0;
 
 /** #2090: the filter actually sent — a blank `{}` means "no filter". */
 function activeFilter(): string | null {
@@ -410,9 +489,20 @@ watch(
           </option>
         </select>
       </label>
+      <div class="cols-head">
+        <button
+          type="button"
+          class="refresh"
+          data-testid="mongo-refresh-collections"
+          title="Refresh collections"
+          @click="loadCollections"
+        >
+          ⟳
+        </button>
+      </div>
       <p v-if="loadingCols" class="muted">Loading collections…</p>
       <ul class="cols" data-testid="mongo-collection-list">
-        <li v-for="c in collections" :key="c">
+        <li v-for="c in collections" :key="c" class="coll-row">
           <button
             type="button"
             class="col"
@@ -420,13 +510,42 @@ watch(
             :data-testid="`mongo-coll-${c}`"
             @click="selectCollection(c)"
           >
-            {{ c }}
+            <span class="coll-name">{{ c }}</span>
+            <span class="coll-count" :data-testid="`mongo-coll-count-${c}`">
+              {{ collCount(c) }}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="coll-drop"
+            :data-testid="`mongo-coll-drop-${c}`"
+            title="Drop collection"
+            @click="requestDropCollection(c)"
+          >
+            ×
           </button>
         </li>
       </ul>
       <p v-if="!loadingCols && collections.length === 0" class="muted">
         No collections
       </p>
+      <form class="new-coll" data-testid="mongo-new-collection-form" @submit.prevent="createCollection">
+        <input
+          v-model="newCollection"
+          type="text"
+          spellcheck="false"
+          placeholder="New collection…"
+          data-testid="mongo-new-collection"
+        />
+        <button
+          type="submit"
+          class="create-coll"
+          data-testid="mongo-create-collection"
+          :disabled="!newCollection.trim()"
+        >
+          Create
+        </button>
+      </form>
     </aside>
 
     <section class="main">
@@ -517,6 +636,19 @@ watch(
 
       <p v-if="error" class="err" data-testid="mongo-error">{{ error }}</p>
       <p v-else-if="loadingDocs" class="muted">Loading documents…</p>
+      <MongoIndexesPanel
+        v-else-if="viewMode === 'indexes' && selectedColl && selectedConnectionId"
+        :connection-id="selectedConnectionId"
+        :database="selectedDb"
+        :collection="selectedColl"
+      />
+      <p
+        v-else-if="viewMode === 'indexes'"
+        class="muted"
+        data-testid="mongo-indexes-need-collection"
+      >
+        Pick a collection to manage its indexes.
+      </p>
       <template v-else-if="result">
         <p class="meta" data-testid="mongo-meta">
           {{ total === null ? `${documents.length}+` : total }} document{{
@@ -543,7 +675,11 @@ watch(
       </template>
       <p v-else class="muted">Pick a collection to load documents.</p>
 
-      <footer v-if="result" class="pager" data-testid="mongo-pager">
+      <footer
+        v-if="result && viewMode !== 'indexes'"
+        class="pager"
+        data-testid="mongo-pager"
+      >
         <span class="muted">
           {{ firstShown }}–{{ lastShown }} of
           {{ total === null ? "?" : total }}
@@ -593,6 +729,16 @@ watch(
       confirm-label="Delete"
       @confirm="confirmDelete"
       @cancel="deleteTarget = null"
+    />
+
+    <ConfirmDialog
+      :open="collToDelete !== null"
+      title="Drop Collection"
+      message="The collection and all its documents are dropped."
+      :preview="dropCollPreview"
+      confirm-label="Drop Collection"
+      @confirm="confirmDropCollection"
+      @cancel="collToDelete = null"
     />
   </div>
 </template>
@@ -685,6 +831,22 @@ watch(
   font-family: var(--q-font-mono);
 }
 
+.cols-head {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.refresh {
+  border: 1px solid var(--q-border);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0.25rem 0.45rem;
+  cursor: pointer;
+}
+
 .cols {
   list-style: none;
   margin: 0;
@@ -692,6 +854,85 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+}
+
+/* #2092: the row is name + count cell + a drop affordance — the drop sits
+   OUTSIDE the select button so it never double-fires the select. */
+.coll-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.coll-row .col {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.coll-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coll-count {
+  margin-left: auto;
+  font-family: var(--q-font-mono);
+  font-size: 0.7rem;
+  color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
+}
+
+.coll-drop {
+  border: none;
+  background: transparent;
+  color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0.2rem 0.3rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.coll-drop:hover {
+  color: var(--q-destructive);
+  background: var(--q-tree-row-hover);
+}
+
+.new-coll {
+  display: flex;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.new-coll input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--q-foreground);
+  background: var(--q-surface);
+  border: 1px solid var(--q-border);
+  border-radius: 6px;
+  padding: 0.3rem 0.45rem;
+}
+
+.create-coll {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--q-primary);
+  background: var(--q-primary);
+  color: var(--q-primary-foreground);
+  cursor: pointer;
+}
+
+.create-coll:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Row chrome reuses the connection-tree tokens (#2063 / audit C48):
