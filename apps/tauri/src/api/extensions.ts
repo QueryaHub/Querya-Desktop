@@ -27,6 +27,32 @@ export async function extHostStart(opts: {
   });
 }
 
+/// #2563: whether the sandbox consent dialog is pending — a DIRECT
+/// launch of a `network: none` manifest parks on the Rust gate until
+/// settled; an enforced sandbox (bwrap/seatbelt) never shows it.
+export async function extHostConsentPending(): Promise<boolean> {
+  return invoke<boolean>("ext_host_consent_pending");
+}
+
+/// #2563: settle the consent dialog — approve lets the unenforced
+/// launch proceed; cancel falls back to the R1-R3 sandbox_note.
+export async function extHostConsentSettle(approved: boolean): Promise<void> {
+  await invoke("ext_host_consent_settle", { approved });
+}
+
+/// #2563: the mount path's consent handshake — the dialog lives in the
+/// TS layer (the ConfirmDialog family): when the gate is pending (or
+/// becomes pending while `onRequest` awaits the user), settle it and
+/// resolve. The Rust `start` parks on the gate, so the await here is
+/// what releases it. `onRequest` returns the user's decision; a missing
+/// hook (no UI to ask) settles as denied — the noted fallback.
+export async function extHostAwaitConsent(
+  onRequest: () => Promise<boolean>,
+): Promise<void> {
+  if (!(await extHostConsentPending())) return;
+  await extHostConsentSettle(await onRequest());
+}
+
 export async function extHostCall(
   sessionId: string,
   method: string,
@@ -323,6 +349,11 @@ export const HELLO_PANEL_ID = "querya.hello-panel";
 export async function mountExtensionPanel(
   extensionId: string,
   sessionId: string,
+  /** #2563: ask the user whether the unenforced direct launch may
+   * proceed — called ONLY when the Rust consent gate is pending; the
+   * resolved boolean settles it. Without a hook the launch falls back
+   * to the R1-R3 sandbox_note (denied). */
+  onConsent?: () => Promise<boolean>,
 ): Promise<{
   sessionId: string;
   descriptor: SduiPanelNode;
@@ -335,6 +366,10 @@ export async function mountExtensionPanel(
   // the session an in-flight boot just created.
   const executable = await extExtensionExecutable(extensionId);
   await extHostStop(sessionId).catch(() => undefined);
+  // #2563: a DIRECT launch of a `network: none` manifest parks on the
+  // Rust consent gate — the dialog is asked BEFORE the start blocks on
+  // it (an enforced sandbox / a settled gate never parks at all).
+  await extHostAwaitConsent(async () => (await onConsent?.()) ?? false);
   await extHostStart({
     sessionId,
     executable,

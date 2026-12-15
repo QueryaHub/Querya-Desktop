@@ -20,8 +20,8 @@ pub use connection::{
     SqliteOverview, TableSchema,
 };
 pub use extensions::{
-    DriverSession, DriverSessionManager, DriverStatus, ExtHostError, ExtensionHost,
-    ExtensionSessionInfo, ExtensionStopOutcome,
+    ConsentState, DriverSession, DriverSessionManager, DriverStatus, ExtHostError, ExtensionHost,
+    ExtensionSessionInfo, ExtensionStopOutcome, SandboxConsent,
 };
 pub use mcp::{McpController, McpError, McpStatus};
 pub use profiles::{ConnectionProfile, McpActivityEntry, ProfileStore, ProfileStoreError};
@@ -45,7 +45,8 @@ use commands::{
     ext_command_execute, ext_command_targets, ext_driver_capabilities,
     ext_driver_object_metadata, ext_driver_server_stats, ext_driver_start, ext_driver_stop,
     ext_extension_executable, ext_extensions_dir,
-    ext_hello_panel_executable, ext_host_call, ext_host_start, ext_host_stderr_tail, ext_host_stop,
+    ext_hello_panel_executable, ext_host_call, ext_host_consent_pending, ext_host_consent_settle,
+    ext_host_start, ext_host_stderr_tail, ext_host_stop,
     ext_install_archive, ext_install_marketplace, ext_marketplace_list, ext_palette_commands,
     ext_registry_scan, ext_uninstall, folders_delete, folders_list, folders_upsert,
     history_clear, history_list, history_record, history_set_pinned,
@@ -127,7 +128,11 @@ pub fn run() {
     let registry = std::sync::Arc::new(ConnectionRegistry::new());
     // #2375: the driver-session runtime shares the extension host's Arc —
     // one child-process registry, two state layers.
-    let ext_host = std::sync::Arc::new(ExtensionHost::new());
+    // #2563: the sandbox consent gate — one per app; every direct
+    // launch of a `network: none` manifest routes through it.
+    let ext_host = std::sync::Arc::new(
+        ExtensionHost::new().with_consent(std::sync::Arc::new(SandboxConsent::default())),
+    );
     let driver_sessions =
         std::sync::Arc::new(DriverSessionManager::new(std::sync::Arc::clone(&ext_host)));
     // #2396: the registry's tree source for extension driver connections.
@@ -285,6 +290,8 @@ pub fn run() {
             ext_host_call,
             ext_host_stop,
             ext_host_stderr_tail,
+            ext_host_consent_pending,
+            ext_host_consent_settle,
             ext_registry_scan,
             ext_install_archive,
             ext_install_marketplace,
