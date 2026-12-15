@@ -24,6 +24,7 @@ import {
   sizeGlideColumns,
 } from "./columnWidths";
 import { damagedCells } from "./gridDamage";
+import { booleanCellFor } from "./booleanCells";
 import { cellText, selectionValues } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
@@ -303,6 +304,20 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       if (isNull) {
         themeOverride.baseFontStyle = `italic ${baseFont}`;
       }
+      const override =
+        Object.keys(themeOverride).length > 0 ? themeOverride : undefined;
+
+      // #2599: is_*/has_*/can_* columns with 0/1-shaped values render as a
+      // boolean checkbox instead of raw 1/0; NULL and non-0/1 values (and
+      // every other column) keep the text cell below. The checkbox reuses
+      // the same themeOverride + copyData so staging/deleted tints and the
+      // clipboard raw value survive the cell-kind switch.
+      const boolCell = isNull
+        ? null
+        : booleanCellFor(columns[col] ?? "", raw, editable);
+      if (boolCell) {
+        return { ...boolCell, copyData: text, themeOverride: override };
+      }
 
       return {
         kind: GridCellKind.Text,
@@ -310,14 +325,13 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
         displayData: display,
         allowOverlay: true,
         readonly: !editable,
-        themeOverride:
-          Object.keys(themeOverride).length > 0 ? themeOverride : undefined,
+        themeOverride: override,
       };
     },
     // cellStatus/rowStatus arrive through refs — ResultGrid re-creates them
     // every render, and a dep on them rebuilt this callback per chunk
     // (#2050).
-    [rows, palette, baseFont, editable],
+    [rows, columns, palette, baseFont, editable],
   );
 
   const getRowThemeOverride = useCallback(
@@ -353,8 +367,12 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       const { row, col } = args;
 
       if (rowStatusRef.current?.(row) === "deleted") {
-        const displayData = (args.cell as { displayData?: unknown })
-          .displayData;
+        // Boolean cells carry no displayData — the copyData raw text
+        // ("1"/"0") stands in so the strikethrough channel survives (#2599).
+        const displayData = (args.cell as {
+          displayData?: unknown;
+          copyData?: unknown;
+        }).displayData ?? (args.cell as { copyData?: unknown }).copyData;
         if (typeof displayData === "string" && displayData.length > 0) {
           const padX = cellTheme.cellHorizontalPadding;
           const textW = Math.min(
@@ -487,6 +505,14 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     (cell: Item, newValue: EditableGridCell) => {
       if (!onCellEdited || !editable) return;
       const [col, row] = cell;
+      if (newValue.kind === GridCellKind.Boolean) {
+        // #2599: a toggled boolean stores back as its SQLite raw 0/1 form;
+        // indeterminate (null/undefined) is a no-op.
+        const data = newValue.data;
+        if (data === null || data === undefined) return;
+        onCellEdited(row, col, data ? "1" : "0");
+        return;
+      }
       if (newValue.kind !== GridCellKind.Text) return;
       onCellEdited(row, col, newValue.data);
     },
