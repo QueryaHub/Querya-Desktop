@@ -105,8 +105,13 @@ impl QueryaMcpServer {
 
     /// #2098: persists one activity row and wakes the Preferences pane.
     /// A failed persist is logged, never fatal — the tool result is the
-    /// client's payload, the log is the app's record.
-    fn record_activity(&self, entry: McpActivityEntry) {
+    /// client's payload, the log is the app's record. The variable-length
+    /// fields are capped HERE, the one persistence chokepoint: the client
+    /// name is client-controlled, driver errors quote context.
+    fn record_activity(&self, mut entry: McpActivityEntry) {
+        entry.client = capped(entry.client, ACTIVITY_CLIENT_CAP);
+        entry.sql_text = entry.sql_text.map(|s| capped(s, ACTIVITY_TEXT_CAP));
+        entry.error = entry.error.map(|s| capped(s, ACTIVITY_TEXT_CAP));
         let Some(store) = &self.activity else {
             return;
         };
@@ -981,10 +986,14 @@ impl ServerHandler for QueryaMcpServer {
                         .content
                         .iter()
                         .find_map(|block| block.as_text())
-                        .map(|text| text.text.clone())
-                        .unwrap_or_default();
-                    let error = (result.is_error == Some(true)).then(|| text.clone());
-                    (error, activity_row_count(&tool, &text))
+                        .map(|block| block.text.as_str());
+                    let error = (result.is_error == Some(true))
+                        .then(|| text.unwrap_or_default().to_string());
+                    // The result text is already materialized for the
+                    // client; the count parse is one O(payload) pass,
+                    // bounded by MCP_MAX_ROWS × the cell cap.
+                    let row_count = text.and_then(|t| activity_row_count(&tool, t));
+                    (error, row_count)
                 }
                 // InputRequired / Task do not complete the call — no row yet.
                 Ok(_) => (None, None),
@@ -1152,6 +1161,16 @@ fn elapsed_ms(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
 
+/// The 2000-char `sql_text` cut — the Flutter persist step parity.
+const ACTIVITY_TEXT_CAP: usize = 2000;
+/// The `client` cut: `clientInfo.name` is client-controlled.
+const ACTIVITY_CLIENT_CAP: usize = 200;
+
+/// `text` cut at `max` characters (never mid-glyph).
+fn capped(text: String, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
 /// The `row_count` a tool result carries — each tool's Flutter body
 /// reports its own count (`rows.length`, `names.length`, `count`, ...).
 fn activity_row_count(tool: &str, text: &str) -> Option<i64> {
@@ -1169,8 +1188,9 @@ fn activity_row_count(tool: &str, text: &str) -> Option<i64> {
 }
 
 /// The `sql_text` of a call — Flutter parity (#2098): the statement for the
-/// SQL tools, a `find/count <collection> <filter>` digest for Mongo, cut at
-/// 2000 chars like the Flutter persist step.
+/// SQL tools, a `find/count <collection> <filter>` digest for Mongo. The
+/// [ACTIVITY_TEXT_CAP] cut lands in `record_activity`, the one persistence
+/// chokepoint — `error` and `client` are capped there too.
 fn activity_sql(tool: &str, arguments: &JsonObject) -> Option<String> {
     let text = match tool {
         "run_query" | "explain_query" => arguments.get("sql")?.as_str()?.to_owned(),
@@ -1189,7 +1209,7 @@ fn activity_sql(tool: &str, arguments: &JsonObject) -> Option<String> {
         }
         _ => return None,
     };
-    Some(text.chars().take(2000).collect())
+    Some(text)
 }
 
 /// The stable refusal rule behind a tool error — the SQL guard's Display
@@ -2171,13 +2191,57 @@ mod tests {
         );
         assert_eq!(activity_sql("list_tables", &args), None);
 
-        // The 2000-char cut, like the Flutter persist step.
+        // The digest itself is not cut — the 2000-char cut lives in
+        // record_activity (the persistence chokepoint), like the Flutter
+        // persist step.
         let mut wide = serde_json::Map::new();
         wide.insert("sql".into(), json!("x".repeat(2500)));
         assert_eq!(
             activity_sql("run_query", &wide).map(|s| s.chars().count()),
-            Some(2000)
+            Some(2500)
         );
+        assert_eq!(
+            capped("x".repeat(2500), ACTIVITY_TEXT_CAP).chars().count(),
+            2000
+        );
+        assert_eq!(
+            capped("x".repeat(250), ACTIVITY_CLIENT_CAP).chars().count(),
+            200
+        );
+    }
+
+    /// #2098 (security review): the persistence caps — a client-controlled
+    /// name and a long driver error land cut, never raw.
+    #[test]
+    fn activity_persist_caps_variable_fields() {
+        let dir = test_dir("caps");
+        let store = Arc::new(ProfileStore::open(dir.join("querya.db")).unwrap());
+        let server = QueryaMcpServer::new(Arc::new(ConnectionRegistry::new()))
+            .with_activity(Some(Arc::clone(&store)));
+        server.record_activity(McpActivityEntry {
+            recorded_at: now_utc_iso(),
+            client: "c".repeat(500),
+            tool: "run_query".to_owned(),
+            connection_id: None,
+            connection_name: None,
+            sql_text: Some("s".repeat(3000)),
+            row_count: None,
+            duration_ms: 1,
+            error: Some("e".repeat(3000)),
+            refusal_rule: None,
+        });
+        let list = store.list_mcp_activity(5).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].client.chars().count(), ACTIVITY_CLIENT_CAP);
+        assert_eq!(
+            list[0].sql_text.as_deref().unwrap().chars().count(),
+            ACTIVITY_TEXT_CAP
+        );
+        assert_eq!(
+            list[0].error.as_deref().unwrap().chars().count(),
+            ACTIVITY_TEXT_CAP
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #2098: a tool call becomes an activity row — tool, client name,
