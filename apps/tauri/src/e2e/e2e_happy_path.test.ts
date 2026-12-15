@@ -471,4 +471,61 @@ describe("UI e2e — core happy path (#2111)", () => {
     // The grid's listener must not also open the quick filter bar.
     expect(app.byTestId("grid-filter-bar")).toBeNull();
   });
+
+  /* #2590: the palette's «Execute Query» runs the whole editor scope —
+     a multi-statement script goes through the script loop (each statement
+     its own driver call), the Flutter `invokeExecute` whole-script parity.
+     Before this, the whole text reached a one-statement prepare. */
+  it("palette Execute Query — multi-text runs as a script (#2590)", { timeout: 20000 }, async () => {
+    await connectShop(app);
+    app.byTestId("home-tab-sql")!.click();
+    await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
+    app.byTestId("tab-add")!.click();
+    await app.settle();
+    const workspace = useWorkspaceStore();
+    workspace.setSql(
+      workspace.activeId,
+      "UPDATE customers SET email = 'x@y.z' WHERE id = 1;\nSELECT name FROM customers",
+    );
+    await app.settle();
+
+    // Drive the palette the way the UI does: Ctrl+P → filter → Enter.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "p",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await app.until(() => app.byTestId("command-palette"), "the palette");
+    const input = app
+      .byTestId("command-palette")!
+      .querySelector<HTMLInputElement>("input.query")!;
+    input.value = "Execute Query";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await app.settle();
+    app
+      .byTestId("command-palette")!
+      .querySelector<HTMLElement>("[role='option']")!
+      .click();
+    await app.settle();
+
+    // Two driver calls — one per statement, never the whole text.
+    const calls = app.backend.callsFor("db_execute_query");
+    expect(calls.some((c) => /UPDATE customers SET email/.test(c.args.sql as string))).toBe(true);
+    expect(calls.some((c) => /^SELECT name FROM customers$/i.test((c.args.sql as string).trim()))).toBe(true);
+    expect(
+      calls.every(
+        (c) =>
+          !/;/.test((c.args.sql as string).trim()) ||
+          /sqlite_master/i.test(c.args.sql as string),
+      ),
+    ).toBe(true);
+    const query = useQueryResultStore();
+    await app.until(
+      () => query.columns.length > 0 && !query.running,
+      "the script's shown result",
+    );
+  });
 });
