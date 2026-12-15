@@ -56,6 +56,10 @@ vi.mock("../api/sshTunnel", async (importOriginal) => {
     })),
   };
 });
+// #2460: queryResult.run()'s stream transport — the connection-switch
+// tests set their own implementation per case (the run-token matrix
+// itself lives in queryResult.test.ts).
+vi.mock("../api/query", () => ({ dbExecuteQuery: vi.fn() }));
 
 import {
   dbDisconnect,
@@ -72,6 +76,8 @@ import {
 import { extDriverStart, extDriverStop } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
+import { dbExecuteQuery, type QueryEvent } from "../api/query";
+import { useQueryResultStore } from "./queryResult";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
@@ -1461,5 +1467,123 @@ describe("connections store — recents persistence (#2108)", () => {
     // The registration bump of a saved connection stays an in-memory-only
     // floor: hydrate itself records nothing.
     expect(recordRecentConnection).not.toHaveBeenCalled();
+  });
+});
+
+/* #2460: the result state belongs to ONE connection — the switch resets
+   the queryResult store (generation bump), so neither a stale grid nor
+   the old connection's in-flight stream paints under the new one. */
+describe("connections store — query result on connection switch (#2460)", () => {
+  const secondProfile = { ...pgProfile, id: "pg2", name: "second" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  /** Connect A and B, then land back on A — the pre-switch baseline. */
+  async function connectedPair() {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...secondProfile });
+    await store.connectPostgres({
+      name: "second",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.select("pg1");
+    return store;
+  }
+
+  it("connect A → run → select B: B shows no grid and no stale status", async () => {
+    const store = await connectedPair();
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const nav = useShellNavStore();
+
+    vi.mocked(dbExecuteQuery).mockImplementation(
+      async (_id, _sql, onEvent) => {
+        onEvent({ type: "columns", names: ["id", "name"] });
+        onEvent({ type: "rows", rows: [[1, "a"]], offset: 0 });
+        onEvent({
+          type: "done",
+          row_count: 1,
+          truncated: false,
+          elapsed_ms: 4,
+        });
+      },
+    );
+    await query.run("SELECT id, name FROM t");
+    expect(query.columns).toEqual(["id", "name"]);
+    expect(query.rowCount).toBe(1);
+    expect(status.statusMessage).toContain("1 rows");
+
+    await store.select("pg2");
+    expect(nav.selectedConnectionId).toBe("pg2");
+    // No grid: A's columns/rows are gone — SqlWorkspace's hasGrid flips
+    // false and its everHadGrid latch re-latches off (#2247).
+    expect(query.columns).toEqual([]);
+    expect(query.rows).toEqual([]);
+    expect(query.rowCount).toBe(0);
+    expect(query.running).toBe(false);
+    // No stale status: the run's "1 rows" summary does not survive.
+    expect(status.statusMessage).toContain("Connected · second");
+    expect(status.statusMessage).not.toContain("rows");
+  });
+
+  it("a mid-stream switch drops the old connection's rows and status", async () => {
+    const store = await connectedPair();
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+
+    let emit!: (ev: QueryEvent) => void;
+    let settle!: () => void;
+    vi.mocked(dbExecuteQuery).mockImplementation((_id, _sql, onEvent) => {
+      emit = onEvent;
+      return new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+    });
+    const runPromise = query.run("SELECT id FROM big");
+    // A's grid is forming while the stream is still in flight.
+    emit({ type: "columns", names: ["id"] });
+    emit({ type: "rows", rows: [[1]], offset: 0 });
+    expect(query.columns).toEqual(["id"]);
+
+    // The user switches to B mid-stream — the select's tail resets the
+    // store and bumps the generation.
+    await store.select("pg2");
+
+    // A's stream keeps delivering: guardFeed(genA) must drop every event.
+    emit({ type: "rows", rows: [[2]], offset: 1 });
+    emit({ type: "done", row_count: 2, truncated: false, elapsed_ms: 9 });
+    settle();
+    await runPromise;
+
+    expect(query.columns).toEqual([]);
+    expect(query.rows).toEqual([]);
+    expect(query.running).toBe(false);
+    // The stale run's finally must not write "2 rows…" over "Connected · B".
+    expect(status.statusMessage).toContain("Connected · second");
+    expect(status.statusMessage).not.toContain("rows");
   });
 });

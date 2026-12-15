@@ -1,6 +1,10 @@
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import type { SqlObjectKind } from "../api/connection";
+// #2460: the result store owns its own invalidation on a connection
+// switch — lazy use inside selectConnection, so the shellNav↔queryResult
+// import cycle stays call-time (the gridStaging↔queryResult pattern).
+import { useQueryResultStore } from "./queryResult";
 
 /** Flutter MainScreen workspace selection — chrome routing, not DB. */
 export type WorkspaceSurface =
@@ -118,6 +122,14 @@ export const useShellNavStore = defineStore("shellNav", () => {
   }
 
   function selectConnection(id: string | null) {
+    if (selectedConnectionId.value !== id) {
+      // #2460: a different connection is a different result source — the
+      // old grid and its in-flight stream belong to the previous one.
+      // reset() bumps the generation, so the stale run's feeds and
+      // post-await status writes drop themselves (#2033). Guarded: a
+      // re-select of the SAME connection must not wipe its result.
+      useQueryResultStore().reset();
+    }
     selectedConnectionId.value = id;
     selectedObject.value = null;
     homeTab.value = "overview";
