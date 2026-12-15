@@ -15,6 +15,7 @@ import {
 } from "../api/extensions";
 import { useShellNavStore } from "../stores/shellNav";
 import { useGridStagingStore } from "../stores/gridStaging";
+import { useQueryResultStore } from "../stores/queryResult";
 import TableObjectView from "./TableObjectView.vue";
 
 vi.mock("../api/connection", async (importOriginal) => ({
@@ -253,5 +254,50 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(extDriverServerStats).not.toHaveBeenCalled();
     expect(extDriverObjectMetadata).not.toHaveBeenCalled();
     expect(useGridStagingStore().target?.primaryKeys).toEqual(["EventDate"]);
+  });
+});
+describe("TableObjectView — LIMIT truncation indicator (#2040)", () => {
+  /** Stream `count` rows so the component can decide on the cap. */
+  function streamRows(count: number) {
+    vi.mocked(dbExecuteQuery).mockImplementation(async (_id, _sql, onEvent) => {
+      onEvent({ type: "columns", names: ["Name"] });
+      onEvent({
+        type: "rows",
+        rows: Array.from({ length: count }, (_, i) => [`r${i}`]),
+        offset: 0,
+      });
+      onEvent({ type: "done", row_count: count, truncated: false, elapsed_ms: 3 });
+    });
+  }
+
+  beforeEach(() => {
+    mem.clear();
+    vi.clearAllMocks();
+  });
+
+  it("a capped result badges the meta and trims the +1 probe row", async () => {
+    streamRows(201);
+
+    const wrapper = await mountView();
+
+    // The fetch asked for limit + 1 — the probe row must not render.
+    const sql = vi.mocked(dbExecuteQuery).mock.calls[0][1];
+    expect(sql).toContain("LIMIT 201");
+    expect(wrapper.get('[data-testid="limit-badge"]').text()).toContain(
+      "LIMIT 200",
+    );
+    expect(wrapper.get(".meta").text()).toContain("200 rows");
+    expect(useQueryResultStore().rows).toHaveLength(200);
+    expect(useQueryResultStore().rowCount).toBe(200);
+  });
+
+  it("an uncapped result shows no badge", async () => {
+    streamRows(200);
+
+    const wrapper = await mountView();
+
+    expect(wrapper.find('[data-testid="limit-badge"]').exists()).toBe(false);
+    expect(wrapper.get(".meta").text()).toContain("200 rows");
+    expect(useQueryResultStore().rowCount).toBe(200);
   });
 });
