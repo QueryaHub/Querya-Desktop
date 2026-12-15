@@ -68,14 +68,16 @@ impl RedisSession {
     /// per-command db argument — SELECT is the only lever, and it runs
     /// inside the session lock so a concurrent IPC cannot slip its own
     /// SELECT between this one and the command (the #1569 race, one
-    /// socket later). `None` keeps the connection's own db.
-    fn select_db(c: &mut Connection, db: Option<u16>) -> ConnectionResult<()> {
-        if let Some(db) = db {
-            let _: () = redis::cmd("SELECT")
-                .arg(db)
-                .query(c)
-                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
-        }
+    /// socket later). `None` targets the session's own db (#2456): the
+    /// connection's CURRENT db is whatever the last SELECT set, so a
+    /// bare no-op after `scan(Some(7), …)` would read db 7 — the session
+    /// db must always be re-SELECTed.
+    fn select_db(c: &mut Connection, own_db: u8, db: Option<u16>) -> ConnectionResult<()> {
+        let db = db.unwrap_or(u16::from(own_db));
+        let _: () = redis::cmd("SELECT")
+            .arg(db)
+            .query(c)
+            .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
         Ok(())
     }
 
@@ -118,7 +120,7 @@ impl RedisSession {
         count: Option<usize>,
     ) -> ConnectionResult<RedisScanPage> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             let mut cmd = redis::cmd("SCAN");
             cmd.arg(cursor);
             if let Some(pat) = pattern {
@@ -140,7 +142,7 @@ impl RedisSession {
 
     pub fn get(&self, db: Option<u16>, key: &str) -> ConnectionResult<Option<String>> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             c.get(key)
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))
         })
@@ -148,7 +150,7 @@ impl RedisSession {
 
     pub fn set(&self, db: Option<u16>, key: &str, value: &str) -> ConnectionResult<()> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             c.set::<_, _, ()>(key, value)
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))
         })
@@ -165,7 +167,7 @@ impl RedisSession {
             return Ok(0);
         }
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             let mut cmd = redis::cmd("DEL");
             for key in keys {
                 cmd.arg(key.as_str());
@@ -182,7 +184,7 @@ impl RedisSession {
     /// label without a second round-trip.
     pub fn set_ttl(&self, db: Option<u16>, key: &str, seconds: i64) -> ConnectionResult<Ttl> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             let mut cmd = redis::cmd(if seconds > 0 { "EXPIRE" } else { "PERSIST" });
             cmd.arg(key);
             if seconds > 0 {
@@ -201,7 +203,7 @@ impl RedisSession {
 
     pub fn key_type(&self, db: Option<u16>, key: &str) -> ConnectionResult<String> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             redis::cmd("TYPE")
                 .arg(key)
                 .query::<String>(c)
@@ -211,7 +213,7 @@ impl RedisSession {
 
     pub fn ttl(&self, db: Option<u16>, key: &str) -> ConnectionResult<i64> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             redis::cmd("TTL")
                 .arg(key)
                 .query::<i64>(c)
@@ -232,7 +234,7 @@ impl RedisSession {
             return Ok(vec![]);
         }
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             let mut pipe = redis::pipe();
             for key in keys {
                 pipe.cmd("TYPE").arg(key);
@@ -268,7 +270,7 @@ impl RedisSession {
         known_type: Option<&str>,
     ) -> ConnectionResult<RedisKeyView> {
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             if let Some(t) = known_type.filter(|t| CONTENT_TYPES.contains(t)) {
                 let packed = {
                     let mut pipe = redis::pipe();
@@ -327,7 +329,7 @@ impl RedisSession {
             return Err(ConnectionError::invalid_config("redis exec: empty command"));
         };
         self.with_connection(|c| {
-            Self::select_db(c, db)?;
+            Self::select_db(c, self.db, db)?;
             let mut cmd = redis::cmd(name);
             for arg in rest {
                 cmd.arg(arg.as_str());
@@ -875,6 +877,18 @@ pub fn open_redis(params: RedisConnectParams) -> ConnectionResult<RedisSession> 
         ));
     }
 
+    // #2456 (review): a pasted URL can carry its own `/N` path, so the
+    // socket may open on a db the profile field never named — and
+    // `select_db`'s None fallback now targets `self.db`, so the two sources
+    // of truth must agree. `CURRENT` is the only reliable probe (the crate's
+    // cached db is never updated by SELECT); parse as i64 — the wire type —
+    // so a db >= 256 is clamped onto the profile's u8 field, never silently
+    // reverted to it.
+    let db = redis::cmd("CURRENT")
+        .query::<i64>(&mut conn)
+        .map(|n| n.clamp(0, u8::MAX as i64) as u8)
+        .unwrap_or(db);
+
     let id = params
         .id
         .filter(|i| !i.as_str().trim().is_empty())
@@ -1209,8 +1223,17 @@ mod tests {
         assert_eq!(session.ping().unwrap().to_uppercase(), "PONG");
 
         let key = format!("querya:test:{}", uuid::Uuid::new_v4());
+        // #2456: Some → None → Some ordering. A bare SELECT of db 7 first
+        // would leave the connection's CURRENT db on 7; the following
+        // None calls must land back on the session's own db (15), which
+        // only the re-SELECT makes true — a None-first test masked it.
+        session.set(Some(7), &key, "scoped").unwrap();
         session.set(None, &key, "hello").unwrap();
         assert_eq!(session.get(None, &key).unwrap().as_deref(), Some("hello"));
+        assert_eq!(
+            session.get(Some(7), &key).unwrap().as_deref(),
+            Some("scoped")
+        );
 
         let mut cursor = 0u64;
         let mut found = false;
@@ -1229,8 +1252,20 @@ mod tests {
         }
         assert!(found, "SCAN did not return {key}");
 
-        // Cleanup
+        // Cleanup — the key lives in both db 15 and db 7 (#2456 ordering).
         let _ = session.with_connection(|c| {
+            let _: () = redis::cmd("SELECT")
+                .arg(7u8)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let _: () = redis::cmd("DEL")
+                .arg(&key)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
+            let _: () = redis::cmd("SELECT")
+                .arg(15u8)
+                .query(c)
+                .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
             let _: () = redis::cmd("DEL")
                 .arg(&key)
                 .query(c)
