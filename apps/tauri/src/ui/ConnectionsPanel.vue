@@ -703,9 +703,13 @@ onUnmounted(() => {
               v-if="row.folder.expanded || row.forceOpen"
               class="folder-kids"
             >
+                <!-- #2630 — row-level memo: drag-hover / rename re-renders
+                     of the panel re-patch only the row whose conn object
+                     or drag state actually changed. -->
                 <ConnectionRow
                   v-for="c in row.children"
                   :key="c.id"
+                  v-memo="[c, draggedId === c.id]"
                   :conn="c"
                   :dragging="draggedId === c.id"
                   @dragstart="onRowDragStart"
@@ -719,6 +723,7 @@ onUnmounted(() => {
             <ConnectionRow
               v-for="c in rootConnections"
               :key="c.id"
+              v-memo="[c, draggedId === c.id]"
               :conn="c"
               :dragging="draggedId === c.id"
               @dragstart="onRowDragStart"

@@ -74,6 +74,13 @@ const capped = computed(() =>
     showAll.value,
   ),
 );
+
+/** #2630 — the memo dep for a node's children: the loaded items array
+ * identity (undefined on every other state), so a reshape / refresh /
+ * retry that swaps the array re-renders this row. */
+function memoKids(node: TreeUiNode): TreeUiNode[] | undefined {
+  return node.children.s === "loaded" ? node.children.items : undefined;
+}
 const hiddenCount = computed(() =>
   capped.value.hidden > 0 ? capped.value.hidden : 0,
 );
@@ -326,9 +333,18 @@ function settleKids(html: HTMLElement, done: () => void) {
 </script>
 
 <template>
+  <!-- #2630 — row-level memo: the store mutates node fields IN PLACE, so
+       one node's expand re-runs this component's render for the whole
+       level; v-memo keeps every row whose inputs did not change out of
+       the patch — "expand one node re-renders ONE row, not the tree".
+       Deps: node identity (refresh / redis reshape swap node objects),
+       the mutated expand + children fields, and the selection (it is a
+       prop the nested levels receive — skipping a row would strand its
+       subtree with a stale highlight). -->
   <li
     v-for="node in capped.visible"
     :key="node.id"
+    v-memo="[node, node.expanded, node.children.s, memoKids(node), selectedObject]"
     class="node"
     role="treeitem"
     :aria-level="depth + 1"
