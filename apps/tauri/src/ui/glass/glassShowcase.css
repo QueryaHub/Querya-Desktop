@@ -1,0 +1,84 @@
+/**
+ * #2612 wave 2b: the 13 bitoflab kit controls adopt the glass material.
+ * Global (not scoped) on purpose: the controls render the package's own
+ * `lg-*` markup deep inside GlassSurface, so a scoped block cannot reach
+ * it — the house look lands as a remap of the package's CSS variables
+ * (spike-surface precedent, GlassSpikeDialog.vue) plus two small chrome
+ * rules.
+ *
+ * Scope: `.q-glass-kit` marks every control surface (the dialog shell and
+ * the re-seated connection-home strip); a bare `.lg-glass` in the app is
+ * the spike's and stays the package default.
+ */
+
+.q-glass-kit {
+  /* Palette: iOS blue/grey glass → Querya tokens (same remap as the
+     spike's scoped .spike-surface). */
+  --lg-accent: var(--q-primary);
+  --lg-text: var(--q-foreground);
+  --lg-text-2: var(--q-muted-foreground);
+  --lg-text-3: color-mix(in srgb, var(--q-muted-foreground) 45%, transparent);
+  --lg-glass-bg: var(--q-glass-bg);
+  --lg-glass-bg-thick: var(--q-glass-bg-strong);
+  /* Grouped surfaces (GlassForm's card, section rows, the menu): house
+     card/canvas tokens. */
+  --lg-grouped-bg: var(--q-canvas);
+  --lg-card: var(--q-card);
+  --lg-separator: color-mix(
+    in srgb,
+    var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+    transparent
+  );
+  --lg-row-press: color-mix(in srgb, var(--q-primary) 7%, transparent);
+  /* Semantic states: the kit's iOS green/red → house success/primary. */
+  --lg-green: var(--q-success);
+  --lg-error: var(--q-destructive);
+  /* The controls are chrome, not body text: the kit's 17px/44px rows
+     shrink to the house control scale. */
+  --lg-font: var(--q-font-sans);
+  /* The clear-material patch bg (segmented indicator, tab indicator) is a
+     hardcoded #ffffff0f in the kit — a white haze on the house canvas. */
+  --lg-m-clear-bg: color-mix(in srgb, var(--q-primary) 10%, transparent);
+}
+
+.q-glass-kit .lg-glass.lg-m-clear {
+  background: var(--lg-m-clear-bg);
+}
+
+.q-glass-kit .lg-glass.lg-m-thick {
+  background: var(--q-glass-bg-strong);
+}
+
+/* The re-seated home strip (#2612 wave 2b): the strip keeps its layout —
+   the flex row, the 6px/10px padding, the hairline border-bottom — and
+   the kit GlassTabs renders its line-variant nav inside it. */
+.q-glass-kit.strip .lg-tabs__header {
+  padding: 0;
+}
+
+.q-glass-kit.strip .lg-tabs__nav {
+  gap: 2px;
+  overflow: visible;
+}
+
+/* The strip's tabs keep the house `.tab.active` treatment — the kit's
+   active indicator is a glass capsule, but the inset bar under the label
+   is the established tab language (wave 1/2a chrome, #2618). The line
+   indicator is transparent here; the bar rides the tab button itself.
+   Font: the house strip is 12px/600, the kit line tabs 15px/500. */
+.q-glass-kit.strip .lg-tabs--line .lg-tabs__tab {
+  font: 600 12px/1 var(--q-font-sans);
+  padding: 8px 12px;
+  border-radius: var(--q-radius-control) var(--q-radius-control) 0 0;
+}
+
+.q-glass-kit.strip .lg-tabs--line .lg-tabs__tab.is-selected {
+  color: var(--q-foreground);
+  box-shadow: inset 0 -2px 0 var(--q-primary);
+  background: var(--q-canvas);
+}
+
+.q-glass-kit.strip .lg-tabs__indicator {
+  background: transparent;
+  box-shadow: none;
+}

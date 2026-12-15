@@ -278,6 +278,10 @@ describe("UI e2e — core happy path (#2111)", () => {
     await connectShop(app);
 
     /* The SQL tab parks the workspace under the connection home. */
+    await app.until(
+      () => app.byTestId("home-tab-sql"),
+      "the kit tab strip",
+    );
     app.byTestId("home-tab-sql")!.click();
     await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
     // A fresh tab owns the buffer (TabStrip's + is the real UI path).
@@ -315,6 +319,10 @@ describe("UI e2e — core happy path (#2111)", () => {
      the palette's "Format SQL Query" use. */
   it("SQL workspace — the toolbar Format button formats the active tab", { timeout: 20000 }, async () => {
     await connectShop(app);
+    await app.until(
+      () => app.byTestId("home-tab-sql"),
+      "the kit tab strip",
+    );
     app.byTestId("home-tab-sql")!.click();
     await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
     app.byTestId("tab-add")!.click();
@@ -338,6 +346,10 @@ describe("UI e2e — core happy path (#2111)", () => {
      DML preview, and the grid refreshes after the apply. */
   it("SQL workspace — staging wiring, Ctrl+S and the DML preview apply", { timeout: 20000 }, async () => {
     await connectShop(app);
+    await app.until(
+      () => app.byTestId("home-tab-sql"),
+      "the kit tab strip",
+    );
     app.byTestId("home-tab-sql")!.click();
     await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
     app.byTestId("tab-add")!.click();
@@ -477,6 +489,10 @@ describe("UI e2e — core happy path (#2111)", () => {
      Before this, the whole text reached a one-statement prepare. */
   it("palette Execute Query — multi-text runs as a script (#2590)", { timeout: 20000 }, async () => {
     await connectShop(app);
+    await app.until(
+      () => app.byTestId("home-tab-sql"),
+      "the kit tab strip",
+    );
     app.byTestId("home-tab-sql")!.click();
     await app.until(() => app.byTestId("sql-workspace"), "the SQL workspace");
     app.byTestId("tab-add")!.click();
