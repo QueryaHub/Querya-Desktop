@@ -351,19 +351,24 @@ mod tests {
                 runtime::block_on(async {
                     let pool = pool.clone();
                     // The pool default (`after_connect`, #2022) — every
-                    // released connection must carry it again.
-                    let baseline: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
-                        .fetch_one(&pool)
-                        .await?;
+                    // released connection must carry it again. CAST AS
+                    // SIGNED: the session variable is BIGINT UNSIGNED on
+                    // MySQL 8 (CI), which `i64` cannot decode.
+                    let baseline: i64 =
+                        sqlx::query_scalar("SELECT CAST(@@session.max_execution_time AS SIGNED)")
+                            .fetch_one(&pool)
+                            .await?;
                     {
                         let mut conn = pool.acquire().await?;
                         // The streamer's "No limit" override (#2039).
                         sqlx::query("SET SESSION max_execution_time = 0")
                             .execute(&mut *conn)
                             .await?;
-                        let now: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
-                            .fetch_one(&mut *conn)
-                            .await?;
+                        let now: i64 = sqlx::query_scalar(
+                            "SELECT CAST(@@session.max_execution_time AS SIGNED)",
+                        )
+                        .fetch_one(&mut *conn)
+                        .await?;
                         assert_eq!(
                             now, 0,
                             "the override must land on the checked-out connection"
@@ -373,9 +378,11 @@ mod tests {
                     // pool budget. Every pooled connection must show it.
                     for _ in 0..pool.size() {
                         let mut conn = pool.acquire().await?;
-                        let after: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
-                            .fetch_one(&mut *conn)
-                            .await?;
+                        let after: i64 = sqlx::query_scalar(
+                            "SELECT CAST(@@session.max_execution_time AS SIGNED)",
+                        )
+                        .fetch_one(&mut *conn)
+                        .await?;
                         assert_eq!(
                             after, baseline,
                             "#2544: release must reset the stale budget override"
