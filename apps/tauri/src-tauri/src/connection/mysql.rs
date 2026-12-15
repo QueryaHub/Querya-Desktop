@@ -214,6 +214,19 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
                     Ok(())
                 })
             })
+            // #2544: the query streamer's `SET SESSION max_execution_time`
+            // override (#2039) survives the connection's return to the pool
+            // — reset it on release so a later non-streaming reader
+            // (tree/ERD/detail raw sqlx) never inherits a stale "No limit"
+            // (0) or a tight grid budget.
+            .after_release(move |_conn, _meta| {
+                Box::pin(async move {
+                    sqlx::query(&format!("SET SESSION max_execution_time = {timeout_ms}"))
+                        .execute(_conn)
+                        .await?;
+                    Ok(true)
+                })
+            })
             .connect_with(opts)
             .await
     })
@@ -297,5 +310,81 @@ mod tests {
             ssl_mode: None,
         });
         assert!(matches!(err, Err(ConnectionError::InvalidConfig { .. })));
+    }
+
+    /// #2544: the query streamer's session-scoped `max_execution_time`
+    /// override (#2039, "No limit" = 0) must not survive the connection's
+    /// return to the pool — otherwise a non-streaming reader (tree/ERD/
+    /// detail raw sqlx) inherits the stale override. Live-server test;
+    /// skips without one, mirroring the other live tests.
+    #[test]
+    fn live_mysql_budget_override_resets_on_release() {
+        if std::env::var_os("QUERYA_SKIP_MYSQL").is_some() {
+            eprintln!("skip mysql budget-reset live test (QUERYA_SKIP_MYSQL)");
+            return;
+        }
+        let host = std::env::var("QUERYA_MYSQL_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_MYSQL_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(3306);
+        let database = std::env::var("QUERYA_MYSQL_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_MYSQL_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_MYSQL_PASSWORD").unwrap_or_else(|_| "querya".into());
+        let session = match open_mysql(MysqlConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
+            id: None,
+            ssl_mode: None,
+        }) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip mysql budget-reset live test: {e}");
+                return;
+            }
+        };
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    let pool = pool.clone();
+                    // The pool default (`after_connect`, #2022) — every
+                    // released connection must carry it again.
+                    let baseline: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
+                        .fetch_one(&pool)
+                        .await?;
+                    {
+                        let mut conn = pool.acquire().await?;
+                        // The streamer's "No limit" override (#2039).
+                        sqlx::query("SET SESSION max_execution_time = 0")
+                            .execute(&mut *conn)
+                            .await?;
+                        let now: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
+                            .fetch_one(&mut *conn)
+                            .await?;
+                        assert_eq!(
+                            now, 0,
+                            "the override must land on the checked-out connection"
+                        );
+                    }
+                    // Released → #2544's `after_release` re-asserts the
+                    // pool budget. Every pooled connection must show it.
+                    for _ in 0..pool.size() {
+                        let mut conn = pool.acquire().await?;
+                        let after: i64 = sqlx::query_scalar("SELECT @@session.max_execution_time")
+                            .fetch_one(&mut *conn)
+                            .await?;
+                        assert_eq!(
+                            after, baseline,
+                            "#2544: release must reset the stale budget override"
+                        );
+                    }
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))
+            })
+            .expect("budget reset on release");
     }
 }
