@@ -12,6 +12,8 @@ import {
   profilesList,
   profilesSetPassword,
   profilesUpsert,
+  recordRecentConnection,
+  recentConnectionIds,
   type ConnectionProfile,
 } from "../api/connection";
 import { extDriverStart, extDriverStop } from "../api/extensions";
@@ -520,11 +522,17 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   /* C81: recency for the hero's Recent section — bumped whenever a
      connection is registered or selected; untouched rows keep name
-     order as the tie-break. */
+     order as the tie-break. #2108: `select` persists the bump into the
+     profiles store's recents list (the Flutter `recordRecentConnection`
+     parity — the hydrate loop's registration bumps stay in-memory, or a
+     cold start would rewrite the whole persisted order). */
   const lastUsedAt = reactive(new Map<string, number>());
 
-  function touchRecency(id: string) {
+  function touchRecency(id: string, persist = false) {
     lastUsedAt.set(id, Date.now());
+    if (persist) {
+      void recordRecentConnection(id).catch(() => undefined);
+    }
   }
 
   function upsert(conn: LiveConnection) {
@@ -557,6 +565,13 @@ export const useConnectionsStore = defineStore("connections", () => {
         const conn = fromProfile(p, false);
         if (conn && !byId.has(conn.id)) upsert(conn);
       }
+      // #2108: seed the in-memory recency from the persisted list so the
+      // hero's Recent section survives a restart. Descending stamps keep
+      // the newest-first order; the registration bumps above are
+      // overwritten for the persisted ids and stay the floor for the rest.
+      const recent = await recentConnectionIds();
+      const now = Date.now();
+      recent.forEach((id, i) => lastUsedAt.set(id, now - i));
       hydrated.value = true;
       if (items.value.length > 0) {
         status.setDone(
@@ -1482,7 +1497,10 @@ export const useConnectionsStore = defineStore("connections", () => {
     const gen = ++selectGen;
     let conn = byId.get(id);
     if (!conn) return false;
-    touchRecency(id);
+    // #2108: a user selection persists — the hydrate loop's registration
+    // bumps stay in-memory (they would otherwise rewrite the persisted
+    // order with the profile-list order on every cold start).
+    touchRecency(id, true);
     if (!conn.mock && !conn.connected) {
       try {
         // #2109 review: the run's own generation — ensureConnected
