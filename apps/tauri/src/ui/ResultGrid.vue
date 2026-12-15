@@ -20,6 +20,12 @@ import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
 import { useGridExport } from "./gridExport";
 import type { ResultExportFormat } from "../commands/exportFormat";
 import GridFilterBar from "./GridFilterBar.vue";
+import GridCalcBar from "./GridCalcBar.vue";
+import {
+  computeGridCalcStats,
+  emptyGridCalcStats,
+  type GridCalcStats,
+} from "./glide/gridCalc";
 import "@glideapps/glide-data-grid/dist/index.css";
 
 const emit = defineEmits<{
@@ -150,6 +156,25 @@ function onCellClicked(row: number) {
   staging.selectedRowIndex = modelRow(row);
 }
 
+/* #2083: the selection calc bar — aggregates recompute after a short
+   pause (Flutter kSelectionStatsDebounce, 60ms), so a drag does not run
+   the maths on every selection step. */
+const calcStats = ref<GridCalcStats>(emptyGridCalcStats);
+let statsTimer: ReturnType<typeof setTimeout> | undefined;
+
+function onSelectionValuesChanged(values: string[]) {
+  clearTimeout(statsTimer);
+  if (values.length === 0) {
+    calcStats.value = emptyGridCalcStats;
+    return;
+  }
+  statsTimer = setTimeout(() => {
+    calcStats.value = computeGridCalcStats(values);
+  }, 60);
+}
+
+onBeforeUnmount(() => clearTimeout(statsTimer));
+
 function render() {
   if (!root || !host.value) return;
   root.render(
@@ -168,6 +193,7 @@ function render() {
       rowStatus: (r) => staging.rowStatus(modelRow(r)),
       onCellEdited,
       onRowActivated: onCellClicked,
+      onSelectionValuesChanged,
     }),
   );
 }
@@ -282,6 +308,9 @@ onBeforeUnmount(() => {
       "
       @contextmenu.prevent="onGridContextMenu"
     />
+    <!-- #2083: selection footer (Flutter DataGridCalcBar parity) —
+         Sum/Avg/Median/Min/Max/StdDev/Count over the selected cells. -->
+    <GridCalcBar v-if="showToolbar" :stats="calcStats" />
     <QueryaContextMenu
       :open="ctx.open"
       :x="ctx.x"
