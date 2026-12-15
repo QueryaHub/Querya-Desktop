@@ -784,6 +784,44 @@ pub fn profiles_list(
     store.list()
 }
 
+/// #2107: the startup open error behind the recovery screen — `None` when
+/// querya.db opened normally (the frontend boots past it).
+#[tauri::command]
+pub fn profiles_startup_error(store: State<'_, Arc<ProfileStore>>) -> Option<String> {
+    store.startup_error().map(|e| e.to_string())
+}
+
+/// #2107 retry (Flutter recovery screen "Retry Opening").
+#[tauri::command]
+pub fn profiles_retry_open(store: State<'_, Arc<ProfileStore>>) -> Result<(), ProfileStoreError> {
+    store.try_open()
+}
+
+/// #2107 unlock (Flutter "Unlock Database (Clear WAL)") — stale WAL/SHM/lock
+/// sidecars out, then retry the open.
+#[tauri::command]
+pub fn profiles_unlock_database(
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.unlock_and_open()
+}
+
+/// #2107 backup (Flutter "Export / Backup querya.db") — returns the backup
+/// file path; the store stays deferred (the user decides what is next).
+#[tauri::command]
+pub fn profiles_backup_database(
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<String, ProfileStoreError> {
+    store.backup_database_file()
+}
+
+/// #2107 safe mode (Flutter "Start in Safe Mode") — move the store to a
+/// fresh temp database and open it; the corrupt file stays on disk.
+#[tauri::command]
+pub fn profiles_safe_mode(store: State<'_, Arc<ProfileStore>>) -> Result<(), ProfileStoreError> {
+    store.open_safe_mode()
+}
+
 #[tauri::command]
 pub fn profiles_upsert(
     profile: ConnectionProfile,

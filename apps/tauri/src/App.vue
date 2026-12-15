@@ -11,6 +11,7 @@ import { useShellStatusStore } from "./stores/shellStatus";
 import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
+import { profilesStartupError } from "./api/recovery";
 import { useShellNavStore } from "./stores/shellNav";
 import { useConfirmStore } from "./stores/confirm";
 import { useDmlPreviewStore } from "./stores/dmlPreview";
@@ -94,6 +95,11 @@ const NewConnectionUrlDialog = defineAsyncComponent(
 // #2104: the shared confirm dialog (destructive-run + dirty-close guards).
 const ConfirmDialog = defineAsyncComponent(
   () => import("./ui/ConfirmDialog.vue"),
+);
+// #2107: the startup recovery screen — only a corrupt/locked querya.db
+// mounts it, so it stays out of the boot chunk like the other dialogs.
+const StartupRecovery = defineAsyncComponent(
+  () => import("./ui/StartupRecovery.vue"),
 );
 // #2087: the DML preview dialog — staged grid edits are reviewed (and
 // editable) before they apply.
@@ -839,6 +845,46 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+/** #2107: the error that put startup on the recovery screen — while set,
+ * the StartupRecovery overlay owns the launch. */
+const recoveryError = ref<string | null>(null);
+/** The app version for the update check — re-runs bootMain after a
+ * recovery action (#2107). */
+const bootAppVersion = ref("");
+
+/** The post-`app_info` boot steps — a normal startup runs them once, and
+ * they re-run after a recovery action opened the database (#2107). */
+async function bootMain() {
+  await connections.hydrate();
+  // #2100: first launch — nothing saved and the tour never seen
+  // (Flutter main_screen's post-frame auto-open, minus the file-launch
+  // gate this app does not have).
+  if (
+    !preferences.state.hasCompletedWelcomeTour &&
+    connections.items.length === 0
+  ) {
+    tourOpen.value = true;
+  }
+  void loadExtensionCommands();
+  // #2439: the persisted theme selection re-loads against the current
+  // scan — non-blocking; the preset pair paints until it lands (or names
+  // its fallback voice on a miss).
+  void themeStore.restoreSelection();
+  if (preferences.state.checkUpdatesOnStartup) {
+    void updates.runCheck(bootAppVersion.value);
+  }
+}
+
+/** #2107: a recovery action opened the database — hand startup back. */
+async function onRecovered() {
+  recoveryError.value = null;
+  try {
+    await bootMain();
+  } catch {
+    status.setError("IPC unavailable");
+  }
+}
+
 onMounted(async () => {
   // #2293 H13: main.ts already ran initTheme() before the app mounts —
   // the second call re-read storage and re-applied the same theme.
@@ -853,24 +899,16 @@ onMounted(async () => {
     status.setDone(
       `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
     );
-    await connections.hydrate();
-    // #2100: first launch — nothing saved and the tour never seen
-    // (Flutter main_screen's post-frame auto-open, minus the file-launch
-    // gate this app does not have).
-    if (
-      !preferences.state.hasCompletedWelcomeTour &&
-      connections.items.length === 0
-    ) {
-      tourOpen.value = true;
+    bootAppVersion.value = info.version;
+    // #2107: a corrupt/locked querya.db leaves the ProfileStore deferred —
+    // the recovery screen owns startup until retry/unlock/safe mode opens
+    // it (Flutter QueryaStartupRecoveryApp parity).
+    const startupError = await profilesStartupError();
+    if (startupError) {
+      recoveryError.value = startupError;
+      return;
     }
-    void loadExtensionCommands();
-    // #2439: the persisted theme selection re-loads against the current
-    // scan — non-blocking; the preset pair paints until it lands (or names
-    // its fallback voice on a miss).
-    void themeStore.restoreSelection();
-    if (preferences.state.checkUpdatesOnStartup) {
-      void updates.runCheck(info.version);
-    }
+    await bootMain();
   } catch {
     status.setError("IPC unavailable");
   } finally {
@@ -1035,6 +1073,13 @@ onUnmounted(() => {
     <NewConnectionUrlDialog
       v-model:open="newConnectionUrlOpen"
       @create="onConnectFromUrl"
+    />
+    <!-- #2107: the startup recovery screen — a corrupt/locked querya.db
+         hands the launch to the recovery actions (Flutter parity). -->
+    <StartupRecovery
+      v-if="recoveryError"
+      :error="recoveryError"
+      @recovered="onRecovered"
     />
   </div>
 </template>

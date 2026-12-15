@@ -52,9 +52,11 @@ use commands::{
     mongo_count_documents, mongo_create_collection, mongo_create_index, mongo_delete_document,
     mongo_drop_collection, mongo_drop_index, mongo_find, mongo_insert_document,
     mongo_list_collections, mongo_list_databases, mongo_list_indexes, mongo_mql_execute,
-    mongo_ping, mongo_replace_document, profiles_bastion_form, profiles_connect_mongo,
-    profiles_connect_mysql, profiles_connect_postgres, profiles_connect_redis,
-    profiles_connect_sqlite, profiles_delete, profiles_list, profiles_set_password,
+    mongo_ping, mongo_replace_document, profiles_backup_database, profiles_bastion_form,
+    profiles_connect_mongo, profiles_connect_mysql, profiles_connect_postgres,
+    profiles_connect_redis, profiles_connect_sqlite, profiles_delete, profiles_list,
+    profiles_retry_open, profiles_safe_mode, profiles_set_password, profiles_startup_error,
+    profiles_unlock_database,
     profiles_upsert, redis_del, redis_exec, redis_expire, redis_get, redis_key_metas,
     redis_keyspace, redis_ping, redis_read_key, redis_scan, redis_scan_page, redis_set,
     ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open, themes_copy, themes_dir,
@@ -135,10 +137,21 @@ pub fn run() {
             let store_task = std::thread::spawn(ProfileStore::open_default);
             open_main_window(app)
                 .map_err(|e| std::io::Error::other(format!("open main window: {e}")))?;
-            let store = store_task
-                .join()
-                .map_err(|_| std::io::Error::other("profile store thread panicked"))?
-                .map_err(|e| std::io::Error::other(format!("open profile store: {e}")))?;
+            // #2107: a corrupt/locked querya.db no longer kills startup — the
+            // store stays deferred and reports the saved open error to the
+            // commands, which is what the frontend recovery screen detects
+            // (`profiles_startup_error`). Flutter parity: `LocalDb.open()`
+            // throws and `QueryaStartupRecoveryApp` takes over the launch.
+            let store = match store_task.join() {
+                Ok(Ok(store)) => store,
+                Ok(Err(e)) => {
+                    eprintln!("profile store open failed, startup recovery pending: {e}");
+                    ProfileStore::deferred(ProfileStore::default_path(), e)
+                }
+                Err(_) => {
+                    return Err(std::io::Error::other("profile store thread panicked").into());
+                }
+            };
             // #2098: the MCP activity log persists through the same
             // app-data SQLite — the controller (managed earlier) gets the
             // shared Arc, while Tauri commands keep `State<Arc<ProfileStore>>`.
@@ -232,6 +245,12 @@ pub fn run() {
             profiles_bastion_form,
             profiles_delete,
             profiles_set_password,
+            // #2107: the startup recovery actions (Flutter recovery screen).
+            profiles_startup_error,
+            profiles_retry_open,
+            profiles_unlock_database,
+            profiles_backup_database,
+            profiles_safe_mode,
             profiles_connect_sqlite,
             profiles_connect_postgres,
             profiles_connect_mysql,
