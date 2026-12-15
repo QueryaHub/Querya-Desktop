@@ -440,4 +440,35 @@ describe("UI e2e — core happy path (#2111)", () => {
     await app.settle();
     expect(app.byTestId("grid-filter-count")).toBeNull();
   });
+
+  /* #2541: over TableObjectView (sidebar search + grid on screen) one Ctrl+F
+     fires ONCE — the sidebar's Ctrl+F owner (ConnectionsPanel's capture
+     listener, or tree-search when the panel filter is not on screen) claims
+     the key, and the grid's listener honours defaultPrevented instead of
+     also toggling the quick filter bar (#2063 review gates, extended to
+     #2084's hotkey). */
+  it("table view — Ctrl+F goes to the sidebar search, not double-fired (#2541)", { timeout: 20000 }, async () => {
+    await connectShop(app);
+    await openTableChip(app, "customers");
+    await app.until(() => app.byTestId("result-view-pane"), "the result pane");
+    await app.until(() => app.byTestId("tree-search"), "the tree search");
+
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "f",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await app.settle();
+
+    // One of the two search boxes owns the key (ConnectionsPanel's capture
+    // listener wins while the sidebar filter is rendered).
+    expect(
+      ["connections-filter", "tree-search"],
+    ).toContain(document.activeElement?.getAttribute("data-testid"));
+    // The grid's listener must not also open the quick filter bar.
+    expect(app.byTestId("grid-filter-bar")).toBeNull();
+  });
 });

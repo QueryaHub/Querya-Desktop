@@ -46,6 +46,10 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
   const buffer = shallowRef<StagingBuffer | null>(null);
   /** Mirrors buffer revision so Vue / Glide can watch cheaply. */
   const revision = ref(0);
+  /** Monotonic token bumped on every SUCCESSFUL apply — the reload signal
+   * both apply paths share (toolbar emit removed; #2539: the palette's
+   * Ctrl+S previously dropped the result and never reloaded the table). */
+  const appliedCount = ref(0);
   const target = ref<StagingTableTarget | null>(null);
   const saving = ref(false);
   const applyError = ref<string | null>(null);
@@ -228,6 +232,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       );
       buf.revertAll();
       bump();
+      appliedCount.value += 1;
       const qr = useQueryResultStore();
       if (qr.generation === gen) qr.refreshLastRun();
       return result.statementsApplied;
@@ -283,6 +288,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
 
   return {
     revision,
+    appliedCount,
     isDirty,
     changeCount,
     rowCount,

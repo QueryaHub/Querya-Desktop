@@ -289,6 +289,19 @@ fn pg_pool_options(max_connections: u32) -> PgPoolOptions {
                 Ok(())
             })
         })
+        // #2544: the query streamers re-assert the budget with a SESSION-
+        // scoped override (#2039) — it would otherwise survive the
+        // connection's return to the pool, so a later non-streaming reader
+        // (tree/ERD/detail/stats raw sqlx) inherits a stale "No limit" (0)
+        // or a tight grid budget. Reset to the pool's budget on release.
+        .after_release(move |_conn, _meta| {
+            Box::pin(async move {
+                sqlx::query(&format!("SET statement_timeout = {timeout_ms}"))
+                    .execute(_conn)
+                    .await?;
+                Ok(true)
+            })
+        })
 }
 
 impl ConnectionSession for PostgresSession {
@@ -574,5 +587,81 @@ mod tests {
             Some("db1"),
             "the scan removed the ghost and stopped at the evicted db0"
         );
+    }
+
+    /// #2544: the query streamer's session-scoped budget override (#2039,
+    /// "No limit" = 0) must not survive the connection's return to the
+    /// pool — otherwise a non-streaming reader (tree/ERD/detail/stats raw
+    /// sqlx) inherits the stale override. Live-server test; skips without
+    /// one, mirroring the other live tests.
+    #[test]
+    fn live_pg_budget_override_resets_on_release() {
+        if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip pg budget-reset live test (QUERYA_SKIP_PG)");
+            return;
+        }
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+        let session = match open_postgres(PostgresConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
+            id: None,
+            ssl_mode: None,
+        }) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip pg budget-reset live test: {e}");
+                return;
+            }
+        };
+        session
+            .with_pool(|pool| {
+                runtime::block_on(async {
+                    let pool = pool.clone();
+                    // The pool default (`after_connect`, #2022) — every
+                    // released connection must carry it again.
+                    let baseline: String = sqlx::query_scalar("SHOW statement_timeout")
+                        .fetch_one(&pool)
+                        .await?;
+                    {
+                        let mut conn = pool.acquire().await?;
+                        // The streamer's "No limit" override (#2039).
+                        sqlx::query("SET statement_timeout = '0'")
+                            .execute(&mut *conn)
+                            .await?;
+                        let now: String = sqlx::query_scalar("SHOW statement_timeout")
+                            .fetch_one(&mut *conn)
+                            .await?;
+                        assert_ne!(
+                            now, baseline,
+                            "the override must land on the checked-out connection"
+                        );
+                    }
+                    // Released → #2544's `after_release` re-asserts the
+                    // pool budget. Every pooled connection must show it.
+                    for _ in 0..pool.size() {
+                        let mut conn = pool.acquire().await?;
+                        let after: String = sqlx::query_scalar("SHOW statement_timeout")
+                            .fetch_one(&mut *conn)
+                            .await?;
+                        assert_eq!(
+                            after, baseline,
+                            "#2544: release must reset the stale budget override"
+                        );
+                    }
+                    Ok::<(), sqlx::Error>(())
+                })
+                .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))
+            })
+            .expect("budget reset on release");
     }
 }
