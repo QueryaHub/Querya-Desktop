@@ -15,7 +15,7 @@ import QueryaButtonGroup from "../QueryaButtonGroup.vue";
 import SqlEditor from "../SqlEditor.vue";
 import { QueryaIcon } from "../icons";
 import MongoDocumentsTable from "./MongoDocumentsTable.vue";
-import { MqlParseError, parseMql, type MqlMethodName } from "./mqlParser";
+import { MqlParseError, parseMql, type MqlCommand } from "./mqlParser";
 
 const props = defineProps<{
   connectionId: string;
@@ -113,19 +113,69 @@ loadHistory();
 
 /* ─── Execution ────────────────────────────────────────────────────── */
 
+/** The runCommand keys and aggregate stages that WRITE — the confirm's
+ * coverage, so `db.runCommand({ drop: … })` doesn't take the collection
+ * without asking what `db.coll.drop()` asks (#2104). The review's
+ * minimum write set: the legacy `findAndModify` family writes like the
+ * bulk commands, `applyOps` is a write batch, `convertToCapped` /
+ * `dropIndexes` reshape the collection. */
+const WRITING_COMMAND_KEYS = new Set([
+  "insert",
+  "update",
+  "delete",
+  "drop",
+  "dropDatabase",
+  "dropIndexes",
+  "renameCollection",
+  "collMod",
+  "create",
+  "createIndexes",
+  "findAndModify",
+  "findAndMove",
+  "applyOps",
+  "convertToCapped",
+]);
+const WRITING_STAGES = new Set(["$out", "$merge"]);
+
+/** A pipeline whose stages end in `$out`/`$merge` — the write shapes. */
+function pipelineWrites(pipeline: readonly unknown[]): boolean {
+  return pipeline.some(
+    (stage) =>
+      typeof stage === "object" &&
+      stage !== null &&
+      Object.keys(stage).some((key) => WRITING_STAGES.has(key)),
+  );
+}
+
+/** Any writing pipeline in a command map — the `{ aggregate: "coll",
+ * pipeline: […] }` shape that rides as a command, sibling-key form first,
+ * a nested `{ aggregate: { pipeline: […] } }` after. */
+function commandCarriesPipelineWrites(
+  map: Record<string, unknown>,
+): boolean {
+  if (Array.isArray(map.pipeline) && pipelineWrites(map.pipeline)) return true;
+  return Object.values(map).some(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      Array.isArray((value as { pipeline?: unknown }).pipeline) &&
+      pipelineWrites((value as { pipeline: unknown[] }).pipeline),
+  );
+}
+
 /** The statements that write (#2104's confirm — the update/delete set,
- * plus `drop`: it takes the collection with it). */
+ * plus `drop`: it takes the collection with it; plus the `runCommand` /
+ * `$out`-`$merge` shapes that reach the same ground by another door). */
 function dangerCopy(
-  method: MqlMethodName,
-  collection: string | null,
+  command: MqlCommand,
 ): { title: string; message: string } | null {
-  const target = collection ?? "?";
-  switch (method) {
+  const target = command.collection ?? "?";
+  switch (command.method) {
     case "updateOne":
     case "updateMany":
       return {
         title: "Destructive MQL statement",
-        message: `${method}() writes documents in ${target}.`,
+        message: `${command.method}() writes documents in ${target}.`,
       };
     case "deleteOne":
       return {
@@ -142,6 +192,31 @@ function dangerCopy(
         title: "Destructive MQL statement",
         message: `drop() removes the collection ${target} entirely.`,
       };
+    case "runCommand": {
+      const map = command.commandMap ?? {};
+      const writes = Object.keys(map).filter((key) =>
+        WRITING_COMMAND_KEYS.has(key),
+      );
+      // `{ aggregate: "coll", pipeline: […, { $out }] }` rides as a
+      // command — its stages confirm like the aggregate method's.
+      const stageWrites = writes.length === 0 && commandCarriesPipelineWrites(map);
+      if (writes.length === 0 && !stageWrites) return null;
+      return {
+        title: "Destructive MQL statement",
+        message:
+          writes.length > 0
+            ? `runCommand() carries ${writes.join(", ")} — the command writes.`
+            : "runCommand() carries a pipeline ending in $out/$merge — it writes.",
+      };
+    }
+    case "aggregate": {
+      if (!pipelineWrites(command.pipeline ?? [])) return null;
+      return {
+        title: "Destructive MQL statement",
+        message:
+          "aggregate() ends in $out/$merge — the pipeline writes to a collection.",
+      };
+    }
     default:
       return null;
   }
@@ -163,7 +238,7 @@ async function onRun() {
   showHistory.value = false;
   try {
     const command = parseMql(raw, props.defaultCollection);
-    const danger = dangerCopy(command.method, command.collection);
+    const danger = dangerCopy(command);
     if (danger !== null) {
       // The shared #2104 confirm store — one dialog app-wide.
       const ok = await confirmStore.confirm({
