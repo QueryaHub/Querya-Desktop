@@ -369,19 +369,42 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     }
   }
 
+  /* #2535: the leading-keyword DML test for the cancel hint.
+     shortcut: a comment/CTE-led DML misses the match, upgrade to a lexical
+     check if that ever matters. */
+  function isCatchUpDml(sql: string): boolean {
+    return /^(insert|update|delete)\b/i.test(sql);
+  }
+
   /**
    * #2036: cancels the running query — sets the backend's cancel flag
    * (the driver cancels: pg cancel key / mysql KILL QUERY / sqlite
    * interrupt) and the stream ends. The catch in `run` maps the driver's
    * interruption error to "Cancelled".
+   *
+   * #2535: on pg/mysql a DML is a single execute — the cancel flag has no
+   * stream loop to race, so the statement catches up to completion (the
+   * sqlite progress handler is the only DML that interrupts). The status
+   * bar says so instead of the UI going silent after Cancel.
    */
   function cancel() {
     cancelRequested.value = true;
     const id = useShellNavStore().selectedConnectionId;
-    if (id != null) {
-      dbCancelQuery(id).catch((err) => {
-        console.warn("querya.cancel: the cancel request failed", err);
-      });
+    if (id == null) return;
+    dbCancelQuery(id).catch((err) => {
+      console.warn("querya.cancel: the cancel request failed", err);
+    });
+    const conn = useConnectionsStore().byId.get(id);
+    const sql = lastRunSql;
+    if (
+      conn != null &&
+      (conn.driver === "postgres" || conn.driver === "mysql") &&
+      sql != null &&
+      isCatchUpDml(sql)
+    ) {
+      useShellStatusStore().setBusy(
+        "Cancelling… DML will still run to completion",
+      );
     }
   }
 
