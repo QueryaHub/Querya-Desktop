@@ -82,6 +82,9 @@ pub struct ConnectionProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssl_mode: Option<String>,
     pub sort_order: i64,
+    /// UTC epoch seconds as a decimal string (#2038) — the shared
+    /// `querya.db` format both apps write; the TS side mirrors it with
+    /// `nowEpochSeconds()` in `api/connection.ts`.
     pub created_at: String,
     /// SQLite opened read-only (audit C1): persisted per profile.
     #[serde(default)]
@@ -122,7 +125,7 @@ pub struct ConnectionProfile {
 
 impl ConnectionProfile {
     pub fn new_sqlite(name: impl Into<String>, path: impl Into<String>) -> Self {
-        let now = now_rfc3339();
+        let now = now_epoch_secs();
         Self {
             id: Uuid::new_v4().to_string(),
             driver: DriverKind::Sqlite,
@@ -158,7 +161,7 @@ impl ConnectionProfile {
         database: impl Into<String>,
         user: impl Into<String>,
     ) -> Self {
-        let now = now_rfc3339();
+        let now = now_epoch_secs();
         Self {
             id: Uuid::new_v4().to_string(),
             driver: DriverKind::Postgres,
@@ -194,7 +197,7 @@ impl ConnectionProfile {
         database: impl Into<String>,
         user: impl Into<String>,
     ) -> Self {
-        let now = now_rfc3339();
+        let now = now_epoch_secs();
         Self {
             id: Uuid::new_v4().to_string(),
             driver: DriverKind::Mysql,
@@ -231,7 +234,7 @@ impl ConnectionProfile {
         db: u8,
         username: Option<String>,
     ) -> Self {
-        let now = now_rfc3339();
+        let now = now_epoch_secs();
         Self {
             id: Uuid::new_v4().to_string(),
             driver: DriverKind::Redis,
@@ -268,7 +271,7 @@ impl ConnectionProfile {
         database: impl Into<String>,
         username: Option<String>,
     ) -> Self {
-        let now = now_rfc3339();
+        let now = now_epoch_secs();
         Self {
             id: Uuid::new_v4().to_string(),
             driver: DriverKind::Mongo,
@@ -298,7 +301,7 @@ impl ConnectionProfile {
     }
 
     pub fn touch(&mut self) {
-        self.updated_at = now_rfc3339();
+        self.updated_at = now_epoch_secs();
     }
 }
 
@@ -607,8 +610,10 @@ impl ProfileStore {
         .map_err(Into::into)
     }
 
-    /// Insert or replace. Never writes the password column (the keyring
-    /// owns it, #1878); `connection_string` rides the profile and the
+    /// Insert or replace. Never writes a secret into the password column
+    /// (the keyring owns it, #1878) and never erases one (#2038): the
+    /// COALESCE keeps a Flutter-written password unless the row supplies
+    /// a new secret. `connection_string` rides the profile and the
     /// write is plain `excluded` — like Flutter's `updateConnection`, a
     /// profile without the URI clears it (host-mode edit), and every
     /// round-tripping caller carries it.
@@ -662,7 +667,12 @@ impl ProfileStore {
                 read_only = excluded.read_only,
                 extension_id = excluded.extension_id,
                 driver_options = excluded.driver_options,
-                password = NULL,
+                -- COALESCE (#2038): a rename / folder move arriving from a
+                -- profile without a secret must not erase the password
+                -- Flutter wrote into the shared querya.db; a new secret in
+                -- the excluded row wins. Tauri's own upsert always passes
+                -- NULL (the keyring owns it, #1878), so today this keeps.
+                password = COALESCE(excluded.password, connections.password),
                 -- Plain excluded, the Flutter `updateConnection` semantics
                 -- (#2101 follow-up): a profile without the URI clears the
                 -- column (host-mode edit — do not resurrect a previous URI).
@@ -755,7 +765,7 @@ impl ProfileStore {
             "INSERT OR REPLACE INTO erd_layouts
                 (connection_id, scope, payload, updated_at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![connection_id, scope, payload, now_rfc3339()],
+            params![connection_id, scope, payload, now_epoch_secs()],
         )?;
         Ok(())
     }
@@ -1456,12 +1466,15 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
     })
 }
 
-fn now_rfc3339() -> String {
+/// UTC epoch seconds as a decimal string — the shared `querya.db`
+/// timestamp format (#2038: the old `now_rfc3339` name lied; nothing here
+/// emits RFC 3339). Sub-second resolution is not needed: the columns are
+/// sort/debug stamps, and Flutter's `LocalDb` writes the same format.
+fn now_epoch_secs() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // Compact UTC stamp is enough for sort/debug; full chrono not required yet.
     format!("{secs}")
 }
 
@@ -1527,6 +1540,45 @@ mod tests {
         assert!(store.delete(&p.id).unwrap());
         assert!(store.list().unwrap().is_empty());
         assert!(!store.delete(&p.id).unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2038: a password Flutter wrote into the shared `querya.db`
+    /// survives a Tauri rename / folder-move upsert (the old
+    /// `password = NULL` erased it), and the timestamps stay epoch-seconds
+    /// strings — the format [`now_epoch_secs`] documents.
+    #[test]
+    fn flutter_written_password_survives_rename_upsert() {
+        let (store, path) = temp_store();
+        let p = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        store.upsert(&p).unwrap();
+
+        // Simulate Flutter's write of the secret into the shared row.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "UPDATE connections SET password = ?1 WHERE id = ?2",
+                params!["flutter-secret", p.id],
+            )
+            .unwrap();
+        }
+
+        let mut renamed = store.get(&p.id).unwrap().expect("present");
+        renamed.name = "shop-renamed".into();
+        renamed.folder_id = Some("folder-2".into());
+        renamed.touch();
+        store.upsert(&renamed).unwrap();
+
+        let conn = Connection::open(&path).unwrap();
+        let (pw, _cs): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT password, connection_string FROM connections WHERE id = ?1",
+                params![p.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pw.as_deref(), Some("flutter-secret"));
+        assert!(p.updated_at.parse::<u64>().is_ok());
         let _ = std::fs::remove_file(&path);
     }
 
