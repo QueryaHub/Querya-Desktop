@@ -6,19 +6,25 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VueWrapper } from "@vue/test-utils";
 import {
+  mongoCollectionStats,
   mongoCountDocuments,
+  mongoCreateCollection,
+  mongoCreateIndex,
   mongoDeleteDocument,
+  mongoDropCollection,
+  mongoDropIndex,
   mongoExecuteMql,
   mongoFind,
   mongoInsertDocument,
   mongoListCollections,
   mongoListDatabases,
+  mongoListIndexes,
   mongoReplaceDocument,
 } from "../api/mongo";
 import MongoBrowserView from "./MongoBrowserView.vue";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
-import type { MongoFindResult } from "../api/mongo";
+import type { MongoFindResult, MongoIndexInfo } from "../api/mongo";
 
 // The node test env has no localStorage and no matchMedia — the
 // SqlEditor.test.ts / RedisCliConsole.test.ts precedents supply both
@@ -52,8 +58,36 @@ vi.mock("../api/mongo", () => ({
   mongoDeleteDocument: vi.fn(),
   mongoListDatabases: vi.fn(),
   mongoListCollections: vi.fn(),
+  mongoCollectionStats: vi.fn(),
+  mongoCreateCollection: vi.fn(),
+  mongoDropCollection: vi.fn(),
+  mongoDropIndex: vi.fn(),
   mongoExecuteMql: vi.fn(),
+  mongoListIndexes: vi.fn(),
+  mongoCreateIndex: vi.fn(),
 }));
+
+/** #2092: the seeded `users` indexes as the server reports them. */
+const SEEDED_INDEXES: MongoIndexInfo[] = [
+  {
+    name: "_id_",
+    keys: [["_id", "1"]],
+    isPrimary: true,
+    unique: false,
+    sparse: false,
+    expireAfterSeconds: null,
+    sizeBytes: 4096,
+  },
+  {
+    name: "email_1",
+    keys: [["email", "1"]],
+    isPrimary: false,
+    unique: true,
+    sparse: false,
+    expireAfterSeconds: null,
+    sizeBytes: 1536,
+  },
+];
 
 /** The seeded `types_showcase` document as relaxed Extended JSON — the wire
  * carries the TEXT the server wrote (#2090), so the fixture is that text. */
@@ -117,6 +151,15 @@ beforeEach(() => {
   );
   vi.mocked(mongoReplaceDocument).mockResolvedValue(1);
   vi.mocked(mongoDeleteDocument).mockResolvedValue(1);
+  vi.mocked(mongoCollectionStats).mockResolvedValue([
+    { name: "types_showcase", count: 7, size: 2048 },
+    { name: "users", count: 100, size: null },
+  ]);
+  vi.mocked(mongoCreateCollection).mockResolvedValue(undefined);
+  vi.mocked(mongoDropCollection).mockResolvedValue(undefined);
+  vi.mocked(mongoListIndexes).mockResolvedValue(SEEDED_INDEXES);
+  vi.mocked(mongoCreateIndex).mockResolvedValue("score_1");
+  vi.mocked(mongoDropIndex).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -470,5 +513,147 @@ describe("MQL console (#2091)", () => {
       "Fetched 1 documents",
     );
     expect(wrapper.get("[data-testid='mongo-mql-elapsed']").text()).toBe("4 ms");
+  });
+});
+
+describe("collection tree with counts (#2092)", () => {
+  it("shows the doc count per collection from collStats", async () => {
+    const wrapper = await mountBrowser();
+    expect(mongoCollectionStats).toHaveBeenCalledWith("c1", "querya");
+    expect(wrapper.get("[data-testid='mongo-coll-count-types_showcase']").text()).toBe("7");
+    expect(wrapper.get("[data-testid='mongo-coll-count-users']").text()).toBe("100");
+  });
+
+  it("refreshes the collection list on demand", async () => {
+    const wrapper = await mountBrowser();
+    expect(mongoListCollections).toHaveBeenCalledTimes(1);
+    await wrapper.get("[data-testid='mongo-refresh-collections']").trigger("click");
+    await flushPromises();
+    expect(mongoListCollections).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates a collection from the tree's input row", async () => {
+    const wrapper = await mountBrowser();
+    await wrapper
+      .get<HTMLInputElement>("[data-testid='mongo-new-collection']")
+      .setValue("staging");
+    await wrapper.get("[data-testid='mongo-create-collection']").trigger("click");
+    await flushPromises();
+
+    expect(mongoCreateCollection).toHaveBeenCalledWith("c1", "querya", "staging");
+    // The create reloads the tree, so the new collection can appear.
+    expect(mongoListCollections).toHaveBeenCalledTimes(2);
+    expect(
+      wrapper.get<HTMLInputElement>("[data-testid='mongo-new-collection']").element.value,
+    ).toBe("");
+  });
+
+  it("drops a collection after the shared confirm", async () => {
+    vi.useFakeTimers();
+    const wrapper = await mountBrowser();
+
+    await wrapper.get("[data-testid='mongo-coll-drop-users']").trigger("click");
+    const confirm = wrapper.get("[data-testid='confirm-dialog']");
+    expect(confirm.text()).toContain("Drop Collection");
+    expect(confirm.get("[data-testid='confirm-preview']").text()).toBe("db.users.drop()");
+    // The destructive button arms after the 3s hold.
+    vi.advanceTimersByTime(3000);
+    await flushPromises();
+    await confirm.get("[data-testid='confirm-accept']").trigger("click");
+    await flushPromises();
+
+    expect(mongoDropCollection).toHaveBeenCalledWith("c1", "querya", "users");
+    expect(mongoListCollections).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+});
+
+describe("index manager (#2092)", () => {
+  async function openIndexes(wrapper: Awaited<ReturnType<typeof mountBrowser>>) {
+    const indexesMode = wrapper
+      .findAll("[data-testid='mongo-view-modes'] button")
+      .find((b) => b.text() === "Indexes");
+    await indexesMode!.trigger("click");
+    await flushPromises();
+  }
+
+  it("lists the collection's indexes with badges and keys", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await openIndexes(wrapper);
+
+    expect(mongoListIndexes).toHaveBeenCalledWith("c1", "querya", "types_showcase");
+    const list = wrapper.get("[data-testid='mongo-index-list']");
+    expect(list.text()).toContain("PRIMARY");
+    expect(list.text()).toContain("UNIQUE");
+    expect(list.text()).toContain("Keys: email: 1");
+    expect(list.text()).toContain("1.5 KB");
+    // The primary index carries no Drop action.
+    expect(wrapper.find("[data-testid='mongo-index-drop-_id_']").exists()).toBe(false);
+  });
+
+  it("creates an index from the dialog", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await openIndexes(wrapper);
+
+    await wrapper.get("[data-testid='mongo-index-create-open']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-create-index-dialog']");
+    await dialog
+      .get<HTMLInputElement>("[data-testid='mongo-index-field-0']")
+      .setValue("score");
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(mongoCreateIndex).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      '{"score":1}',
+      { name: null, unique: false, sparse: false, expireAfterSeconds: null },
+    );
+    // The list reloads so the new index shows up.
+    expect(mongoListIndexes).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the dialog open, with the error, when the write fails", async () => {
+    vi.mocked(mongoCreateIndex).mockRejectedValue(new Error("already exists with a different key pattern"));
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await openIndexes(wrapper);
+
+    await wrapper.get("[data-testid='mongo-index-create-open']").trigger("click");
+    const dialog = wrapper.get("[data-testid='mongo-create-index-dialog']");
+    await dialog
+      .get<HTMLInputElement>("[data-testid='mongo-index-field-0']")
+      .setValue("score");
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='mongo-create-index-error']").text()).toContain(
+      "already exists",
+    );
+    expect(wrapper.find("[data-testid='mongo-create-index-dialog']").exists()).toBe(true);
+  });
+
+  it("drops an index after the shared confirm", async () => {
+    vi.useFakeTimers();
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await openIndexes(wrapper);
+
+    await wrapper.get("[data-testid='mongo-index-drop-email_1']").trigger("click");
+    const confirm = wrapper.get("[data-testid='confirm-dialog']");
+    expect(confirm.text()).toContain("Drop Index");
+    expect(confirm.get("[data-testid='confirm-preview']").text()).toBe(
+      'db.types_showcase.dropIndex("email_1")',
+    );
+    vi.advanceTimersByTime(3000);
+    await flushPromises();
+    await confirm.get("[data-testid='confirm-accept']").trigger("click");
+    await flushPromises();
+
+    expect(mongoDropIndex).toHaveBeenCalledWith("c1", "querya", "types_showcase", "email_1");
+    vi.useRealTimers();
   });
 });
