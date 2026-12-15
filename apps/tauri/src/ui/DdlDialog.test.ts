@@ -1,7 +1,9 @@
 //! #2104: the DDL viewer dialog — the Flutter DDL dialog parity (read-only
 //! CREATE text + the reverting Copy-SQL indicator).
 import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useShellStatusStore } from "../stores/shellStatus";
 import DdlDialog from "./DdlDialog.vue";
 
 const DDL = "CREATE TABLE users (\n  id INTEGER PRIMARY KEY\n)";
@@ -55,5 +57,24 @@ describe("DdlDialog (#2104)", () => {
     vi.advanceTimersByTime(2100);
     await flushPromises();
     expect(copyButton.text()).toBe("Copy");
+  });
+
+  /// #2471: a denied clipboard permission is a named voice, not an
+  /// unhandled rejection over a dead Copy button.
+  it("a clipboard rejection names the voice, no Copied indicator", async () => {
+    setActivePinia(createPinia());
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const wrapper = mountDialog();
+    const copyButton = wrapper.findAll("header button")[0]!;
+    await copyButton.trigger("click");
+    await flushPromises();
+    expect(copyButton.text()).toBe("Copy");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });
