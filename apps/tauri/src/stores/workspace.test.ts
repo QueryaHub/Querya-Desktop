@@ -71,6 +71,22 @@ describe("workspace dirty registry (#2076)", () => {
     expect(ws.tabs[0]!.kind).toBe("welcome");
   });
 
+  /// #2471 review: a snapshot-less buffer is measured against the
+  /// fallback text the editor shows it — an echo of the untouched
+  /// DEFAULT_SQL (SqlEditor's run() emit) must not read as dirty.
+  it("an echo of the default text is not dirty (#2471 review)", () => {
+    const ws = useWorkspaceStore();
+    const welcomeId = ws.activeId;
+    const shown = ws.sqlFor(welcomeId);
+    ws.setSql(welcomeId, shown);
+    expect(ws.isDirty(welcomeId)).toBe(false);
+    ws.setSql(welcomeId, `${shown}-- x`);
+    expect(ws.isDirty(welcomeId)).toBe(true);
+    // Reverting to the shown text is clean again.
+    ws.setSql(welcomeId, shown);
+    expect(ws.isDirty(welcomeId)).toBe(false);
+  });
+
   it("an untouched welcome tab still closes without asking (#2471)", () => {
     const ws = useWorkspaceStore();
     const dlg = useConfirmStore();
