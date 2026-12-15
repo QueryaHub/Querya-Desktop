@@ -76,6 +76,9 @@ const WelcomeTourDialog = defineAsyncComponent(
   () => import("./ui/WelcomeTourDialog.vue"),
 );
 const AboutDialog = defineAsyncComponent(() => import("./ui/AboutDialog.vue"));
+// #2629: the terms-of-service surface — official builds render the ToS here;
+// the dev build keeps its blank placeholder.
+const ToSDialog = defineAsyncComponent(() => import("./ui/ToSDialog.vue"));
 const SduiSampleDialog = defineAsyncComponent(
   () => import("./ui/sdui/SduiSampleDialog.vue"),
 );
@@ -259,6 +262,7 @@ const switcherOpen = ref(false);
 const switcherInitialQuery = ref("");
 const tourOpen = ref(false);
 const aboutOpen = ref(false);
+const tosOpen = ref(false);
 const sduiSampleOpen = ref(false);
 const glassSpikeOpen = ref(false);
 // #2374: one generic extension-panel dialog — the id it mounts is state;
@@ -623,6 +627,10 @@ function onOpenAbout() {
   aboutOpen.value = true;
 }
 
+function onOpenToS() {
+  tosOpen.value = true;
+}
+
 function onOpenSduiSample() {
   sduiSampleOpen.value = true;
 }
@@ -851,6 +859,7 @@ const commands = computed<AppCommand[]>(() =>
     toggleSidebar: () => shell.toggleSidebar(),
     openTour: onOpenTour,
     openAbout: onOpenAbout,
+    openToS: onOpenToS,
     openSduiSample: onOpenSduiSample,
     openGlassSpike: onOpenGlassSpike,
     openHelloPanel: onOpenHelloPanel,
@@ -1117,6 +1126,11 @@ onUnmounted(() => {
       @open-preferences="onOpenPreferences"
     />
     <AboutDialog :open="aboutOpen" @close="aboutOpen = false" />
+    <ToSDialog
+      :open="tosOpen"
+      @close="tosOpen = false"
+      @accept="tosOpen = false"
+    />
     <SduiSampleDialog :open="sduiSampleOpen" @close="sduiSampleOpen = false" />
     <!-- #2593: the glass spike — dev-only; prod has no component to render. -->
     <component
