@@ -5,13 +5,38 @@
 //!
 //! The child never inherits the parent environment — only the explicit,
 //! sanitized map (credentials ride the JSON-RPC, never env/argv).
+//!
+//! # Sandbox parity audit (#2380) — what each launch path isolates
+//!
+//! | Path | Platform | Filesystem | Namespaces | Network | Env | Group kill |
+//! |------|----------|------------|------------|---------|-----|------------|
+//! | `bwrap` | Linux | ro root + tmpfs exfiltration mask; scratch bind RW | `--unshare-all` | manifest mode (`--share-net`, else full unshare) | sanitized | setsid group + PDEATHSIG + `--die-with-parent` |
+//! | `sandbox-exec` | macOS | SBPL deny-default; `/Users` denied; scratch RW; extension root ro | none (SBPL profile, no namespaces) | manifest mode (allow/deny `network*`) | sanitized | setsid group |
+//! | direct | Windows + probe failure | none — the child has the host user's full privileges | none | none | sanitized | #2380: Job Object on Windows; `kill_on_drop` elsewhere |
+//!
+//! The Windows direct path **lacks** filesystem, namespace and network
+//! isolation — a child may read anything the host user may and open any
+//! socket; the sanitized env and the scratch cwd are the only bounds.
+//! A declared `network: none` is not silently granted there: the session
+//! lands the "not enforced" note in its own diagnostics ring, which the
+//! UI reads (#2380 review round). What it **gains** from #2380 is group
+//! supervision: the Job Object with
+//! KILL_ON_JOB_CLOSE kills child and grandchildren together, at the
+//! sweep and at app quit (`extensions::job`). Linux probe failure (no
+//! user namespaces) falls to the same direct path minus the Job Object
+//! — single-pid `kill_on_drop` stays the documented floor.
 
 use std::path::{Path, PathBuf};
+// The bwrap probe below is Linux-only — its imports ride with it.
+#[cfg(target_os = "linux")]
 use std::process::Stdio;
+#[cfg(target_os = "linux")]
 use std::sync::LazyLock;
 
 /// Soft hint via env — the Flutter runner applies the hard ulimit
 /// separately; parity value from `ResourceLimits.defaultMaxOpenFiles`.
+/// The bwrap argv is the only reader (#2380: windows clippy stays clean).
+#[cfg(target_os = "linux")]
 const DEFAULT_MAX_OPEN_FILES: &str = "64";
 
 /// What a sandboxed child needs to know about itself.
@@ -28,6 +53,26 @@ pub struct SandboxSpec {
     /// sockets, everything else (including a missing block) keeps the
     /// host's share-net default the DB drivers need.
     pub network: bool,
+}
+
+/// Does this host wrap the launch in an OS sandbox? (#2380 parity
+/// audit: bwrap when the probe passes, seatbelt on macOS, nothing on
+/// windows or after a linux probe failure.) `start` reads this to say
+/// when a declared `network: none` goes unenforced — the audit table
+/// in the module doc is the long form.
+pub fn wraps_launch() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        sandbox_available()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(windows)]
+    {
+        false
+    }
 }
 
 /// Is bubblewrap usable here? Probe once per process — the Flutter runner
@@ -115,11 +160,16 @@ pub fn build_launch(
     args: &[String],
     spec: &SandboxSpec,
 ) -> (PathBuf, Vec<String>) {
+    // The scratch/mask/base bindings ride the wrapped-launch platforms:
+    // the direct launch (windows, probe failure) uses none of them.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let scratch = spec.scratch.display().to_string();
+    #[cfg(target_os = "linux")]
     let mask = exfiltration_mask();
     // The scratch BASE (the host dir holding every session's scratch):
     // tmpfs'd inside the sandbox so sibling sessions are not readable,
     // then THIS session's scratch is bind-mounted at a fixed path.
+    #[cfg(target_os = "linux")]
     let scratch_base = spec
         .scratch
         .parent()
@@ -210,7 +260,12 @@ pub fn build_launch(
         argv.extend(args.iter().cloned());
         return (PathBuf::from("sandbox-exec"), argv);
     }
-    // Windows and every fallback: the plugin binary itself.
+    // Windows and every fallback: the plugin binary itself. The
+    // unenforced-policy note rides the session's diagnostics ring
+    // (host.rs `start`), not here — the direct launch has no UI to
+    // talk to (#2380 R2).
+    #[cfg(windows)]
+    let _ = spec;
     (exe, args.to_vec())
 }
 
