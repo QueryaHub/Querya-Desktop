@@ -21,6 +21,7 @@ import { useQueryResultStore } from "./stores/queryResult";
 import { useGridStagingStore } from "./stores/gridStaging";
 import type { ResultExportFormat } from "./commands/exportFormat";
 import { useGridExport } from "./ui/gridExport";
+import { useGridFilterStore } from "./stores/gridFilter";
 import {
   applyTheme,
   readStoredTheme,
@@ -129,6 +130,7 @@ const updates = useUpdatesStore();
 const workspace = useWorkspaceStore();
 const queryResult = useQueryResultStore();
 const gridStaging = useGridStagingStore();
+const gridFilter = useGridFilterStore();
 const { surface } = storeToRefs(nav);
 
 const prefsOpen = ref(false);
@@ -759,6 +761,11 @@ function onApplyStagedEdits() {
   void gridStaging.applyChangesReviewed();
 }
 
+/** #2084: the palette's Toggle Quick Filter — the grid filter bar toggle. */
+function onToggleFilter() {
+  gridFilter.toggleBar();
+}
+
 /** Flutter parity: the light↔dark toggle behind the preferences fade gate. */
 function onToggleTheme() {
   const next = readStoredTheme() === "light" ? "dark" : "light";
@@ -802,6 +809,7 @@ const commands = computed<AppCommand[]>(() =>
     copyResult: onCopyResult,
     saveResultExport: onSaveResultExport,
     applyStagedEdits: onApplyStagedEdits,
+    toggleFilter: onToggleFilter,
     openExtensions: onOpenExtensions,
     toggleTheme: onToggleTheme,
   }),

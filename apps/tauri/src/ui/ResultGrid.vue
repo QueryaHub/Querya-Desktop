@@ -6,6 +6,7 @@ import { storeToRefs } from "pinia";
 import type { Theme } from "@glideapps/glide-data-grid";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useGridStagingStore } from "../stores/gridStaging";
+import { useGridFilterStore } from "../stores/gridFilter";
 import { ResultDataEditor } from "./glide/ResultDataEditor";
 import {
   buildQueryaGlideTheme,
@@ -18,6 +19,7 @@ import GridStagingToolbar from "./GridStagingToolbar.vue";
 import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
 import { useGridExport } from "./gridExport";
 import type { ResultExportFormat } from "../commands/exportFormat";
+import GridFilterBar from "./GridFilterBar.vue";
 import "@glideapps/glide-data-grid/dist/index.css";
 
 const emit = defineEmits<{
@@ -26,9 +28,11 @@ const emit = defineEmits<{
 
 const query = useQueryResultStore();
 const staging = useGridStagingStore();
-const { columns, rows, revision, rowCount, running } = storeToRefs(query);
+const filter = useGridFilterStore();
+const { columns, revision, rowCount, running } = storeToRefs(query);
 const { revision: stagingRevision, isDirty, changeCount } =
   storeToRefs(staging);
+const { filteredRows } = storeToRefs(filter);
 
 const host = ref<HTMLDivElement | null>(null);
 const size = ref({ width: 640, height: 320 });
@@ -42,12 +46,12 @@ const showToolbar = computed(
   () => columns.value.length > 0 && !running.value,
 );
 
-const displayRows = computed(() => {
-  if (staging.isDirty && staging.rowCount > 0) {
-    return staging.effectiveRows();
-  }
-  return rows.value;
-});
+/* #2084: the quick filter owns the display rows now — with no filter text
+   they are the unfiltered display rows (the store's `displayRows`), so an
+   empty filter is the identity. */
+const displayRows = computed(() =>
+  filter.isFiltered ? filteredRows.value : filter.displayRows,
+);
 
 /* C61: the display rows (staging included) gate editing — an empty
  * table with one staged Add Row opens its cell editor. */
@@ -109,6 +113,13 @@ function onCtxSelect(id: string) {
   else void gridExport.saveAs(format);
 }
 
+/* #2084: a staged edit or a new result re-evaluates the active filter —
+   the Flutter didUpdateWidget/_applyFilter refresh path. */
+watch(
+  [columns, revision, stagingRevision, isDirty],
+  () => filter.refresh(),
+);
+
 const sortedView = computed(() => {
   const base = displayRows.value;
   const col = sortColumn.value;
@@ -120,10 +131,15 @@ const sortedView = computed(() => {
   return sortRowsWithIndices(base, col, sortOrder.value);
 });
 
-/** Grid row → model (staging) row under the active sort. */
+/** Grid row → model (staging) row under the active sort AND filter:
+ * grid row → sorted display row → (filter) matched row → buffer row. */
 function modelRow(gridRow: number): number {
-  if (sortColumn.value === null) return gridRow;
-  return sortedView.value.indices?.[gridRow] ?? gridRow;
+  const display =
+    sortColumn.value === null
+      ? gridRow
+      : sortedView.value.indices?.[gridRow] ?? gridRow;
+  const indices = filter.filteredIndices;
+  return filter.isFiltered && indices ? indices[display] ?? display : display;
 }
 
 function onCellEdited(row: number, col: number, value: string) {
@@ -178,7 +194,18 @@ function refreshTheme() {
   scheduleRender();
 }
 
+/* #2084: Ctrl/Cmd+F toggles the quick filter bar (Flutter results_tab's
+   SingleActivator parity). Only while the grid is on screen — the
+   ConnectionsPanel / tree-search Ctrl+F owners run their own listeners. */
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
+  if (!showToolbar.value) return;
+  e.preventDefault();
+  filter.toggleBar();
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
   if (!host.value) return;
   root = createRoot(host.value);
   ro = new ResizeObserver((entries) => {
@@ -195,6 +222,10 @@ onMounted(() => {
   refreshTheme();
 });
 
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+});
+
 watch(
   [
     columns,
@@ -206,6 +237,8 @@ watch(
     running,
     sortColumn,
     sortOrder,
+    filteredRows,
+    filter.text,
   ],
   () => scheduleRender(),
 );
@@ -227,6 +260,16 @@ onBeforeUnmount(() => {
 <template>
   <div class="result-grid-wrap" data-testid="result-grid-wrap">
     <GridStagingToolbar v-if="showToolbar" @applied="emit('applied')" />
+    <!-- #2084: the quick filter bar (Flutter DataGridFilterBar parity) —
+         Ctrl/Cmd+F or the palette's Toggle Quick Filter shows it. -->
+    <GridFilterBar
+      v-if="showToolbar && filter.showBar"
+      :model-value="filter.text"
+      :total-row-count="filter.totalRowCount"
+      :filtered-row-count="filteredRows.length"
+      @update:model-value="filter.setText"
+      @close="filter.closeBar"
+    />
     <div
       ref="host"
       class="result-grid"
