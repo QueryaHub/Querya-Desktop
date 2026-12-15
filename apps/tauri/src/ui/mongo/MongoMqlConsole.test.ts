@@ -271,6 +271,79 @@ describe("MongoMqlConsole (#2091)", () => {
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
+  it("a writing runCommand confirms — the drop-bypass the security review found", async () => {
+    const wrapper = await mountConsole();
+    const confirmSpy = vi
+      .spyOn(useConfirmStore(), "confirm")
+      .mockResolvedValue(false);
+    await typeStatement(wrapper, `db.runCommand({ drop: "users" })`);
+    await clickRun(wrapper);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mongoExecuteMql).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-testid='mongo-mql-error']").text()).toBe(
+      "(cancelled: operation aborted by user)",
+    );
+  });
+
+  it("a read-only runCommand and a plain aggregate do not confirm", async () => {
+    vi.mocked(mongoExecuteMql).mockResolvedValue({
+      documents: [],
+      summary: "Command executed in 1ms",
+      isMutation: false,
+      elapsedMs: 1,
+    });
+    const wrapper = await mountConsole();
+    const confirmSpy = vi.spyOn(useConfirmStore(), "confirm");
+    await typeStatement(wrapper, "db.runCommand({ ping: 1 })");
+    await clickRun(wrapper);
+    await typeStatement(wrapper, "db.users.aggregate([{ $match: { a: 1 } }])");
+    await clickRun(wrapper);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(mongoExecuteMql).toHaveBeenCalledTimes(2);
+  });
+
+  it("an aggregate ending in $out/$merge confirms", async () => {
+    const wrapper = await mountConsole();
+    const confirmSpy = vi
+      .spyOn(useConfirmStore(), "confirm")
+      .mockResolvedValue(false);
+    await typeStatement(
+      wrapper,
+      `db.users.aggregate([{ $out: "users_backup" }])`,
+    );
+    await clickRun(wrapper);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mongoExecuteMql).not.toHaveBeenCalled();
+  });
+
+  it("a legacy findAndModify runCommand confirms", async () => {
+    const wrapper = await mountConsole();
+    const confirmSpy = vi
+      .spyOn(useConfirmStore(), "confirm")
+      .mockResolvedValue(false);
+    await typeStatement(
+      wrapper,
+      `db.runCommand({ findAndModify: "users", query: { a: 1 }, update: { $set: { b: 2 } } })`,
+    );
+    await clickRun(wrapper);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mongoExecuteMql).not.toHaveBeenCalled();
+  });
+
+  it("a command-form aggregate with $out confirms", async () => {
+    const wrapper = await mountConsole();
+    const confirmSpy = vi
+      .spyOn(useConfirmStore(), "confirm")
+      .mockResolvedValue(false);
+    await typeStatement(
+      wrapper,
+      `db.runCommand({ aggregate: "users", pipeline: [{ $out: "users_backup" }] })`,
+    );
+    await clickRun(wrapper);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mongoExecuteMql).not.toHaveBeenCalled();
+  });
+
   it("a bare pipeline runs against the default collection", async () => {
     vi.mocked(mongoExecuteMql).mockResolvedValue({
       documents: ['{"name":"a"}'],
