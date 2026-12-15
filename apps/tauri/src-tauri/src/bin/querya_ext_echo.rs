@@ -62,9 +62,20 @@ fn main() {
     if sleeper {
         // The sandbox strips the parent env (#2300) — with no PATH, a
         // bare "sleep" does not resolve. Try the usual absolute homes.
+        // #2380: the Windows grandchild is `ping -n 300` (≈300 s; its
+        // reply lines ride the inherited stdout, which the RPC client
+        // skips as unparseable).
+        #[cfg(windows)]
+        let candidates: [(&str, &[&str]); 1] = [("ping", &["-n", "300", "127.0.0.1"])];
+        #[cfg(not(windows))]
+        let candidates: [(&str, &[&str]); 3] = [
+            ("sleep", &["300"]),
+            ("/usr/bin/sleep", &["300"]),
+            ("/bin/sleep", &["300"]),
+        ];
         let mut grandchild = None;
-        for candidate in ["sleep", "/usr/bin/sleep", "/bin/sleep"] {
-            match std::process::Command::new(candidate).arg("300").spawn() {
+        for (exe, extra) in candidates {
+            match std::process::Command::new(exe).args(extra).spawn() {
                 Ok(child) => {
                     grandchild = Some(child);
                     break;

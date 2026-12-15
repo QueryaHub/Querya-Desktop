@@ -303,7 +303,9 @@ pub fn scan_directory(
         // contained the extracted archive at install time.
         if !main.is_empty() {
             let main_path = Path::new(main);
-            if main_path.is_absolute() || main_escapes_root(main_path) {
+            // has_root, not is_absolute: windows root-relative mains
+            // ("/bin/sh") replace the root on join — the escape too.
+            if main_path.has_root() || main_escapes_root(main_path) {
                 skipped.push(RegistrySkip {
                     dir: name,
                     reason: format!("main escapes the extension root: {main}"),
