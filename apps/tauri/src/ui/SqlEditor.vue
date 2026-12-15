@@ -33,6 +33,8 @@ const emit = defineEmits<{
   /** #2080: Shift+Alt+F landed on the editor — the host decides what
    * "Format" means (the Flutter workspace-level binding, ported). */
   format: [];
+  /** #2081: Ctrl/Cmd+H — the host opens the query history dialog. */
+  history: [];
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
@@ -153,6 +155,15 @@ onMounted(() => {
             key: "Shift-Alt-ƒ",
             run: () => {
               emit("format");
+              return true;
+            },
+          },
+          // #2081: the Flutter workspace's Ctrl+H / Cmd+H history binding
+          // (#2080's format precedent — the host opens the dialog).
+          {
+            key: "Mod-h",
+            run: () => {
+              emit("history");
               return true;
             },
           },

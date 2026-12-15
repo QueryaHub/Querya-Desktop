@@ -18,6 +18,7 @@ import {
   extractTableTarget,
   sqlResultGridSaveEnabled,
 } from "../staging/sqlTableTarget";
+import { historyRecord } from "../api/queryHistory";
 import { useConnectionsStore } from "./connections";
 import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
@@ -272,6 +273,14 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         await dbExecuteQuery(id, trimmed, guardFeed(gen), { confirmed });
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
+      // #2081: one history entry per successful run, with the text that ran
+      // — Flutter generic_sql_workspace's recordSqlQueryHistory parity.
+      // Fire-and-forget: a failed persist must not fail the run.
+      if (!error.value) {
+        historyRecord(id, trimmed).catch((err) =>
+          console.warn("querya.history: record failed", err),
+        );
+      }
       if (error.value) {
         status.setError(error.value);
       } else if (affectedRows.value != null && columns.value.length === 0) {
