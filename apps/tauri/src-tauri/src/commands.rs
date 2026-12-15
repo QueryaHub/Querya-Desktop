@@ -1888,6 +1888,29 @@ pub async fn db_erd_schema(
     )
 }
 
+/// The stored ER diagram layout JSON for one connection + scope (#2093),
+/// or null when never saved — Flutter `LocalDbErdLayoutStore.read` parity.
+#[tauri::command]
+pub fn erd_layout_read(
+    id: String,
+    scope: String,
+    store: State<'_, ProfileStore>,
+) -> Result<Option<String>, ProfileStoreError> {
+    store.read_erd_layout(&id, &scope)
+}
+
+/// Insert or replace the stored ER diagram layout JSON (#2093). The payload
+/// is the TS side's `v1` document; Rust stores it verbatim.
+#[tauri::command]
+pub fn erd_layout_write(
+    id: String,
+    scope: String,
+    payload: String,
+    store: State<'_, ProfileStore>,
+) -> Result<(), ProfileStoreError> {
+    store.write_erd_layout(&id, &scope, &payload)
+}
+
 /// Execute SQL and stream `QueryEvent` batches over `on_event`.
 /// Failures return as the invoke `Err` only (no dual channel `Error` event).
 ///
