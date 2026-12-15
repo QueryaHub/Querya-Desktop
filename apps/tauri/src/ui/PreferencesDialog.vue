@@ -11,11 +11,15 @@ import {
 import { useQueryaMotion } from "../motion";
 import type { QueryaMotionLevel } from "../motion/types";
 import {
+  mcpClearActivity,
   mcpClientSnippet,
+  mcpListActivity,
+  mcpRegenerate,
   mcpShimExecutable,
   mcpStart,
   mcpStatus,
   mcpStop,
+  type McpActivityEntry,
   type McpClientKind,
   type McpStatus,
 } from "../api/mcp";
@@ -336,6 +340,7 @@ const mcpLive = ref<McpStatus | null>(null);
 const mcpBusy = ref(false);
 const mcpMsg = ref<string | null>(null);
 const mcpShimPath = ref("querya-mcp");
+const mcpActivity = ref<McpActivityEntry[]>([]);
 
 const mcpShareable = computed(() =>
   connections.items.filter((c) => !c.mock),
@@ -407,10 +412,83 @@ async function copyMcpConfig(kind: McpClientKind) {
   const text = mcpClientSnippet(kind, mcpShimPath.value);
   try {
     await navigator.clipboard.writeText(text);
-    mcpMsg.value = `Copied ${kind} MCP config`;
+    // Flutter: the generic kind is labelled "stdio config", not "generic".
+    mcpMsg.value =
+      kind === "generic"
+        ? "Copied generic stdio config. Paste it into your client's MCP settings."
+        : `Copied ${kind} MCP config`;
   } catch (err) {
     mcpMsg.value = formatConnectionError(err);
   }
+}
+
+// #2098 — the recent-calls log and the access token.
+
+/** Loads the log; a failure keeps the previous list — the log is
+ * best-effort, like the Flutter `loadActivity` (which logIgnored). */
+async function loadMcpActivity() {
+  try {
+    mcpActivity.value = await mcpListActivity();
+  } catch {
+    /* keep the previous list */
+  }
+}
+
+async function clearMcpActivity() {
+  await mcpClearActivity();
+  await loadMcpActivity();
+}
+
+async function copyMcpToken() {
+  const token = mcpLive.value?.kind === "running" ? mcpLive.value.token : "";
+  if (!token) return;
+  try {
+    await navigator.clipboard.writeText(token);
+    mcpMsg.value = "Copied MCP access token";
+  } catch (err) {
+    mcpMsg.value = formatConnectionError(err);
+  }
+}
+
+async function regenerateMcpToken() {
+  if (mcpBusy.value) return;
+  mcpBusy.value = true;
+  mcpMsg.value = null;
+  try {
+    mcpLive.value = await mcpRegenerate();
+    mcpMsg.value = "New MCP access token — clients reconnect on next start.";
+  } catch (err) {
+    mcpMsg.value = formatConnectionError(err);
+  } finally {
+    mcpBusy.value = false;
+  }
+}
+
+/** Flutter `_ActivityRow` parity: block when refused, error when failed. */
+function activityGlyph(entry: McpActivityEntry): string {
+  if (entry.refusalRule) return "⊘";
+  if (entry.error) return "✕";
+  return "✓";
+}
+
+function activityState(entry: McpActivityEntry): string {
+  if (entry.refusalRule) return "warn";
+  if (entry.error) return "bad";
+  return "ok";
+}
+
+function activityResult(entry: McpActivityEntry): string {
+  if (entry.error) return entry.error;
+  const rows = entry.rowCount !== null ? `${entry.rowCount} row(s) · ` : "";
+  return `${rows}${entry.durationMs} ms`;
+}
+
+/** Local HH:MM:SS — the Flutter row's time format. */
+function activityTime(recordedAt: string): string {
+  const at = new Date(recordedAt);
+  if (Number.isNaN(at.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
 }
 
 watch(
@@ -418,6 +496,7 @@ watch(
   async ([open, cat]) => {
     if (!open || cat !== "mcp") return;
     await refreshMcp();
+    await loadMcpActivity();
     if (prefs.state.mcpEnabled && mcpLive.value?.kind !== "running") {
       await applyMcpEnabled(true);
     }
@@ -580,6 +659,7 @@ watch(
     mcpMsg.value = null;
     mcpLive.value = null;
     mcpBusy.value = false;
+    mcpActivity.value = [];
     extFolderError.value = null;
     // C3: the theme-action session state resets with the dialog too —
     // a stale msg, error or in-flight form must not survive a
@@ -600,6 +680,9 @@ watch(
 // would leak the listener (onUnmounted already ran, themesUnlisten is
 // still null), so a late resolution tears itself down.
 let themesUnmounted = false;
+let mcpUnmounted = false;
+let mcpUnlisten: UnlistenFn | null = null;
+let mcpActivityTimer: ReturnType<typeof setTimeout> | null = null;
 onMounted(async () => {
   window.addEventListener("keydown", onKey, true);
   const unlisten = await listen<ThemesInstallProgress>(
@@ -613,12 +696,25 @@ onMounted(async () => {
   );
   if (themesUnmounted) unlisten();
   else themesUnlisten = unlisten;
+  // #2098: the server emits after every recorded call — reload the log
+  // like the Flutter `calls` listener does, debounced 200ms.
+  const unlistenMcp = await listen("mcp-activity", () => {
+    if (category.value !== "mcp") return;
+    if (mcpActivityTimer !== null) clearTimeout(mcpActivityTimer);
+    mcpActivityTimer = setTimeout(() => void loadMcpActivity(), 200);
+  });
+  if (mcpUnmounted) unlistenMcp();
+  else mcpUnlisten = unlistenMcp;
 });
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey, true);
   themesUnmounted = true;
   themesUnlisten?.();
   themesUnlisten = null;
+  mcpUnmounted = true;
+  mcpUnlisten?.();
+  mcpUnlisten = null;
+  if (mcpActivityTimer !== null) clearTimeout(mcpActivityTimer);
 });
 </script>
 
@@ -1181,7 +1277,106 @@ onUnmounted(() => {
                 >
                   Copy VS Code config
                 </QueryaButton>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  title="For any other client that starts MCP servers over stdio"
+                  data-testid="mcp-copy-generic"
+                  @click="copyMcpConfig('generic')"
+                >
+                  Copy stdio config
+                </QueryaButton>
               </div>
+            </div>
+            <div v-if="mcpLive?.kind === 'running'" class="card">
+              <p class="card-title">Access token</p>
+              <p class="card-body">
+                Regenerating disconnects the connected clients; they reconnect
+                on their next start.
+              </p>
+              <code class="token-value" data-testid="mcp-token">
+                {{ mcpLive.token }}
+              </code>
+              <div class="btn-row token-actions">
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="mcp-copy-token"
+                  @click="copyMcpToken"
+                >
+                  Copy token
+                </QueryaButton>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
+                  :disabled="mcpBusy"
+                  data-testid="mcp-regenerate"
+                  @click="regenerateMcpToken"
+                >
+                  Regenerate
+                </QueryaButton>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <p class="card-title">Recent calls</p>
+                <QueryaButton
+                  variant="ghost"
+                  size="sm"
+                  :disabled="mcpActivity.length === 0"
+                  data-testid="mcp-clear-log"
+                  @click="clearMcpActivity"
+                >
+                  Clear
+                </QueryaButton>
+              </div>
+              <p v-if="mcpActivity.length === 0" class="card-body">
+                No calls yet. Tool calls from MCP clients appear here.
+              </p>
+              <ul v-else class="activity-list">
+                <li
+                  v-for="(entry, index) in mcpActivity"
+                  :key="`${entry.recordedAt}-${index}`"
+                  class="activity-row"
+                  :class="{ 'activity-row--first': index === 0 }"
+                >
+                  <span
+                    class="activity-state"
+                    :class="`activity-state--${activityState(entry)}`"
+                    aria-hidden="true"
+                  >
+                    {{ activityGlyph(entry) }}
+                  </span>
+                  <div class="activity-copy">
+                    <p class="activity-line">
+                      <span class="t">{{ entry.tool }}</span>
+                      <span v-if="entry.connectionName" class="c">
+                        &nbsp;·&nbsp;{{ entry.connectionName }}
+                      </span>
+                      <span class="meta">
+                        {{ entry.client }}
+                        <template v-if="activityTime(entry.recordedAt)">
+                          &ensp;{{ activityTime(entry.recordedAt) }}
+                        </template>
+                      </span>
+                    </p>
+                    <code v-if="entry.sqlText" class="activity-sql">
+                      {{ entry.sqlText }}
+                    </code>
+                    <p class="activity-line">
+                      <span
+                        class="r"
+                        :class="{ 'r--bad': entry.error !== null }"
+                      >
+                        {{ activityResult(entry) }}
+                      </span>
+                      <span v-if="entry.refusalRule" class="badge">
+                        refused: {{ entry.refusalRule }}
+                      </span>
+                    </p>
+                  </div>
+                </li>
+              </ul>
             </div>
             <p v-if="mcpMsg" class="msg">{{ mcpMsg }}</p>
           </div>
@@ -1865,6 +2060,136 @@ kbd {
 .share-meta {
   color: var(--q-muted-foreground);
   font-size: 11px;
+}
+
+/* #2098 — the access-token row and the recent-calls log. */
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.token-value {
+  display: block;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
+  font-family: var(--q-font-mono);
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.token-actions {
+  margin-top: 2px;
+}
+
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--q-border) 55%, transparent);
+}
+
+.activity-row--first {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.activity-state {
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.activity-state--ok {
+  color: var(--q-success);
+}
+
+.activity-state--warn {
+  color: var(--q-warning);
+}
+
+.activity-state--bad {
+  color: var(--q-destructive);
+}
+
+.activity-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.activity-line .t {
+  font-weight: 650;
+  color: var(--q-foreground);
+}
+
+.activity-line .c {
+  flex: 1;
+  min-width: 0;
+  color: var(--q-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-line .meta {
+  flex: 0 0 auto;
+  color: var(--q-muted-foreground);
+  font-size: 11px;
+}
+
+.activity-line .r {
+  flex: 1;
+  min-width: 0;
+  color: var(--q-muted-foreground);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-line .r--bad {
+  color: var(--q-destructive);
+}
+
+.activity-sql {
+  margin: 3px 0;
+  font-family: var(--q-font-mono);
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+  /* 2-line clamp, like the Flutter `maxLines: 2` SQL preview. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+.activity-copy .badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--q-warning);
+  background: color-mix(in srgb, var(--q-warning) 14%, transparent);
 }
 
 .footer {

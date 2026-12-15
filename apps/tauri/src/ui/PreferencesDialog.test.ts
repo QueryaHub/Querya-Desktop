@@ -18,8 +18,33 @@ import { readFileSync } from "node:fs";
 import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import {
+  mcpClearActivity,
+  mcpClientSnippet,
+  mcpListActivity,
+  mcpRegenerate,
+  mcpShimExecutable,
+  mcpStart,
+  mcpStatus,
+  mcpStop,
+  type McpActivityEntry,
+  type McpStatus,
+} from "../api/mcp";
 import { provideQueryaMotion } from "../motion";
 import PreferencesDialog from "./PreferencesDialog.vue";
+
+// #2098: the MCP wire — the dialog only calls these from the MCP pane,
+// but the mock must exist file-wide so the pane tests own the fixtures.
+vi.mock("../api/mcp", () => ({
+  mcpClearActivity: vi.fn(),
+  mcpClientSnippet: vi.fn(),
+  mcpListActivity: vi.fn(),
+  mcpRegenerate: vi.fn(),
+  mcpShimExecutable: vi.fn(),
+  mcpStart: vi.fn(),
+  mcpStatus: vi.fn(),
+  mcpStop: vi.fn(),
+}));
 
 // The node test env has no localStorage, and the dialog's setup reads
 // the stored theme + the preferences store at mount (#2131 precedent —
@@ -297,10 +322,12 @@ describe("PreferencesDialog theme actions (#2387)", () => {
   it("paints the install progress while it runs", async () => {
     let emit: ProgressHandler | undefined;
     vi.mocked(listen).mockImplementation(((
-      _event: string,
+      event: string,
       handler: ProgressHandler,
     ) => {
-      emit = handler;
+      // #2098: the dialog listens to more than one event — keep the
+      // themes-install handler this test drives.
+      if (event === "themes-install-progress") emit = handler;
       return Promise.resolve(() => {});
     }) as never);
     let resolveInstall: ((entry: ThemeEntry) => void) | undefined;
@@ -550,5 +577,145 @@ describe("PreferencesDialog obscured gate (#2390)", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await flushPromises();
     expect(wrapper.emitted("close")).toBeUndefined();
+  });
+});
+
+// ── MCP activity + token (#2098) ─────────────────────────────────────────
+// The Recent-calls log, the access-token row and the generic stdio button —
+// the Tauri parity of the Flutter `PreferencesMcpSection`.
+describe("PreferencesDialog MCP activity + token (#2098)", () => {
+  const running = (token: string): McpStatus => ({
+    kind: "running",
+    port: 41234,
+    sessionCount: 1,
+    endpointPath: "/ep/mcp-endpoint.json",
+    token,
+  });
+
+  const entry = (over: Partial<McpActivityEntry> = {}): McpActivityEntry => ({
+    recordedAt: "2026-12-15T10:00:00.000Z",
+    client: "claude",
+    tool: "run_query",
+    connectionId: "c1",
+    connectionName: "shop",
+    sqlText: "SELECT 1",
+    rowCount: 2,
+    durationMs: 7,
+    error: null,
+    refusalRule: null,
+    ...over,
+  });
+
+  let writeText: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    mem.clear();
+    writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    vi.mocked(mcpStatus).mockReset().mockResolvedValue(running("a".repeat(64)));
+    vi.mocked(mcpShimExecutable)
+      .mockReset()
+      .mockResolvedValue({ path: "/opt/querya-mcp", fellBackToBareName: false });
+    vi.mocked(mcpListActivity).mockReset().mockResolvedValue([]);
+    vi.mocked(mcpClearActivity).mockReset().mockResolvedValue(undefined);
+    vi.mocked(mcpRegenerate)
+      .mockReset()
+      .mockResolvedValue(running("b".repeat(64)));
+    vi.mocked(mcpStart).mockReset().mockResolvedValue(running("a".repeat(64)));
+    vi.mocked(mcpStop)
+      .mockReset()
+      .mockResolvedValue({ kind: "stopped", endpointPath: "/ep/mcp-endpoint.json" });
+    vi.mocked(mcpClientSnippet)
+      .mockReset()
+      .mockImplementation((kind) => `snippet:${kind}\n`);
+  });
+
+  /// Mount + select the MCP category (the `dialog()` helper picks About).
+  async function mcpPane() {
+    const wrapper = mount(TestHost, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    const tile = wrapper
+      .findAll(".rail-tile")
+      .find((candidate) => candidate.text().includes("MCP"));
+    await tile!.trigger("click");
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("renders the generic stdio copy button and copies the snippet", async () => {
+    const wrapper = await mcpPane();
+    const button = wrapper.get("[data-testid='mcp-copy-generic']");
+    expect(button.text()).toBe("Copy stdio config");
+    await button.trigger("click");
+    await flushPromises();
+    expect(mcpClientSnippet).toHaveBeenCalledWith("generic", "/opt/querya-mcp");
+    expect(writeText).toHaveBeenCalledWith("snippet:generic\n");
+    expect(wrapper.get(".msg").text()).toContain("generic stdio config");
+  });
+
+  it("shows the token, copies it and regenerates a new one", async () => {
+    const wrapper = await mcpPane();
+    expect(wrapper.get("[data-testid='mcp-token']").text()).toBe("a".repeat(64));
+    await wrapper.get("[data-testid='mcp-copy-token']").trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("a".repeat(64));
+    await wrapper.get("[data-testid='mcp-regenerate']").trigger("click");
+    await flushPromises();
+    expect(mcpRegenerate).toHaveBeenCalled();
+    expect(wrapper.get("[data-testid='mcp-token']").text()).toBe("b".repeat(64));
+    expect(wrapper.get(".msg").text()).toContain("New MCP access token");
+  });
+
+  it("lists recent calls with the result line and the refusal badge", async () => {
+    vi.mocked(mcpListActivity).mockResolvedValue([
+      entry(),
+      entry({
+        tool: "find_documents",
+        sqlText: "find items {}",
+        rowCount: 0,
+        durationMs: 3,
+        error: "sql guard (read_only): Only read-only queries.",
+        refusalRule: "read_only",
+      }),
+    ]);
+    const wrapper = await mcpPane();
+    const rows = wrapper.findAll(".activity-row");
+    expect(rows).toHaveLength(2);
+    // Flutter `_ActivityRow`: tool · connection, client + time, the SQL
+    // preview and the `N row(s) · M ms` result line.
+    expect(rows[0].text()).toContain("run_query");
+    expect(rows[0].text()).toContain("shop");
+    expect(rows[0].text()).toContain("claude");
+    expect(rows[0].text()).toContain("SELECT 1");
+    expect(rows[0].text()).toContain("2 row(s) · 7 ms");
+    expect(rows[0].get(".activity-state--ok").text()).toBe("✓");
+    expect(rows[1].text()).toContain("refused: read_only");
+    expect(rows[1].get(".activity-state--warn").text()).toBe("⊘");
+    expect(rows[1].text()).toContain("Only read-only queries.");
+  });
+
+  it("shows the empty state and disables Clear while the log is empty", async () => {
+    const wrapper = await mcpPane();
+    expect(wrapper.text()).toContain("No calls yet");
+    expect(
+      wrapper.get("[data-testid='mcp-clear-log']").attributes("disabled"),
+    ).toBeDefined();
+  });
+
+  it("clears the log and reloads it", async () => {
+    vi.mocked(mcpListActivity).mockResolvedValue([entry()]);
+    const wrapper = await mcpPane();
+    await wrapper.get("[data-testid='mcp-clear-log']").trigger("click");
+    await flushPromises();
+    expect(mcpClearActivity).toHaveBeenCalled();
+    // The pane reloads once after the clear (the open-time load is the
+    // first call).
+    expect(mcpListActivity).toHaveBeenCalledTimes(2);
   });
 });

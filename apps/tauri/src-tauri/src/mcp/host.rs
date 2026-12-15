@@ -92,6 +92,9 @@ pub enum McpStatus {
         port: u16,
         session_count: u32,
         endpoint_path: String,
+        /// The live handshake token (#2098): the UI shows / copies it and
+        /// Regenerate replaces it.
+        token: String,
     },
     Stopped {
         endpoint_path: String,
@@ -140,12 +143,23 @@ struct RunningHost {
     /// #2292 R14: wakes the accept loop on stop — no idle polling.
     stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
+    /// #2098: the live token, for the UI's Access-token row.
+    token: String,
 }
 
 /// Starts / stops the in-process MCP loopback server.
 pub struct McpController {
     registry: Arc<ConnectionRegistry>,
     inner: Mutex<Option<RunningHost>>,
+    /// #2098: the activity log backend — injected at setup ([`Self::set_activity`])
+    /// because the profile store opens on its own thread while the
+    /// controller is managed earlier. `None` records nothing (tests, the
+    /// pre-setup window).
+    activity: Mutex<Option<Arc<crate::profiles::ProfileStore>>>,
+    /// #2098: emits `mcp-activity` after every recorded call so the
+    /// Preferences pane can live-reload the log, like the Flutter
+    /// controller's `calls` stream.
+    emitter: Mutex<Option<tauri::AppHandle>>,
     /// Serializes `start_async` / `stop_async`: the check-then-store on
     /// `inner` must have a single owner, or two concurrent starts both
     /// pass the `is_some()` check and the loser overwrites the winner's
@@ -161,7 +175,21 @@ impl McpController {
             registry,
             inner: Mutex::new(None),
             starting: tokio::sync::Mutex::new(()),
+            activity: Mutex::new(None),
+            emitter: Mutex::new(None),
         }
+    }
+
+    /// #2098: injects the activity store + UI emitter once the profile
+    /// store has opened (setup). Poison is recovered, not propagated —
+    /// the setter has no meaningful failure mode.
+    pub fn set_activity(
+        &self,
+        store: Arc<crate::profiles::ProfileStore>,
+        emitter: Option<tauri::AppHandle>,
+    ) {
+        *self.activity.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
+        *self.emitter.lock().unwrap_or_else(|e| e.into_inner()) = emitter;
     }
 
     pub fn status(&self) -> Result<McpStatus, McpError> {
@@ -172,11 +200,29 @@ impl McpController {
                 port: h.port,
                 session_count: h.session_count.load(Ordering::SeqCst) as u32,
                 endpoint_path: h.endpoint_path.display().to_string(),
+                token: h.token.clone(),
             }),
             None => Ok(McpStatus::Stopped {
                 endpoint_path: path.display().to_string(),
             }),
         }
+    }
+
+    /// #2098: stops and starts again with a new token; connected clients
+    /// must reconnect (their `querya-mcp` reads the new endpoint file) —
+    /// Flutter `McpServerController.regenerateToken` parity. A stopped
+    /// host is a no-op that reports the current status (the UI disables
+    /// the button then).
+    pub(crate) async fn regenerate_async(&self) -> Result<McpStatus, McpError> {
+        let path = {
+            let guard = self.inner.lock().map_err(|_| McpError::Poisoned)?;
+            guard.as_ref().map(|h| h.endpoint_path.clone())
+        };
+        let Some(path) = path else {
+            return self.status();
+        };
+        self.stop_async().await?;
+        self.start_async(Some(path)).await
     }
 
     pub fn start(&self) -> Result<McpStatus, McpError> {
@@ -235,6 +281,17 @@ impl McpController {
         let sessions = Arc::clone(&session_count);
         let accept_token = token.clone();
         let registry = Arc::clone(&self.registry);
+        // #2098: the activity backend + emitter travel with every session.
+        let activity = self
+            .activity
+            .lock()
+            .map(|slot| slot.clone())
+            .map_err(|_| McpError::Poisoned)?;
+        let emitter = self
+            .emitter
+            .lock()
+            .map(|slot| slot.clone())
+            .map_err(|_| McpError::Poisoned)?;
 
         let accept_task = tokio::spawn(async move {
             loop {
@@ -250,6 +307,8 @@ impl McpController {
                             let sessions = Arc::clone(&sessions);
                             let stop_flag = Arc::clone(&stop_flag);
                             let registry = Arc::clone(&registry);
+                            let activity = activity.clone();
+                            let emitter = emitter.clone();
                             tokio::spawn(async move {
                                 if let Err(e) = handle_connection(
                                     socket,
@@ -257,6 +316,8 @@ impl McpController {
                                     sessions,
                                     stop_flag,
                                     registry,
+                                    activity,
+                                    emitter,
                                 )
                                 .await
                                 {
@@ -278,6 +339,7 @@ impl McpController {
             stop,
             stop_notify,
             accept_task,
+            token,
         });
         drop(guard);
         self.status()
@@ -308,6 +370,8 @@ async fn handle_connection(
     session_count: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     registry: Arc<ConnectionRegistry>,
+    activity: Option<Arc<crate::profiles::ProfileStore>>,
+    emitter: Option<tauri::AppHandle>,
 ) -> Result<(), McpError> {
     if stop.load(Ordering::SeqCst) {
         return Ok(());
@@ -349,7 +413,9 @@ async fn handle_connection(
     }
     let _guard = SessionGuard(session_count);
 
-    let server = QueryaMcpServer::new(registry);
+    let server = QueryaMcpServer::new(registry)
+        .with_activity(activity)
+        .with_emitter(emitter);
     // Inbound JSON-RPC lines are byte-capped (#2027); the handshake above
     // is already bounded by its own 4 KiB reader.
     let capped = CappedLineReader {
@@ -573,6 +639,69 @@ mod tests {
             assert!(McpEndpoint::read(&ep2).unwrap().is_none());
 
             let stopped = ctrl.stop_async().await.expect("stop");
+            assert!(matches!(stopped, McpStatus::Stopped { .. }));
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2098: Regenerate replaces the token — the status and the endpoint
+    /// file carry the new one, the old token is refused, and a stopped
+    /// host is a no-op (Flutter `regenerateToken` parity).
+    #[test]
+    fn regenerate_replaces_the_token() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-regen-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let ep_path = dir.join("mcp-endpoint.json");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = McpController::new(Arc::new(ConnectionRegistry::new()));
+            ctrl.start_async(Some(ep_path.clone()))
+                .await
+                .expect("start");
+            let old_token = McpEndpoint::read(&ep_path)
+                .unwrap()
+                .expect("endpoint file")
+                .token;
+
+            let regenerated = ctrl.regenerate_async().await.expect("regenerate");
+            let McpStatus::Running { port, token, .. } = regenerated else {
+                panic!("expected a running host");
+            };
+            assert_ne!(token, old_token);
+            assert_eq!(
+                McpEndpoint::read(&ep_path)
+                    .unwrap()
+                    .expect("endpoint file")
+                    .token,
+                token
+            );
+
+            // The old token is refused by the new host.
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(format!("{old_token}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .expect("refusal timeout")
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(v["error"]["code"], -32001);
+
+            // Stopped: regenerate is a no-op that reports the status.
+            ctrl.stop_async().await.expect("stop");
+            let stopped = ctrl.regenerate_async().await.expect("stopped regenerate");
             assert!(matches!(stopped, McpStatus::Stopped { .. }));
         });
 

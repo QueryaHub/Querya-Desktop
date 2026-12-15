@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -311,6 +311,32 @@ impl From<std::io::Error> for ProfileStoreError {
     }
 }
 
+/// Rows kept in `mcp_activity` — Flutter `kMcpActivityCap` parity.
+pub const K_MCP_ACTIVITY_CAP: i64 = 200;
+
+/// One tool call made by an MCP client (#2098) — Flutter `McpActivityEntry`
+/// (local_db_models.dart:48) parity. The connection name is a snapshot,
+/// like the audit: a later rename does not rewrite history.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpActivityEntry {
+    /// UTC ISO-8601.
+    pub recorded_at: String,
+    /// The client's `initialize` `clientInfo.name` (`"unknown"` when the
+    /// client sent none).
+    pub client: String,
+    pub tool: String,
+    pub connection_id: Option<String>,
+    pub connection_name: Option<String>,
+    pub sql_text: Option<String>,
+    pub row_count: Option<i64>,
+    pub duration_ms: i64,
+    pub error: Option<String>,
+    /// The guard rule that refused the call (`read_only`,
+    /// `mongo_js_operator`, ...), when one did.
+    pub refusal_rule: Option<String>,
+}
+
 /// LocalDb-equivalent profile store. Open once; share via Tauri `State`.
 pub struct ProfileStore {
     conn: Mutex<Connection>,
@@ -557,6 +583,85 @@ impl ProfileStore {
         Ok(())
     }
 
+    /// Appends one MCP tool call and keeps the newest [K_MCP_ACTIVITY_CAP]
+    /// rows — Flutter `ActivityLogRepository.recordMcpActivity` parity
+    /// (#2098).
+    pub fn record_mcp_activity(&self, entry: &McpActivityEntry) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO mcp_activity
+                (recorded_at, client, tool, connection_id, connection_name,
+                 sql_text, row_count, duration_ms, error, refusal_rule)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                entry.recorded_at,
+                entry.client,
+                entry.tool,
+                entry.connection_id,
+                entry.connection_name,
+                entry.sql_text,
+                entry.row_count,
+                entry.duration_ms,
+                entry.error,
+                entry.refusal_rule,
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM mcp_activity WHERE id <= (
+                SELECT id FROM mcp_activity ORDER BY id DESC LIMIT 1 OFFSET ?
+             )",
+            params![K_MCP_ACTIVITY_CAP],
+        )?;
+        Ok(())
+    }
+
+    /// The newest calls, newest first — Flutter `listMcpActivity` parity
+    /// (#2098). A database without the table reads as empty.
+    pub fn list_mcp_activity(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<McpActivityEntry>, ProfileStoreError> {
+        let conn = self.lock()?;
+        let has_table: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master
+             WHERE type = 'table' AND name = 'mcp_activity'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_table {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn.prepare(
+            "SELECT recorded_at, client, tool, connection_id, connection_name,
+                    sql_text, row_count, duration_ms, error, refusal_rule
+             FROM mcp_activity ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok(McpActivityEntry {
+                    recorded_at: row.get(0)?,
+                    client: row.get(1)?,
+                    tool: row.get(2)?,
+                    connection_id: row.get(3)?,
+                    connection_name: row.get(4)?,
+                    sql_text: row.get(5)?,
+                    row_count: row.get(6)?,
+                    duration_ms: row.get(7)?,
+                    error: row.get(8)?,
+                    refusal_rule: row.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drops the whole log — Flutter `clearMcpActivity` parity (#2098).
+    pub fn clear_mcp_activity(&self) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM mcp_activity", [])?;
+        Ok(())
+    }
+
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ProfileStoreError> {
         self.conn.lock().map_err(|_| ProfileStoreError::Io {
             message: "profile store lock poisoned".into(),
@@ -628,6 +733,21 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 payload TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (connection_id, scope)
+             );
+             -- #2098: the MCP activity log (the same DDL as the v8 gate
+             -- below — same fresh-database rule as erd_layouts).
+             CREATE TABLE IF NOT EXISTS mcp_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recorded_at TEXT NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                connection_id TEXT,
+                connection_name TEXT,
+                sql_text TEXT,
+                row_count INTEGER,
+                duration_ms INTEGER NOT NULL,
+                error TEXT,
+                refusal_rule TEXT
              );",
         )?;
         conn.execute(
@@ -768,6 +888,32 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![7],
+        )?;
+    }
+
+    if current < 8 {
+        // #2098: the MCP tool-call log — Flutter `mcp_activity` DDL
+        // (local_db_schema.dart:117) parity; `connection_id` stays TEXT
+        // because the Tauri ids are strings. The cap ([K_MCP_ACTIVITY_CAP])
+        // is enforced by the writer, like the Flutter repository.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS mcp_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recorded_at TEXT NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                connection_id TEXT,
+                connection_name TEXT,
+                sql_text TEXT,
+                row_count INTEGER,
+                duration_ms INTEGER NOT NULL,
+                error TEXT,
+                refusal_rule TEXT
+             );",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![8],
         )?;
     }
     Ok(())
@@ -1125,11 +1271,60 @@ mod tests {
 
         // Overwrite replaces the row.
         store.write_erd_layout(&p.id, "shop", "{}").unwrap();
-        assert_eq!(store.read_erd_layout(&p.id, "shop").unwrap().as_deref(), Some("{}"));
+        assert_eq!(
+            store.read_erd_layout(&p.id, "shop").unwrap().as_deref(),
+            Some("{}")
+        );
 
         // The layouts ride the connection's delete.
         store.delete(&p.id).unwrap();
         assert_eq!(store.read_erd_layout(&p.id, "shop").unwrap(), None);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2098: `mcp_activity` — record/list round trip newest-first, the
+    /// [K_MCP_ACTIVITY_CAP] trim keeps only the newest rows, clear empties.
+    #[test]
+    fn mcp_activity_round_trip_and_cap() {
+        let (store, path) = temp_store();
+        let entry = |tool: &str, rows: i64| McpActivityEntry {
+            recorded_at: "2026-12-15T10:00:00.000000Z".into(),
+            client: "claude".into(),
+            tool: tool.into(),
+            connection_id: Some("c1".into()),
+            connection_name: Some("shop".into()),
+            sql_text: Some("SELECT 1".into()),
+            row_count: Some(rows),
+            duration_ms: 7,
+            error: None,
+            refusal_rule: None,
+        };
+
+        store.record_mcp_activity(&entry("run_query", 2)).unwrap();
+        store.record_mcp_activity(&entry("list_tables", 0)).unwrap();
+
+        let list = store.list_mcp_activity(50).unwrap();
+        assert_eq!(list.len(), 2);
+        // Newest first (the Flutter `ORDER BY id DESC`).
+        assert_eq!(list[0].tool, "list_tables");
+        assert_eq!(list[1].tool, "run_query");
+        assert_eq!(list[1].row_count, Some(2));
+        assert_eq!(list[1].duration_ms, 7);
+        assert_eq!(list[1].connection_name.as_deref(), Some("shop"));
+        assert_eq!(list[1].client, "claude");
+
+        // The cap: 200 rows survive, the oldest are trimmed away.
+        for i in 0..(K_MCP_ACTIVITY_CAP + 25) {
+            store.record_mcp_activity(&entry("run_query", i)).unwrap();
+        }
+        let list = store.list_mcp_activity(1000).unwrap();
+        assert_eq!(list.len() as i64, K_MCP_ACTIVITY_CAP);
+        // The newest recorded row is `K_MCP_ACTIVITY_CAP + 24`.
+        assert_eq!(list[0].row_count, Some(K_MCP_ACTIVITY_CAP + 24));
+
+        store.clear_mcp_activity().unwrap();
+        assert!(store.list_mcp_activity(50).unwrap().is_empty());
 
         let _ = std::fs::remove_file(&path);
     }
