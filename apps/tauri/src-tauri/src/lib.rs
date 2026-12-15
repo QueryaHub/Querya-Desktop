@@ -52,10 +52,11 @@ use commands::{
     mongo_list_databases, mongo_ping, mongo_replace_document, profiles_bastion_form,
     profiles_connect_mongo, profiles_connect_mysql, profiles_connect_postgres,
     profiles_connect_redis, profiles_connect_sqlite, profiles_delete, profiles_list,
-    profiles_set_password, profiles_upsert, redis_exec, redis_get, redis_key_metas,
-    redis_keyspace, redis_ping, redis_read_key, redis_scan, redis_scan_page, redis_set,
-    ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open, themes_copy, themes_dir,
-    themes_install_url, themes_list, themes_read, write_text_file,
+    profiles_set_password, profiles_upsert, redis_del, redis_exec, redis_expire, redis_get,
+    redis_key_metas, redis_keyspace, redis_ping, redis_read_key, redis_scan, redis_scan_page,
+    redis_set, ssh_tunnel_close, ssh_tunnel_list,
+    ssh_tunnel_open, themes_copy, themes_dir, themes_install_url, themes_list, themes_read,
+    write_bytes_file, write_text_file,
 };
 use updates::update_check;
 
@@ -198,6 +199,8 @@ pub fn run() {
             redis_key_metas,
             redis_read_key,
             redis_exec,
+            redis_del,
+            redis_expire,
             mongo_ping,
             mongo_list_databases,
             mongo_list_collections,
@@ -252,6 +255,7 @@ pub fn run() {
             themes_install_url,
             themes_dir,
             write_text_file,
+            write_bytes_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

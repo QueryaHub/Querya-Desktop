@@ -177,6 +177,31 @@ export async function redisSet(
   await invoke("redis_set", { id, db: db ?? null, key, value });
 }
 
+/** #2088 delete key(s): one DEL for the whole set — the reply counts how
+ * many keys existed. The delete button, the key-row ✕ and the tree
+ * folder's multi-delete all ride it. */
+export async function redisDel(
+  id: string,
+  keys: string[],
+  /** The db the sidebar picked (#2270); null keeps the profile's. */
+  db?: number | null,
+): Promise<number> {
+  return invoke<number>("redis_del", { id, db: db ?? null, keys });
+}
+
+/** #2088 TTL edit: seconds > 0 runs EXPIRE, 0 clears the expiry (PERSIST)
+ * — Flutter `_setTtl` parity. Resolves with the post-write `Ttl`, so the
+ * browser patches its label without a second round-trip. */
+export async function redisExpire(
+  id: string,
+  key: string,
+  seconds: number,
+  /** The db the sidebar picked (#2270); null keeps the profile's. */
+  db?: number | null,
+): Promise<Ttl> {
+  return invoke<Ttl>("redis_expire", { id, db: db ?? null, key, seconds });
+}
+
 export async function redisKeyMetas(
   id: string,
   keys: string[],
