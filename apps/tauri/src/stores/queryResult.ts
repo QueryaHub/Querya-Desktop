@@ -361,6 +361,11 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         );
       }
       if (error.value) {
+        // #2540: a mid-stream `error` event lands here (the promise
+        // resolves) — surface the tunnel death the same way the reject
+        // path does, so the row un-marks on either failure channel.
+        const death = await connections.surfaceTunnelDeath(id);
+        if (death) error.value = death;
         status.setError(error.value);
       } else if (affectedRows.value != null && columns.value.length === 0) {
         status.setDone(
