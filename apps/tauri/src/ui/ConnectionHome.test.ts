@@ -1,8 +1,8 @@
 //! #2623: the connection-home count chips pluralize — the same inline
 //! `n === 1 ? "" : "s"` family as the #2600 Groupings chip.
 import { createPinia, setActivePinia } from "pinia";
-import { mount, type VueWrapper } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
 import ConnectionHome from "./ConnectionHome.vue";
 import {
   useConnectionsStore,
@@ -53,8 +53,21 @@ function home(...relations: TreeUiNode[]): VueWrapper {
     error: null,
     loaded: true,
   };
-  return mount(ConnectionHome, { global: { plugins: [pinia] } });
+  const wrapper = mount(ConnectionHome, { global: { plugins: [pinia] } });
+  mounted.push(wrapper);
+  return wrapper;
 }
+
+// #2612: HomeTabStrip (and its liquid-glass) mounts through
+// defineAsyncComponent — let the chunk resolve and the glass watcher flush
+// while the jsdom environment is still alive, then unmount, so the glass
+// teardown runs on a live scope instead of as an unhandled rejection.
+const mounted: VueWrapper[] = [];
+afterEach(async () => {
+  await flushPromises();
+  for (const wrapper of mounted.splice(0)) await wrapper.unmount();
+  await flushPromises();
+});
 
 /** The "Schemas / tables" chip value with its template whitespace
  * collapsed. */
