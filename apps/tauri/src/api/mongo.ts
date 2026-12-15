@@ -148,3 +148,30 @@ export async function mongoDeleteDocument(
     filterJson,
   });
 }
+
+/// #2091: the MQL console's executor result — Flutter `MongoQueryResult`
+/// on the wire: each document as the JSON text the server wrote, plus the
+/// human summary and the elapsed milliseconds.
+export type MongoMqlResult = {
+  documents: string[];
+  summary: string;
+  isMutation: boolean;
+  elapsedMs: number;
+};
+
+/// #2091: run one parsed MQL statement (the `mqlParser.ts` output).
+/// `defaultCollection` is the explorer's selection a statement without a
+/// collection falls back to — Flutter `defaultCollection` parity.
+export async function mongoExecuteMql(
+  id: string,
+  database: string,
+  defaultCollection: string | null,
+  statement: unknown,
+): Promise<MongoMqlResult> {
+  return invoke<MongoMqlResult>("mongo_mql_execute", {
+    id,
+    database,
+    defaultCollection,
+    statementJson: JSON.stringify(statement),
+  });
+}
