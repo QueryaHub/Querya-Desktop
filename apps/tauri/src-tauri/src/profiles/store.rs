@@ -387,9 +387,13 @@ impl std::ops::Deref for ConnGuard<'_> {
 impl ProfileStore {
     /// Default on-disk location: `{data_dir}/querya_desktop/querya.db`
     /// (Flutter LocalDb folder name; Tauri-only file until shared migration).
+    /// #2106: `data_dir` resolves through [`crate::portable::data_directory`]
+    /// — the portable `QueryaData` sidecar when the app runs portable (env /
+    /// marker), else OS application-support. One resolver, not per-caller.
     pub fn default_path() -> PathBuf {
-        let base = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
-        base.join("querya_desktop").join("querya.db")
+        crate::portable::data_directory()
+            .join("querya_desktop")
+            .join("querya.db")
     }
 
     pub fn open_default() -> Result<Self, ProfileStoreError> {
@@ -1292,6 +1296,15 @@ mod tests {
         let path = std::env::temp_dir().join(format!("querya_profiles_test_{nanos}.db"));
         let store = ProfileStore::open(&path).expect("open");
         (store, path)
+    }
+
+    #[test]
+    fn default_path_resolves_through_the_portable_helper() {
+        // #2106: ONE resolver — the path hangs off data_directory() (the
+        // portable QueryaData sidecar when marked, else OS app-support).
+        let path = ProfileStore::default_path();
+        assert!(path.starts_with(crate::portable::data_directory()));
+        assert!(path.ends_with("querya_desktop/querya.db"));
     }
 
     #[test]

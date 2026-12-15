@@ -17,6 +17,11 @@ const emit = defineEmits<{ close: [] }>();
 const version = ref("…");
 const stack = ref("tauri2-vue3");
 
+// #2106: portable state for the badge (Flutter parity: the
+// PreferencesAboutSection PORTABLE badge). `null` until fetched — a failed
+// portable_info leaves the badge hidden instead of blocking the dialog.
+const portable = ref<{ portable: boolean; dataDir: string } | null>(null);
+
 const updates = useUpdatesStore();
 
 const updateLabel = computed(() => {
@@ -38,6 +43,13 @@ watch(
     } catch {
       // A failed app_info must not fabricate a version (#2136).
       version.value = "unknown";
+    }
+    try {
+      portable.value = await invoke<{ portable: boolean; dataDir: string }>(
+        "portable_info",
+      );
+    } catch {
+      portable.value = null;
     }
   },
 );
@@ -67,6 +79,21 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <h2>Querya</h2>
       <p class="ver">Version {{ version }}</p>
       <p class="desc">A lightweight desktop SQL/NoSQL client.</p>
+      <!-- #2106: the Flutter PORTABLE badge — the badge itself, the title
+           and the "where the data lives" line all mirror
+           PreferencesAboutSection (secrets stay in the OS keyring). -->
+      <div v-if="portable?.portable" class="portable" data-testid="about-portable">
+        <span class="portable-badge">PORTABLE</span>
+        <p class="portable-title">Portable Mode Active</p>
+        <p class="portable-desc">
+          Data, themes and extensions are stored in the local QueryaData
+          folder next to the binary. Connection passwords remain protected
+          in the OS keyring.
+        </p>
+        <p class="portable-path" data-testid="about-portable-path">
+          {{ portable.dataDir }}
+        </p>
+      </div>
       <p class="meta">
         {{ stack }} · Fluid + Liquid Glass · MIT License ·
         <!-- The opener plugin's first consumer (#2056) — links open in the
@@ -143,6 +170,52 @@ h2 {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
+}
+
+/* Portable badge (#2106) — info-tone pill, Flutter QueryaBadge.status
+   shape; the card is centered, the block is left-aligned like Flutter's. */
+.portable {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--q-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.portable-badge {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--q-primary) 16%, transparent);
+  color: var(--q-primary);
+}
+
+.portable-title {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
+
+.portable-desc {
+  margin: 0;
+  font-size: 11px;
+  color: var(--q-muted-foreground);
+}
+
+.portable-path {
+  margin: 0;
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  color: var(--q-muted-foreground);
+  overflow-wrap: anywhere;
 }
 
 .link {

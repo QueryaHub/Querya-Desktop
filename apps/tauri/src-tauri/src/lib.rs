@@ -2,6 +2,7 @@ mod commands;
 mod connection;
 pub mod extensions;
 pub mod mcp;
+mod portable;
 mod profiles;
 mod secrets;
 mod ssh_tunnel;
@@ -71,6 +72,18 @@ fn app_info() -> serde_json::Value {
         "stack": "tauri2-vue3",
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
+    })
+}
+
+/// #2106: portable state for the About badge (Flutter parity: the
+/// PreferencesAboutSection PORTABLE badge). `dataDir` is where local data
+/// lives right now — the `QueryaData` sidecar when portable, the OS
+/// application-support dir otherwise.
+#[tauri::command]
+fn portable_info() -> serde_json::Value {
+    serde_json::json!({
+        "portable": crate::portable::resolve_portable_root().is_some(),
+        "dataDir": crate::portable::data_directory().display().to_string(),
     })
 }
 
@@ -185,6 +198,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            portable_info,
             host_platform,
             update_check,
             db_connect_sqlite,

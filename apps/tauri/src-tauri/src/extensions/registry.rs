@@ -355,13 +355,18 @@ pub fn scan_directory(
     (installed, skipped, warnings)
 }
 
-/// The install directory: `QUERYA_EXTENSIONS_DIR` → `~/.querya/extensions`.
+/// The install directory: `QUERYA_EXTENSIONS_DIR` → portable
+/// `{QueryaData}/extensions` (#2106, Flutter `ExtensionPaths` parity) →
+/// `~/.querya/extensions`.
 pub fn install_directory() -> Option<PathBuf> {
     if let Ok(raw) = std::env::var("QUERYA_EXTENSIONS_DIR") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return Some(PathBuf::from(trimmed));
         }
+    }
+    if let Some(root) = crate::portable::resolve_portable_root() {
+        return Some(root.join("extensions"));
     }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
