@@ -24,6 +24,7 @@ import {
   sizeGlideColumns,
 } from "./columnWidths";
 import { damagedCells } from "./gridDamage";
+import { cellText, selectionValues } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
   buildQueryaGridPalette,
@@ -48,20 +49,14 @@ export type ResultDataEditorProps = {
   onCellEdited?: (row: number, col: number, value: string) => void;
   /** Fired when the user activates a row (click). */
   onRowActivated?: (row: number) => void;
+  /** #2083: the selected rect's cell texts (row-major), feeding the
+   * calc-bar footer — Flutter `onSelectionValuesChanged` parity. */
+  onSelectionValuesChanged?: (values: string[]) => void;
   /** Flutter parity (#2064): the sorted column draws its title + arrow. */
   sortColumn?: number | null;
   sortOrder?: GridSortOrder | null;
   onSortHeaderClicked?: (col: number) => void;
 };
-
-function cellText(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return JSON.stringify(value);
-}
 
 const KEYBINDINGS = { search: true } as const;
 
@@ -129,6 +124,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     rowStatus,
     onCellEdited,
     onRowActivated,
+    onSelectionValuesChanged,
     sortColumn = null,
     sortOrder = null,
     onSortHeaderClicked,
@@ -178,6 +174,14 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   );
   const selectionRef = useRef(gridSelection);
   selectionRef.current = gridSelection;
+
+  // #2083: selection-value extraction reads the live row buffer and the
+  // parent callback through refs, so `handleGridSelectionChange` stays
+  // identity-stable like the paint callbacks above (#2050).
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const selectionValuesRef = useRef(onSelectionValuesChanged);
+  selectionValuesRef.current = onSelectionValuesChanged;
 
   // Manual resize / auto-fit widths, keyed by column index and invalidated
   // when the column set changes (a new query resets user sizes, mirroring
@@ -491,6 +495,15 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
 
   const handleGridSelectionChange = useCallback((next: GridSelection) => {
     setGridSelection(next);
+    // #2083: Flutter `_dispatchSelectionValues` parity — every selected
+    // rect (drag range + ctrl-click stack) feeds the calc bar.
+    const cur = next.current;
+    selectionValuesRef.current?.(
+      selectionValues(
+        rowsRef.current,
+        cur ? [cur.range, ...cur.rangeStack] : [],
+      ),
+    );
   }, []);
 
   const handleHeaderClicked = useCallback(
