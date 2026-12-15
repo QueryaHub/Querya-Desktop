@@ -574,6 +574,74 @@ describe("script execution (#2077)", () => {
     expect(historyCalls).toEqual([["c1", "SELECT id FROM users;\nUPDATE t SET x = 1;"]]);
   });
 
+  /* Security review: a cancel landing on a catch-up statement (#2535 —
+     the DML ran to completion) must end the script instead of leaking the
+     flag into a later statement's genuine error. */
+  it("a cancel mid-script ends the script, keeping the shown result", async () => {
+    gridSchemas.set("t", ["id"]);
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.runScript(
+      [
+        { sql: "SELECT id FROM t", line: 1 },
+        { sql: "SELECT 1", line: 2 },
+      ],
+      "SELECT id FROM t;\nSELECT 1;",
+    );
+    // The cancel arrives while statement one streams — its catch-up
+    // completes (no driver error), then the loop must stop.
+    streams[0].onEvent({ type: "columns", names: ["id"] });
+    streams[0].onEvent({ type: "rows", rows: [[7]], offset: 0 });
+    streams[0].onEvent(done(1, 1));
+    streams[0].resolve();
+    query.cancel();
+    await tick();
+    await p;
+
+    expect(streams).toHaveLength(1);
+    expect(query.error).toBe("Cancelled");
+    expect(status.statusMessage).toBe("Cancelled");
+    expect(query.running).toBe(false);
+    // Security review: the completed statement's result survives the
+    // cancel instead of the grid going empty.
+    expect(query.columns).toEqual(["id"]);
+    expect(query.rows).toEqual([[7]]);
+    // Round 3: the kept result also keeps its staging wiring — Save
+    // Changes targets the shown statement's table.
+    await flushPromises();
+    expect(useGridStagingStore().target).toMatchObject({
+      connectionId: "c1",
+      tableName: "t",
+    });
+  });
+
+  /* Security review / Flutter `lastExecutedSql`: the staged-apply re-run
+     replays the SHOWN statement, not the whole script. */
+  it("refreshLastRun after a script re-runs the shown statement", async () => {
+    gridSchemas.set("users", ["id"]);
+    const query = useQueryResultStore();
+    const p = query.runScript(
+      [
+        { sql: "SELECT id FROM users", line: 1 },
+        { sql: "UPDATE t SET x = 1", line: 2 },
+      ],
+      "SELECT id FROM users;\nUPDATE t SET x = 1;",
+    );
+    streams[0].onEvent({ type: "columns", names: ["id"] });
+    streams[0].onEvent({ type: "rows", rows: [[7]], offset: 0 });
+    streams[0].onEvent(done(1, 2));
+    streams[0].resolve();
+    await tick();
+    streams[1].onEvent(done(0, 3));
+    streams[1].resolve();
+    await p;
+
+    query.refreshLastRun();
+    await tick();
+    expect(streams).toHaveLength(3);
+    expect(streams[2].sql).toBe("SELECT id FROM users");
+  });
+
   it("confirms a destructive statement mid-script and retries it", async () => {
     const query = useQueryResultStore();
     const dlg = useConfirmStore();
