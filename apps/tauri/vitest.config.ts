@@ -8,5 +8,13 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
+    server: {
+      deps: {
+        // #2593: the glass package's entry imports its stylesheet — node's
+        // ESM loader cannot, so vitest must inline it through vite's
+        // transform pipeline instead of externalizing it.
+        inline: ["@bitoflab/liquid-glass-vue"],
+      },
+    },
   },
 });
