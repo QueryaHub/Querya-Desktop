@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { dbTableRowCounts, type RelationRowCount } from "../api/connection";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
-import { useConnectionsStore } from "../stores/connections";
+import {
+  connTargetText,
+  useConnectionsStore,
+  type LiveConnection,
+} from "../stores/connections";
 import { useObjectTreeStore } from "../stores/objectTree";
-import type { TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = withDefaults(
@@ -29,68 +33,159 @@ const selected = ref(0);
 const input = ref<HTMLInputElement | null>(null);
 
 type Hit = {
+  /** #2100: a "connection" row hands off to the server's home; the
+   * relation kinds open their object surface (the tree click's path). */
+  kind: "connection" | "table" | "view" | "materialized_view";
   connectionId: string;
   name: string;
-  kind: "table" | "view" | "materialized_view";
-  connectionName: string;
+  /** The meta line — `kind · connection` for relations, the target text
+   * for connection rows. */
+  meta: string;
   /** Stable ids the tree's select path carries (#2229 / C116). */
   schema: string | null;
   objectId: string;
   /** #2109 review: qualifier shown + keyed on multi-root servers —
    * the node's PG database, or its schema for mysql (database null). */
   database: string | null;
+  /** #2100: the row-count cell — null hides it (a server without an
+   * estimate, a connection row, or a count still in flight). */
+  rowCount: number | null;
 };
+
+/** #2100: the old 50-row relation cap grew into the whole-catalog
+ * search — the DOM list stops at 500 hits and says so, so a 10k-object
+ * server degrades to "keep typing" instead of rendering forever.
+ * shortcut: plain DOM list capped at 500 rows; Flutter virtualizes at
+ * 80 behind an isolate — upgrade to windowing if open latency regresses. */
+const SWITCHER_CAP = 500;
 
 /** Shared empty reference — a fresh `[]` per evaluation would retrigger
  * every watcher on each tree load (#2286 S4). */
 const NO_HITS: Hit[] = [];
 
-const hits = computed(() => {
+/** SQL drivers own the object tree the switcher searches; redis/mongo
+ * have no tree pane and contribute nothing beyond their connection row. */
+function isSqlDriver(c: LiveConnection): boolean {
+  return c.driver === "sqlite" || c.driver === "postgres" || c.driver === "mysql";
+}
+
+/** Keys a bridge count row to its tree node — the node's own identity
+ * segments, never the parsed id. JSON (not a joined delimiter): a quoted
+ * identifier may legitimately contain the separator. */
+function countKey(
+  database: string | null | undefined,
+  schema: string,
+  name: string,
+  kind: string,
+): string {
+  return JSON.stringify([database ?? "", schema, name, kind]);
+}
+
+/** #2100: per-connection row counts, refreshed on every open — a failed
+ * read just hides the count cell (the rows stay searchable). */
+const counts = reactive(new Map<string, RelationRowCount[]>());
+
+function loadCounts(connId: string) {
+  dbTableRowCounts(connId)
+    .then((rows) => counts.set(connId, rows))
+    .catch(() => counts.set(connId, []));
+}
+
+const results = computed(() => {
   // #2286 S4: lazy hits — the dialog is usually closed, but the watchers
-  // below re-ran on every tree load and walked the full relation list
-  // (Hit objects for the whole relation, sliced to 50 at the end).
-  if (!props.open) return NO_HITS;
-  const q = query.value.trim().toLowerCase();
+  // below re-ran on every tree load and walked the full relation list.
+  if (!props.open) return { hits: NO_HITS, total: 0 };
+  const q = query.value.trim();
+  const lower = q.toLowerCase();
+  // Flutter filterSchemaObjects semantics: every whitespace-separated
+  // word must appear in the row's haystack (`users` → `public.users`).
+  const parts = lower ? lower.split(/\s+/) : [];
+  const matches = (hay: string) => parts.every((p) => hay.includes(p));
   const out: Hit[] = [];
-  /* #2109 review: relationsOf spans every branch — on a multi-root
-     server (PG databases / MySQL schemas) same-named relations need the
-     qualifier on the row AND in the key. Only the selected connection
-     has a loaded tree, and the demo rows are single-schema sqlite, so
-     one per-open evaluation is the whole cost. */
-  const multiRoot = tree.connectionId
-    ? tree.hasMultipleRootBranches(tree.connectionId)
-    : false;
+  /* #2100: EVERY connection is searched, not just the selected one's
+     tree. The objectTree store caches per connection and its selection /
+     expansion watchers fill the cache — a server whose tree is not loaded
+     yet contributes its connection row and its tables join the moment it
+     loads, with no extra fetch fired from here. */
   for (const c of connections.items) {
-    const objs =
-      c.mock
-        ? DEMO_CONNECTION.objects
-        : c.id === tree.connectionId
-          ? tree.relations
-          : [];
-    for (const o of objs) {
-      if (q && !o.name.toLowerCase().includes(q)) continue;
-      const mock = c.mock;
-      const node = o as TreeUiNode;
+    // The connection row itself — the hand-off the issue asks for: a
+    // server name lands on its home.
+    const connHay = `${c.name} ${connTargetText(c)}`.toLowerCase();
+    if (matches(connHay)) {
       out.push({
+        kind: "connection",
         connectionId: c.id,
-        name: o.name,
-        kind: o.kind as "table" | "view" | "materialized_view",
-        connectionName: c.name,
-        /* demoListChildren owns the demo ids — the switcher mirrors its
-           format instead of inventing a second namespace (#2234 review). */
-        schema: mock ? "main" : (node.schema ?? null),
-        objectId: mock
-          ? `sqlite:${o.kind}:main:${o.name}`
-          : node.id,
-        database:
-          mock || !multiRoot
-            ? null
-            : (node.database ?? node.schema ?? null),
+        name: c.name,
+        meta: c.mock ? `${connTargetText(c)} · demo` : connTargetText(c),
+        schema: null,
+        objectId: c.id,
+        database: null,
+        rowCount: null,
+      });
+    }
+    if (c.mock) {
+      /* demoListChildren owns the demo ids — the switcher mirrors its
+         format instead of inventing a second namespace (#2234 review). */
+      for (const o of DEMO_CONNECTION.objects) {
+        const hay = `${o.name} main.${o.name} ${o.kind} ${c.name}`.toLowerCase();
+        if (!matches(hay)) continue;
+        out.push({
+          kind: o.kind,
+          connectionId: c.id,
+          name: o.name,
+          meta: `${o.kind} · ${c.name}`,
+          schema: "main",
+          objectId: `sqlite:${o.kind}:main:${o.name}`,
+          database: null,
+          rowCount: o.rows.length,
+        });
+      }
+      continue;
+    }
+    if (!isSqlDriver(c)) continue;
+    const st = tree.byConnection[c.id];
+    if (!st?.loaded) continue;
+    /* #2109 review: relationsOf spans every branch — on a multi-root
+       server (PG databases / MySQL schemas) same-named relations need
+       the qualifier on the row AND in the key, per connection. */
+    const multiRoot = tree.hasMultipleRootBranches(c.id);
+    const countIndex = new Map<string, number | null>();
+    for (const row of counts.get(c.id) ?? []) {
+      countIndex.set(
+        countKey(row.database, row.schema, row.name, row.kind),
+        row.row_count,
+      );
+    }
+    for (const node of tree.relationsOf(st.roots)) {
+      const qualified = node.schema ? `${node.schema}.${node.name}` : node.name;
+      const hay =
+        `${node.name} ${qualified} ${node.kind} ${c.name} ` +
+        `${node.database ?? ""} ${node.schema ?? ""}`.toLowerCase();
+      if (!matches(hay)) continue;
+      out.push({
+        kind: node.kind as Hit["kind"],
+        connectionId: c.id,
+        name: node.name,
+        meta: `${node.kind} · ${c.name}`,
+        schema: node.schema ?? null,
+        objectId: node.id,
+        database: multiRoot ? (node.database ?? node.schema ?? null) : null,
+        rowCount:
+          countIndex.get(
+            countKey(node.database ?? null, node.schema ?? "", node.name, node.kind),
+          ) ?? null,
       });
     }
   }
-  return out.slice(0, 50);
+  const total = out.length;
+  return {
+    hits: total > SWITCHER_CAP ? out.slice(0, SWITCHER_CAP) : out,
+    total,
+  };
 });
+
+const hits = computed(() => results.value.hits);
+const totalHits = computed(() => results.value.total);
 
 watch(
   () => props.open,
@@ -98,6 +193,21 @@ watch(
     if (!v) return;
     query.value = props.initialQuery;
     selected.value = 0;
+    // #2100: the count batch rides the open — one bridge call per SQL
+    // connection, async so the dialog paints first. A loaded tree only
+    // needs its counts; a connected-but-unloaded one loads its tree
+    // first (hits fill in reactively when it lands). A disconnected
+    // server contributes its connection row and nothing else — opening
+    // the switcher never connects the world behind the user's back.
+    for (const c of connections.items) {
+      if (c.mock || !isSqlDriver(c)) continue;
+      const st = tree.byConnection[c.id];
+      if (st?.loaded) {
+        loadCounts(c.id);
+      } else if (c.connected) {
+        void tree.ensureLoaded(c.id).then(() => loadCounts(c.id));
+      }
+    }
     await nextTick();
     input.value?.focus();
   },
@@ -129,10 +239,38 @@ watch(selected, async () => {
     ?.scrollIntoView({ block: "nearest" });
 });
 
+/** #2100 — Flutter CommandMatchHighlight parity: the FIRST
+ * case-insensitive hit of the trimmed query rides a bold primary span;
+ * the rest of the name keeps its weight. The match index comes from the
+ * LOWERED string and slices the original — the same case-fold differential
+ * Flutter's highlight has (a length-changing fold, e.g. İ→i̇, can shift the
+ * span by a character; parity wins over correcting it here). */
+type NamePart = { text: string; hit: boolean };
+function highlightParts(text: string): NamePart[] {
+  const q = query.value.trim();
+  if (!q) return [{ text, hit: false }];
+  const index = text.toLowerCase().indexOf(q.toLowerCase());
+  if (index < 0) return [{ text, hit: false }];
+  return [
+    { text: text.slice(0, index), hit: false },
+    { text: text.slice(index, index + q.length), hit: true },
+    { text: text.slice(index + q.length), hit: false },
+  ].filter((p) => p.text.length > 0);
+}
+
 function openHit() {
   const hit = hits.value[selected.value];
   if (!hit) return;
   emit("close");
+  // #2100: the connection hand-off — a server row selects the
+  // connection and its home becomes the workspace; no object to open.
+  if (hit.kind === "connection") {
+    void connections.select(hit.connectionId);
+    return;
+  }
+  // Narrowed HERE, outside the closure — the callback below would see
+  // the full union again (the hit object could mutate by then).
+  const kind = hit.kind;
   /* #2109 review (security round): the same ordering as ConnectionRow's
    * tree clicks — select() suspends on ensureConnected for a
    * DISCONNECTED connection and its tail's selectConnection CLEARS the
@@ -146,7 +284,7 @@ function openHit() {
     nav.selectObject({
       connectionId: hit.connectionId,
       name: hit.name,
-      kind: hit.kind,
+      kind,
       schema: hit.schema,
       objectId: hit.objectId,
     });
@@ -198,8 +336,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         v-model="query"
         class="query"
         type="search"
-        placeholder="Go to table or view…"
-        aria-label="Filter objects"
+        placeholder="Go to table, view or server…"
+        aria-label="Filter tables and connections"
         aria-controls="switcher-listbox"
         :aria-activedescendant="activeDescendant"
       />
@@ -223,11 +361,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           @mouseenter="selected = i"
           @click="openHit()"
         >
-          <span class="name"
-            >{{ hit.name
-            }}<span v-if="hit.database" class="db-suffix"> · {{ hit.database }}</span></span
-          >
-          <span class="meta">{{ hit.kind }} · {{ hit.connectionName }}</span>
+          <span class="name">
+            <template v-for="(part, pi) in highlightParts(hit.name)" :key="pi">
+              <mark v-if="part.hit" class="hl">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+            <span v-if="hit.database" class="db-suffix"> · {{ hit.database }}</span>
+          </span>
+          <span class="meta">
+            {{ hit.meta
+            }}<template v-if="hit.rowCount != null"> · {{ hit.rowCount }}</template>
+          </span>
+        </li>
+        <li v-if="totalHits > SWITCHER_CAP" class="empty">
+          showing {{ SWITCHER_CAP }} of {{ totalHits }} — keep typing to narrow
         </li>
       </ul>
     </div>
@@ -292,6 +439,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 .name {
   font-weight: 500;
+}
+
+/* #2100 — Flutter CommandMatchHighlight: bold primary span for the
+ * query's first hit, no background. */
+.hl {
+  background: transparent;
+  color: var(--q-primary);
+  font-weight: 600;
 }
 
 /* #2109 review: the muted database/schema qualifier on multi-root

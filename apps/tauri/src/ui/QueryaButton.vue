@@ -27,6 +27,10 @@ const props = withDefaults(
     type?: "button" | "submit" | "reset";
     title?: string;
     ariaLabel?: string;
+    /** Plain text label after the slot content. A dynamic label rides the
+     * prop, not the slot: a stable slot is cached and the button would not
+     * re-render when only the slot text changes (#2093). */
+    label?: string;
   }>(),
   {
     variant: "secondary",
@@ -75,8 +79,9 @@ function onClick(e: MouseEvent) {
     @click="onClick"
   >
     <span v-if="loading" class="q-btn__spin" aria-hidden="true" />
-    <span v-if="slots.default" class="q-btn__label" :class="{ hide: loading && icon }">
+    <span v-if="slots.default || label" class="q-btn__label" :class="{ hide: loading && icon }">
       <slot />
+      <template v-if="label != null">{{ label }}</template>
     </span>
   </button>
 </template>

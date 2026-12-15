@@ -8,6 +8,7 @@ import type { VueWrapper } from "@vue/test-utils";
 import {
   mongoCountDocuments,
   mongoDeleteDocument,
+  mongoExecuteMql,
   mongoFind,
   mongoInsertDocument,
   mongoListCollections,
@@ -19,6 +20,30 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import type { MongoFindResult } from "../api/mongo";
 
+// The node test env has no localStorage and no matchMedia — the
+// SqlEditor.test.ts / RedisCliConsole.test.ts precedents supply both
+// stubs (#2091: the console's history slot and the editor's theme probe
+// ride them).
+const mem = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+};
+if (typeof window.matchMedia !== "function") {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    onchange: null,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 vi.mock("../api/mongo", () => ({
   mongoFind: vi.fn(),
   mongoCountDocuments: vi.fn(),
@@ -27,6 +52,7 @@ vi.mock("../api/mongo", () => ({
   mongoDeleteDocument: vi.fn(),
   mongoListDatabases: vi.fn(),
   mongoListCollections: vi.fn(),
+  mongoExecuteMql: vi.fn(),
 }));
 
 /** The seeded `types_showcase` document as relaxed Extended JSON — the wire
@@ -387,5 +413,62 @@ describe("document CRUD (#2090)", () => {
       '{"_id":{"$oid":"507f1f77bcf86cd799439011"}}',
     );
     vi.useRealTimers();
+  });
+});
+describe("MQL console (#2091)", () => {
+  /** The console is an async component — warm its module the way the
+   * app's first toggle pays for once, then drain the resolve turns. */
+  async function settleConsole() {
+    await import("./mongo/MongoMqlConsole.vue");
+    for (let i = 0; i < 8; i++) {
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  it("the toolbar toggle swaps the document view for the console", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await wrapper.get("[data-testid='mongo-console-toggle']").trigger("click");
+    await settleConsole();
+
+    // The async console resolves and mounts with the explorer's selection
+    // as its starter statement's target.
+    expect(wrapper.find("[data-testid='mongo-mql-host']").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='mongo-mql-console']").exists()).toBe(true);
+    // The explorer toolbar is gone while the console is open…
+    expect(wrapper.find("[data-testid='mongo-filter']").exists()).toBe(false);
+
+    await wrapper.get("[data-testid='mongo-mql-close']").trigger("click");
+    await settleConsole();
+    // …and back when it closes.
+    expect(wrapper.find("[data-testid='mongo-filter']").exists()).toBe(true);
+    expect(wrapper.find("[data-testid='mongo-mql-host']").exists()).toBe(false);
+  });
+
+  it("running the console executes the starter statement over the selection", async () => {
+    vi.mocked(mongoExecuteMql).mockResolvedValue({
+      documents: ['{"_id":{"$oid":"507f1f77bcf86cd799439011"},"name":"a"}'],
+      summary: "Fetched 1 documents",
+      isMutation: false,
+      elapsedMs: 4,
+    });
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await wrapper.get("[data-testid='mongo-console-toggle']").trigger("click");
+    await settleConsole();
+
+    await wrapper.get("[data-testid='mongo-mql-run']").trigger("click");
+    await flushPromises();
+    expect(mongoExecuteMql).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+      expect.objectContaining({ method: "find", collection: "types_showcase" }),
+    );
+    expect(wrapper.get("[data-testid='mongo-mql-summary']").text()).toBe(
+      "Fetched 1 documents",
+    );
+    expect(wrapper.get("[data-testid='mongo-mql-elapsed']").text()).toBe("4 ms");
   });
 });
