@@ -689,13 +689,28 @@ impl ExtensionHost {
         // creation leaks no scratch, a failed scratch creation drops an
         // empty job (#2380 security review).
         let pid = Arc::new(AtomicUsize::new(0));
+        // #2575: the declared memory_mb is resolved HERE — before the Job
+        // Object — because on Windows the job IS the enforcement point
+        // (JOB_OBJECT_LIMIT_PROCESS_MEMORY, the RLIMIT_AS analogue). Same
+        // host-side clamp as the pre_exec path below: positive-only filter,
+        // the manifest cap (#2376 review pattern — a dev-catalog manifest
+        // never passes the install/scan validation).
+        let memory_mb = manifest
+            .as_ref()
+            .and_then(|(m, _)| m.sandbox.as_ref())
+            .and_then(|s| s.permissions.as_ref())
+            .and_then(|p| p.resources.as_ref())
+            .and_then(|r| r.memory_mb)
+            .filter(|mb| *mb > 0)
+            .map(|mb| mb.min(super::manifest::MAX_SANDBOX_MEMORY_MB));
         // #2380: the session's group — Windows creates the Job Object
-        // here (the sweep AND the app-quit kill hang off it); the unix
-        // sweep targets the pid Arc (the setsid group IS the pid).
+        // here (the sweep AND the app-quit kill hang off it, and #2575's
+        // memory ceiling rides the same object); the unix sweep targets
+        // the pid Arc (the setsid group IS the pid).
         #[cfg(unix)]
         let group = ProcessGroup::Pid(Arc::clone(&pid));
         #[cfg(windows)]
-        let group = ProcessGroup::Job(Arc::new(ChildJob::create().map_err(|e| {
+        let group = ProcessGroup::Job(Arc::new(ChildJob::create(memory_mb).map_err(|e| {
             ExtHostError::Spawn {
                 message: format!("create job object: {e}"),
             }
@@ -729,8 +744,9 @@ impl ExtensionHost {
             .unwrap_or(super::rpc::DEFAULT_TIMEOUT);
         // #2537: the manifest's resource block — `memory_mb` /
         // `max_open_files` are validated at install/scan; here they are
-        // ENFORCED (RLIMIT_AS / RLIMIT_NOFILE in the spawn's pre_exec, the
-        // declared fd budget in the env hint). Non-positive values are
+        // ENFORCED (unix: RLIMIT_AS / RLIMIT_NOFILE in the spawn's
+        // pre_exec; windows: the job-object memory ceiling above, #2575 —
+        // the declared fd budget in the env hint). Non-positive values are
         // treated as undeclared, like the #2376 timeout clamp.
         let resources = manifest
             .as_ref()
@@ -745,15 +761,10 @@ impl ExtensionHost {
                 .map(|(m, _)| m.id.clone())
                 .unwrap_or_else(|| session_id.clone()),
             network,
-            // #2537 review: clamp at the host exactly like the #2376
-            // timeout clamp — the manifest caps are enforced at
-            // install/scan, but a dev-catalog manifest never passes
-            // through them, and a hostile `memory_mb: 999999` must not
-            // hand the child an RLIMIT_AS of a year.
-            memory_mb: resources
-                .and_then(|r| r.memory_mb)
-                .filter(|mb| *mb > 0)
-                .map(|mb| mb.min(super::manifest::MAX_SANDBOX_MEMORY_MB)),
+            // #2575: resolved and clamped ABOVE the job creation — the
+            // job-object ceiling (windows) and the pre_exec RLIMIT_AS
+            // (unix) share one source; the #2376 clamp pattern stands.
+            memory_mb,
             max_open_files: resources
                 .and_then(|r| r.max_open_files)
                 .filter(|f| *f > 0)
@@ -798,15 +809,16 @@ impl ExtensionHost {
                 "querya: sandbox — network policy 'none' is not enforced (direct launch)",
             ));
         }
-        // #2537 review: windows has no pre_exec — EVERY child there gets
-        // no rlimit at all, so the note is unconditional on the platform
-        // (the env fd-hint is the floor whether or not the manifest
-        // declares anything). Unix applies the rlimits on BOTH the
-        // wrapped and the direct path — pre_exec runs in the spawn either
-        // way, and the note stays off.
+        // #2537 review, #2575 revision: windows has no pre_exec — the fd
+        // half stays the env-hint floor (a Job Object says nothing about
+        // fds), so the honesty note REMAINS, now for `max_open_files`
+        // alone. `memory_mb` is ENFORCED there via the job-object ceiling
+        // (#2575), the RLIMIT_AS analogue. Unix applies the rlimits on
+        // BOTH the wrapped and the direct path — pre_exec runs in the
+        // spawn either way, and the note stays off.
         #[cfg(windows)]
         sandbox_notes.push(String::from(
-            "querya: sandbox — resource limits (memory_mb/max_open_files) are advisory on windows (env fd-hint only, no setrlimit)",
+            "querya: sandbox — max_open_files is advisory on windows (env fd-hint only; memory_mb is enforced via the job object)",
         ));
         let sandbox_note = (!sandbox_notes.is_empty()).then(|| sandbox_notes.join(" "));
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
@@ -922,6 +934,20 @@ impl ExtensionHost {
                 out
             }
             None => Vec::new(),
+        }
+    }
+
+    /// #2575: the session's job-object per-process memory ceiling in
+    /// bytes — the Windows-side proof that the manifest's `resources`
+    /// landed as an ENFORCED job limit (`None` = the child vanished,
+    /// `Some(0)` = the manifest declared none). Test surface for the
+    /// windows runner gate; unix enforces via the pre_exec rlimit (#2567).
+    #[cfg(windows)]
+    pub async fn job_memory_limit(&self, session_id: &str) -> Option<usize> {
+        let guard = self.sessions.lock().await;
+        let session = guard.get(session_id)?;
+        match &session.group {
+            ProcessGroup::Job(job) => job.process_memory_limit().ok(),
         }
     }
 
