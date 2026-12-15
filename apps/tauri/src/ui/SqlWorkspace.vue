@@ -360,12 +360,7 @@ const resultSummary = computed(() =>
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
 }
 
@@ -392,12 +387,7 @@ const resultSummary = computed(() =>
   appearance: none;
   height: var(--q-control-h-sm);
   padding: 0 12px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
   background: var(--q-surface);
   color: var(--q-foreground);
@@ -417,12 +407,7 @@ const resultSummary = computed(() =>
   appearance: none;
   height: var(--q-control-h-sm);
   padding: 0 12px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
   background: var(--q-surface);
   color: var(--q-foreground);
@@ -454,12 +439,7 @@ const resultSummary = computed(() =>
   flex-direction: column;
   overflow: hidden;
   padding: 8px 10px 10px;
-  border-top: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-top: 1px solid var(--q-border-hairline);
 }
 
 .meta {

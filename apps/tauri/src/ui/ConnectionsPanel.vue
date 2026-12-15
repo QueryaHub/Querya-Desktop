@@ -773,7 +773,7 @@ onUnmounted(() => {
   /* Glass chrome (#2612 wave 1): the panel material is `.q-glass-bar`
    * (--q-glass-* tokens); the right border keeps the Flutter
    * colors.border@0.28 width 1 (#2063). */
-  border-right: 1px solid color-mix(in srgb, var(--q-border) 28%, transparent);
+  border-right: 1px solid var(--q-border-hairline);
 }
 
 .servers-header {
@@ -823,7 +823,7 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 8px;
   background: color-mix(in srgb, var(--q-muted) 22%, transparent);
-  border: 1px solid color-mix(in srgb, var(--q-border) 25%, transparent);
+  border: 1px solid var(--q-border-hairline);
   border-radius: 6px;
 }
 
@@ -895,7 +895,7 @@ onUnmounted(() => {
 .panel-divider {
   flex: 0 0 1px;
   height: 1px;
-  background: color-mix(in srgb, var(--q-border) 22%, transparent);
+  background: var(--q-border-hairline);
 }
 
 /* Flutter connections_panel.dart:1310-1313 — the list sits in a SliverPadding
@@ -919,7 +919,7 @@ onUnmounted(() => {
   margin-top: 8px;
   padding: 14px 12px;
   background: color-mix(in srgb, var(--q-muted) 25%, transparent);
-  border: 1px solid color-mix(in srgb, var(--q-border) 20%, transparent);
+  border: 1px solid var(--q-border-hairline);
   border-radius: 8px;
 }
 
@@ -1135,7 +1135,7 @@ onUnmounted(() => {
  * the panel via fall-through attrs/tabindex (#2063). The extra .connections
  * prefix out-specifies SplitHandle's own scoped rules. */
 .connections :deep(.split-handle) {
-  background: color-mix(in srgb, var(--q-border) 15%, transparent);
+  background: var(--q-border-guide);
 }
 
 .connections :deep(.split-handle)::after {

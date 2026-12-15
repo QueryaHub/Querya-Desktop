@@ -318,12 +318,7 @@ const detailLabels: Record<ErdDetail, string> = {
   gap: 8px;
   flex: 0 0 auto;
   padding: 6px 8px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   background: var(--q-surface);
 }
 

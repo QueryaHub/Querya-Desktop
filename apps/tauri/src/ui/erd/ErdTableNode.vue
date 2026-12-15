@@ -144,12 +144,7 @@ function badgeColor(b: string): string {
   height: 34px;
   padding: 0 10px;
   /* background comes from headStyle — the palette slot @ 0.10. */
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   font-weight: 600;
   font-size: 13px;
 }

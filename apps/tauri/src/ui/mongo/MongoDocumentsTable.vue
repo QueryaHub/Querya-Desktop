@@ -206,7 +206,8 @@ function selectRow(index: number) {
 .grid td {
   text-align: left;
   padding: 0.3rem 0.6rem;
-  border-bottom: 1px solid var(--q-border);
+  /* Table rules ride the hairline step (#2635); zebra stays a fill. */
+  border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
   max-width: 32rem;
   overflow: hidden;
@@ -230,7 +231,7 @@ function selectRow(index: number) {
 }
 
 .grid tbody tr:focus-visible {
-  outline: 2px solid var(--q-primary);
+  outline: var(--q-focus-ring);
   outline-offset: -2px;
 }
 

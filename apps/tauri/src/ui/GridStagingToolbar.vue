@@ -132,12 +132,7 @@ function onApply() {
   padding: 0 8px 0 6px;
   flex-shrink: 0;
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
 }
 
 .row-actions {

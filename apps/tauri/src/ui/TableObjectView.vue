@@ -551,12 +551,7 @@ watch(
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
 }
 

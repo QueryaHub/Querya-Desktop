@@ -1251,12 +1251,7 @@ const actions = createErdActions({
   padding: 6px 12px;
   border-radius: var(--q-radius-sm);
   background: var(--q-surface);
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   color: var(--q-muted-foreground);
   font-size: var(--q-text-sm);
   pointer-events: none;
@@ -1270,23 +1265,13 @@ const actions = createErdActions({
   box-shadow: var(--q-shadow-sm);
   border-radius: var(--q-radius-sm);
   overflow: hidden;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
 }
 
 :deep(.vue-flow__controls-button) {
   background: var(--q-surface);
   border: 0;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   fill: var(--q-foreground);
 }
 

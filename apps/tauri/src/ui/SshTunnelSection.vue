@@ -304,7 +304,7 @@ async function onTest() {
   gap: 10px;
   margin-top: 4px;
   padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border-top: 1px solid var(--q-border-strong);
 }
 
 .toggle {
@@ -331,7 +331,7 @@ async function onTest() {
 .field input {
   height: 32px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
   padding: 0 8px;
@@ -369,7 +369,7 @@ async function onTest() {
 .agent-note {
   font-size: 11px;
   color: var(--q-muted-foreground);
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 8px 10px;
 }
@@ -393,7 +393,7 @@ async function onTest() {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 70%, transparent);
+  border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 8px;
 }

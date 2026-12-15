@@ -19,11 +19,7 @@ withDefaults(
 <style scoped>
 .q-divider {
   flex: 0 0 auto;
-  background: color-mix(
-    in srgb,
-    var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-    transparent
-  );
+  background: var(--q-border-hairline);
 }
 
 .q-divider:not(.vertical) {
