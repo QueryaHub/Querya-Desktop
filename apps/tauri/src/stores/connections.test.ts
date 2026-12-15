@@ -57,6 +57,7 @@ import {
   profilesConnectSqlite,
   profilesDelete,
   profilesList,
+  profilesSetPassword,
   profilesUpsert,
 } from "../api/connection";
 import { extDriverStart, extDriverStop } from "../api/extensions";
@@ -1145,6 +1146,8 @@ describe("connections store — extension-driver materialization (#2448)", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     setActivePinia(createPinia());
+    // The connect tail reads the upsert's return (saved.id/…).
+    vi.mocked(profilesUpsert).mockImplementation(async (p) => ({ ...p }));
   });
 
   it("fromProfile materializes a saved driver connection", () => {
@@ -1223,7 +1226,6 @@ describe("connections store — extension-driver materialization (#2448)", () =>
   });
 
   it("connectExtensionDriver materializes the row for the sidebar", async () => {
-    vi.mocked(profilesUpsert).mockImplementation(async (p) => ({ ...p }));
     const store = useConnectionsStore();
     await store.connectExtensionDriver({
       driverId: "clickhouse",
@@ -1247,5 +1249,108 @@ describe("connections store — extension-driver materialization (#2448)", () =>
       connected: true,
     });
     expect(extDriverStart).toHaveBeenCalled();
+  });
+});
+
+/* ─── #2448 review-round: the gate/secret edges the security pass flagged ─── */
+describe("connections store — extension-driver review edges (#2448)", () => {
+  const driverProfile: ConnectionProfile = {
+    id: "ch1",
+    driver: "clickhouse",
+    name: "analytics",
+    host: "click.example.com",
+    port: 8443,
+    username: "analytics",
+    database_name: "default",
+    extension_id: "queryahub.clickhouse-driver",
+    driver_options: '{"safeMode":true}',
+    folder_id: null,
+    sort_order: 0,
+    created_at: "0",
+    updated_at: "0",
+    read_only: false,
+  };
+
+  const connectOpts = {
+    driverId: "clickhouse",
+    extensionId: "queryahub.clickhouse-driver",
+    name: "analytics",
+    host: "click.example.com",
+    port: 8443,
+    database: "default",
+    user: "analytics",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesUpsert).mockImplementation(async (p) => ({ ...p }));
+  });
+
+  it("a reconnect pushes the cached secret to the keyring before ext_driver_start", async () => {
+    const store = useConnectionsStore();
+    await store.connectExtensionDriver({ ...connectOpts, password: "secret" });
+    const id = store.items[0].id;
+    await store.disconnect(id);
+    await store.ensureConnected(id);
+    // The re-auth dialog's secret lands in the session cache; the driver
+    // session reads the KEYRING — the reconnect must push the cached one
+    // there first, or a db-reauth dead-ends against the old secret.
+    expect(profilesSetPassword).toHaveBeenLastCalledWith(id, "secret");
+    expect(extDriverStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failed EDIT keeps the saved profile", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockRejectedValueOnce(new Error("start boom"));
+    await expect(
+      store.connectExtensionDriver({ ...connectOpts, id: "ch1" }),
+    ).rejects.toThrow("start boom");
+    // The row was saved before the dialog — a transient start failure
+    // must not delete it (the create path's fail-open cleanup is #2395's).
+    expect(profilesDelete).not.toHaveBeenCalled();
+  });
+
+  it("a deletion during the start closes the orphaned session and skips the upsert", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockImplementationOnce(async (id) => {
+      await store.removeConnection(id);
+      return {
+        connectionId: id,
+        sessionId: "s1",
+        wireId: 1,
+        extensionId: "queryahub.clickhouse-driver",
+        driverId: "clickhouse",
+      };
+    });
+    await store.connectExtensionDriver({ ...connectOpts, id: "ch1" });
+    // The tail's delete gate: ext_driver_stop (not db_disconnect — a
+    // driver row has no registry session) and no resurrected row.
+    expect(extDriverStop).toHaveBeenCalledWith("ch1");
+    expect(dbDisconnect).not.toHaveBeenCalled();
+    expect(store.items.some((c) => c.id === "ch1")).toBe(false);
+  });
+
+  it("a removal during the reconnect start detaches the row without claiming a session", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockImplementationOnce(async (id) => {
+      await store.removeConnection(id);
+      return {
+        connectionId: id,
+        sessionId: "s1",
+        wireId: 1,
+        extensionId: "queryahub.clickhouse-driver",
+        driverId: "clickhouse",
+      };
+    });
+    await store.ensureConnected("ch1");
+    expect(extDriverStop).toHaveBeenCalledWith("ch1");
+    expect(store.byId.has("ch1")).toBe(false);
   });
 });
