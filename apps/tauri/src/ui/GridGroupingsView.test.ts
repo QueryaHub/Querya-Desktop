@@ -4,6 +4,7 @@
 //! `data_grid_groupings_view.dart` behaviours).
 import { createPinia, setActivePinia } from "pinia";
 import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GridGroupingsView from "./GridGroupingsView.vue";
 import { useShellStatusStore } from "../stores/shellStatus";
@@ -187,5 +188,65 @@ describe("GridGroupingsView (#2085)", () => {
     const wrapper = view();
     await wrapper.get('[data-testid="groupings-copy-csv"]').trigger("click");
     expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
+  });
+});
+
+/* ── #2630 — the subtable is a scroll window, not the whole group ───── */
+describe("GridGroupingsView — subtable windowing (#2630)", () => {
+  const bigRows = Array.from({ length: 600 }, (_, i) => ["g0", `v${i}`]);
+
+  async function expanded(rows: string[][]) {
+    const wrapper = view({ rows });
+    await wrapper
+      .get('[data-testid="groupings-group-header"]')
+      .trigger("click");
+    return wrapper;
+  }
+
+  const dataRows = (wrapper: ReturnType<typeof view>) =>
+    wrapper.findAll(
+      '[data-testid="groupings-subgrid"] tbody tr:not(.win-pad)',
+    );
+
+  it("mounts only the window + overscan of a 600-row group", async () => {
+    const wrapper = await expanded(bigRows);
+    const rows = dataRows(wrapper);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(600);
+    // The spacers carry the scroll extent; at scrollTop 0 the top one
+    // collapses (padTop 0), so only the bottom spacer renders.
+    expect(wrapper.findAll(".win-pad")).toHaveLength(1);
+  });
+
+  it("renders a group at the threshold in full", async () => {
+    const wrapper = await expanded(bigRows.slice(0, 500));
+    expect(dataRows(wrapper)).toHaveLength(500);
+    expect(wrapper.findAll(".win-pad")).toHaveLength(0);
+  });
+
+  it("scrolling shifts the window", async () => {
+    const wrapper = await expanded(bigRows);
+    const el = wrapper.get('[data-testid="groupings-subgrid"]').element;
+    el.scrollTop = 300 * 22; // row 300 → the window starts 20 rows before
+    el.dispatchEvent(new Event("scroll"));
+    await nextTick();
+    const first = dataRows(wrapper)[0]!;
+    expect(first.text()).toContain("v280");
+  });
+
+  it("collapsing drops the stale scroll window", async () => {
+    const wrapper = await expanded(bigRows);
+    const el = wrapper.get('[data-testid="groupings-subgrid"]').element;
+    el.scrollTop = 300 * 22;
+    el.dispatchEvent(new Event("scroll"));
+    await nextTick();
+    // Collapse + re-expand: the remounted subgrid starts at row 0.
+    await wrapper
+      .get('[data-testid="groupings-group-header"]')
+      .trigger("click");
+    await wrapper
+      .get('[data-testid="groupings-group-header"]')
+      .trigger("click");
+    expect(dataRows(wrapper)[0]!.text()).toContain("v0");
   });
 });
