@@ -1,10 +1,11 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
 use querya_desktop_tauri_lib::extensions::rpc::JsonRpcStdioClient;
-use querya_desktop_tauri_lib::{
-    ConnectionProfile, DriverKind, DriverSessionManager, ExtHostError, ExtensionHost,
-    ExtensionStopOutcome,
-};
+use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
+// The driver-session names are used only by the cfg(unix) profiles/ssh
+// tests below — ungated they are unused imports on windows (-D warnings).
+#[cfg(unix)]
+use querya_desktop_tauri_lib::{ConnectionProfile, DriverKind, DriverSessionManager};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
