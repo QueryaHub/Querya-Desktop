@@ -23,6 +23,12 @@ import ResultViewPane from "./ResultViewPane.vue";
 import DdlDialog from "./DdlDialog.vue";
 import QueryaButton from "./QueryaButton.vue";
 import { sqlIdent } from "./sqlIdent";
+import {
+  catalogScan,
+  dialectFamily,
+  driverCatalog,
+  type DriverCatalogEntry,
+} from "../extensions/driverCatalog";
 import { QueryaIcon } from "./icons";
 // vue-flow + dagre load only for the relations view (#2048).
 const ErdView = defineAsyncComponent(() => import("./erd/ErdView.vue"));
@@ -295,14 +301,25 @@ async function loadTableData() {
       objectId: obj.objectId ?? null,
       primaryKeys: pks,
     });
-    // shortcut: the driver id rides the materialized row (#2448), but
-    // sqlIdent only knows MySQL from the LITERAL "mysql" — a MySQL-family
-    // extension driver still gets ANSI double quotes (clickhouse accepts
-    // them; MySQL would not). Upgrade when the catalog carries a dialect
-    // family.
-    const ident = (s: string) => sqlIdent(c?.driver ?? "", s);
+    // #2485: the dialect family now rides from the catalog — the
+    // manifest's `family` field for extension drivers, else the driver
+    // id itself (built-ins are their own family, so "mysql" stays the
+    // literal axis for them). A failed scan degrades to the driver-id
+    // axis — the table still loads, as before.
+    const driverId = c?.driver ?? "";
+    // `"extensionId" in c` ⇔ the extension variant (#2448) — the union's
+    // narrowing marker; built-ins need no catalog lookup.
+    const catalog =
+      c && "extensionId" in c
+        ? await catalogScan()
+            .then(driverCatalog)
+            .catch(() => [] as DriverCatalogEntry[])
+        : [];
+    if (query.generation !== gen) return; // the scan await let a newer selection in
+    const family = dialectFamily(driverId, catalog);
+    const ident = (s: string) => sqlIdent(driverId, s, family);
     const sql =
-      (c?.driver === "postgres" || c?.driver === "mysql") && obj.schema
+      (family === "postgres" || family === "mysql") && obj.schema
         ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
         : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
     // #2109: the object id routes the preview to the selected database's
