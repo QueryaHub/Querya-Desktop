@@ -30,6 +30,9 @@ const props = withDefaults(
 const emit = defineEmits<{
   "update:modelValue": [string];
   run: [];
+  /** #2080: Shift+Alt+F landed on the editor — the host decides what
+   * "Format" means (the Flutter workspace-level binding, ported). */
+  format: [];
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
@@ -133,6 +136,23 @@ onMounted(() => {
             key: "Mod-Enter",
             run: () => {
               run();
+              return true;
+            },
+          },
+          // #2080: the Flutter workspace's Shift+Alt+F format binding.
+          // CM6 matches the browser's event.key case-sensitively ("F"
+          // with Shift held), and macOS Option+F types ƒ.
+          {
+            key: "Shift-Alt-F",
+            run: () => {
+              emit("format");
+              return true;
+            },
+          },
+          {
+            key: "Shift-Alt-ƒ",
+            run: () => {
+              emit("format");
               return true;
             },
           },

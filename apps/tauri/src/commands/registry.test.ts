@@ -36,6 +36,7 @@ const noopHandlers: CommandHandlers = {
   newQueryTab: noop,
   closeQueryTab: noop,
   clearEditor: noop,
+  formatSql: noop,
   copyResult: noop,
   saveResultExport: noop,
   applyStagedEdits: noop,
@@ -83,6 +84,9 @@ describe("command registry", () => {
       "querya.sql.execute",
       "querya.sql.newTab",
       "querya.sql.closeTab",
+      // #2080: the #2099 palette's deferred "Format SQL" — the id matches
+      // the Flutter `querya.sql.format` command.
+      "querya.sql.format",
       "querya.sql.clear",
       "querya.grid.copyCsv",
       "querya.grid.copyJson",
@@ -111,6 +115,14 @@ describe("command registry", () => {
     expect(
       filterCommands(commands, "sql").map((c) => c.id),
     ).toContain("querya.sql.execute");
+  });
+
+  it("dispatches Format SQL (#2080)", () => {
+    const formatSql = vi.fn();
+    const patched = buildCoreCommands({ ...noopHandlers, formatSql });
+    const byId = new Map(patched.map((c) => [c.id, c]));
+    byId.get("querya.sql.format")?.run();
+    expect(formatSql).toHaveBeenCalledOnce();
   });
 
   it("dispatches the grid copy formats", () => {

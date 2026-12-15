@@ -110,3 +110,39 @@ describe("SqlEditor theme swap (#2384)", () => {
     expect(contentHtml(w)).not.toBe(before);
   });
 });
+describe("format shortcut (#2080)", () => {
+  function pressFormat(w: VueWrapper, key: string) {
+    w.find("[data-testid=sql-editor]")
+      .element.querySelector(".cm-content")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          shiftKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  }
+
+  it("Shift+Alt+F emits format", async () => {
+    const w = mountEditor();
+    await vi.advanceTimersByTimeAsync(10);
+    pressFormat(w, "F");
+    expect(w.emitted("format")).toHaveLength(1);
+  });
+
+  it("macOS Option+F (ƒ) emits the same format", async () => {
+    const w = mountEditor();
+    await vi.advanceTimersByTimeAsync(10);
+    pressFormat(w, "ƒ");
+    expect(w.emitted("format")).toHaveLength(1);
+  });
+
+  it("a bare F does not", async () => {
+    const w = mountEditor();
+    await vi.advanceTimersByTimeAsync(10);
+    pressFormat(w, "f");
+    expect(w.emitted("format")).toBeUndefined();
+  });
+});
