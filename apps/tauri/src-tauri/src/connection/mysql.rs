@@ -103,7 +103,10 @@ impl ConnectionSession for MysqlSession {
             guard.take()
         };
         if let Some(pool) = pool {
-            runtime::block_on(pool.close());
+            // #2454: handed off — Test Connection tears the session down
+            // from a tauri worker whose entered context panicked plain
+            // `block_on` (#2267 pattern).
+            runtime::block_on_handed_off(async move { pool.close().await });
         }
         Ok(())
     }
@@ -190,7 +193,9 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
     // connection enforces the query budget, so a heavy SELECT cannot hang
     // the caller (or an MCP task) forever.
     let timeout_ms = super::query_timeout().as_millis();
-    let pool = runtime::block_on(async {
+    // #2454: handed off — Test Connection calls this from a tauri worker
+    // whose entered context panicked plain `block_on` (#2267 pattern).
+    let pool = runtime::block_on_handed_off(async move {
         MySqlPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(8))
@@ -208,9 +213,10 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
     })
     .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
-    runtime::block_on(async {
+    let probe_pool = pool.clone();
+    runtime::block_on_handed_off(async move {
         sqlx::query("SELECT 1")
-            .execute(&pool)
+            .execute(&probe_pool)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))
     })?;
