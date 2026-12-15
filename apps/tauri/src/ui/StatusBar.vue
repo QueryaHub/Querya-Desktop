@@ -32,7 +32,13 @@ const {
   isReadOnly,
 } = storeToRefs(status);
 
-const connected = computed(() => !!connectionName.value);
+/* #2462: the selected connection must be LIVE — a disconnected row keeps
+   its name selected, but the dot and the name block belong to a session
+   that actually exists. */
+const connected = computed(() => {
+  const id = nav.selectedConnectionId;
+  return !!id && (connections.byId.get(id)?.connected ?? false);
+});
 
 /** #2105: the selected connection's environment tag — the compact badge
  * and the chrome tint read it (the Flutter status-bar parity,
