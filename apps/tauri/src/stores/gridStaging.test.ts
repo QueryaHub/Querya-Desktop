@@ -392,4 +392,31 @@ describe("gridStaging tunnel-death surfacing (#2577)", () => {
     expect(conns.byId.get("c1")?.connected).toBe(false);
     expect(conns.byId.get("c1")?.sshTunnelId).toBeNull();
   });
+
+  it("a retarget during the liveness await retires the stale apply error", async () => {
+    applyFails = true;
+    const { conns, store } = dirtyOnTunnelRow();
+    // Freeze the liveness probe so the catch parks inside the await.
+    let release: (() => void) | null = null;
+    vi.mocked(sshTunnelList).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([DEAD_TUNNEL]);
+        }),
+    );
+    const p = store.applyChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // The user retargets the grid while the death check is in flight —
+    // the un-marking still lands, the stale error paint does not.
+    store.setTarget({
+      connectionId: "c2",
+      tableName: "users",
+      primaryKeys: ["id"],
+    });
+    release!();
+    expect(await p).toBeNull();
+    expect(store.applyError).toBeNull();
+    expect(conns.byId.get("c1")?.connected).toBe(false);
+  });
 });

@@ -250,10 +250,14 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     } catch (err) {
       // #2577: a tunnel that died mid-apply un-marks the row and its
       // error text replaces the opaque driver failure.
-      applyError.value = await useConnectionsStore().surfaceDriverError(
+      const msg = await useConnectionsStore().surfaceDriverError(
         err,
         t.connectionId,
       );
+      // The liveness await can be retired mid-flight — an edit/clear/
+      // retarget (#2471/#2550) replaced the state this error belongs to;
+      // the stale voice must not paint over it.
+      if (buffer.value === buf && target.value === t) applyError.value = msg;
       return null;
     } finally {
       saving.value = false;
@@ -282,11 +286,13 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     try {
       plan = await dbPreviewStaging(request);
     } catch (err) {
-      // #2577: same tunnel-death surfacing as the apply catch below.
-      applyError.value = await useConnectionsStore().surfaceDriverError(
+      // #2577: same tunnel-death surfacing as the apply catch below,
+      // with the same retirement re-check.
+      const msg = await useConnectionsStore().surfaceDriverError(
         err,
         t.connectionId,
       );
+      if (buffer.value === buf && target.value === t) applyError.value = msg;
       return null;
     }
     let applied: number | null = null;
