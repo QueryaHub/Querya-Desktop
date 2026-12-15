@@ -127,10 +127,11 @@ describe("TitleBarMenus — Connection menu (#2105)", () => {
     }
   });
 
-  /* #2105 security review: the demo (mock) row has no live session —
-     the store's disconnect REMOVES it, so the menu item stays disabled
-     on mock rows instead of promising a session close. */
-  it("Disconnect stays disabled on the demo (mock) row", async () => {
+  /* #2105 review round 2: the mock-row guard lives in the store —
+     disconnect marks a demo row disconnected instead of removing it, so
+     the menu item needs no special case and stays enabled like on every
+     other surface. */
+  it("Disconnect rides the store semantics on the demo (mock) row too", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const connections = useConnectionsStore();
@@ -155,7 +156,7 @@ describe("TitleBarMenus — Connection menu (#2105)", () => {
     const disconnect = wrapper
       .findAll(".drop .q-menu-item")
       .find((b) => b.text().trim() === "Disconnect");
-    expect(disconnect!.attributes("disabled")).toBeDefined();
+    expect(disconnect!.attributes("disabled")).toBeUndefined();
   });
 
   it("New Database Connection / from URL re-emit the dialog opens", async () => {
