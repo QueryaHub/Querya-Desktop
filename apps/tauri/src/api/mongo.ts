@@ -3,7 +3,10 @@ import type { ConnectionProfile } from "./connection";
 import type { SshBastionPayload } from "./sshTunnel";
 
 export type MongoFindResult = {
-  documents: unknown[];
+  /** #2090: each document as the Extended-JSON TEXT the server wrote —
+   * the views parse it once, and the editor pre-fills from it verbatim (a
+   * JS round-trip would re-type an int64 and drop a long's low digits). */
+  documents: string[];
   truncated: boolean;
 };
 
@@ -70,6 +73,8 @@ export async function mongoFind(
     collection: string;
     filterJson?: string | null;
     limit?: number | null;
+    /** #2090: pagination — documents skipped before this page. */
+    skip?: number | null;
   },
 ): Promise<MongoFindResult> {
   return invoke<MongoFindResult>("mongo_find", {
@@ -78,5 +83,68 @@ export async function mongoFind(
     collection: opts.collection,
     filterJson: opts.filterJson ?? null,
     limit: opts.limit ?? null,
+    skip: opts.skip ?? null,
+  });
+}
+
+/// #2090: the collection's match count — the pager's total.
+export async function mongoCountDocuments(
+  id: string,
+  database: string,
+  collection: string,
+  filterJson?: string | null,
+): Promise<number> {
+  return invoke<number>("mongo_count_documents", {
+    id,
+    database,
+    collection,
+    filterJson: filterJson ?? null,
+  });
+}
+
+/// #2090: insert an Extended-JSON document; resolves to the new `_id`.
+export async function mongoInsertDocument(
+  id: string,
+  database: string,
+  collection: string,
+  documentJson: string,
+): Promise<string> {
+  return invoke<string>("mongo_insert_document", {
+    id,
+    database,
+    collection,
+    documentJson,
+  });
+}
+
+/// #2090: whole-document replace — the editor's save.
+export async function mongoReplaceDocument(
+  id: string,
+  database: string,
+  collection: string,
+  documentJson: string,
+  filterJson?: string | null,
+): Promise<number> {
+  return invoke<number>("mongo_replace_document", {
+    id,
+    database,
+    collection,
+    documentJson,
+    filterJson: filterJson ?? null,
+  });
+}
+
+/// #2090: delete the document matching the filter.
+export async function mongoDeleteDocument(
+  id: string,
+  database: string,
+  collection: string,
+  filterJson: string,
+): Promise<number> {
+  return invoke<number>("mongo_delete_document", {
+    id,
+    database,
+    collection,
+    filterJson,
   });
 }

@@ -8,6 +8,7 @@ mod introspect;
 pub(crate) mod manager;
 pub(crate) mod mongo;
 pub(crate) mod mysql;
+mod mysql_erd;
 mod mysql_object_detail;
 mod mysql_object_tree;
 pub(crate) mod mysql_query;
@@ -85,7 +86,8 @@ pub use postgres_object_detail::PostgresObjectDetail;
 pub use postgres_stats::PostgresOverview;
 pub use query::QueryEvent;
 pub use redis::{
-    RedisDbKeyspace, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
+    RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
+    RedisScanPageWithMetas,
 };
 pub use sql_guard::assert_read_only;
 pub use sqlite_introspect::SqliteOverview;
