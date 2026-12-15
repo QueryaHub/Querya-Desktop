@@ -6,9 +6,9 @@ import {
   type StagingApplyRequest,
   type StagingPreview,
 } from "../api/staging";
-import { formatConnectionError } from "../api/connection";
 import { StagingBuffer } from "../staging/buffer";
 import { splitScript } from "../staging/script";
+import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
 import { useQueryResultStore } from "./queryResult";
 
@@ -248,7 +248,16 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       if (qr.generation === gen) qr.refreshLastRun();
       return result.statementsApplied;
     } catch (err) {
-      applyError.value = formatConnectionError(err);
+      // #2577: a tunnel that died mid-apply un-marks the row and its
+      // error text replaces the opaque driver failure.
+      const msg = await useConnectionsStore().surfaceDriverError(
+        err,
+        t.connectionId,
+      );
+      // The liveness await can be retired mid-flight — an edit/clear/
+      // retarget (#2471/#2550) replaced the state this error belongs to;
+      // the stale voice must not paint over it.
+      if (buffer.value === buf && target.value === t) applyError.value = msg;
       return null;
     } finally {
       saving.value = false;
@@ -277,7 +286,13 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     try {
       plan = await dbPreviewStaging(request);
     } catch (err) {
-      applyError.value = formatConnectionError(err);
+      // #2577: same tunnel-death surfacing as the apply catch below,
+      // with the same retirement re-check.
+      const msg = await useConnectionsStore().surfaceDriverError(
+        err,
+        t.connectionId,
+      );
+      if (buffer.value === buf && target.value === t) applyError.value = msg;
       return null;
     }
     let applied: number | null = null;

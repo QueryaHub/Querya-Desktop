@@ -6,7 +6,6 @@
 //! parity) behind the toolbar toggle. The views themselves live in `./mongo/`.
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
-import { formatConnectionError } from "../api/connection";
 import {
   mongoCollectionStats,
   mongoCountDocuments,
@@ -194,8 +193,12 @@ async function loadDatabases() {
         : (databases.value[0] ?? preferred ?? "");
     await loadCollections();
   } catch (err) {
+    // #2577: a dead tunnel un-marks the row and its error replaces the
+    // opaque driver message; the liveness await can be superseded by a
+    // switch, so the generation re-checks before painting.
+    const msg = await connections.surfaceDriverError(err, id);
     if (gen !== dbGen) return;
-    error.value = formatConnectionError(err);
+    error.value = msg;
     databases.value = [];
     collections.value = [];
   } finally {
@@ -233,8 +236,9 @@ async function loadCollections() {
     statsGen++;
     void loadCollStats(id, statsGen);
   } catch (err) {
+    const msg = await connections.surfaceDriverError(err, id);
     if (gen !== collGen || id !== selectedConnectionId.value) return;
-    error.value = formatConnectionError(err);
+    error.value = msg;
     collections.value = [];
     collStats.value = {};
   } finally {
@@ -265,7 +269,7 @@ async function createCollection() {
   try {
     await mongoCreateCollection(id, selectedDb.value, name);
   } catch (err) {
-    error.value = formatConnectionError(err);
+    error.value = await connections.surfaceDriverError(err, id);
     return;
   }
   newCollection.value = "";
@@ -288,7 +292,7 @@ async function confirmDropCollection() {
   try {
     await mongoDropCollection(id, selectedDb.value, name);
   } catch (err) {
-    error.value = formatConnectionError(err);
+    error.value = await connections.surfaceDriverError(err, id);
     return;
   }
   await loadCollections();
@@ -350,9 +354,10 @@ async function runFind() {
     // the pager keeps its "N+" reading until it lands.
     void loadTotal(filter, gen);
   } catch (err) {
+    const msg = await connections.surfaceDriverError(err, id);
     if (gen !== findGen) return;
     result.value = null;
-    error.value = formatConnectionError(err);
+    error.value = msg;
   } finally {
     if (gen === findGen) loadingDocs.value = false;
   }
@@ -448,7 +453,7 @@ async function saveDocument(text: string) {
     }
   } catch (err) {
     // The dialog stays open: the typed text survives a failed write.
-    dialogError.value = formatConnectionError(err);
+    dialogError.value = await connections.surfaceDriverError(err, id);
     return;
   }
   dialog.value = { open: false, editing: null };
@@ -481,7 +486,7 @@ async function confirmDelete() {
       return;
     }
   } catch (err) {
-    error.value = formatConnectionError(err);
+    error.value = await connections.surfaceDriverError(err, id);
     return;
   }
   // A delete on the last row leaves an empty page — step back one page so
