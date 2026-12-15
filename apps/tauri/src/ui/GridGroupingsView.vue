@@ -1,0 +1,478 @@
+<script setup lang="ts">
+/**
+ * Groupings / Pivot view (#2085) — Flutter `data_grid_groupings_view.dart`
+ * parity: group rows by column(s) with expand/collapse, COUNT + optional
+ * SUM/AVG/MIN/MAX aggregate chips, group sorting and the pivot-CSV copy.
+ * The tree walk mirrors the Dart engine's nested groups; a collapsed
+ * group hides its sub-groups (multi-level) or raw rows (leaf).
+ */
+import { computed, ref, watch } from "vue";
+import QueryaIcon from "./icons/QueryaIcon.vue";
+import {
+  GROUPING_AGG_LABELS,
+  GROUPING_AGG_TYPES,
+  buildGroups,
+  exportPivotToCsv,
+  type GroupedCategory,
+  type GroupingAggType,
+  type GroupSortBy,
+} from "./gridGroupings";
+
+const props = defineProps<{
+  columns: string[];
+  rows: string[][];
+}>();
+
+/* Flutter `_selectedColIndices` / `_aggType` / `_aggTargetColIndex` /
+   `_sortBy` / `_sortAscending` / `_expandedKeys` — view-local state. */
+const groupCols = ref<number[]>([0]);
+const aggType = ref<GroupingAggType>("count");
+const aggTargetCol = ref<number | null>(null);
+const sortBy = ref<GroupSortBy>("count");
+const sortAscending = ref(false);
+const expandedKeys = ref<Set<string>>(new Set());
+
+/* Flutter `didUpdateWidget`: clamp stale levels, keep at least one, drop
+   a stale agg target and the expand state on a new result set. */
+watch(
+  () => props.columns,
+  (cols) => {
+    groupCols.value = groupCols.value.filter((i) => i < cols.length);
+    if (groupCols.value.length === 0 && cols.length > 0) groupCols.value = [0];
+    if (aggTargetCol.value !== null && aggTargetCol.value >= cols.length)
+      aggTargetCol.value = null;
+    expandedKeys.value = new Set();
+  },
+  { immediate: true },
+);
+
+const groups = computed(() =>
+  buildGroups({
+    groupColIndices: groupCols.value,
+    rows: props.rows,
+    aggConfig: { aggType: aggType.value, targetColIndex: aggTargetCol.value },
+    sortBy: sortBy.value,
+    sortAscending: sortAscending.value,
+  }),
+);
+
+type GroupRow = {
+  kind: "group";
+  path: string;
+  cat: GroupedCategory;
+  expanded: boolean;
+};
+type SubtableRow = { kind: "subtable"; path: string; rows: string[][] };
+
+/** Flatten the group tree into render rows — expanded parents contribute
+ * their sub-groups, expanded leaves their raw-rows subtable. The expand
+ * key is the JSON of the segment array: a joined string would let a key
+ * containing "/" collide with a nested path ("x/y" ≡ "x" > "y"). */
+const renderRows = computed<(GroupRow | SubtableRow)[]>(() => {
+  const out: (GroupRow | SubtableRow)[] = [];
+  const walk = (cats: GroupedCategory[], parentSegs: string[]) => {
+    for (const cat of cats) {
+      const segs = [...parentSegs, cat.groupKey];
+      const path = JSON.stringify(segs);
+      const expanded = expandedKeys.value.has(path);
+      out.push({ kind: "group", path, cat, expanded });
+      if (!expanded) continue;
+      if (cat.subGroups.length > 0) walk(cat.subGroups, segs);
+      // The "|rows" suffix can never equal a group path: those end in a quote.
+      else out.push({ kind: "subtable", path: `${path}|rows`, rows: cat.rows });
+    }
+  };
+  walk(groups.value, []);
+  return out;
+});
+
+function toggle(path: string) {
+  const next = new Set(expandedKeys.value);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
+  expandedKeys.value = next;
+}
+
+/** Level selects and the add-level button — a group-column change drops
+ * the expand state (Flutter clears `_expandedKeys` on selection). */
+function setGroupCol(level: number, col: number) {
+  groupCols.value = groupCols.value.map((c, i) => (i === level ? col : c));
+  expandedKeys.value = new Set();
+}
+
+function addGroupLevel() {
+  const unused = props.columns.findIndex(
+    (_, i) => !groupCols.value.includes(i),
+  );
+  if (unused >= 0) groupCols.value = [...groupCols.value, unused];
+}
+
+/** The aggregate chip shows unless the agg is COUNT (Flutter parity). */
+const showAggChip = (g: GroupedCategory) =>
+  g.aggValue !== null && aggType.value !== "count";
+
+async function copyPivotCsv() {
+  await navigator.clipboard.writeText(exportPivotToCsv({ groups: groups.value }));
+}
+</script>
+
+<template>
+  <div class="groupings-view" data-testid="grid-groupings-view">
+    <div v-if="columns.length === 0 || rows.length === 0" class="empty">
+      <p class="empty-title">No data to group</p>
+      <p class="empty-desc">
+        Run a query that returns rows, then group them here.
+      </p>
+    </div>
+    <template v-else>
+      <!-- Toolbar: group-by levels, aggregation, sorting, pivot CSV copy. -->
+      <div class="toolbar">
+        <QueryaIcon name="accountTree" :size="15" class="toolbar-icon" aria-hidden="true" />
+        <span class="toolbar-label">Group:</span>
+        <select
+          v-for="(col, level) in groupCols"
+          :key="level"
+          class="toolbar-select"
+          :data-testid="level === 0 ? 'groupings-group-col' : `groupings-group-col-${level}`"
+          :value="col"
+          :title="`Group by level ${level + 1}`"
+          aria-label="Group-by column"
+          @change="
+            setGroupCol(level, Number(($event.target as HTMLSelectElement).value))
+          "
+        >
+          <option v-for="(name, i) in columns" :key="i" :value="i">
+            {{ name }}
+          </option>
+        </select>
+        <button
+          v-if="groupCols.length < columns.length"
+          type="button"
+          class="toolbar-btn"
+          data-testid="groupings-add-level"
+          title="Add group level"
+          @click="addGroupLevel"
+        >
+          <QueryaIcon name="add" :size="14" aria-hidden="true" />
+        </button>
+
+        <span class="toolbar-divider" aria-hidden="true" />
+
+        <span class="toolbar-label">Agg:</span>
+        <select
+          class="toolbar-select"
+          data-testid="groupings-agg-type"
+          :value="aggType"
+          @change="
+            aggType = ($event.target as HTMLSelectElement)
+              .value as GroupingAggType
+          "
+        >
+          <option v-for="t in GROUPING_AGG_TYPES" :key="t" :value="t">
+            {{ GROUPING_AGG_LABELS[t] }}
+          </option>
+        </select>
+        <select
+          v-if="aggType !== 'count'"
+          class="toolbar-select"
+          data-testid="groupings-agg-col"
+          :value="aggTargetCol ?? ''"
+          @change="
+            aggTargetCol =
+              ($event.target as HTMLSelectElement).value === ''
+                ? null
+                : Number(($event.target as HTMLSelectElement).value)
+          "
+        >
+          <option value="">(column)</option>
+          <option v-for="(name, i) in columns" :key="i" :value="i">
+            {{ name }}
+          </option>
+        </select>
+
+        <span class="toolbar-divider" aria-hidden="true" />
+
+        <span class="toolbar-label">Sort:</span>
+        <select
+          class="toolbar-select"
+          data-testid="groupings-sort-by"
+          :value="sortBy"
+          @change="
+            sortBy = ($event.target as HTMLSelectElement).value as GroupSortBy
+          "
+        >
+          <option value="count">Count</option>
+          <option value="key">Group Key</option>
+          <option value="aggregate">Aggregate</option>
+        </select>
+        <button
+          type="button"
+          class="toolbar-btn"
+          data-testid="groupings-sort-dir"
+          :title="sortAscending ? 'Sort ascending' : 'Sort descending'"
+          @click="sortAscending = !sortAscending"
+        >
+          <QueryaIcon
+            :name="sortAscending ? 'arrowUp' : 'arrowDown'"
+            :size="14"
+            aria-hidden="true"
+          />
+        </button>
+
+        <button
+          type="button"
+          class="toolbar-btn"
+          data-testid="groupings-copy-csv"
+          title="Copy Pivot CSV to Clipboard"
+          @click="copyPivotCsv"
+        >
+          <QueryaIcon name="copy" :size="14" aria-hidden="true" />
+        </button>
+      </div>
+
+      <!-- Group list -->
+      <div class="group-list">
+        <template v-for="row in renderRows" :key="row.path">
+          <button
+            v-if="row.kind === 'group'"
+            type="button"
+            class="group-header"
+            data-testid="groupings-group-header"
+            :style="{ paddingLeft: `${14 + row.cat.level * 16}px` }"
+            :aria-expanded="row.expanded"
+            @click="toggle(row.path)"
+          >
+            <QueryaIcon
+              name="chevronRight"
+              :size="18"
+              class="group-chevron"
+              :class="{ expanded: row.expanded }"
+              aria-hidden="true"
+            />
+            <span class="group-key">{{ row.cat.groupKey }}</span>
+            <span
+              v-if="showAggChip(row.cat)"
+              class="agg-chip"
+              data-testid="groupings-agg-chip"
+            >
+              {{ GROUPING_AGG_LABELS[aggType] }}:
+              {{ row.cat.aggValue!.toFixed(2) }}
+            </span>
+            <span class="count-chip" data-testid="groupings-count-chip">
+              {{ row.cat.count }} rows ({{ row.cat.percentage.toFixed(1) }}%)
+            </span>
+          </button>
+          <div v-else class="subgrid" data-testid="groupings-subgrid">
+            <table>
+              <thead>
+                <tr>
+                  <th v-for="name in columns" :key="name">{{ name }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(cells, r) in row.rows" :key="r">
+                  <td v-for="(cell, c) in cells" :key="c">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.groupings-view {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--q-canvas);
+  color: var(--q-foreground);
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-desc {
+  font-size: 12px;
+  color: var(--q-muted-foreground);
+}
+
+/* -- toolbar ---------------------------------------------------------- */
+.toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  background: var(--q-card, var(--q-surface));
+  border-bottom: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 0.35),
+      transparent
+    );
+}
+
+.toolbar-icon {
+  color: var(--q-primary);
+}
+
+.toolbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
+}
+
+.toolbar-select {
+  font: inherit;
+  font-size: 12px;
+  max-width: 160px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 100%),
+      transparent
+    );
+  background: var(--q-sidebar-bg);
+  color: var(--q-foreground);
+}
+
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--q-muted-foreground);
+  cursor: pointer;
+}
+
+.toolbar-btn:hover {
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  color: var(--q-foreground);
+}
+
+.toolbar-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 4px;
+  background: color-mix(in srgb, var(--q-border) 60%, transparent);
+}
+
+/* -- group list -------------------------------------------------------- */
+.group-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--q-border) 30%, transparent);
+  background: transparent;
+  color: var(--q-foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-header:hover {
+  background: color-mix(in srgb, var(--q-foreground) 5%, transparent);
+}
+
+.group-chevron {
+  transition: transform 120ms ease;
+}
+
+.group-chevron.expanded {
+  transform: rotate(90deg);
+}
+
+.group-key {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--q-mono-font-family, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agg-chip {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--q-secondary) 30%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.count-chip {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
+  color: var(--q-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.subgrid {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 12px 8px 28px;
+  border: 1px solid
+    color-mix(in srgb, var(--q-border) 40%, transparent);
+  border-radius: 4px;
+}
+
+.subgrid table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.subgrid th,
+.subgrid td {
+  padding: 3px 8px;
+  text-align: left;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--q-border) 25%, transparent);
+  white-space: nowrap;
+}
+
+.subgrid th {
+  position: sticky;
+  top: 0;
+  background: var(--q-card, var(--q-surface));
+  font-weight: 600;
+}
+</style>
