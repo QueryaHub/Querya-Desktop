@@ -169,7 +169,9 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   ) {
     const tab: WorkspaceTab = {
       id: nextId(),
-      title: partial?.title ?? `Query ${seq}`,
+      // #2585: a named default so the strip never shows an empty line;
+      // blank titles fall back the same way.
+      title: partial?.title?.trim() || `Untitled-${seq}`,
       kind: partial?.kind ?? "sql",
     };
     tabs.value = [...tabs.value, tab];
