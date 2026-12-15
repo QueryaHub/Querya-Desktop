@@ -12,6 +12,7 @@ import {
   redisReadKey,
   redisScanPage,
 } from "../api/redis";
+import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useShellNavStore } from "../stores/shellNav";
@@ -28,6 +29,13 @@ vi.mock("../api/redis", async (importOriginal) => {
     redisExpire: vi.fn(),
   };
 });
+
+/* #2577: the liveness probe — only sshTunnelList is stubbed for the
+   connections store's tunnel-death check. */
+vi.mock("../api/sshTunnel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/sshTunnel")>()),
+  sshTunnelList: vi.fn(),
+}));
 
 function meta(key: string, keyType = "string"): RedisKeyMeta {
   return { key, keyType, ttl: { kind: "noExpiry" } };
@@ -492,5 +500,36 @@ describe("RedisBrowserView delete + TTL + member edits (#2088)", () => {
     confirm.settle(true);
     await flushPromises();
     expect(redisExec).toHaveBeenCalledWith("redis1", ["ZREM", "plain", "m"], 0);
+  });
+});
+
+/* #2577: the Redis panel — a dead tunnel un-marks the row and replaces
+   the opaque driver error. One representative per family; the sibling
+   call-sites share the shape. */
+describe("RedisBrowserView tunnel-death surfacing (#2577)", () => {
+  it("a dead tunnel replaces the driver error and un-marks the row", async () => {
+    const wrapper = await mountView();
+    const row = useConnectionsStore().byId.get("redis1")!;
+    row.connected = true;
+    row.sshTunnelId = "t1";
+    vi.mocked(sshTunnelList).mockResolvedValue([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "redis.example.com",
+        remotePort: 6379,
+        dead: true,
+        error: "session closed",
+      },
+    ]);
+    vi.mocked(redisReadKey).mockRejectedValue(new Error("channel closed"));
+    await clickKeyRow(wrapper, "user:100:profile");
+    expect(wrapper.get("[data-testid='redis-key-error']").text()).toContain(
+      "session closed",
+    );
+    expect(wrapper.text()).not.toContain("channel closed");
+    expect(row.connected).toBe(false);
+    expect(row.sshTunnelId).toBeNull();
   });
 });

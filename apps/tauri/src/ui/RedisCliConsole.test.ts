@@ -5,6 +5,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redisExec } from "../api/redis";
+import { sshTunnelList } from "../api/sshTunnel";
+import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useShellStatusStore } from "../stores/shellStatus";
 import RedisCliConsole from "./RedisCliConsole.vue";
@@ -13,6 +15,13 @@ vi.mock("../api/redis", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/redis")>();
   return { ...actual, redisExec: vi.fn() };
 });
+
+/* #2577: the liveness probe — only sshTunnelList is stubbed for the
+   connections store's tunnel-death check. */
+vi.mock("../api/sshTunnel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/sshTunnel")>()),
+  sshTunnelList: vi.fn(),
+}));
 
 // The node test env has no localStorage — the ConnectionsPanel.test.ts
 // precedent supplies an in-memory stub (the console's history rides it).
@@ -219,5 +228,40 @@ describe("RedisCliConsole (#2089)", () => {
     expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
     // The success indicator stays off — nothing was copied.
     expect(wrapper.find(".copied").exists()).toBe(false);
+  });
+
+  /* #2577: the Redis CLI family — a dead tunnel un-marks the row and its
+     error replaces the opaque driver message in the console output. */
+  it("a dead tunnel replaces the driver error and un-marks the row", async () => {
+    const wrapper = await mountConsole();
+    const conns = useConnectionsStore();
+    conns.byId.set("conn1", {
+      id: "conn1",
+      name: "local",
+      driver: "redis",
+      host: "127.0.0.1",
+      port: 6379,
+      database: "0",
+      connected: true,
+      sshTunnelId: "t1",
+    });
+    vi.mocked(sshTunnelList).mockResolvedValue([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "redis.example.com",
+        remotePort: 6379,
+        dead: true,
+        error: "session closed",
+      },
+    ]);
+    vi.mocked(redisExec).mockRejectedValue(new Error("channel closed"));
+    await typeAndEnter(wrapper, "PING");
+    const entries = wrapper.get("[data-testid='redis-cli-entries']").text();
+    expect(entries).toContain("session closed");
+    expect(entries).not.toContain("channel closed");
+    expect(conns.byId.get("conn1")?.connected).toBe(false);
+    expect(conns.byId.get("conn1")?.sshTunnelId).toBeNull();
   });
 });
