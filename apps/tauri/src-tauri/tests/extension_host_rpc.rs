@@ -1,7 +1,10 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
 use querya_desktop_tauri_lib::extensions::rpc::JsonRpcStdioClient;
-use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
+use querya_desktop_tauri_lib::{
+    ConnectionProfile, DriverKind, DriverSessionManager, ExtHostError, ExtensionHost,
+    ExtensionStopOutcome,
+};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -771,4 +774,81 @@ async fn stalled_handshake_times_out_and_pending_drains() {
     assert_eq!(client.pending_len().await, 0, "no pending leak");
     let _ = client.close().await;
     let _ = child.kill().await;
+}
+
+/// #2457: a child crash evicts the manager's session, but the watchdog
+/// respawns under the SAME session_id — the reconnect must reuse the wire
+/// instead of colliding with `AlreadyRunning`. The echo bin doubles as a
+/// FAKE driver (its `system.injectCredentials` / `db.connect` arms answer
+/// the manager's inject+connect path).
+#[cfg(unix)]
+#[tokio::test]
+async fn crashed_driver_child_reconnects_instead_of_colliding() {
+    let root = std::env::temp_dir().join(format!(
+        "querya_driver_crash_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let ext_dir = root.join("fake-driver");
+    std::fs::create_dir_all(ext_dir.join("bin")).unwrap();
+    std::fs::write(
+        ext_dir.join("manifest.json"),
+        r#"{"manifestVersion":1,"id":"querya.fake-driver","name":"Fake","version":"1.0.0","type":"database_driver","main":"bin/fake_rpc_server","contributions":{"drivers":[{"driverId":"fake","displayName":"Fake","defaultPort":1234}]}}"#,
+    )
+    .unwrap();
+    std::fs::copy(echo_bin(), ext_dir.join("bin").join("fake_rpc_server")).unwrap();
+    std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
+
+    let mut p = ConnectionProfile::new_sqlite("t", "/tmp/querya-test.db");
+    p.id = "crashy".to_owned();
+    p.driver = DriverKind::Extension("fake".into());
+
+    let host = std::sync::Arc::new(ExtensionHost::new());
+    let manager = DriverSessionManager::new(std::sync::Arc::clone(&host));
+    let session = manager
+        .ensure_connected(&p, None)
+        .await
+        .expect("ensure_connected on the fake driver");
+    assert_eq!(session.server_version.as_deref(), Some("fake-1"));
+
+    // Kill the child, then query: a call in the DEAD window reports
+    // Crashed and evicts the manager's entry (and stops the host — the
+    // two layers stay in lockstep). If the watchdog's respawn wins the
+    // race the query succeeds, so kill again until the eviction lands.
+    let mut evicted = false;
+    for _ in 0..10 {
+        if let Some(pid) = host.child_pid(&session.session_id).await {
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        if manager.query("crashy", "SELECT 1", None).await.is_err() {
+            evicted = true;
+            break;
+        }
+    }
+    assert!(evicted, "a dead-window call must evict the session");
+    assert!(!manager.status("crashy").connected);
+
+    // The respawn window: the OLD code left the host entry alive here
+    // (watchdog respawned under the SAME session_id), and the reconnect
+    // collided with AlreadyRunning.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let again = manager
+        .ensure_connected(&p, None)
+        .await
+        .expect("reconnect after a crash must not collide");
+    assert_eq!(again.connection_id, "crashy");
+    assert!(
+        manager
+            .query("crashy", "SELECT 1", None)
+            .await
+            .is_ok(),
+        "the reconnected session answers queries"
+    );
+
+    std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+    let _ = std::fs::remove_dir_all(&root);
 }
