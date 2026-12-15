@@ -47,6 +47,9 @@ vi.mock("../api/sshTunnel", async (importOriginal) => {
     ...actual, // pure helpers (toBastionPayload) stay real (#2150)
     sshTunnelClose: vi.fn(async () => true),
     sshTunnelOpen: vi.fn(),
+    // #2540: the liveness view — every test keeps the registry empty
+    // unless it stages a dead tunnel itself.
+    sshTunnelList: vi.fn(async () => []),
     toOpenRequest: vi.fn((_form: unknown, host: string, port: number) => ({
       bastionHost: "bastion",
       bastionPort: 22,
@@ -80,7 +83,12 @@ import { dbExecuteQuery, type QueryEvent } from "../api/query";
 import { useQueryResultStore } from "./queryResult";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
-import { sshTunnelClose, sshTunnelOpen, toOpenRequest } from "../api/sshTunnel";
+import {
+  sshTunnelClose,
+  sshTunnelList,
+  sshTunnelOpen,
+  toOpenRequest,
+} from "../api/sshTunnel";
 import type { ConnectionProfile } from "../api/connection";
 import {
   fromProfile,
@@ -196,6 +204,140 @@ describe("connections store — SSH reconnect (#2029)", () => {
         sshEnabled: true,
       }),
     );
+  });
+
+  /* #2540: dead-tunnel surfacing — a row must not keep claiming a
+     session the dead tunnel was serving. */
+  it("ensureConnected reopens a dead tunnel instead of short-circuiting (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    vi.mocked(sshTunnelList).mockResolvedValueOnce([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+        dead: true,
+        error: "session closed",
+      },
+    ]);
+
+    await store.ensureConnected("pg1");
+
+    // The dead tunnel did not short-circuit: the row reopened through
+    // the cached bastion form.
+    expect(sshTunnelOpen).toHaveBeenCalledTimes(2);
+    expect(store.byId.get("pg1")?.connected).toBe(true);
+  });
+
+  it("a dead tunnel un-marks the row and returns its error (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    vi.mocked(sshTunnelList).mockResolvedValueOnce([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+        dead: true,
+        error: "session closed",
+      },
+    ]);
+
+    const death = await store.surfaceTunnelDeath("pg1");
+
+    expect(death).toBe("session closed");
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(store.byId.get("pg1")?.sshTunnelId).toBeNull();
+    // The zombie session the registry may still hold closes with the row.
+    expect(dbDisconnect).toHaveBeenCalledWith("pg1");
+  });
+
+  it("a tunnel missing from the registry counts as dead (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    // The registry no longer lists the row's tunnel (purged after death).
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+
+    const death = await store.surfaceTunnelDeath("pg1");
+
+    expect(death).toBe("SSH tunnel died");
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(store.byId.get("pg1")?.sshTunnelId).toBeNull();
+  });
+
+  it("an unreadable list keeps the fail-open short-circuit (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    vi.mocked(sshTunnelList).mockRejectedValueOnce(new Error("ipc down"));
+
+    const death = await store.surfaceTunnelDeath("pg1");
+
+    expect(death).toBeNull();
+    expect(store.byId.get("pg1")?.connected).toBe(true);
+  });
+
+  it("an alive tunnel keeps the short-circuit (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    vi.mocked(sshTunnelList).mockResolvedValueOnce([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+        dead: false,
+        error: null,
+      },
+    ]);
+
+    await store.ensureConnected("pg1");
+
+    expect(sshTunnelOpen).toHaveBeenCalledTimes(1);
+    expect(profilesConnectPostgres).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the connection when profilesDelete fails (#2129)", async () => {
