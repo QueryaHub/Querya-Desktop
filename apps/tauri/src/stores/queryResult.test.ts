@@ -475,6 +475,43 @@ describe("query cancellation (#2036)", () => {
     expect(query.running).toBe(false);
   });
 
+  /* #2535: a pg/mysql DML is a single execute — cancel has nothing to
+     interrupt, so the status bar must announce the catch-up. */
+  it.each(["postgres", "mysql"] as const)(
+    "cancel on %s DML announces the catch-up (#2535)",
+    async (driver) => {
+      const prevDriver = TEST_ROW.driver;
+      TEST_ROW.driver = driver;
+      const query = useQueryResultStore();
+      const status = useShellStatusStore();
+
+      const p = query.run("UPDATE t SET x = 1");
+      expect(streams).toHaveLength(1);
+      query.cancel();
+      expect(status.isBusy).toBe(true);
+      expect(status.statusMessage).toBe(
+        "Cancelling… DML will still run to completion",
+      );
+
+      streams[0].resolve();
+      await p;
+      TEST_ROW.driver = prevDriver;
+    },
+  );
+
+  it("cancel on a streaming SELECT stays silent about the DML catch-up (#2535)", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+
+    const p = query.run("SELECT heavy()");
+    query.cancel();
+    expect(status.statusMessage).toBe("Running…");
+
+    streams[0].reject(new Error("cancelled"));
+    await p;
+    expect(status.statusMessage).toBe("Cancelled");
+  });
+
   it("the cancel flag does not leak into the next run", async () => {
     const query = useQueryResultStore();
 
