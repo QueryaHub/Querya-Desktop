@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { GlassButton, GlassPageControl } from "@bitoflab/liquid-glass-vue";
 import { useFocusTrap } from "./useFocusTrap";
-import QueryaButton from "./QueryaButton.vue";
+import {
+  effectiveGlassTheme,
+  readTokenColor,
+  subscribeGlassTheme,
+} from "./glass/glassBridge";
+import "./glass/glassShowcase.css";
 
 const props = defineProps<{ open: boolean }>();
 
@@ -68,21 +74,40 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
     e.preventDefault();
     emit("close");
-  } else if (e.key === "ArrowRight" || e.key === "Enter") {
+  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    // The page control steps its own pages on arrows — the dialog
+    // handler must not double-step when focus is inside it (#2626).
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.(".lg-pagecontrol")) return;
+    e.preventDefault();
+    if (e.key === "ArrowRight") next();
+    else back();
+  } else if (e.key === "Enter") {
     // Enter on a focused button is that button's native click — advancing
     // again would double-step the tour (#2140).
     const target = e.target as HTMLElement | null;
-    if (e.key === "Enter" && target?.closest("button, a")) return;
+    if (target?.closest("button, a")) return;
     e.preventDefault();
     next();
-  } else if (e.key === "ArrowLeft") {
-    e.preventDefault();
-    back();
   }
 }
 
 onMounted(() => window.addEventListener("keydown", onKey));
 onUnmounted(() => window.removeEventListener("keydown", onKey));
+
+/* Theme bridge — the same rule as the showcase/spike (#2626 re-seats the
+   welcome controls on the kit): data-theme drives the package theme, and
+   the prominent tint reads the house primary (the canvas colour parser
+   does not resolve var(), so the token resolves to a concrete colour). */
+const theme = ref(effectiveGlassTheme());
+const unsubTheme = subscribeGlassTheme((next) => {
+  theme.value = next;
+});
+const tint = computed(() => {
+  void theme.value;
+  return readTokenColor("--q-primary", "#0e7490");
+});
+onUnmounted(unsubTheme);
 </script>
 
 <template>
@@ -94,7 +119,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     @click.self="emit('close')"
   >
     <div
-      class="card q-glass-card"
+      class="card q-glass-card q-glass-kit"
       role="dialog"
       aria-modal="true"
       :aria-label="slide.title"
@@ -107,30 +132,31 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       </header>
       <h2>{{ slide.title }}</h2>
       <p class="body">{{ slide.body }}</p>
-      <div class="dots" aria-hidden="true">
-        <span
-          v-for="(_, i) in slides"
-          :key="i"
-          class="dot"
-          :class="{ on: i === index }"
-        />
-      </div>
+      <!-- Kit page control + buttons (#2626 scope-note): the house look
+           lands through the glassShowcase.css remap, bitoflab provides the
+           lens only. The close ✕ stays house chrome — e2e keys on `.x`. -->
+      <GlassPageControl
+        v-model="index"
+        :count="slides.length"
+        class="dots"
+        label="Tour slides"
+      />
       <footer class="foot">
-        <QueryaButton
+        <GlassButton
           v-if="index === slides.length - 2 || isLast"
-          variant="ghost"
-          size="md"
+          variant="glass"
+          size="sm"
           @click="emit('launchDemo'); emit('close')"
         >
           Launch Demo
-        </QueryaButton>
+        </GlassButton>
         <div class="spacer" />
-        <QueryaButton v-if="index > 0" variant="ghost" size="md" @click="back">
+        <GlassButton v-if="index > 0" variant="glass" size="sm" @click="back">
           Back
-        </QueryaButton>
-        <QueryaButton variant="primary" size="md" @click="next">
+        </GlassButton>
+        <GlassButton variant="prominent" size="sm" :tint="tint" @click="next">
           {{ isLast ? "Done" : "Next" }}
-        </QueryaButton>
+        </GlassButton>
       </footer>
     </div>
   </div>
@@ -145,7 +171,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 .card {
   width: min(440px, 100%);
-  border-radius: 14px;
+  border-radius: var(--q-radius-surface);
   /* Glass overlay (#2612 wave 2a): background/backdrop ride
      `.q-glass-card`; the card keeps its own radius and border side. */
   border: 1px solid var(--q-glass-border);
@@ -185,7 +211,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 h2 {
   margin: 0 0 8px;
   font-size: 18px;
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
   letter-spacing: -0.02em;
 }
 
@@ -197,21 +223,13 @@ h2 {
   min-height: 4.5rem;
 }
 
+/* The page control is the kit's (#2626) — the house `.dot` spans are
+   gone; only the rhythm stays. The component root is inline-flex, so the
+   centring rides width:fit-content + margin:auto (scoped outranks
+   `.lg-pagecontrol` via the attribute selector). */
 .dots {
-  display: flex;
-  gap: 6px;
-  margin: 16px 0;
-}
-
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--q-border);
-}
-
-.dot.on {
-  background: var(--q-primary);
+  width: fit-content;
+  margin: var(--q-space-4) auto;
 }
 
 .foot {

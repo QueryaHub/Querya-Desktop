@@ -18,6 +18,9 @@ export const QueryaMotionEasing = {
   exit: "cubic-bezier(0.32, 0, 0.67, 0)",
   standard: "cubic-bezier(0.65, 0, 0.35, 1)",
   emphasized: "cubic-bezier(0.2, 0, 0, 1)",
+  /** Apple spring overshoot (#2626) — CSS side of QueryaSpring.snappy;
+   * springsEnabled() gates it to Full, effectiveEasing() flattens it. */
+  spring: "cubic-bezier(0.34, 1.56, 0.64, 1)",
   linear: "linear",
 } as const;
 
@@ -50,7 +53,13 @@ export function effectiveEasing(
   level: QueryaMotionLevel,
   easing: string = QueryaMotionEasing.standard,
 ): string {
-  return level === "off" ? QueryaMotionEasing.linear : easing;
+  if (level === "off") return QueryaMotionEasing.linear;
+  /* Springs collapse below Full (#2626): Reduced keeps the standard curve,
+     no overshoot — mirrors the CSS --q-motion-spring flattening. */
+  if (level === "reduced" && easing === QueryaMotionEasing.spring) {
+    return QueryaMotionEasing.standard;
+  }
+  return easing;
 }
 
 /** Springs only in Full (Flutter `QueryaSpring.springsEnabled`). */

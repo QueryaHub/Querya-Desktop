@@ -16,6 +16,10 @@
   /* QueryaControlMetrics.surfaceRadius (querya_control_tokens.dart:25) —
      dialog cards (#2071). */
   --q-radius-surface: 14px;
+  /* Card-scale top (#2626): the apple design pass runs cards on 12–16px.
+     Continuous (squircle) corners ride glass.css — WebKitGTK/WebView2
+     ignore `corner-shape`, so the radius below stays the fallback. */
+  --q-radius-xl: 16px;
   --q-control-h-sm: 28px;
   --q-control-h-md: 32px;
   --q-control-h-lg: 36px;
@@ -52,6 +56,11 @@
   --q-border-guide: color-mix(in srgb, var(--q-border) 15%, transparent);
   --q-border-hairline: color-mix(in srgb, var(--q-border) 22%, transparent);
   --q-border-strong: color-mix(in srgb, var(--q-border) 55%, transparent);
+  /* The hairline alpha as a bare number — glassShowcase.css builds its
+     --lg-separator remap with calc(var(--q-hairline-alpha) * 100%), and
+     color-mix needs a number, not a color (#2626: it was referenced
+     before it existed). */
+  --q-hairline-alpha: 0.22;
   /* Focus ring (#2632/#2635): the one outline language for controls
      (querya_button.dart draws a 2px ring on the ring color, inset). */
   --q-focus-ring: 2px solid var(--q-ring);
@@ -73,10 +82,20 @@
   --q-text-sm: 0.875rem;
   --q-text-md: 1rem;
   --q-text-hero: clamp(2.5rem, 6vw, 4rem);
+  /* Typography weight scale (#2626): the apple pass ranks hierarchy by
+     weight on the system stack (GeistSans bundles 400–700), so the four
+     house weights are tokens — no bare literals in touched CSS. */
+  --q-weight-medium: 500;
+  --q-weight-semibold: 600;
+  --q-weight-title: 650;
+  --q-weight-bold: 700;
   --q-space-1: 0.25rem;
   --q-space-2: 0.5rem;
   --q-space-3: 0.75rem;
   --q-space-4: 1rem;
+  /* 20px fills the 4/8/12/16/20/24 ladder (#2626) — WorkspaceEmptyHero
+     already referenced --q-space-5 before it existed. */
+  --q-space-5: 1.25rem;
   /* 24px closes the 4/8/12/16/24 scale (#2626 token part, pulled forward
      via #2629 — dialog/overlay padding had no in-scale value). */
   --q-space-6: 1.5rem;
