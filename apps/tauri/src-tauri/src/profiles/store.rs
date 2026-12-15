@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 9;
+const SCHEMA_VERSION: i32 = 10;
 
 /// The `app_settings` key holding the recent-connection id list — the
 /// Flutter `AppSettingsKeys.recentConnectionIds` parity (#2108).
@@ -111,6 +111,13 @@ pub struct ConnectionProfile {
     /// commands' loaded profile, LiveConnection → toProfile) carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_string: Option<String>,
+    /// Environment tag (#2105): `development` | `staging` | `production` —
+    /// the Flutter `ConnectionRow.environment` parity. The badge (title /
+    /// status bar) and the chrome tints read it; `None` = untagged, which
+    /// is also the legacy default (Flutter reads an untagged connection as
+    /// null — `ConnectionEnvironment.fromDriverOptions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }
 
 impl ConnectionProfile {
@@ -131,6 +138,7 @@ impl ConnectionProfile {
             extension_id: None,
             driver_options: None,
             connection_string: None,
+            environment: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -166,6 +174,7 @@ impl ConnectionProfile {
             extension_id: None,
             driver_options: None,
             connection_string: None,
+            environment: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -201,6 +210,7 @@ impl ConnectionProfile {
             extension_id: None,
             driver_options: None,
             connection_string: None,
+            environment: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -237,6 +247,7 @@ impl ConnectionProfile {
             extension_id: None,
             driver_options: None,
             connection_string: None,
+            environment: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -273,6 +284,7 @@ impl ConnectionProfile {
             extension_id: None,
             driver_options: None,
             connection_string: None,
+            environment: None,
             bastion_host: None,
             bastion_port: None,
             bastion_username: None,
@@ -542,7 +554,7 @@ impl ProfileStore {
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
                     ssl_mode, read_only, extension_id, driver_options,
-                    connection_string
+                    connection_string, environment
              FROM connections
              ORDER BY sort_order ASC, name ASC",
         )?;
@@ -561,7 +573,7 @@ impl ProfileStore {
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
                     ssl_mode, read_only, extension_id, driver_options,
-                    connection_string
+                    connection_string, environment
              FROM connections WHERE id = ?1",
             params![id],
             row_to_profile,
@@ -593,13 +605,13 @@ impl ProfileStore {
                 folder_id, sort_order, created_at, updated_at, ssh_enabled,
                 bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
                 ssl_mode, read_only, extension_id, driver_options,
-                password, connection_string
+                password, connection_string, environment
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18, ?19,
                 ?20, ?21, ?22,
-                NULL, ?23
+                NULL, ?23, ?24
              )
              ON CONFLICT(id) DO UPDATE SET
                 driver = excluded.driver,
@@ -632,7 +644,12 @@ impl ProfileStore {
                 -- The callers that must keep it carry it: the connect
                 -- commands' loaded profile and the LiveConnection →
                 -- toProfile round trip.
-                connection_string = excluded.connection_string",
+                connection_string = excluded.connection_string,
+                -- The environment tag rides the plain excluded write
+                -- (#2105) like the URI does: the round-tripping callers
+                -- (toProfile, the connect commands' loaded profile) carry
+                -- it, so a folder move / edit cannot drop the tag.
+                environment = excluded.environment",
             params![
                 profile.id,
                 profile.driver,
@@ -657,6 +674,7 @@ impl ProfileStore {
                 profile.extension_id,
                 profile.driver_options,
                 profile.connection_string,
+                profile.environment,
             ],
         )?;
         Ok(())
@@ -1008,7 +1026,11 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 -- Extension driver (#2375): contributing manifest id + the
                 -- driver options bag (flutter driverOptions parity).
                 extension_id TEXT,
-                driver_options TEXT
+                driver_options TEXT,
+                -- The environment tag (#2105): `development` | `staging` |
+                -- `production`; NULL = untagged (the legacy default — the
+                -- v10 gate re-creates the column for the pre-v10 ones).
+                environment TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
              ON connections (sort_order ASC, name ASC);
@@ -1239,6 +1261,29 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
             params![9],
         )?;
     }
+
+    if current < 10 {
+        // #2105: the environment tag column. Idempotent self-heal, same as
+        // the ssl_mode ALTER (#2020) — a half-applied migration must not
+        // fail the batch. Legacy rows keep NULL (untagged): the Flutter
+        // default reads an untagged connection as null, and the badge /
+        // chrome tints simply stay hidden until the user tags it.
+        let has_env_col: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('connections')
+             WHERE name = 'environment'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_env_col {
+            conn.execute_batch(
+                "ALTER TABLE connections ADD COLUMN environment TEXT;",
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![10],
+        )?;
+    }
     Ok(())
 }
 
@@ -1267,6 +1312,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile
         extension_id: row.get(20)?,
         driver_options: row.get(21)?,
         connection_string: row.get(22)?,
+        environment: row.get(23)?,
     })
 }
 
@@ -1522,6 +1568,67 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// #2105: the environment tag round-trips through upsert/get/list, a
+    /// tag-less upsert clears it (the menu's "None" path), and the v10
+    /// gate re-adds the column on a pre-v10 database — where the legacy
+    /// rows read untagged, the Flutter default.
+    #[test]
+    fn environment_round_trip_and_v10_migration() {
+        let (store, path) = temp_store();
+        let mut p =
+            ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        assert!(p.environment.is_none());
+        p.environment = Some("production".into());
+        store.upsert(&p).unwrap();
+
+        let got = store.get(&p.id).unwrap().expect("present");
+        assert_eq!(got.environment.as_deref(), Some("production"));
+        assert_eq!(
+            store.list().unwrap()[0].environment.as_deref(),
+            Some("production")
+        );
+
+        // The wire form carries the tag (the TS side narrows it).
+        let json = serde_json::to_value(&got).unwrap();
+        assert_eq!(json["environment"], serde_json::json!("production"));
+
+        // A tag-less upsert clears the tag.
+        let mut untagged = got.clone();
+        untagged.environment = None;
+        store.upsert(&untagged).unwrap();
+        assert_eq!(store.get(&p.id).unwrap().unwrap().environment, None);
+
+        // The v10 gate: roll the version rows back to 9 and drop the
+        // column — the reopen re-runs the gate, and the legacy row reads
+        // untagged. (#2105: a fresh database stamps SCHEMA_VERSION
+        // directly, so the rollback inserts the pre-v10 row instead of
+        // only deleting the v10 one — else the v1 gate re-stamps 10.)
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute("DELETE FROM schema_migrations", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version) VALUES (9)",
+                [],
+            )
+            .unwrap();
+            conn.execute("ALTER TABLE connections DROP COLUMN environment", [])
+                .unwrap();
+        }
+        let migrated = ProfileStore::open(&path).unwrap();
+        assert_eq!(migrated.get(&p.id).unwrap().unwrap().environment, None);
+        // The re-added column takes a tag again.
+        let mut retagged = migrated.get(&p.id).unwrap().unwrap();
+        retagged.environment = Some("staging".into());
+        migrated.upsert(&retagged).unwrap();
+        assert_eq!(
+            migrated.get(&p.id).unwrap().unwrap().environment.as_deref(),
+            Some("staging")
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn rejects_empty_name() {
         let (store, path) = temp_store();
@@ -1613,13 +1720,21 @@ mod tests {
         let reopened = ProfileStore::open(&path).unwrap();
         assert_eq!(reopened.list_folders().unwrap().len(), 1);
 
-        // A pre-v9 database (the gate's own path): roll the version row and
-        // drop the table back — the reopen re-runs the v9 gate and the
-        // connections keep reading.
+        // A pre-v9 database (the gate's own path): roll the version rows
+        // back to 8 and drop the table back — the reopen re-runs the v9
+        // gate and the connections keep reading. (#2105: a fresh database
+        // stamps SCHEMA_VERSION directly, so the rollback inserts the
+        // pre-v9 row instead of only deleting the v9 one — else the v1
+        // gate re-stamps the current version.)
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute("DELETE FROM schema_migrations WHERE version = 9", [])
+            conn.execute("DELETE FROM schema_migrations", [])
                 .unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version) VALUES (8)",
+                [],
+            )
+            .unwrap();
             conn.execute("DROP TABLE folders", []).unwrap();
         }
         let migrated = ProfileStore::open(&path).unwrap();
