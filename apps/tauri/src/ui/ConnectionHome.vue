@@ -332,7 +332,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
       class="redis-host"
       data-testid="redis-workspace"
     >
-      <header class="redis-head">
+      <header class="redis-head q-glass-bar">
         <h1>{{ conn.name }}</h1>
         <span class="driver-pill">Redis</span>
         <p class="path">{{ endpointLabel }}</p>
@@ -347,7 +347,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
       class="redis-host"
       data-testid="mongo-workspace"
     >
-      <header class="redis-head">
+      <header class="redis-head q-glass-bar">
         <h1>{{ conn.name }}</h1>
         <span class="driver-pill">MongoDB</span>
         <p class="path">{{ endpointLabel }}</p>
@@ -359,7 +359,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 
     <div
       v-else
-      class="strip"
+      class="strip q-glass-bar"
       role="tablist"
       aria-label="Connection workspace"
     >
@@ -400,7 +400,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 
     <div
       v-if="!isNosqlBrowser && homeTab === 'overview'"
-      class="overview"
+      class="overview q-glass-card"
       data-testid="home-overview"
     >
       <header class="head">
@@ -723,7 +723,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
       var(--q-border) calc(var(--q-hairline-alpha) * 100%),
       transparent
     );
-  background: var(--q-sidebar-bg);
+  /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
 
 .redis-head h1 {
@@ -754,7 +754,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
       var(--q-border) calc(var(--q-hairline-alpha) * 100%),
       transparent
     );
-  background: var(--q-sidebar-bg);
+  /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
 
 .tab {
@@ -780,7 +780,8 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   flex: 1;
   overflow: auto;
   padding: 24px;
-  background: var(--q-canvas);
+  /* Glass pane (#2612 wave 2a): material rides `.q-glass-card` — the
+     strong tint keeps the info chips readable over the frosted pane. */
   /* #2583: the pane, not the window, owns the chip column count — a
     narrow window with an open sidebar leaves ~300px here. */
   container-type: inline-size;
