@@ -9,6 +9,7 @@ import { defineComponent, h, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import type { ErdSchema } from "../../api/connection";
 import { provideQueryaMotion } from "../../motion";
+import { useShellStatusStore } from "../../stores/shellStatus";
 import ErdCanvas from "./ErdCanvas.vue";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -369,5 +370,32 @@ describe("persistence (#2093)", () => {
     });
     const wrapper = await canvas();
     expect(wrapper.findAll("[data-testid='erd-table-node']").length).toBe(3);
+  });
+});
+
+describe("the table menu copy (#2573)", () => {
+  /// A denied clipboard permission is a named voice, not an unhandled
+  /// rejection over a dead "Copy name" entry (#2471/#2533/#2565 parity).
+  it("a clipboard rejection voices the error, no unhandled rejection", async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const wrapper = await canvas();
+    const node = wrapper.get("[data-testid='erd-table-node']");
+    await node.trigger("contextmenu");
+    await flushPromises();
+    // QueryaContextMenu teleports to body — the items live outside the DOM.
+    const copyItem = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".q-menu-item"),
+    ).find((b) => b.textContent?.trim() === "Copy name");
+    expect(copyItem).toBeDefined();
+    copyItem!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flushPromises();
+    expect(writeText).toHaveBeenCalled();
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });

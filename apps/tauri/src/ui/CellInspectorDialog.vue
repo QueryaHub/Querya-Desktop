@@ -2,6 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 import { cellText } from "./glide/gridCalc";
 import {
   byteLength,
@@ -72,7 +73,15 @@ const stats = computed(() => {
 const copied = ref(false);
 let copyTimer: number | undefined;
 async function onCopy() {
-  await navigator.clipboard.writeText(displayed.value);
+  try {
+    await navigator.clipboard.writeText(displayed.value);
+  } catch {
+    // Denied permission (or a missing API) — the same voice
+    // ConfirmDialog/DdlDialog use (#2471/#2533/#2565), instead of an
+    // unhandled rejection (#2573); the reject does not light "Copied".
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   copied.value = true;
   window.clearTimeout(copyTimer);
   copyTimer = window.setTimeout(() => (copied.value = false), 2000);
