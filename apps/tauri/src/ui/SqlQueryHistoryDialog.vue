@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
+import { useShellStatusStore } from "../stores/shellStatus";
 import { usePreferencesStore } from "../stores/preferences";
 import {
   historyClear,
@@ -100,7 +101,14 @@ function showToast(text: string) {
 }
 
 async function copyEntry(sql: string) {
-  await navigator.clipboard.writeText(sql);
+  try {
+    await navigator.clipboard.writeText(sql);
+  } catch {
+    // Denied permission — the same voice ConfirmDialog/DdlDialog use
+    // (#2471/#2533), instead of an unhandled rejection (#2552).
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   showToast("Query copied to clipboard");
 }
 

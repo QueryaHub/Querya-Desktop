@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import { QueryaIcon } from "./icons";
 import type { StagingPreview } from "../api/staging";
+import { useShellStatusStore } from "../stores/shellStatus";
 
 /**
  * The DML preview dialog (#2087) — the Flutter dml_preview_dialog.dart
@@ -81,7 +82,14 @@ const copied = ref(false);
 let copyTimer: number | undefined;
 
 async function onCopy() {
-  await navigator.clipboard.writeText(script.value);
+  try {
+    await navigator.clipboard.writeText(script.value);
+  } catch {
+    // Denied permission — the same voice ConfirmDialog/DdlDialog use
+    // (#2471/#2533), instead of an unhandled rejection (#2552).
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   copied.value = true;
   window.clearTimeout(copyTimer);
   copyTimer = window.setTimeout(() => (copied.value = false), 2000);
