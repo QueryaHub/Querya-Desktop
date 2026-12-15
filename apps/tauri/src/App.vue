@@ -31,6 +31,7 @@ import {
   withThemeFade,
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
+import { bindGlassMotionBridge } from "./ui/glass/glassBridge";
 import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
@@ -272,6 +273,9 @@ const newConnectionOpen = ref(false);
 const newConnectionUrlOpen = ref(false);
 
 const motion = provideQueryaMotion();
+// #2612 wave 1: the app-level glass bridge — the package's frost sink
+// follows the motion level (Reduced/Off → frost 0, glass.css lesson).
+bindGlassMotionBridge(motion.level);
 
 const showEmpty = computed(() => surface.value === "empty");
 const showHome = computed(() => surface.value === "connectionHome");
@@ -1210,9 +1214,22 @@ onUnmounted(() => {
   font-size: 13px;
   line-height: 1.4;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
-  background: var(--q-surface, #fff);
+  /* Glass overlay material (#2612 wave 1) — the toast is a popup over
+     content; strong tint + the glass.css @supports-not fallback keep it
+     readable on both paths. */
+  background: var(--q-glass-bg-strong, #fff);
   color: var(--q-fg, #1a1a1a);
-  border: 1px solid var(--q-border, rgb(0 0 0 / 0.12));
+  border: 1px solid var(--q-glass-border, rgb(0 0 0 / 0.12));
+  backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+}
+
+/* Same no-backdrop fallback contract as glass.css: solid card when the
+   engine cannot blur (the semi-transparent tint needs the blur to read). */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .toast {
+    background: var(--q-surface, #fff);
+  }
 }
 
 .toast--error {
