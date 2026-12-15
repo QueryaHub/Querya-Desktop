@@ -80,6 +80,9 @@ export const useWorkspaceStore = defineStore("workspace", () => {
           title: "Unsaved changes",
           message: `"${tab.title}" has unsaved changes. Close anyway?`,
           confirmLabel: "Discard & close",
+          // #2467: the 3s destructive-run hold must not gate the close
+          // guard — «Discard & close» arms at once.
+          holdSeconds: 0,
         })
         .then((ok) => {
           if (ok) closeTab(id);

@@ -21,6 +21,10 @@ export type ConfirmRequest = {
   preview?: string | null;
   confirmLabel: string;
   cancelLabel?: string;
+  /** #2467: seconds the accept button stays armed before firing — the
+   *  destructive-run confirm keeps the spec's 3s hold, the dirty-tab
+   *  close guard passes 0 so «Discard & close» is instant. Default 3. */
+  holdSeconds?: number;
   resolve: (ok: boolean) => void;
 };
 
