@@ -23,14 +23,17 @@ export function useSqlFileActions() {
   const status = useShellStatusStore();
 
   async function write(id: string, path: string): Promise<boolean> {
+    // One capture: what goes to disk is what markSaved snapshots — an
+    // edit landing during the await stays dirty (#2079 review).
+    const contents = workspace.sqlFor(id);
     try {
-      await invoke("write_text_file", { path, contents: workspace.sqlFor(id) });
+      await invoke("write_text_file", { path, contents });
     } catch (err) {
       status.setError(err instanceof Error ? err.message : String(err));
       return false;
     }
     workspace.setTabFile(id, path);
-    workspace.markSaved(id);
+    workspace.markSaved(id, contents);
     return true;
   }
 
@@ -57,10 +60,12 @@ export function useSqlFileActions() {
   }
 
   /** Save — writes back to the tab's file; a tab with no file falls
-   * through to Save As. */
+   * through to Save As. Only sql tabs: the Welcome tab shares the buffer
+   * but has no file identity, and its untouched DEFAULT_SQL must never
+   * land on disk as a save. */
   async function save(): Promise<void> {
     const tab = workspace.activeTab;
-    if (!tab) return;
+    if (!tab || tab.kind !== "sql") return;
     if (tab.filePath) {
       if (await write(tab.id, tab.filePath)) {
         status.setDone(`Saved ${titleForPath(tab.filePath)}`);
@@ -73,7 +78,7 @@ export function useSqlFileActions() {
   /** Save As — pick a path, write, and rebind the tab to it. */
   async function saveAs(): Promise<void> {
     const tab = workspace.activeTab;
-    if (!tab) return;
+    if (!tab || tab.kind !== "sql") return;
     const path = await pickSavePath({
       defaultPath: `${tab.title}.sql`,
       filters: [{ name: "SQL", extensions: ["sql"] }],

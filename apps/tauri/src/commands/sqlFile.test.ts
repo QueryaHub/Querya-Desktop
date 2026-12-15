@@ -104,6 +104,30 @@ describe("useSqlFileActions (#2079)", () => {
     expect(ws.isDirty(ws.activeId)).toBe(true); // still dirty
   });
 
+  it("save snapshots what was written — an edit during the await stays dirty", async () => {
+    const ws = useWorkspaceStore();
+    ws.addTab({ title: "race", filePath: "/tmp/race.sql" });
+    ws.setSql(ws.activeId, "SELECT 1;\n");
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "write_text_file") ws.setSql(ws.activeId, "SELECT 2;\n");
+      return undefined;
+    });
+
+    await useSqlFileActions().save();
+
+    // The disk got "SELECT 1;" — only THAT is the saved snapshot.
+    expect(ws.isDirty(ws.activeId)).toBe(true);
+  });
+
+  it("save is a no-op on the Welcome tab (no file identity)", async () => {
+    const ws = useWorkspaceStore();
+    ws.setSql(ws.activeId, "SELECT 9;\n");
+    await useSqlFileActions().save();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(pickSave).not.toHaveBeenCalled();
+    expect(ws.tabs[0].title).toBe("Welcome");
+  });
+
   it("a dirty file-backed tab goes through the shared close guard", async () => {
     const ws = useWorkspaceStore();
     ws.addTab({ title: "guard", filePath: "/tmp/guard.sql" });

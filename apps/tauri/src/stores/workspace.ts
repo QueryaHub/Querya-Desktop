@@ -98,8 +98,10 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     return sqlBuffers.value[id] !== base;
   }
 
-  function markSaved(id: string) {
-    if (id in sqlBuffers.value) savedSql.value[id] = sqlBuffers.value[id];
+  /** #2079 review: `contents` snapshots WHAT was persisted — a Save that
+   * awaited mid-edit must not mark a newer buffer as saved (TOCTOU). */
+  function markSaved(id: string, contents = sqlBuffers.value[id]) {
+    if (id in sqlBuffers.value) savedSql.value[id] = contents;
   }
 
   /** #2079: Save As rebinds a tab to the newly written file. */
