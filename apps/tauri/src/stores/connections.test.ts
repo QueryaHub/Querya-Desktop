@@ -16,8 +16,15 @@ vi.mock("../api/connection", async (importOriginal) => {
     profilesList: vi.fn(async () => []),
     profilesSetPassword: vi.fn(async () => {}),
     profilesUpsert: vi.fn(async () => {}),
+    recentConnectionIds: vi.fn(async () => []),
+    recordRecentConnection: vi.fn(async () => {}),
   };
 });
+vi.mock("../api/folders", () => ({
+  foldersList: vi.fn(async () => []),
+  foldersUpsert: vi.fn(async () => {}),
+  foldersDelete: vi.fn(async () => true),
+}));
 vi.mock("../api/extensions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/extensions")>();
   return {
@@ -59,6 +66,8 @@ import {
   profilesList,
   profilesSetPassword,
   profilesUpsert,
+  recordRecentConnection,
+  recentConnectionIds,
 } from "../api/connection";
 import { extDriverStart, extDriverStop } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
@@ -1414,5 +1423,43 @@ describe("connections store — extension-driver review edges (#2448)", () => {
       .mock.calls.filter(([id]) => id === "ch1");
     // removeConnection's delete + the failed-run compensation.
     expect(deletes.length).toBe(2);
+  });
+});
+
+describe("connections store — recents persistence (#2108)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesList).mockResolvedValue([pgProfile]);
+    vi.mocked(recentConnectionIds).mockResolvedValue([]);
+    vi.mocked(recordRecentConnection).mockResolvedValue(undefined);
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  it("select() records the persisted recents", async () => {
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.select("pg1");
+    expect(recordRecentConnection).toHaveBeenCalledWith("pg1");
+  });
+
+  it("hydrate seeds lastUsedAt newest-first from the persisted list", async () => {
+    vi.mocked(recentConnectionIds).mockResolvedValue(["c1", "c2", "c3"]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    const at = (id: string) => store.lastUsedAt.get(id) ?? 0;
+    expect(at("c1")).toBeGreaterThanOrEqual(at("c2"));
+    expect(at("c2")).toBeGreaterThanOrEqual(at("c3"));
+    // The registration bump of a saved connection stays an in-memory-only
+    // floor: hydrate itself records nothing.
+    expect(recordRecentConnection).not.toHaveBeenCalled();
   });
 });
