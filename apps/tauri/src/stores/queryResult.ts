@@ -434,11 +434,15 @@ export const useQueryResultStore = defineStore("queryResult", () => {
    * Flutter-parity surface «Statement k of n failed (line L): msg». The grid
    * shows the first statement that returned columns — else the last
    * statement — and the status bar carries the script summary.
+   *
+   * #2078: resolves with the FAILED statement's document offset (or null on
+   * success/cancel/no-run) so the host can collapse the caret onto it —
+   * the Flutter workspace's `selection = collapsed(offset: at)` parity.
    */
   async function runScript(
-    statements: { sql: string; line: number }[],
+    statements: { sql: string; line: number; offset?: number }[],
     scriptSql: string,
-  ) {
+  ): Promise<number | null> {
     const connections = useConnectionsStore();
     const nav = useShellNavStore();
     const status = useShellStatusStore();
@@ -447,22 +451,22 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     if (!id || !conn) {
       error.value = "No active connection";
       status.setError(error.value);
-      return;
+      return null;
     }
     if (conn.mock) {
       error.value = "Demo connection — open a table from the sidebar for Data";
       status.setDone(error.value);
-      return;
+      return null;
     }
     if (!conn.connected) {
       error.value = "Disconnected — reconnect to run";
       status.setError(error.value);
-      return;
+      return null;
     }
     if (statements.length === 0) {
       error.value = "Nothing to run";
       status.setError(error.value);
-      return;
+      return null;
     }
 
     reset();
@@ -534,10 +538,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           await finishShown(gen);
           // #2033: finishShown awaits (staging describe) — a run superseded
           // during that await must not paint its «Cancelled».
-          if (!isCurrent(gen)) return;
+          if (!isCurrent(gen)) return null;
           error.value = "Cancelled";
           status.setDone(error.value);
-          return;
+          return null;
         }
         const stmt = statements[i];
         const text = stmt.sql.trim();
@@ -558,18 +562,18 @@ export const useQueryResultStore = defineStore("queryResult", () => {
               failure = formatConnectionError(err);
               break;
             }
-            if (!isCurrent(gen)) return;
+            if (!isCurrent(gen)) return null;
             const ok = await useConfirmStore().confirm({
               title: "Destructive statement",
               message: needs.message,
               preview: text,
               confirmLabel: "Run anyway",
             });
-            if (!isCurrent(gen)) return;
+            if (!isCurrent(gen)) return null;
             if (!ok) {
               error.value = "Cancelled";
               status.setDone(error.value);
-              return;
+              return null;
             }
             confirmed = true;
             reset();
@@ -578,17 +582,17 @@ export const useQueryResultStore = defineStore("queryResult", () => {
             lastRunSql = scriptSql.trim();
           }
         }
-        if (!isCurrent(gen)) return;
+        if (!isCurrent(gen)) return null;
         // #2036: the cancel arrives as the driver's interruption error —
         // report Cancelled, not a k-of-n failure.
         if (failure != null && cancelRequested.value) {
           await finishShown(gen);
           // #2033: finishShown awaits (staging describe) — a run superseded
           // during that await must not paint its «Cancelled».
-          if (!isCurrent(gen)) return;
+          if (!isCurrent(gen)) return null;
           error.value = "Cancelled";
           status.setDone(error.value);
-          return;
+          return null;
         }
         if (failure != null) {
           error.value =
@@ -598,7 +602,11 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           const death = await connections.surfaceTunnelDeath(id);
           if (isCurrent(gen) && death) error.value = death;
           status.setError(error.value);
-          return;
+          // #2078: the host collapses the caret onto the failed statement —
+          // but a run superseded during the tunnel-death await must not
+          // drive the editor.
+          if (!isCurrent(gen)) return null;
+          return stmt.offset ?? null;
         }
         // A mid-stream error event (#2116/#2540) resolves the promise —
         // the script stops at the statement that produced it.
@@ -606,7 +614,8 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           const death = await connections.surfaceTunnelDeath(id);
           if (isCurrent(gen) && death) error.value = death;
           status.setError(error.value);
-          return;
+          if (!isCurrent(gen)) return null;
+          return stmt.offset ?? null;
         }
         if (affectedRows.value != null) {
           affectedTotal += affectedRows.value;
@@ -626,7 +635,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         }
         if (i < statements.length - 1) clearAcc();
       }
-      if (!isCurrent(gen)) return;
+      if (!isCurrent(gen)) return null;
       // Flutter: a multi-statement run's elapsed time is the WHOLE loop;
       // the apply of the shown result (lastRunSql + staging wiring) lives
       // in finishShown, shared with the cancel branches.
@@ -634,7 +643,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       // #2033: the staging-await inside finishShown can be superseded —
       // the history/status tail paints only while this run still owns the
       // store.
-      if (!isCurrent(gen)) return;
+      if (!isCurrent(gen)) return null;
       if (elapsed != null) {
         // #2081: one history entry per run, with the text that ran.
         historyRecord(id, scriptSql.trim(), prefs.state.historyMax).catch(
@@ -649,6 +658,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           durationMs: elapsed,
         });
       }
+      return null;
     } finally {
       if (isCurrent(gen)) running.value = false;
     }

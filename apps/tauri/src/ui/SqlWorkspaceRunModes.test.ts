@@ -113,6 +113,21 @@ describe("SqlWorkspace execute modes (#2077)", () => {
     expect(executedSql()).toEqual(["SELECT 1", "-- mid\nSELECT 2"]);
   });
 
+  /* #2078: the Flutter workspace collapses the caret onto the failed
+     statement when the script stops at an error. */
+  it("a failed script reveals the failed statement in the editor", async () => {
+    await setBuffer("SELECT 1;\nSELECT 2;");
+    vi.mocked(dbExecuteQuery)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("boom"));
+    wrapper.findComponent(SqlEditor).vm.$emit("run", "script");
+    await flushPromises();
+    await flushPromises();
+    const scope = wrapper.findComponent(SqlEditor).vm.getRunScope();
+    expect(scope.from).toBe(10); // the second statement's span start
+    expect(scope.to).toBe(10); // collapsed — a cursor, not a selection
+  });
+
   it("an empty editor runs nothing", async () => {
     await setBuffer("");
     wrapper.findComponent(SqlEditor).vm.$emit("run", "script");
