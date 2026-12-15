@@ -817,9 +817,34 @@ const commands = computed<AppCommand[]>(() =>
   ),
 );
 
+/** #2466: an open dialog owns the keyboard — mod keys behind it stacked
+ * a second overlay (two focus traps eating Arrow/Enter) and re-entering
+ * the connection dialogs clobbered the folder id they captured (#2253). */
+const dialogOpen = computed(
+  () =>
+    prefsOpen.value ||
+    themeStudioOpen.value ||
+    paletteOpen.value ||
+    pickerOpen.value ||
+    switcherOpen.value ||
+    tourOpen.value ||
+    aboutOpen.value ||
+    sduiSampleOpen.value ||
+    newFolderOpen.value ||
+    newConnectionOpen.value ||
+    newConnectionUrlOpen.value ||
+    extensionPanelId.value !== null ||
+    connections.reauthTarget != null ||
+    confirmStore.request != null ||
+    dmlPreview.request != null,
+);
+
 function onKeydown(e: KeyboardEvent) {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod) return;
+  // #2466: early return while any dialog is open — the hotkeys below
+  // target the workspace, not the dialog stack.
+  if (dialogOpen.value) return;
   const key = e.key.toLowerCase();
   if (key === "b") {
     e.preventDefault();
@@ -830,8 +855,10 @@ function onKeydown(e: KeyboardEvent) {
   } else if (key === "n") {
     e.preventDefault();
     // A dialog already open owns its scope — re-entering would clobber
-    // the folder id it captured at open time (#2253 review).
-    if (newConnectionOpen.value) return;
+    // the folder id it captured at open time (#2253 review; #2466
+    // extends the guard to the URL dialog, which the gate above also
+    // covers — kept for the clobber semantics).
+    if (newConnectionOpen.value || newConnectionUrlOpen.value) return;
     onNewConnection();
   } else if (key === "p") {
     e.preventDefault();
