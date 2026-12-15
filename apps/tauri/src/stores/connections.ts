@@ -27,7 +27,6 @@ import {
   toBastionPayload,
   toOpenRequest,
   type SshTunnelForm,
-  type SshTunnelInfo,
 } from "../api/sshTunnel";
 import { connectionTypeLabel } from "../api/connectionUrl";
 import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
@@ -473,13 +472,19 @@ export const useConnectionsStore = defineStore("connections", () => {
    * the list unreadable — every case keeps the short-circuit. */
   async function tunnelDeathOf(conn: LiveConnection): Promise<string | null> {
     if (!conn.sshTunnelId) return null;
-    const list = await sshTunnelList().catch(() => [] as SshTunnelInfo[]);
+    // An unreadable list keeps the fail-open short-circuit — a transient
+    // invoke failure must not tear a live session down.
+    const list = await sshTunnelList().catch(() => null);
+    if (list === null) return null;
     const info = list.find((t) => t.id === conn.sshTunnelId);
-    if (!info?.dead) return null;
+    // Review (security round): the id missing from the registry IS the
+    // death — a purged/never-listed tunnel serves nothing; only an
+    // explicit `dead: false` keeps the row live.
+    if (info && !info.dead) return null;
     conn.connected = false;
     conn.sshTunnelId = null;
     await closeRowSession(conn).catch(() => undefined);
-    return info.error ?? "SSH tunnel died";
+    return info?.error ?? "SSH tunnel died";
   }
 
   /** #2540: un-mark a row whose tunnel died and hand back its error text —
@@ -1350,7 +1355,12 @@ export const useConnectionsStore = defineStore("connections", () => {
       // #2540: a dead tunnel must not short-circuit — tunnelDeathOf
       // un-marks the row (and closes the zombie session), and the
       // reconnect below reopens the tunnel from the cached form.
-      if ((await tunnelDeathOf(conn)) === null) return conn;
+      // Review (security round): re-check `conn.connected` after the
+      // await — a concurrent run may have un-marked the row mid-flight;
+      // a gone row (remove() during the liveness await) must not be
+      // resurrected by the reconnect.
+      if ((await tunnelDeathOf(conn)) === null && conn.connected) return conn;
+      if (!byId.has(id)) return null;
     }
     // #2109 review (round 4): capture the delete epoch BEFORE the
     // bastion-form await below — a remove() during that await must still

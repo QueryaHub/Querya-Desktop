@@ -472,6 +472,29 @@ describe("dead tunnel surfacing (#2540)", () => {
     expect(status.statusMessage).toBe("session closed");
     tunnelDeaths.value = null;
   });
+
+  it("the mid-stream error event surfaces the tunnel death too (#2540)", async () => {
+    setActivePinia(createPinia());
+    streams = [];
+    tunnelDeaths.value = "accept: io error";
+
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    const p = query.run("SELECT a");
+    expect(streams).toHaveLength(1);
+    // The backend can deliver the failure as a stream event and resolve —
+    // the success tail must surface the death like the reject path does.
+    streams[0].onEvent({
+      type: "error",
+      error: { kind: "io", message: "channel closed" },
+    } as QueryEvent);
+    streams[0].resolve();
+    await p;
+
+    expect(query.error).toBe("accept: io error");
+    expect(status.statusMessage).toBe("accept: io error");
+    tunnelDeaths.value = null;
+  });
 });
 
 describe("query cancellation (#2036)", () => {
