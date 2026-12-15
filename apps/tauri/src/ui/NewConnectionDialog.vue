@@ -1821,6 +1821,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* Collapse contract (#2636): the dialog card is its own query
+     container — filters/grid collapse on the CARD width, not the
+     viewport (a 720px window with 4vw padding is a 3-col dialog, and
+     the old viewport media missed it). Values are --q-bp-* scale steps. */
+  container-type: inline-size;
 }
 
 .dialog.pick {
@@ -1902,7 +1907,8 @@ h2 {
   gap: 12px;
 }
 
-@media (max-width: 520px) {
+/* --q-bp-narrow (520): the two filter fields stack single-column. */
+@container (max-width: 520px) {
   .filters {
     grid-template-columns: 1fr;
   }
@@ -1947,15 +1953,17 @@ h2 {
   gap: 12px;
 }
 
-@media (min-width: 700px) {
+/* --q-bp-narrow / --q-bp-medium: 3-col from 520, 4-col from 700 — the
+   later rule wins by cascade, so the 699 upper bound is gone (#2636). */
+@container (min-width: 520px) {
   .grid {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
-@media (min-width: 520px) and (max-width: 699px) {
+@container (min-width: 700px) {
   .grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 
