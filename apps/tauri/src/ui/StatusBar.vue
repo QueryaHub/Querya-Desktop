@@ -2,9 +2,13 @@
 import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "../stores/shell";
+import { useShellNavStore } from "../stores/shellNav";
+import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useUpdatesStore } from "../stores/updates";
+import { environmentChromeTint } from "../api/environment";
 import QueryaDivider from "./QueryaDivider.vue";
+import EnvironmentBadge from "./EnvironmentBadge.vue";
 import { QueryaIcon } from "./icons";
 
 const emit = defineEmits<{
@@ -13,6 +17,8 @@ const emit = defineEmits<{
 }>();
 
 const shell = useShellStore();
+const nav = useShellNavStore();
+const connections = useConnectionsStore();
 const status = useShellStatusStore();
 const updates = useUpdatesStore();
 const {
@@ -27,6 +33,22 @@ const {
 } = storeToRefs(status);
 
 const connected = computed(() => !!connectionName.value);
+
+/** #2105: the selected connection's environment tag — the compact badge
+ * and the chrome tint read it (the Flutter status-bar parity,
+ * querya_status_bar.dart:46). */
+const activeEnvironment = computed(() => {
+  const id = nav.selectedConnectionId;
+  return id ? (connections.byId.get(id)?.environment ?? null) : null;
+});
+
+/** #2105: the chrome tint — production blends its accent @0.2 into the
+ * surface, staging @0.1 (the `environmentChromeColor` parity); development
+ * and untagged keep the bar as-is. */
+const tintStyle = computed(() => {
+  const tint = environmentChromeTint(activeEnvironment.value, "var(--q-surface)");
+  return tint ? { backgroundColor: tint } : {};
+});
 
 const durationLabel = computed(() => {
   if (lastQueryMs.value == null) return null;
@@ -53,7 +75,7 @@ const updateChip = computed(() => {
 </script>
 
 <template>
-  <footer class="status-bar" data-testid="status-bar">
+  <footer class="status-bar" data-testid="status-bar" :style="tintStyle">
     <div class="left">
       <button
         type="button"
@@ -74,6 +96,14 @@ const updateChip = computed(() => {
       />
       <template v-if="connected">
         <span class="name">{{ connectionName }}</span>
+        <!-- #2105: the compact environment badge rides the connection
+             name (the Flutter status bar, querya_status_bar.dart:121-126
+             — name, Gap(6), badge, host). -->
+        <EnvironmentBadge
+          v-if="activeEnvironment"
+          :environment="activeEnvironment"
+          compact
+        />
         <span v-if="connectionHost" class="host">{{ connectionHost }}</span>
         <span
           v-if="isReadOnly"
