@@ -563,7 +563,7 @@ onUnmounted(() => {
     :aria-hidden="!shell.sidebarOpen"
     :inert="!shell.sidebarOpen"
   >
-    <div class="inner" @contextmenu="onPanelContext">
+    <div class="inner q-glass-bar" @contextmenu="onPanelContext">
       <div class="servers-header" data-testid="connections-servers-header">
         <span class="servers-label">SERVERS</span>
         <span v-if="items.length" class="count">{{ countLabel }}</span>
@@ -784,10 +784,9 @@ onUnmounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  /* Flutter connections_panel.dart:1136-1145 — colors.background canvas
-   * (#FAFAFA light / #000 dark) + right border colors.border@0.28 width 1
-   * (#2063). --q-sidebar-bg (#f4f4f5) stays for other surfaces. */
-  background: var(--q-background);
+  /* Glass chrome (#2612 wave 1): the panel material is `.q-glass-bar`
+   * (--q-glass-* tokens); the right border keeps the Flutter
+   * colors.border@0.28 width 1 (#2063). */
   border-right: 1px solid color-mix(in srgb, var(--q-border) 28%, transparent);
 }
 
