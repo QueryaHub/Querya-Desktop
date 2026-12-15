@@ -260,6 +260,165 @@ pub fn apply_staging_mysql(
     )
 }
 
+/* ------------------------------------------------------------------ */
+/* #2087 — the DML preview dialog: generate WITHOUT applying, and     */
+/* execute the dialog's (possibly edited) statements verbatim.        */
+/* ------------------------------------------------------------------ */
+
+/// Generate the plan for the preview dialog — the SAME generation + typing
+/// guard as the apply path, so what the dialog shows is what apply would
+/// produce. The buffer is the request's fresh IPC copy, so
+/// `apply_staging_with`'s success-side `revert_all` touches nothing the UI
+/// owns.
+pub fn preview_staging_sqlite(
+    conn: &Connection,
+    buffer: &mut StagingBuffer,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<TableMutationPlan, ApplyError> {
+    let types = fetch_sqlite_column_types(conn, table_name, schema)?;
+    apply_staging_with(
+        buffer,
+        SqlDialect::Sqlite,
+        table_name,
+        schema,
+        &types,
+        |plan| Ok(plan.clone()),
+    )
+}
+
+/// Postgres flavour of [`preview_staging_sqlite`].
+pub fn preview_staging_postgres(
+    pool: &PgPool,
+    buffer: &mut StagingBuffer,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<TableMutationPlan, ApplyError> {
+    let types = fetch_pg_column_types(pool, table_name, schema)?;
+    apply_staging_with(
+        buffer,
+        SqlDialect::Postgres,
+        table_name,
+        schema,
+        &types,
+        |plan| Ok(plan.clone()),
+    )
+}
+
+/// MySQL flavour of [`preview_staging_sqlite`].
+pub fn preview_staging_mysql(
+    pool: &MySqlPool,
+    buffer: &mut StagingBuffer,
+    table_name: &str,
+    schema: Option<&str>,
+) -> Result<TableMutationPlan, ApplyError> {
+    let types = fetch_mysql_column_types(pool, table_name, schema)?;
+    apply_staging_with(
+        buffer,
+        SqlDialect::Mysql,
+        table_name,
+        schema,
+        &types,
+        |plan| Ok(plan.clone()),
+    )
+}
+
+/// Execute the dialog's statements — possibly EDITED (#2087) — in one
+/// transaction, SQLite. The wrapper keywords (BEGIN/COMMIT) are the
+/// frontend splitter's to drop; the transaction here is atomic.
+pub fn apply_script_sqlite(
+    conn: &Connection,
+    statements: &[String],
+) -> Result<ApplyResult, ApplyError> {
+    if statements.is_empty() {
+        return Err(ApplyError::EmptyPlan);
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| ApplyError::Transaction {
+            message: e.to_string(),
+        })?;
+    for (i, stmt) in statements.iter().enumerate() {
+        tx.execute(stmt, []).map_err(|e| ApplyError::Execute {
+            statement_index: i,
+            sql: stmt.clone(),
+            message: e.to_string(),
+        })?;
+    }
+    tx.commit().map_err(|e| ApplyError::Transaction {
+        message: e.to_string(),
+    })?;
+    Ok(ApplyResult {
+        statements_applied: statements.len(),
+    })
+}
+
+/// [`apply_script_sqlite`] on a Postgres pool.
+pub fn apply_script_postgres(
+    pool: &PgPool,
+    statements: &[String],
+) -> Result<ApplyResult, ApplyError> {
+    if statements.is_empty() {
+        return Err(ApplyError::EmptyPlan);
+    }
+    let pool = pool.clone();
+    let statements = statements.to_vec();
+    runtime::block_on_handed_off(async move {
+        let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
+            message: e.to_string(),
+        })?;
+        for (i, stmt) in statements.iter().enumerate() {
+            sqlx::query(stmt)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| ApplyError::Execute {
+                    statement_index: i,
+                    sql: stmt.clone(),
+                    message: e.to_string(),
+                })?;
+        }
+        tx.commit().await.map_err(|e| ApplyError::Transaction {
+            message: e.to_string(),
+        })?;
+        Ok(ApplyResult {
+            statements_applied: statements.len(),
+        })
+    })
+}
+
+/// [`apply_script_sqlite`] on a MySQL pool.
+pub fn apply_script_mysql(
+    pool: &MySqlPool,
+    statements: &[String],
+) -> Result<ApplyResult, ApplyError> {
+    if statements.is_empty() {
+        return Err(ApplyError::EmptyPlan);
+    }
+    let pool = pool.clone();
+    let statements = statements.to_vec();
+    runtime::block_on_handed_off(async move {
+        let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
+            message: e.to_string(),
+        })?;
+        for (i, stmt) in statements.iter().enumerate() {
+            sqlx::query(stmt)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| ApplyError::Execute {
+                    statement_index: i,
+                    sql: stmt.clone(),
+                    message: e.to_string(),
+                })?;
+        }
+        tx.commit().await.map_err(|e| ApplyError::Transaction {
+            message: e.to_string(),
+        })?;
+        Ok(ApplyResult {
+            statements_applied: statements.len(),
+        })
+    })
+}
+
 /// An empty lookup means the table is not at the fetched location (renamed,
 /// dropped, or schema mismatch). Generating untyped then would silently
 /// resurrect the literal-"NULL" bug — fail loudly instead (#2025 review).
@@ -402,14 +561,14 @@ fn fetch_mysql_column_types(
     })
 }
 
-fn apply_staging_with(
+fn apply_staging_with<T>(
     buffer: &mut StagingBuffer,
     dialect: SqlDialect,
     table_name: &str,
     schema: Option<&str>,
     column_types: &ColumnTypes,
-    apply: impl FnOnce(&TableMutationPlan) -> Result<ApplyResult, ApplyError>,
-) -> Result<ApplyResult, ApplyError> {
+    apply: impl FnOnce(&TableMutationPlan) -> Result<T, ApplyError>,
+) -> Result<T, ApplyError> {
     let input = GeneratePlanInput {
         dialect,
         table_name,
@@ -706,5 +865,57 @@ mod tests {
             }
             other => panic!("expected Metadata, got {other:?}"),
         }
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* #2087 — the DML preview dialog's generation + the edited-script     */
+    /* apply.                                                              */
+    /* ---------------------------------------------------------------- */
+
+    /// The preview plan is the apply's plan, minus the apply: the same
+    /// typed UPDATE inside a BEGIN…COMMIT script. (`apply_staging_with`'s
+    /// success-side revert touches the request's fresh copy — the UI's
+    /// buffer is untouched by the round trip.)
+    #[test]
+    fn preview_generates_the_dialog_plan() {
+        let conn = open_users_db();
+        let mut buf = load_buffer(&conn);
+        buf.set_cell(0, 1, "Ada");
+        let plan = preview_staging_sqlite(&conn, &mut buf, "users", None).unwrap();
+        assert_eq!(plan.statements.len(), 1);
+        assert_eq!(plan.table_name, "users");
+        assert!(plan.has_primary_key);
+        assert_eq!(
+            plan.to_transaction_sql(),
+            "BEGIN TRANSACTION;\nUPDATE \"users\" SET \"name\" = 'Ada' WHERE \"id\" = 1;\nCOMMIT;\n"
+        );
+    }
+
+    /// The apply executes the dialog's statements verbatim — the user's
+    /// edit is what lands; the count is the statement count; a broken
+    /// script fails loudly (the dialog stays open on it).
+    #[test]
+    fn script_apply_executes_the_edited_statements() {
+        let conn = open_users_db();
+        let ok = apply_script_sqlite(
+            &conn,
+            &[
+                "UPDATE \"users\" SET \"name\" = 'Ada' WHERE \"id\" = 1".to_string(),
+                "UPDATE \"users\" SET \"name\" = 'Bobby' WHERE \"id\" = 2".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(ok.statements_applied, 2);
+        let users = read_users(&conn);
+        assert_eq!(users[0], (1, "Ada".into(), Some("alice@test.com".into())));
+        assert_eq!(users[1], (2, "Bobby".into(), Some("bob@test.com".into())));
+
+        let err = apply_script_sqlite(&conn, &["UPDATE ghosts SET x = 1".to_string()]).unwrap_err();
+        assert!(matches!(err, ApplyError::Execute { .. }), "got {err:?}");
+
+        assert_eq!(
+            apply_script_sqlite(&conn, &[]).unwrap_err(),
+            ApplyError::EmptyPlan
+        );
     }
 }

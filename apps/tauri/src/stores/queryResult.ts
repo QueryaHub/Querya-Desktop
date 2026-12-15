@@ -11,8 +11,13 @@ import {
 } from "../api/queryAccumulate";
 import {
   asConnectionError,
+  dbGridSchema,
   formatConnectionError,
 } from "../api/connection";
+import {
+  extractTableTarget,
+  sqlResultGridSaveEnabled,
+} from "../staging/sqlTableTarget";
 import { useConnectionsStore } from "./connections";
 import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
@@ -23,6 +28,19 @@ import { useShellStatusStore } from "./shellStatus";
 /** Last streamed / browsed result — Glide grid binds here. */
 export const useQueryResultStore = defineStore("queryResult", () => {
   let acc = emptyAccumulatedQuery();
+
+  /**
+   * #2087: the SQL the last `run()` executed — the workspace re-runs it
+   * after a staged apply so the committed rows land in the grid. Null
+   * outside workspace runs: the table views reload through their own
+   * applied handler, and `reset()` (their load path) clears it.
+   */
+  let lastRunSql: string | null = null;
+
+  function refreshLastRun() {
+    const sql = lastRunSql;
+    if (sql != null) void run(sql);
+  }
 
   const columns = shallowRef<string[]>(acc.columns);
   /** Durable row buffer — mutated in place across batches. */
@@ -90,6 +108,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     // table load that never sets `running`) starts from a clean idle state,
     // and the stale run's gated `finally` below no longer owns it.
     running.value = false;
+    // #2087: a non-run source (a table load, a mock snapshot) owns the
+    // store now — the workspace's post-apply re-run must not resurrect.
+    lastRunSql = null;
     acc = emptyAccumulatedQuery();
     bindBuffers();
     syncScalars();
@@ -97,6 +118,41 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     staging.clear();
     staging.setTarget(null);
     bump();
+  }
+
+  /**
+   * #2087: wire the staging target for a workspace result — the Flutter
+   * SqlTableTargetExtractor + sqlResultGridSaveEnabled parity. A simple
+   * single-table SELECT whose PKs survive in the result set stages against
+   * its target table (Save Changes enables); anything else — JOIN, an
+   * aliased key, a failed describe — leaves the target null.
+   */
+  async function wireStagingTarget(
+    connId: string,
+    sql: string,
+    gen: number,
+  ) {
+    const target = extractTableTarget(sql);
+    if (!target) return;
+    let pks: string[];
+    try {
+      const schema = await dbGridSchema(connId, target.schema, target.tableName);
+      pks = schema.primary_keys ?? [];
+    } catch {
+      return; // describe failed — Save stays disabled (#2403's non-blocking pattern)
+    }
+    // A newer run owns the store now — its wiring lands after its own await.
+    if (!isCurrent(gen)) return;
+    if (!sqlResultGridSaveEnabled(sql, columns.value, pks)) return;
+    useGridStagingStore().setTarget({
+      connectionId: connId,
+      tableName: target.tableName,
+      schema: target.schema,
+      // A workspace query has no tree selection — the connection's main
+      // pool routes the apply (#2109's objectId stays null).
+      objectId: null,
+      primaryKeys: pks,
+    });
   }
 
   function feedEvent(ev: QueryEvent) {
@@ -169,6 +225,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     }
 
     reset();
+    // #2087: remember the SQL — a staged apply re-runs it so the grid
+    // shows the committed rows (reset() cleared it for other sources).
+    lastRunSql = trimmed;
     // This run's token — everything after the awaits below checks it, so a
     // newer run() that reset the store first owns the status bar (#2033).
     let gen = generation.value;
@@ -206,6 +265,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         confirmed = true;
         reset();
         gen = generation.value; // the retry is a fresh run (#2033)
+        lastRunSql = trimmed; // the retry re-runs the same SQL (#2087)
         // reset() releases `running` with the generation — re-arm it, the
         // retry is this run's stream now (security review on #2033).
         running.value = true;
@@ -225,6 +285,12 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           `${rowCount.value} rows · ${columns.value.length} cols · ${elapsedMs.value ?? 0} ms${trunc}`,
           { rows: rowCount.value, cols: columns.value.length, durationMs: elapsedMs.value },
         );
+      }
+      // #2087: wire the staging target once the result is final — the
+      // toolbar's Save Changes enables for a simple single-table SELECT
+      // whose PKs are result columns (sqlResultGridSaveEnabled parity).
+      if (!error.value && columns.value.length > 0) {
+        await wireStagingTarget(id, trimmed, gen);
       }
     } catch (err) {
       if (!isCurrent(gen)) return; // stale failure, newer run is live (#2033)
@@ -253,5 +319,6 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     feedEvent,
     setSnapshot,
     run,
+    refreshLastRun,
   };
 });
