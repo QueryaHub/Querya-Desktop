@@ -52,7 +52,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 semver = "1"
-rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
+# Wave 3 (#2451): 0.32 → 0.43, NOT 0.44 — 0.44 requires libsqlite3-sys
+# ^0.41 while sqlx-sqlite 0.9.1 (sqlx's optional sqlite driver, present in
+# the lock graph) caps it at <0.41, and libsqlite3-sys is `links = "sqlite3"`
+# (one copy per graph) — 0.44 is unresolvable next to sqlx 0.9. 0.43 +
+# libsqlite3-sys 0.40.0 keeps ONE native library shared with sqlx-sqlite and
+# bundles SQLite 3.54.1 (was 3.46.0). API deltas that landed here:
+# progress_handler(&mut self) (rusqlite 0.33+) — the stream guard plumbing
+# in connection/sqlite.rs; Connection::prepare grew the multi-statement
+# tail check (0.32 only checked under `extra_check`) — execute_streaming
+# slices the first statement to keep the #2077 tolerance; the ToSql→Assign
+# rewrite is 0.44-only, so connection/id.rs keeps ToSqlOutput until sqlx
+# relaxes.
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 dirs = "5"
 # The marketplace pipeline (#2318): download with retries, checksums,
 # extraction. reqwest dedupes with the updater plugin's (rustls).
