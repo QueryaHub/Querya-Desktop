@@ -1177,6 +1177,22 @@ export const useConnectionsStore = defineStore("connections", () => {
       updated_at: now,
       read_only: false,
     };
+    // #2448: the live row the persisted profile materializes into — the
+    // success tail and the failed-edit compensation share the mapping.
+    const rowFromSaved = (p: ConnectionProfile): LiveConnection => ({
+      id: p.id,
+      driver: p.driver,
+      extensionId: p.extension_id ?? opts.extensionId,
+      name: p.name,
+      host: p.host ?? opts.host,
+      port: p.port != null ? Number(p.port) : opts.port,
+      database: p.database_name ?? opts.database,
+      user: p.username ?? opts.user,
+      folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
+      driverOptions: p.driver_options ?? null,
+      connected: true,
+    });
     // #2109 gate parity: capture the delete epoch BEFORE the awaits below
     // — a remove() mid-flight must still trip the tail's gate. The
     // dialog passes no initiating generation (a fresh row goes live even
@@ -1205,6 +1221,12 @@ export const useConnectionsStore = defineStore("connections", () => {
         if (opts.id == null) {
           await profilesDelete(saved.id).catch(() => undefined);
           sessionPasswords.delete(saved.id);
+        } else if ((deleteEpoch.get(saved.id) ?? 0) === entry.epoch) {
+          // #2448: the failed EDIT's profile now carries the NEW config —
+          // re-materialize the row (disconnected) so the store, the
+          // profile and the keyring agree, and the next ensureConnected
+          // retries under it. A row deleted mid-flight stays deleted.
+          upsert({ ...rowFromSaved(saved), connected: false });
         }
         throw err;
       }
@@ -1212,22 +1234,18 @@ export const useConnectionsStore = defineStore("connections", () => {
       // and a driver session has no ConnectionRegistry entry to appear
       // through. The tail mirrors the built-in connect helpers: the gate
       // closes this run's session when a deletion superseded it.
-      const conn: LiveConnection = {
-        id: saved.id,
-        driver: saved.driver,
-        extensionId: saved.extension_id ?? opts.extensionId,
-        name: saved.name,
-        host: saved.host ?? opts.host,
-        port: saved.port != null ? Number(saved.port) : opts.port,
-        database: saved.database_name ?? opts.database,
-        user: saved.username ?? opts.user,
-        folderId: saved.folder_id ?? opts.folderId ?? null,
-        connectionString: saved.connection_string ?? null,
-        driverOptions: saved.driver_options ?? null,
-        connected: true,
-      };
+      const conn = rowFromSaved(saved);
       const gate = await connectTailGate(conn, null, entry);
-      if (gate === "closed") return saved;
+      if (gate === "closed") {
+        // The delete gate fired (a generation-less run is never
+        // superseded): compensate for the profile this run's upsert may
+        // have resurrected after remove() — the store row is gone, and
+        // an orphaned profile would outlive the connection.
+        if ((deleteEpoch.get(saved.id) ?? 0) !== entry.epoch) {
+          await profilesDelete(saved.id).catch(() => undefined);
+        }
+        return saved;
+      }
       upsert(conn);
       if (gate === "upsert-only") return saved;
       const nav = useShellNavStore();
