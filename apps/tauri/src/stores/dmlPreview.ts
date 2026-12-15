@@ -60,7 +60,9 @@ export const useDmlPreviewStore = defineStore("dmlPreview", () => {
       req.error = err;
       return;
     }
-    settle(true);
+    // #2538: Cancel may have settled (or replaced) the request while this
+    // apply was running — a stale continuation must not settle the new one.
+    if (request.value === req) settle(true);
   }
 
   function settle(ok: boolean) {
