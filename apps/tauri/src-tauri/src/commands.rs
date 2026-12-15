@@ -10,7 +10,7 @@ use crate::connection::{
     RedisScanPageWithMetas, RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind,
     SqlObjectNode, SqliteOverview, TableSchema, Ttl,
 };
-use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
+use crate::profiles::{ConnectionProfile, Folder, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
 use crate::staging::{
     apply_staging_request, preview_staging_request, ApplyResult, StagingApplyRequest,
@@ -866,6 +866,52 @@ pub fn profiles_delete(
         }
     }
     store.delete(&id)
+}
+
+/// #2108: the SERVERS folders IPC — the profiles-store parity of Flutter's
+/// `FoldersStorage`. The frontend generates the ids and runs the duplicate
+/// check; these commands persist the outcome.
+#[tauri::command]
+pub fn folders_list(store: State<'_, Arc<ProfileStore>>) -> Result<Vec<Folder>, ProfileStoreError> {
+    store.list_folders()
+}
+
+/// Insert or replace one folder — create and rename share this path (the
+/// id keeps its slot on conflict).
+#[tauri::command]
+pub fn folders_upsert(
+    id: String,
+    name: String,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.upsert_folder(&id, &name)
+}
+
+#[tauri::command]
+pub fn folders_delete(
+    id: String,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<bool, ProfileStoreError> {
+    store.delete_folder(&id)
+}
+
+/// #2108: the persisted recents — the newest-first id list the hero's
+/// Recent section seeds from (Flutter `getRecentConnectionIds` parity).
+#[tauri::command]
+pub fn recent_connections(
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<Vec<String>, ProfileStoreError> {
+    store.recent_connection_ids()
+}
+
+/// Record one connection as the most recently used (Flutter
+/// `recordRecentConnection` parity — front-insert, cap five).
+#[tauri::command]
+pub fn record_recent_connection(
+    id: String,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.record_recent_connection(&id)
 }
 
 /// Reconstruct the SSH bastion form for reconnects after a restart (#2150):
@@ -2887,6 +2933,65 @@ mod tests {
         // Blank + clear on a connection with NO secret is a no-op.
         let out = merge_password(&secrets, "fresh", None, true).unwrap();
         assert_eq!(out, None);
+    }
+
+    /// #2108: the SSH secrets' keyring lifecycle — the same slots and
+    /// write/clear semantics as the password merge. `persist_bastion`
+    /// writes the secret (password or key passphrase) into the
+    /// `{id}.bastion` slot on connect and the jump chain into
+    /// `{id}.bastion.jumps` (#2102); a form that loses its secret or its
+    /// chain clears those slots instead of leaving stale entries; a `None`
+    /// form writes nothing (the tri-state keeps the persisted form).
+    #[test]
+    fn persist_bastion_keyring_lifecycle() {
+        use crate::secrets::{bastion_account, bastion_jumps_account, MemorySecretStore};
+        let secrets = MemorySecretStore::shared();
+        let mut profile =
+            ConnectionProfile::new_postgres("prod", "db.example.com", 5432, "app", "u");
+        profile.ssh_enabled = true;
+        let slot = bastion_account(&profile.id);
+        let jumps_slot = bastion_jumps_account(&profile.id);
+
+        let form = SshBastionForm {
+            host: "bastion.example.com".into(),
+            port: 22,
+            username: "jump".into(),
+            auth_type: "privateKey".into(),
+            key_path: Some("/keys/jump".into()),
+            secret: Some("key-passphrase".into()),
+            jump_hosts: vec![SshJumpPayload {
+                host: "hop".into(),
+                port: 22,
+                username: "u".into(),
+                key_path: None,
+                secret: Some("hop-secret".into()),
+            }],
+        };
+        persist_bastion(&mut profile, Some(&form), &secrets).unwrap();
+        assert_eq!(
+            secrets.get_password(&slot).unwrap().as_deref(),
+            Some("key-passphrase")
+        );
+        let jumps = secrets.get_password(&jumps_slot).unwrap().expect("jumps");
+        assert!(jumps.contains("hop-secret"));
+        // The non-secret half landed on the profile.
+        assert_eq!(profile.bastion_host.as_deref(), Some("bastion.example.com"));
+        assert_eq!(profile.bastion_key_path.as_deref(), Some("/keys/jump"));
+
+        // A form switch to agent auth (no secret) and an empty chain clear
+        // both slots — no stale secret of the wrong kind survives.
+        let cleared = SshBastionForm {
+            secret: None,
+            jump_hosts: vec![],
+            ..form.clone()
+        };
+        persist_bastion(&mut profile, Some(&cleared), &secrets).unwrap();
+        assert_eq!(secrets.get_password(&slot).unwrap(), None);
+        assert_eq!(secrets.get_password(&jumps_slot).unwrap(), None);
+
+        // `None` keeps the persisted form — nothing is written or deleted.
+        persist_bastion(&mut profile, None, &secrets).unwrap();
+        assert_eq!(profile.bastion_host.as_deref(), Some("bastion.example.com"));
     }
 
     /// #2418 security review: the keep branch (URI absent) refreshes the

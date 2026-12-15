@@ -166,6 +166,18 @@ export async function profilesDelete(id: string): Promise<boolean> {
   return invoke<boolean>("profiles_delete", { id });
 }
 
+/** #2108: the persisted recents — the newest-first id list the hero's
+ * Recent section seeds from (Flutter `getRecentConnectionIds` parity). */
+export async function recentConnectionIds(): Promise<string[]> {
+  return invoke<string[]>("recent_connections");
+}
+
+/** Record one connection as the most recently used (Flutter
+ * `recordRecentConnection` parity — front-insert, cap five). */
+export async function recordRecentConnection(id: string): Promise<void> {
+  return invoke("record_recent_connection", { id });
+}
+
 /** Persist SQLite profile + open live session under the same id. */
 export async function profilesConnectSqlite(opts: {
   name: string;
