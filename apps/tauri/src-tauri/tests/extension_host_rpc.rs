@@ -412,7 +412,7 @@ async fn dropping_the_job_handle_kills_the_group() {
 
     let pid_file = std::env::temp_dir().join(format!("querya-jobclose-{}.pid", std::process::id()));
     let _ = std::fs::remove_file(&pid_file);
-    let job = ChildJob::create().expect("job");
+    let job = ChildJob::create(None).expect("job");
     let mut child = tokio::process::Command::new(echo_bin())
         .args([
             "--sleeper".to_string(),
@@ -463,6 +463,58 @@ async fn dropping_the_job_handle_kills_the_group() {
     }
     assert!(gone, "the grandchild outlived the dropped job");
     let _ = std::fs::remove_file(&pid_file);
+}
+
+/// #2575: the manifest's `resources.memory_mb` lands on the session's Job
+/// Object as JOB_OBJECT_LIMIT_PROCESS_MEMORY — the Windows half of the
+/// #2537 enforcement policy (the linux half is the pre_exec RLIMIT_AS,
+/// #2567). The job is the SAME per-session object the #2380 kill-group
+/// triad rides; the declared policy is enforced, not advisory. Undeclared:
+/// no ceiling (0), the job stays a pure group-kill.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_manifest_memory_mb_lands_in_the_job_limit() {
+    // A manifest beside a copied echo binary — the real find_near path,
+    // so the resources block rides the SAME parse/clamp the launch uses.
+    let dir = std::env::temp_dir().join(format!("querya-jobmem-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let exe = dir.join("querya-ext-echo.exe");
+    std::fs::copy(echo_bin(), &exe).expect("copy echo");
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{"manifestVersion":1,"id":"querya.jobmem","name":"Jobmem","sandbox":{"engine":"process","permissions":{"resources":{"memory_mb":128}}}}"#,
+    )
+    .expect("manifest");
+
+    let host = ExtensionHost::new();
+    host.start(
+        "jobmem-1".into(),
+        exe,
+        vec![],
+        json!({ "queryaVersion": "0.1.0" }),
+    )
+    .await
+    .expect("start");
+    assert_eq!(
+        host.job_memory_limit("jobmem-1").await,
+        Some(128 * 1024 * 1024),
+        "the declared ceiling must ride the job object"
+    );
+    host.stop("jobmem-1").await.expect("stop");
+    std::fs::remove_dir_all(&dir).ok();
+
+    // No manifest beside the echo binary → no ceiling, kill-on-close only.
+    let host = ExtensionHost::new();
+    host.start(
+        "jobmem-none".into(),
+        echo_bin(),
+        vec![],
+        json!({ "queryaVersion": "0.1.0", "pluginId": "querya.echo" }),
+    )
+    .await
+    .expect("start");
+    assert_eq!(host.job_memory_limit("jobmem-none").await, Some(0));
+    host.stop("jobmem-none").await.expect("stop");
 }
 
 /// /proc helpers for the grandchild test: every process' pid, its comm,
