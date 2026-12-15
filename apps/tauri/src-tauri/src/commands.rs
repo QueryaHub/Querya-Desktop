@@ -7,8 +7,7 @@ use crate::connection::{
     ConnectionResult, DriverKind, ErdSchema, MongoCollectionStat, MongoFindResult, MongoIndexInfo,
     MongoMqlResult, MqlStatement, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail,
     PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas, RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind,
-    SqlObjectNode, SqliteOverview, TableSchema, Ttl,
+    RedisScanPageWithMetas, RelationRowCount, SqlObjectNode, SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{
     ConnectionProfile, Folder, ProfileStore, ProfileStoreError, SqlHistoryEntry,
@@ -311,117 +310,6 @@ pub struct ConnectMongoRequest {
 }
 
 #[tauri::command]
-pub fn db_connect_sqlite(
-    path: String,
-    id: Option<String>,
-    read_only: Option<bool>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Sqlite {
-        path,
-        id,
-        read_only: read_only.unwrap_or(false),
-    })
-}
-
-#[tauri::command]
-pub fn db_connect_postgres(
-    host: String,
-    port: u16,
-    database: String,
-    user: String,
-    password: Option<String>,
-    id: Option<String>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Postgres {
-        host,
-        port,
-        database,
-        user,
-        password,
-        id,
-        ssl_mode: None,
-    })
-}
-
-#[tauri::command]
-pub fn db_connect_mysql(
-    host: String,
-    port: u16,
-    database: String,
-    user: String,
-    password: Option<String>,
-    id: Option<String>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Mysql {
-        host,
-        port,
-        database,
-        user,
-        password,
-        id,
-        ssl_mode: None,
-    })
-}
-
-#[tauri::command]
-pub fn db_connect_redis(
-    host: String,
-    port: u16,
-    password: Option<String>,
-    username: Option<String>,
-    // The connection's own db — the profile layer validates 0..255; the
-    // per-command override is the wider u16 (#2270 review).
-    db: Option<u8>,
-    id: Option<String>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Redis {
-        host,
-        port,
-        password,
-        username,
-        db,
-        id,
-        ssl_mode: None,
-    })
-}
-
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub fn db_connect_mongo(
-    host: String,
-    port: u16,
-    database: String,
-    username: Option<String>,
-    password: Option<String>,
-    auth_source: Option<String>,
-    id: Option<String>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<ConnectionId, ConnectionError> {
-    registry.connect(ConnectionConfig::Mongo {
-        host,
-        port,
-        database,
-        username,
-        password,
-        auth_source,
-        id,
-        ssl_mode: None,
-    })
-}
-
-#[tauri::command]
-pub async fn mongo_ping(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<String, ConnectionError> {
-    registry.with_mongo(&id, |s| s.ping())
-}
-
-#[tauri::command]
 pub async fn mongo_list_databases(
     id: ConnectionId,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -626,14 +514,6 @@ pub async fn mongo_drop_collection(
     registry.with_mongo(&id, |s| s.drop_collection(&database, &collection))
 }
 
-#[tauri::command]
-pub async fn redis_ping(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<String, ConnectionError> {
-    registry.with_redis(&id, |s| s.ping())
-}
-
 /// #2270: the server's database list with per-db counts — the sidebar's
 /// `Databases (N)` rows (Flutter connections_panel_redis parity).
 #[tauri::command]
@@ -694,16 +574,6 @@ pub async fn redis_scan_page(
             metas,
         })
     })
-}
-
-#[tauri::command]
-pub async fn redis_get(
-    id: ConnectionId,
-    db: Option<u16>,
-    key: String,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Option<String>, ConnectionError> {
-    registry.with_redis(&id, |s| s.get(db, &key))
 }
 
 #[tauri::command]
@@ -959,6 +829,17 @@ pub fn record_recent_connection(
     store.record_recent_connection(&id)
 }
 
+/// #2472: the stored i64 port becomes the form's u16 — an out-of-range
+/// value names itself instead of wrapping silently through `as`.
+fn bastion_form_port(raw: Option<i64>) -> Result<u16, ConnectionError> {
+    let port = raw.unwrap_or(22).max(1);
+    u16::try_from(port).map_err(|_| {
+        ConnectionError::invalid_config(format!(
+            "bastion port {port} is outside the u16 range"
+        ))
+    })
+}
+
 /// Reconstruct the SSH bastion form for reconnects after a restart (#2150):
 /// profile columns + the keyring secret slot. `Ok(None)` when no bastion is
 /// persisted, so `ensureConnected` can fall back to a direct dial.
@@ -995,7 +876,7 @@ pub fn profiles_bastion_form(
     };
     Ok(Some(SshBastionForm {
         host: host.to_owned(),
-        port: profile.bastion_port.unwrap_or(22).max(1) as u16,
+        port: bastion_form_port(profile.bastion_port)?,
         username: profile.bastion_username.clone().unwrap_or_default(),
         auth_type: profile
             .bastion_auth
@@ -1751,14 +1632,6 @@ pub fn db_disconnect(
     registry.disconnect(&id)
 }
 
-#[tauri::command]
-pub fn db_is_connected(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> bool {
-    registry.is_connected(&id)
-}
-
 /// #2101: the Test Connection outcome — the feedback surface's input.
 /// `ok` with the round-trip `latency_ms`, or the driver's `error` text.
 #[derive(Debug, Serialize)]
@@ -1996,66 +1869,6 @@ pub async fn db_mysql_overview(
     registry.mysql_overview(&id)
 }
 
-/// Shim: schema names via object tree roots. (#2109: the PG tree root is
-/// the database level now — for PG this shim answers database names.)
-#[tauri::command]
-pub fn db_list_schemas(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<String>, ConnectionError> {
-    Ok(registry
-        .list_children(&id, None)?
-        .into_iter()
-        .map(|n| n.name)
-        .collect())
-}
-
-/// Shim: flat tables/views under `main` (legacy callers).
-#[tauri::command]
-pub fn db_list_tables(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<SchemaObject>, ConnectionError> {
-    // #2292 M2: the schema lookup was a whole list_children just to find
-    // "main" — sqlite's main id is derivable, so the shim spends ONE
-    // list_children there. Other drivers keep the scan (their legacy
-    // callers were sqlite anyway).
-    let main_id = if registry.driver_of(&id) == Some(DriverKind::Sqlite) {
-        Some(crate::connection::schema_id(
-            DriverKind::Sqlite,
-            None,
-            "main",
-        ))
-    } else {
-        registry
-            .list_children(&id, None)?
-            .into_iter()
-            .find(|n| n.name == "main")
-            .map(|n| n.id)
-    };
-    let Some(main_id) = main_id else {
-        return Err(ConnectionError::invalid_config(
-            "sqlite schema main missing",
-        ));
-    };
-    Ok(registry
-        .list_children(&id, Some(&main_id))?
-        .into_iter()
-        .filter_map(|n| {
-            let kind = match n.kind {
-                SqlObjectKind::Table => SchemaObjectKind::Table,
-                SqlObjectKind::View => SchemaObjectKind::View,
-                _ => return None,
-            };
-            Some(SchemaObject {
-                name: n.name,
-                kind,
-                schema: n.schema,
-            })
-        })
-        .collect())
-}
-
 /// Shim: columns by table/view name (legacy callers).
 #[tauri::command]
 pub fn db_list_columns(
@@ -2266,13 +2079,6 @@ pub fn ssh_tunnel_close(
     tunnels: State<'_, crate::ssh_tunnel::SshTunnelRegistry>,
 ) -> Result<bool, crate::ssh_tunnel::SshTunnelError> {
     tunnels.close(&id)
-}
-
-#[tauri::command]
-pub fn ssh_tunnel_list(
-    tunnels: State<'_, crate::ssh_tunnel::SshTunnelRegistry>,
-) -> Result<Vec<crate::ssh_tunnel::SshTunnelInfo>, crate::ssh_tunnel::SshTunnelError> {
-    tunnels.list()
 }
 
 /// Start the in-process MCP loopback server and write the endpoint file (#1900).
@@ -2609,38 +2415,6 @@ pub async fn ext_driver_start(
         .await
 }
 
-/// The ephemeral `testConnection` parity — spawn, connect, read
-/// `serverVersion`, tear down. The connection's own state is untouched.
-#[tauri::command]
-pub async fn ext_driver_test(
-    store: State<'_, Arc<ProfileStore>>,
-    secrets: State<'_, SharedSecretStore>,
-    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
-    connection_id: String,
-) -> Result<Option<String>, String> {
-    let (profile, password) = driver_inputs(&store, &secrets, &connection_id)?;
-    drivers.test_connection(&profile, password.as_deref()).await
-}
-
-/// One wire method on the connection's session — the escape hatch for
-/// methods the manager does not model (tester probes, an extension's own
-/// commands). The 16-method profile rides the typed manager methods.
-#[tauri::command]
-pub async fn ext_driver_call(
-    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
-    connection_id: String,
-    method: String,
-    params: Option<serde_json::Value>,
-) -> Result<serde_json::Value, String> {
-    drivers
-        .call(
-            &connection_id,
-            &method,
-            params.unwrap_or_else(|| serde_json::json!({})),
-        )
-        .await
-}
-
 /// Stop the connection's driver session — db.disconnect, then shutdown.
 #[tauri::command]
 pub async fn ext_driver_stop(
@@ -2656,15 +2430,6 @@ pub async fn ext_driver_stop(
     // without a stop command).
     registry.evict_object_tree(&ConnectionId::from(connection_id));
     Ok(())
-}
-
-/// The UI's view of one connection's driver state.
-#[tauri::command]
-pub async fn ext_driver_status(
-    drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
-    connection_id: String,
-) -> Result<crate::extensions::DriverStatus, String> {
-    Ok(drivers.status(&connection_id))
 }
 
 /// #2403: the RECOMMENDED-methods bridge — `db.getCapabilities` for the
@@ -3024,6 +2789,17 @@ mod tests {
     /// `{id}.bastion.jumps` (#2102); a form that loses its secret or its
     /// chain clears those slots instead of leaving stale entries; a `None`
     /// form writes nothing (the tri-state keeps the persisted form).
+    /// #2472: an i64 outside u16 named itself instead of wrapping — the
+    /// old `as u16` cast turned 70000 into 4464.
+    #[test]
+    fn bastion_form_port_rejects_out_of_range() {
+        assert_eq!(bastion_form_port(None).unwrap(), 22);
+        assert_eq!(bastion_form_port(Some(0)).unwrap(), 1); // .max(1)
+        assert_eq!(bastion_form_port(Some(65535)).unwrap(), 65535);
+        let err = bastion_form_port(Some(70_000)).unwrap_err();
+        assert!(err.to_string().contains("70000"), "{err}");
+    }
+
     #[test]
     fn persist_bastion_keyring_lifecycle() {
         use crate::secrets::{bastion_account, bastion_jumps_account, MemorySecretStore};

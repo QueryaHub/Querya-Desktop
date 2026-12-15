@@ -51,6 +51,53 @@ describe("workspace dirty registry (#2076)", () => {
     expect(tab.id in ws.sqlBuffers).toBe(false);
   });
 
+  /// #2471: the Welcome tab's editor binds the same buffer — its "●"
+  /// must promise the same close guard the sql tabs have.
+  it("a dirty welcome tab goes through the guard (#2471)", async () => {
+    const ws = useWorkspaceStore();
+    const dlg = useConfirmStore();
+    const welcomeId = ws.activeId;
+    expect(welcomeId).toBe("tab-1");
+
+    // Typing creates the buffer without a savedSql snapshot → dirty.
+    ws.setSql(welcomeId, `${ws.sqlFor(welcomeId)}-- typed`);
+    expect(ws.isDirty(welcomeId)).toBe(true);
+
+    ws.requestClose(welcomeId);
+    expect(dlg.request).not.toBeNull();
+    dlg.settle(true);
+    await settle();
+    // The guard closed it — the last-tab replacement welcome took over.
+    expect(ws.tabs.some((t) => t.id === welcomeId)).toBe(false);
+    expect(ws.tabs).toHaveLength(1);
+    expect(ws.tabs[0]!.kind).toBe("welcome");
+  });
+
+  /// #2471 review: a snapshot-less buffer is measured against the
+  /// fallback text the editor shows it — an echo of the untouched
+  /// DEFAULT_SQL (SqlEditor's run() emit) must not read as dirty.
+  it("an echo of the default text is not dirty (#2471 review)", () => {
+    const ws = useWorkspaceStore();
+    const welcomeId = ws.activeId;
+    const shown = ws.sqlFor(welcomeId);
+    ws.setSql(welcomeId, shown);
+    expect(ws.isDirty(welcomeId)).toBe(false);
+    ws.setSql(welcomeId, `${shown}-- x`);
+    expect(ws.isDirty(welcomeId)).toBe(true);
+    // Reverting to the shown text is clean again.
+    ws.setSql(welcomeId, shown);
+    expect(ws.isDirty(welcomeId)).toBe(false);
+  });
+
+  it("an untouched welcome tab still closes without asking (#2471)", () => {
+    const ws = useWorkspaceStore();
+    const dlg = useConfirmStore();
+    const welcomeId = ws.activeId;
+    ws.requestClose(welcomeId); // no buffer → not dirty → no dialog
+    expect(dlg.request).toBeNull();
+    expect(ws.tabs.some((t) => t.id === welcomeId)).toBe(false);
+  });
+
   it("clean tabs close without asking", () => {
     const ws = useWorkspaceStore();
     const dlg = useConfirmStore();

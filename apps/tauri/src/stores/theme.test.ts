@@ -219,6 +219,22 @@ describe("theme store — selectTheme applies + persists", () => {
     expect(store.selectionError).toContain("Include outside themes root");
   });
 
+  /// #2471: a theme path with no directory above it (relative "dark_plus.json")
+  /// roots the include chain at the cwd — the old derivation made the FILE
+  /// itself the root, so every same-directory include fell outside it.
+  it("a root-level theme path still resolves its own include (#2471)", async () => {
+    vi.mocked(themesRead).mockImplementation(fixtureReader());
+    const store = newStore();
+    const result = await store.selectTheme(
+      entry("dark_plus", {
+        format: "vscode",
+        fileName: "dark_plus.json",
+        path: "dark_plus.json",
+      }),
+    );
+    expect(result.ok).toBe(true);
+  });
+
   it("a load failure is the selectionError voice; nothing applies", async () => {
     vi.mocked(themesRead).mockRejectedValue(
       new Error("theme file not found: /themes/gone.json"),
