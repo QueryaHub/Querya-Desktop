@@ -901,15 +901,17 @@ pub fn folders_delete(
 
 /// #2081: the SQL query history IPC — the profiles-store parity of Flutter's
 /// `SqlQueryHistoryRepository` (LocalDb `sql_query_history`). The favorites
-/// stretch rides the same table as the `pinned` flag; the cap lives in the
-/// store ([crate::profiles::store::K_SQL_HISTORY_CAP]).
+/// stretch rides the same table as the `pinned` flag; `cap` (#2039) carries
+/// the `historyMax` preference, `None` falls back to the store's
+/// [crate::profiles::store::K_SQL_HISTORY_CAP].
 #[tauri::command]
 pub fn history_record(
     connection_id: String,
     sql_text: String,
+    cap: Option<i64>,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.record_sql_history(&connection_id, &sql_text)
+    store.record_sql_history(&connection_id, &sql_text, cap)
 }
 
 #[tauri::command]
@@ -2138,10 +2140,15 @@ pub fn erd_layout_write(
 /// `querya-sqlx` runtime via `connection::runtime::block_on`, and rusqlite is
 /// plain sync, so nothing nests the same runtime.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // #2039: timeout_secs joined the limit/confirm/options set
 pub async fn db_execute_query(
     id: ConnectionId,
     sql: String,
     limit: Option<u32>,
+    // #2039: the per-driver statement budget from the preferences —
+    // `Some(secs)`; the UI sends `0` for its "No limit" option. Absent
+    // (MCP and friends) → the global default (#2022).
+    timeout_secs: Option<u64>,
     confirmed: Option<bool>,
     // #2109: the selected object's id — a db-scoped PG id routes the
     // stream to that database's pool (table previews under a
@@ -2164,6 +2171,7 @@ pub async fn db_execute_query(
         &id,
         &sql,
         limit,
+        timeout_secs,
         confirmed,
         false,
         database.as_deref(),
@@ -2285,6 +2293,17 @@ pub fn mcp_regenerate(
     mcp: State<'_, crate::mcp::McpController>,
 ) -> Result<crate::mcp::McpStatus, crate::mcp::McpError> {
     crate::connection::runtime::block_on(mcp.regenerate_async())
+}
+
+/// Persist the GUI's `mcpSharedIds` preference under the headless MCP's
+/// `mcp_read_connection_ids` key (#2039) — the headless process reads it
+/// on its own startup.
+#[tauri::command]
+pub fn mcp_set_shared_ids(
+    ids: Vec<String>,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.set_mcp_shared_ids(&ids)
 }
 
 /// The newest MCP tool calls, newest first (#2098).

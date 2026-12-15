@@ -22,6 +22,16 @@ vi.mock("../api/queryHistory", () => ({
   SQL_HISTORY_LIMIT: 100,
 }));
 
+// #2039: the dialog reads the `historyMax` preference, whose store
+// touches localStorage at load — stub it like the other component tests.
+const mem = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+};
+
 const ENTRIES: SqlHistoryEntry[] = [
   {
     id: 2,
@@ -70,7 +80,8 @@ describe("SqlQueryHistoryDialog (#2081)", () => {
   it("loads the connection's rows — favorites section first", async () => {
     const w = mountDialog();
     await flushPromises();
-    expect(historyList).toHaveBeenCalledWith("conn1");
+    // #2039: the `historyMax` preference (default 200) bounds the list.
+    expect(historyList).toHaveBeenCalledWith("conn1", 200);
     expect(w.get("[data-testid='history-favorites']").text()).toContain(
       "SELECT 2",
     );
