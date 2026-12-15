@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 10;
+const SCHEMA_VERSION: i32 = 11;
 
 /// The `app_settings` key holding the recent-connection id list — the
 /// Flutter `AppSettingsKeys.recentConnectionIds` parity (#2108).
@@ -342,6 +342,27 @@ impl From<std::io::Error> for ProfileStoreError {
 
 /// Rows kept in `mcp_activity` — Flutter `kMcpActivityCap` parity.
 pub const K_MCP_ACTIVITY_CAP: i64 = 200;
+
+/// Unpinned rows kept per connection in `sql_query_history` — Flutter
+/// `kDefaultSqlHistoryCap` parity (#2081).
+pub const K_SQL_HISTORY_CAP: i64 = 100;
+
+/// One SQL history row (#2081) — the Flutter `sql_query_history` /
+/// `SqlQueryHistoryEntry` parity, per connection. The favorites stretch
+/// rides the same table: `pinned` rows survive the cap's pruning.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SqlHistoryEntry {
+    pub id: i64,
+    pub connection_id: String,
+    pub sql_text: String,
+    /// UTC ISO-8601.
+    pub recorded_at: String,
+    pub pinned: bool,
+}
+
+fn now_utc_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
 
 /// One tool call made by an MCP client (#2098) — Flutter `McpActivityEntry`
 /// (local_db_models.dart:48) parity. The connection name is a snapshot,
@@ -872,6 +893,91 @@ impl ProfileStore {
         Ok(n > 0)
     }
 
+    /// Appends one executed SQL statement for the connection and keeps the
+    /// newest [K_SQL_HISTORY_CAP] unpinned rows (#2081 — Flutter
+    /// `recordSqlQueryHistory` parity; the bucket here is the connection,
+    /// Tauri SQL runs have no per-tab database). Pinned (favorite) rows
+    /// survive the prune. Blank text is skipped like Flutter's trim guard.
+    pub fn record_sql_history(
+        &self,
+        connection_id: &str,
+        sql_text: &str,
+    ) -> Result<(), ProfileStoreError> {
+        let sql = sql_text.trim();
+        if sql.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO sql_query_history (connection_id, sql_text, recorded_at)
+             VALUES (?1, ?2, ?3)",
+            params![connection_id, sql, now_utc_iso()],
+        )?;
+        conn.execute(
+            "DELETE FROM sql_query_history
+             WHERE connection_id = ?1 AND pinned = 0 AND id NOT IN (
+                SELECT id FROM sql_query_history
+                WHERE connection_id = ?1 AND pinned = 0
+                ORDER BY id DESC LIMIT ?2
+             )",
+            params![connection_id, K_SQL_HISTORY_CAP],
+        )?;
+        Ok(())
+    }
+
+    /// The connection's history, pinned rows first then newest first
+    /// (#2081 — Flutter `listSqlQueryHistory` parity).
+    pub fn list_sql_history(
+        &self,
+        connection_id: &str,
+        limit: i64,
+    ) -> Result<Vec<SqlHistoryEntry>, ProfileStoreError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, connection_id, sql_text, recorded_at, pinned
+             FROM sql_query_history
+             WHERE connection_id = ?1
+             ORDER BY pinned DESC, id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![connection_id, limit], |row| {
+            Ok(SqlHistoryEntry {
+                id: row.get(0)?,
+                connection_id: row.get(1)?,
+                sql_text: row.get(2)?,
+                recorded_at: row.get(3)?,
+                pinned: row.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Drops every history row of the connection (#2081 — the dialog's
+    /// Clear; Flutter `clearSqlQueryHistoryForConnection` parity). The FK
+    /// cascade handles connection deletes.
+    pub fn clear_sql_history(&self, connection_id: &str) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM sql_query_history WHERE connection_id = ?1",
+            params![connection_id],
+        )?;
+        Ok(())
+    }
+
+    /// Pin/unpin one row — the favorites stretch (#2081). A miss is a no-op.
+    pub fn set_sql_history_pinned(&self, id: i64, pinned: bool) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE sql_query_history SET pinned = ?2 WHERE id = ?1",
+            params![id, pinned],
+        )?;
+        Ok(())
+    }
+
     /// The persisted recent-connection ids, newest first (#2108 — the
     /// Flutter `getRecentConnectionIds` parity). A corrupt or unset value
     /// reads as empty instead of erroring, like `app_setting`.
@@ -1076,6 +1182,17 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
              CREATE TABLE IF NOT EXISTS app_settings (
                 key TEXT PRIMARY KEY NOT NULL,
                 value TEXT NOT NULL
+             );
+             -- #2081: the SQL query history (the same DDL as the v11 gate —
+             -- fresh-database rule; flutter `sql_query_history` parity with
+             -- TEXT connection ids and the favorites `pinned` flag).
+             CREATE TABLE IF NOT EXISTS sql_query_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                connection_id TEXT NOT NULL
+                  REFERENCES connections(id) ON DELETE CASCADE,
+                sql_text TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0
              );",
         )?;
         conn.execute(
@@ -1286,6 +1403,25 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![10],
+        )?;
+    }
+
+    if current < 11 {
+        // #2081: the SQL query history table. Same self-heal idempotence as
+        // the v7 gate — CREATE TABLE IF NOT EXISTS.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sql_query_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                connection_id TEXT NOT NULL
+                  REFERENCES connections(id) ON DELETE CASCADE,
+                sql_text TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0
+             );",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![11],
         )?;
     }
     Ok(())
@@ -1875,6 +2011,73 @@ mod tests {
 
         store.clear_mcp_activity().unwrap();
         assert!(store.list_mcp_activity(50).unwrap().is_empty());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2081: `sql_query_history` — record/list is per connection, newest
+    /// first; the cap trims only the oldest unpinned rows of THAT bucket;
+    /// pinned rows survive; clear empties; the connection delete cascades.
+    #[test]
+    fn sql_history_round_trip_per_connection_and_cap() {
+        let (store, path) = temp_store();
+        let a = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        let b = ConnectionProfile::new_sqlite("analytics", "/tmp/analytics.db");
+        store.upsert(&a).unwrap();
+        store.upsert(&b).unwrap();
+
+        store.record_sql_history(&a.id, "SELECT 1").unwrap();
+        store.record_sql_history(&a.id, "  ").unwrap(); // the trim guard
+        store.record_sql_history(&b.id, "SELECT 2").unwrap();
+
+        // Per connection, newest first, the text trimmed as stored.
+        let list_a = store.list_sql_history(&a.id, 50).unwrap();
+        assert_eq!(list_a.len(), 1);
+        assert_eq!(list_a[0].sql_text, "SELECT 1");
+        assert_eq!(list_a[0].connection_id, a.id);
+        assert!(!list_a[0].recorded_at.is_empty());
+        assert!(!list_a[0].pinned);
+        assert_eq!(store.list_sql_history(&b.id, 50).unwrap().len(), 1);
+
+        // The cap: the newest unpinned rows of the bucket survive.
+        for i in 0..(K_SQL_HISTORY_CAP + 20) {
+            store.record_sql_history(&a.id, &format!("SELECT {i}")).unwrap();
+        }
+        let list = store.list_sql_history(&a.id, 1000).unwrap();
+        assert_eq!(list.len() as i64, K_SQL_HISTORY_CAP);
+        assert_eq!(list[0].sql_text, format!("SELECT {}", K_SQL_HISTORY_CAP + 19));
+        // The other connection's bucket is untouched by a's prune.
+        assert_eq!(store.list_sql_history(&b.id, 50).unwrap().len(), 1);
+
+        // The favorites stretch: pin the bucket's oldest row, then force
+        // prunes — the pinned row survives and leads the list.
+        let oldest_id = store.list_sql_history(&a.id, 1000).unwrap()
+            [list.len() - 1]
+            .id;
+        store.set_sql_history_pinned(oldest_id, true).unwrap();
+        store.record_sql_history(&a.id, "SELECT keep").unwrap();
+        store.record_sql_history(&a.id, &"SELECT x".repeat(80)).unwrap(); // force prunes
+        let list = store.list_sql_history(&a.id, 1000).unwrap();
+        assert_eq!(list[0].id, oldest_id);
+        assert!(list[0].pinned);
+        assert!(list.iter().any(|e| e.sql_text == "SELECT keep"));
+        // Unpinning returns the row to the trim path — one more overflow
+        // prune evicts it (it is the oldest unpinned row).
+        store.set_sql_history_pinned(oldest_id, false).unwrap();
+        store.record_sql_history(&a.id, "SELECT y").unwrap();
+        assert!(!store
+            .list_sql_history(&a.id, 1000)
+            .unwrap()
+            .iter()
+            .any(|e| e.id == oldest_id));
+
+        store.clear_sql_history(&a.id).unwrap();
+        assert!(store.list_sql_history(&a.id, 50).unwrap().is_empty());
+        assert_eq!(store.list_sql_history(&b.id, 50).unwrap().len(), 1);
+
+        // The rows ride the connection's delete.
+        store.delete(&a.id).unwrap();
+        assert_eq!(store.list_sql_history(&b.id, 50).unwrap().len(), 1);
 
         let _ = std::fs::remove_file(&path);
     }

@@ -10,7 +10,9 @@ use crate::connection::{
     RedisScanPageWithMetas, RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind,
     SqlObjectNode, SqliteOverview, TableSchema, Ttl,
 };
-use crate::profiles::{ConnectionProfile, Folder, ProfileStore, ProfileStoreError};
+use crate::profiles::{
+    ConnectionProfile, Folder, ProfileStore, ProfileStoreError, SqlHistoryEntry,
+};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
 use crate::staging::{
     apply_staging_request, preview_staging_request, ApplyResult, StagingApplyRequest,
@@ -893,6 +895,45 @@ pub fn folders_delete(
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<bool, ProfileStoreError> {
     store.delete_folder(&id)
+}
+
+/// #2081: the SQL query history IPC — the profiles-store parity of Flutter's
+/// `SqlQueryHistoryRepository` (LocalDb `sql_query_history`). The favorites
+/// stretch rides the same table as the `pinned` flag; the cap lives in the
+/// store ([crate::profiles::store::K_SQL_HISTORY_CAP]).
+#[tauri::command]
+pub fn history_record(
+    connection_id: String,
+    sql_text: String,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.record_sql_history(&connection_id, &sql_text)
+}
+
+#[tauri::command]
+pub fn history_list(
+    connection_id: String,
+    limit: i64,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<Vec<SqlHistoryEntry>, ProfileStoreError> {
+    store.list_sql_history(&connection_id, limit)
+}
+
+#[tauri::command]
+pub fn history_clear(
+    connection_id: String,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.clear_sql_history(&connection_id)
+}
+
+#[tauri::command]
+pub fn history_set_pinned(
+    id: i64,
+    pinned: bool,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<(), ProfileStoreError> {
+    store.set_sql_history_pinned(id, pinned)
 }
 
 /// #2108: the persisted recents — the newest-first id list the hero's
