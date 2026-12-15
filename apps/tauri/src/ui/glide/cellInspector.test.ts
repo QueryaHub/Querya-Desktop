@@ -36,6 +36,9 @@ describe("detectCellKind (#2086)", () => {
     expect(detectCellKind("abc")).toBe("text");
     // All-digit hex without a prefix stays text (a plain number cell).
     expect(detectCellKind("12345678")).toBe("text");
+    // Short word-shaped hex without a prefix stays text.
+    expect(detectCellKind("cafe")).toBe("text");
+    expect(detectCellKind("deadbeef")).toBe("binary");
   });
 });
 
@@ -76,6 +79,13 @@ describe("formatXml (#2086)", () => {
 
   it("leaves already-flat single elements as they are", () => {
     expect(formatXml("<a/>")).toBe("<a/>");
+  });
+
+  it("keeps depth correct when a comment precedes the closing tag", () => {
+    expect(formatXml('<r><a><!-- c -->t</a><b/></r>')).toBe(
+      ['<r>', '  <a>', '    <!-- c -->', '    t', '  </a>', '  <b/>', "</r>"]
+        .join("\n"),
+    );
   });
 });
 

@@ -27,9 +27,10 @@ export function looksLikeXml(text: string): boolean {
 
 /** Flutter `_isHex` — an even-length hex string, optionally `\x`/`0x`
  * prefixed and space-separated (the Postgres bytea text form). shortcut:
- * unlike Flutter's button-only `_isHex`, the automatic kind detection also
- * demands a hex letter (a-f) or an explicit prefix, so a plain all-digit cell
- * ("12345678") stays text instead of getting a byte preview. */
+ * unlike Flutter's button-only `_isHex`, the automatic kind detection
+ * demands a stronger binary signal — a hex letter (a-f) AND (a prefix,
+ * whitespace-separated pairs, or ≥8 hex chars) — so short word-shaped cells
+ * ("cafe", "beef") and all-digit cells ("12345678") stay text. */
 export function looksLikeHex(text: string): boolean {
   const t = text.trim();
   if (t.length < 4) return false;
@@ -43,7 +44,8 @@ export function looksLikeHex(text: string): boolean {
   const clean = hex.replace(/\s+/g, "");
   if (clean.length === 0 || clean.length % 2 !== 0) return false;
   if (!HEX_BODY.test(clean)) return false;
-  return prefixed || /[a-fA-F]/.test(clean);
+  if (!/[a-fA-F]/.test(clean)) return false;
+  return prefixed || /\s/.test(t) || clean.length >= 8;
 }
 
 /** Flutter `_detectKind` + `_isHex`: json > xml > binary > text. */
@@ -77,12 +79,29 @@ export function minifyJson(text: string): string {
   }
 }
 
+const OPEN_TAG = /^<([^\s/>]+)/;
+
+function isOpenTag(token: string): boolean {
+  return (
+    token.startsWith("<") &&
+    !token.startsWith("</") &&
+    !token.startsWith("<?") &&
+    !token.startsWith("<!") &&
+    !token.endsWith("/>")
+  );
+}
+
+function tagName(token: string): string {
+  return OPEN_TAG.exec(token)?.[1] ?? "";
+}
+
 /**
  * Indent XML one level per element. Flutter `XmlHtmlFormatter.format` is a
  * full port; the inspector only needs the preview, so a token walk over the
- * tag stream is enough — declarations, comments and CDATA stay at depth 0.
- * shortcut: text nodes keep their inline whitespace; a byte-exact formatter
- * port only if users edit XML here.
+ * tag stream is enough — declarations, comments and CDATA keep their own
+ * depth. shortcut: only the exact `open + text + matching close` triple is
+ * kept inline (`<a>text</a>` stays one line); a byte-exact formatter port
+ * only if users edit XML here.
  */
 export function formatXml(xml: string): string {
   const raw = xml
@@ -90,36 +109,31 @@ export function formatXml(xml: string): string {
     .split(/(?<=>)|(?=<)/)
     .map((t) => t.trim())
     .filter((t) => t.length > 0);
-  // Keep short text inline: `<a>text</a>` stays one line instead of three.
-  const tokens: string[] = [];
+  const lines: string[] = [];
+  let depth = 0;
   for (let i = 0; i < raw.length; i++) {
     const t = raw[i];
-    const next = raw[i + 1];
-    if (!t.startsWith("<") && tokens.length > 0 && next?.startsWith("</")) {
-      tokens[tokens.length - 1] += t + next;
-      i++;
-    } else {
-      tokens.push(t);
-    }
-  }
-  let depth = 0;
-  const lines: string[] = [];
-  for (const token of tokens) {
-    if (token.startsWith("</")) {
+    const pad = "  ".repeat(depth);
+    if (isOpenTag(t)) {
+      // Inline element: `<a>text</a>` — merge only the exact triple.
+      const text = raw[i + 1];
+      const close = raw[i + 2];
+      if (
+        text !== undefined &&
+        !text.startsWith("<") &&
+        close === `</${tagName(t)}>`
+      ) {
+        lines.push(pad + t + text + close);
+        i += 2;
+        continue;
+      }
+      lines.push(pad + t);
+      depth += 1;
+    } else if (t.startsWith("</")) {
       depth = Math.max(0, depth - 1);
-      lines.push("  ".repeat(depth) + token);
-    } else if (
-      token.startsWith("<") &&
-      !token.startsWith("<?") &&
-      !token.startsWith("<!") &&
-      !token.endsWith("/>")
-    ) {
-      lines.push("  ".repeat(depth) + token);
-      // An inline element merged with its text (`<a>t</a>`) already carries
-      // its closing tag — depth must not grow.
-      if (!token.includes("</")) depth += 1;
+      lines.push("  ".repeat(depth) + t);
     } else {
-      lines.push("  ".repeat(depth) + token);
+      lines.push(pad + t);
     }
   }
   return lines.join("\n");
