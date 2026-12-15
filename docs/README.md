@@ -11,6 +11,7 @@ Index of Querya Desktop documentation, grouped by audience.
 - [Testing extensions in CI](extension-testing.md) — `querya-ext-tester`, release binaries and the GitHub Action.
 - [Extension manifest](extension-manifest.md) — every field of `manifest.json`, the sandbox policy, what checks it, and how the manifest format is versioned (`manifestVersion`).
 - [Extension registry](extension-registry.md) — from an author's machine to the Marketplace: the template, test databases, the registry's CI and index, and how it follows Querya releases.
+- [Authoring extensions for the Tauri host](extension-tauri-authoring.md) — the wire-method surface, the manifest contract and the spawn expectations on the Tauri port.
 
 ## For contributors
 
