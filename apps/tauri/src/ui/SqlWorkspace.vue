@@ -1,5 +1,11 @@
+<script lang="ts">
+/* Module scope on purpose: the tab that last owned the singleton result
+   surface must survive remounts (#2470 review). */
+let surfaceOwnerTabId: string | null = null;
+</script>
+
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useQueryResultStore } from "../stores/queryResult";
@@ -117,15 +123,30 @@ watch(
    pane. An in-flight run's events die on the generation bump inside reset()
    (#2033's guard). Per-tab result PRESERVATION across switches stays future
    work; this fixes the bleed, not the lifetime. */
-watch(
-  () => activeTab.value?.id,
-  (_id, prevId) => {
-    if (prevId == null) return;
-    query.reset();
-    useShellStatusStore().clear();
-    everHadGrid.value = hasGrid.value;
-  },
-);
+
+/* #2470 review: the handoff must ALSO cover a tab change that happened
+   while this component was UNMOUNTED (the palette's tab commands run from
+   any home tab) — the owner memory lives in the module-scope <script>
+   block (script-setup declarations are per-instance) so it survives the
+   remount gap. The first mount ADOPTS the active tab without resetting:
+   the store may legitimately carry a table view's snapshot. */
+function handoffSurface() {
+  surfaceOwnerTabId = activeTab.value?.id ?? null;
+  query.reset();
+  useShellStatusStore().clear();
+  everHadGrid.value = hasGrid.value;
+}
+
+watch(() => activeTab.value?.id, () => handoffSurface());
+
+onMounted(() => {
+  const id = activeTab.value?.id ?? null;
+  if (surfaceOwnerTabId == null) {
+    surfaceOwnerTabId = id; // first mount: adopt, never wipe a snapshot
+    return;
+  }
+  if (surfaceOwnerTabId !== id) handoffSurface();
+});
 
 // Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
 // announces itself as "Showing first N row(s) (result capped)." — the bar
