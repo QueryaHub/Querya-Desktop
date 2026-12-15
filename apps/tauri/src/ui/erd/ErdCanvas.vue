@@ -1075,6 +1075,9 @@ const actions = createErdActions({
     new Map(
       Object.entries(collectPositions()).map(([id, p]) => [id, { ...p }]),
     ),
+  getGroups: () => editor.groups,
+  getFrameGroups: () => editor.allGroups(props.schema),
+  getNotes: () => editor.notes,
   captureCanvas: async () => {
     const el = flowHost.value;
     if (el == null) return null;
