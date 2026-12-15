@@ -351,6 +351,11 @@ const resultSummary = computed(() =>
   height: 100%;
   min-height: 0;
   display: grid;
+  /* Collapse contract (#2636): the editor/detail pair is the app's one
+     master-detail axis — STACKED by rows, with 140/120px floors so both
+     panes survive any window height. The width ladder (--q-bp-*) owns
+     the column collapses: sidebar overlay (App.vue), chip and driver
+     grids (ConnectionHome, NewConnectionDialog). */
   grid-template-rows: auto minmax(140px, 42%) minmax(120px, 1fr);
   gap: 0;
 }

@@ -867,15 +867,19 @@ h1 {
   gap: 12px;
 }
 
-/* #2583: container queries on .overview — the chips live in the content
-   pane, so a 900px window with an open sidebar is NOT a wide pane. */
+/* #2583/#2636: container queries on .overview — the chips live in the
+   content pane, so a 900px window with an open sidebar is NOT a wide
+   pane. The literals are --q-bp-medium / --q-bp-compact scale steps
+   (breakpoints.test.ts pins them). */
 @container (max-width: 700px) {
+  /* --q-bp-medium */
   .chips {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @container (max-width: 420px) {
+  /* --q-bp-compact */
   .chips {
     grid-template-columns: minmax(0, 1fr);
   }

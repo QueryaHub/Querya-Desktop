@@ -1278,6 +1278,26 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: row;
+  /* Collapse contract (#2636): .body is the container the sidebar and the
+     workspace collapse against. A CONTAINER, not a viewport media query:
+     the UI-scale zoom on .app-frame shrinks the layout width while the
+     viewport stays 900px, and only container size sees it. */
+  position: relative;
+  container: app-body / inline-size;
+}
+
+/* Below --q-bp-wide (900px — the scale step AND the window minimum) the
+   sidebar OVERLAYS the workspace instead of squeezing it: a 500px sidebar
+   in a 720px body would leave the pane ~214px. It keeps its inline width,
+   the SplitHandle and its .q-glass-bar material — narrow reads as the
+   same surface (#2612 parity). */
+@container app-body (width < 900px) {
+  .body > .connections {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 30;
+  }
 }
 
 .workspace {

@@ -27,6 +27,20 @@
   /* Sidebar widths are owned by stores/shell.ts (SIDEBAR_*); this is the
    * CSS floor ConnectionsPanel clamps to (#2058). */
   --q-sidebar-min: 180px;
+  /* Breakpoint scale (#2636) — the app's one width ladder. compact =
+     very narrow pane (chips single-column), narrow = dialogs stack
+     (filter fields one per row), medium = two-column panes, wide = full
+     layout AND the window minimum (tauri.conf.json minWidth — pinned to
+     this scale by breakpoints.test.ts, together with every @media/
+     @container width literal in src). At-rule preludes cannot take
+     var(), so the CSS queries carry these exact literals; the tokens
+     are the single source of truth the gate enforces against. The
+     tree-width handle end of the contract: SplitHandle + the
+     SIDEBAR_MIN/MAX clamps (stores/shell.ts) floor at --q-sidebar-min. */
+  --q-bp-compact: 420px;
+  --q-bp-narrow: 520px;
+  --q-bp-medium: 700px;
+  --q-bp-wide: 900px;
   /* Border & line scale (#2635) — one intensity scale over the per-theme
      --q-border for every rule, guide and control outline. Retires the
      scattered color-mix alphas (15–80%) and the #2063 0.22/0.28 pair;
