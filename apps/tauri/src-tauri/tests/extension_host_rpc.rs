@@ -1,10 +1,11 @@
 //! Echo extension round-trip against the NDJSON JSON-RPC host (#1903).
 
 use querya_desktop_tauri_lib::extensions::rpc::JsonRpcStdioClient;
-use querya_desktop_tauri_lib::{
-    ConnectionProfile, DriverKind, DriverSessionManager, ExtHostError, ExtensionHost,
-    ExtensionStopOutcome,
-};
+use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome};
+// The driver-session names are used only by the cfg(unix) profiles/ssh
+// tests below — ungated they are unused imports on windows (-D warnings).
+#[cfg(unix)]
+use querya_desktop_tauri_lib::{ConnectionProfile, DriverKind, DriverSessionManager};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -295,51 +296,158 @@ async fn crashed_child_is_evicted_and_still_reports() {
     );
 }
 
-/// #2299: stop() kills the GRANDCHILDREN — the sleeper inherits the pipes,
-/// so only the group kill (kill(-pgid)) releases them; the sweep also runs
+/// #2299 → #2380: stop() kills the GRANDCHILDREN — the sleeper inherits
+/// the pipes, so only the group kill releases them; the sweep also runs
 /// after a clean exit so a departed child cannot orphan its offspring.
+/// unix proves it with kill(-pgid) (the sleeper is found as a descendant
+/// — bwrap may re-group); Windows proves it with the session's Job
+/// Object (TerminateJobObject at the reap). The OUTCOME — the grandchild
+/// dies with the session — is what's tested.
 #[tokio::test]
-#[cfg(unix)]
 async fn stop_kills_the_grandchildren() {
+    let pid_file = std::env::temp_dir().join(format!("querya-sleeper-{}.pid", std::process::id()));
+    let _ = std::fs::remove_file(&pid_file);
+    // Windows: the child writes the grandchild's pid — under direct launch
+    // (no PID namespace) the host sees the same pid.
+    #[cfg(windows)]
+    let args = vec![
+        "--sleeper".to_string(),
+        "--sleeper-pid".into(),
+        pid_file.display().to_string(),
+    ];
+    #[cfg(not(windows))]
+    let args = vec!["--sleeper".to_string()];
     let host = ExtensionHost::new();
     host.start(
         "sleeper-1".into(),
         echo_bin(),
-        vec!["--sleeper".into()],
+        args,
         json!({ "extensionId": "echo" }),
     )
     .await
     .expect("start");
-    // The child's pid anchors the process tree. The sandbox may give the
-    // child a PID namespace AND a new group (bwrap re-groups its plugin),
-    // so the sleeper is found as a DESCENDANT of the child — not by a pid
-    // the child wrote for itself, not by group membership.
-    let child = host.child_pid("sleeper-1").await.expect("child pid");
-    // A `sleep` binary is common on a desktop — the sleeper is the one
-    // descending from the child. Under bwrap the group kill alone does not
-    // carry the grandchildren (they live in bwrap's re-grouped tree); the
-    // die-with-parent chain does. The OUTCOME — the grandchild dies with
-    // the session — is what's tested.
-    let sleeper = group_members()
-        .into_iter()
-        .find(|pid| comm_of(*pid) == "sleep" && is_descendant_of(*pid, child))
-        .expect("the sleep grandchild descends from the child");
+
+    // Find the sleeper:
+    // unix — the child's pid anchors the process tree. The sandbox may
+    // give the child a PID namespace AND a new group (bwrap re-groups its
+    // plugin), so the sleeper is found as a DESCENDANT of the child — not
+    // by a pid the child wrote for itself, not by group membership. Under
+    // bwrap the group kill alone does not carry the grandchildren (they
+    // live in bwrap's re-grouped tree); the die-with-parent chain does.
+    // windows — the pid file IS the answer (see above).
+    #[cfg(unix)]
+    let sleeper = {
+        let child = host.child_pid("sleeper-1").await.expect("child pid");
+        // A `sleep` binary is common on a desktop — the sleeper is the
+        // one descending from the child.
+        group_members()
+            .into_iter()
+            .find(|pid| comm_of(*pid) == "sleep" && is_descendant_of(*pid, child))
+            .expect("the sleep grandchild descends from the child")
+    };
+    #[cfg(windows)]
+    let sleeper = {
+        let mut pid = None;
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                if let Ok(p) = text.trim().parse::<u32>() {
+                    pid = Some(p);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        pid.expect("the child wrote the sleeper's pid")
+    };
 
     // Echo answers shutdown and exits cleanly; the sleeper must die with
-    // it (group sweep + die-with-parent chain).
+    // it (group sweep + die-with-parent chain / job terminate).
     let outcome = host.stop("sleeper-1").await.expect("stop");
     assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
 
-    // SIGKILL + reparent-reap is async — poll briefly for the corpse.
+    // The corpse check: unix — the /proc entry; windows — the OpenProcess
+    // probe (#2380). SIGKILL / TerminateJobObject + the reap are async —
+    // poll briefly.
+    #[cfg(windows)]
+    let alive = |pid: u32| querya_desktop_tauri_lib::extensions::job::pid_alive(pid);
+    #[cfg(not(windows))]
+    let alive = |pid: u32| std::path::Path::new(&format!("/proc/{pid}")).exists();
     let mut gone = false;
-    for _ in 0..20 {
-        if !std::path::Path::new(&format!("/proc/{sleeper}")).exists() {
+    for _ in 0..40 {
+        if !alive(sleeper) {
             gone = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(gone, "the grandchild outlived its session");
+    let _ = std::fs::remove_file(&pid_file);
+}
+
+/// #2380: the app-quit guarantee — closing the job's LAST handle (no
+/// terminate call) takes the whole group down: the child dies with the
+/// job (`child.wait()` returning at all is the proof — echo blocks on
+/// its stdin until something kills it), and the grandchild dies with it
+/// (KILL_ON_JOB_CLOSE, job membership inherited at creation).
+#[cfg(windows)]
+#[tokio::test]
+async fn dropping_the_job_handle_kills_the_group() {
+    use querya_desktop_tauri_lib::extensions::job::{pid_alive, resume_after_assign, ChildJob};
+    use windows::Win32::System::Threading::CREATE_SUSPENDED;
+
+    let pid_file = std::env::temp_dir().join(format!("querya-jobclose-{}.pid", std::process::id()));
+    let _ = std::fs::remove_file(&pid_file);
+    let job = ChildJob::create().expect("job");
+    let mut child = tokio::process::Command::new(echo_bin())
+        .args([
+            "--sleeper".to_string(),
+            "--sleeper-pid".to_string(),
+            pid_file.display().to_string(),
+        ])
+        // stdin stays open (piped, never taken): echo blocks on its RPC
+        // loop until the job kill releases it.
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_SUSPENDED.0)
+        .spawn()
+        .expect("spawn");
+    // The host's spawn_extension dance, verbatim: assign the suspended
+    // child to the job, THEN resume — a suspended child cannot orphan a
+    // grandchild before the assignment.
+    resume_after_assign(&child, &job).expect("assign + resume");
+
+    let mut sleeper = 0u32;
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(&pid_file) {
+            if let Ok(p) = text.trim().parse() {
+                sleeper = p;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_ne!(sleeper, 0, "the child wrote the sleeper's pid");
+    assert!(
+        pid_alive(sleeper),
+        "the grandchild is alive before the drop"
+    );
+
+    // The app-quit moment: the job's last handle closes.
+    drop(job);
+    // The exit code is a formality (KILL_ON_JOB_CLOSE terminates members)
+    // — the child NOT hanging is the proof.
+    let _ = child.wait().await.expect("wait");
+    let mut gone = false;
+    for _ in 0..40 {
+        if !pid_alive(sleeper) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the grandchild outlived the dropped job");
+    let _ = std::fs::remove_file(&pid_file);
 }
 
 /// /proc helpers for the grandchild test: every process' pid, its comm,
@@ -505,6 +613,94 @@ async fn manifest_engine_range_validates_at_start() {
         ExtHostError::Manifest { message } => assert!(message.contains("99.0.0"), "{message}"),
         other => panic!("expected Manifest, got {other:?}"),
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2380 R3: the direct-launch honesty note survives the bounded-ring
+/// eviction — it rides a DEDICATED LiveSession field that `stderr_tail()`
+/// prepends, so a chatty extension flooding the 200-line ring cannot
+/// evict it. The note fires when the manifest declares `network: none`
+/// AND the launch is unwrapped (windows, or linux without user
+/// namespaces); the wrapped launches enforce the policy and carry no
+/// note — the contract is pinned per platform via `wraps_launch()`.
+#[tokio::test]
+async fn unenforced_network_note_survives_ring_eviction() {
+    let dir = std::env::temp_dir().join(format!(
+        "querya-ext-note-{}-{}",
+        std::process::id(),
+        // Unique per run: a stale temp dir would hand the test a
+        // manifest twice.
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(&payload).expect("dirs");
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "manifestVersion": 1,
+            "id": "querya.note-ext",
+            "name": "Note",
+            "version": "0.1.0",
+            "engines": { "querya_desktop": ">=0.1.0" },
+            "sandbox": {
+                "engine": "process",
+                "permissions": { "network": { "mode": "none" } },
+            },
+        })
+        .to_string(),
+    )
+    .expect("manifest");
+    // The exe sits one level under the manifest (packaged layout).
+    let exe = payload.join("querya-ext-echo");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(echo_bin(), &exe).expect("symlink");
+    #[cfg(not(unix))]
+    std::fs::copy(echo_bin(), &exe).expect("copy");
+
+    let host = ExtensionHost::new();
+    host.start(
+        "note-1".into(),
+        exe,
+        vec!["--flood-stderr".into()],
+        json!({ "extensionId": "echo" }),
+    )
+    .await
+    .expect("start");
+
+    // The 5000-line flood rolls the 200-line ring — wait for the bound
+    // so the eviction scenario is live before asserting.
+    let mut tail = Vec::new();
+    for _ in 0..100 {
+        tail = host.stderr_tail("note-1").await;
+        if tail.len() >= 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        tail.len() >= 200,
+        "the ring filled — the eviction scenario is live"
+    );
+
+    let wrapped = querya_desktop_tauri_lib::extensions::sandbox::wraps_launch();
+    let has_note = tail.first().is_some_and(|l| l.contains("not enforced"));
+    if wrapped {
+        assert!(
+            !has_note,
+            "the wrapped launch ENFORCES the policy — no note, got {:?}",
+            tail.first()
+        );
+    } else {
+        assert!(
+            has_note,
+            "the note must ride ahead of the flooded ring, got {:?}",
+            tail.first()
+        );
+    }
+    host.stop("note-1").await.expect("stop");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

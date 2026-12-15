@@ -653,10 +653,13 @@ mod tests {
     }
 
     /// Deterministic heavy workload for the timeout/concurrency tests (#2022):
-    /// a recursive CTE counted over millions of rows.
+    /// a recursive CTE counted over millions of rows. 30M, not 3M: the
+    /// windows runner finishes 3M inside the 1s budget, so the timeout
+    /// test's premise (the CTE outlasts the budget) was runner-speed
+    /// dependent — 30M keeps a several-fold margin on every runner.
     const HEAVY_CTE: &str = concat!(
         "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL ",
-        "SELECT x + 1 FROM cnt WHERE x < 3000000) ",
+        "SELECT x + 1 FROM cnt WHERE x < 30000000) ",
         "SELECT count(*) FROM cnt"
     );
 

@@ -1490,9 +1490,12 @@ mod tests {
 
     /// `russh::keys::agent::server::serve` wants a `futures_util::Stream`
     /// of connections — `UnixListener` only implements the accept poll, so
-    /// the test bridges it.
+    /// the test bridges it. tokio's unix types are cfg(unix)-gated (#2380:
+    /// the windows clippy gate found them ungated).
+    #[cfg(unix)]
     struct UnixListenerStream(tokio::net::UnixListener);
 
+    #[cfg(unix)]
     impl futures_util::Stream for UnixListenerStream {
         type Item = std::io::Result<tokio::net::UnixStream>;
         fn poll_next(
