@@ -18,6 +18,16 @@ pub struct ErdColumn {
     pub default_value: Option<String>,
     #[serde(default)]
     pub is_identity: bool,
+    /// The column's comment in the database; None when none (#1279).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// The labels of an enum type, in their order (#1280): PostgreSQL enums
+    /// (also behind a domain) and MySQL `enum(...)` columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enum_values: Vec<String>,
+    /// The base type when the column's type is a PostgreSQL domain (#1280).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain_base: Option<String>,
 }
 
 /// Table (or view) node on the diagram.
@@ -30,6 +40,9 @@ pub struct ErdTable {
     pub columns: Vec<ErdColumn>,
     #[serde(default)]
     pub is_view: bool,
+    /// The table's comment in the database (`COMMENT ON TABLE`) (#1279).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 /// Foreign key edge: `from_table.from_column` → `to_table.to_column`.
@@ -119,6 +132,13 @@ impl ErdSchema {
     }
 }
 
+/// A catalog text cell: empty and SQL NULL mean none — Flutter `_text`,
+/// erd_model.dart:240-244.
+pub(crate) fn non_empty(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty() && v != "NULL")
+}
+
 /// Undirected BFS around `focus` over FK edges (Flutter `ErdCatalog.neighbourhood`).
 pub fn neighbourhood(relations: &[ErdRelation], focus: &str, depth: usize) -> HashSet<String> {
     let mut adjacent: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -191,6 +211,7 @@ mod tests {
                 name: "orders".into(),
                 schema: None,
                 is_view: false,
+                comment: None,
                 columns: vec![
                     ErdColumn {
                         name: "id".into(),
@@ -201,6 +222,9 @@ mod tests {
                         is_unique: false,
                         default_value: None,
                         is_identity: true,
+                        comment: None,
+                        enum_values: Vec::new(),
+                        domain_base: None,
                     },
                     ErdColumn {
                         name: "user_id".into(),
@@ -211,6 +235,9 @@ mod tests {
                         is_unique: false,
                         default_value: None,
                         is_identity: false,
+                        comment: None,
+                        enum_values: Vec::new(),
+                        domain_base: None,
                     },
                 ],
             }],
@@ -245,6 +272,9 @@ mod tests {
             is_unique: false,
             default_value: None,
             is_identity: false,
+            comment: None,
+            enum_values: Vec::new(),
+            domain_base: None,
         };
         let mut schema = ErdSchema {
             tables: vec![
@@ -253,12 +283,14 @@ mod tests {
                     name: "foo".into(),
                     schema: None,
                     is_view: false,
+                    comment: None,
                     columns: vec![col("x", false)],
                 },
                 ErdTable {
                     name: "foo".into(),
                     schema: None,
                     is_view: true,
+                    comment: None,
                     columns: vec![col("x", true)],
                 },
             ],

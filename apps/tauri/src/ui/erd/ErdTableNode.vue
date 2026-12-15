@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { Handle, Position, type NodeProps } from "@vue-flow/core";
 import { QueryaIcon } from "../icons";
 import { chartPalette } from "../../charts/toEchartsOption";
-import { columnBadges, type ErdTableNodeData } from "./layout";
+import { columnBadges, columnTip, type ErdTableNodeData } from "./layout";
 
 const props = defineProps<NodeProps<ErdTableNodeData>>();
 
@@ -56,7 +56,12 @@ function badgeColor(b: string): string {
       <span class="count">{{ table.columns.length }}</span>
     </header>
     <ul v-if="!collapsed" class="cols">
-      <li v-for="col in table.columns" :key="col.name" class="col">
+      <li
+        v-for="col in table.columns"
+        :key="col.name"
+        class="col"
+        :title="columnTip(col)"
+      >
         <Handle
           :id="`in-${col.name}`"
           type="target"
@@ -84,6 +89,14 @@ function badgeColor(b: string): string {
         </span>
         <span class="ctype">
           {{ col.dataType }}{{ col.isNullable ? "?" : "" }}
+          <!-- A commented column carries the notes glyph (the tooltip's
+               `Note:` line is the full text), erd_table_card.dart:255-261. -->
+          <QueryaIcon
+            v-if="col.comment"
+            :size="10"
+            name="erdColumnComment"
+            :style="{ color: 'var(--q-muted-foreground)' }"
+          />
           <span
             v-for="b in columnBadges(col)"
             :key="b"

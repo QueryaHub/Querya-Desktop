@@ -55,6 +55,7 @@ fn load_tables(conn: &Connection) -> ConnectionResult<Vec<ErdTable>> {
             schema: Some("main".into()),
             columns,
             is_view,
+            comment: None,
         });
     }
     Ok(tables)
@@ -103,6 +104,11 @@ fn load_columns(conn: &Connection, table: &str, is_view: bool) -> ConnectionResu
             is_unique,
             default_value: dflt,
             is_identity,
+            // The SQLite catalog carries no comments, enum labels or
+            // domains — NULL columns in Flutter's catalog SQL (parity).
+            comment: None,
+            enum_values: Vec::new(),
+            domain_base: None,
         });
     }
     Ok(columns)
