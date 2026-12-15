@@ -6,8 +6,27 @@ export type McpStatus =
       port: number;
       sessionCount: number;
       endpointPath: string;
+      /** The live handshake token (#2098): the pane shows and copies it. */
+      token: string;
     }
   | { kind: "stopped"; endpointPath: string };
+
+/** One recorded MCP tool call (#2098) — Rust `McpActivityEntry` parity. */
+export type McpActivityEntry = {
+  /** UTC ISO-8601. */
+  recordedAt: string;
+  /** The client's `initialize` clientInfo name (`"unknown"` without it). */
+  client: string;
+  tool: string;
+  connectionId: string | null;
+  connectionName: string | null;
+  sqlText: string | null;
+  rowCount: number | null;
+  durationMs: number;
+  error: string | null;
+  /** The guard rule that refused the call, when one did. */
+  refusalRule: string | null;
+};
 
 /** Typed MCP boundary failures from the Rust `McpError` (#2126). */
 export type McpError =
@@ -30,6 +49,22 @@ export async function mcpStop(): Promise<McpStatus> {
 
 export async function mcpStatus(): Promise<McpStatus> {
   return invoke<McpStatus>("mcp_status");
+}
+
+/** Stop + start the host with a fresh token (#2098, Flutter
+ *  `regenerateToken` parity); connected clients reconnect on next start. */
+export async function mcpRegenerate(): Promise<McpStatus> {
+  return invoke<McpStatus>("mcp_regenerate");
+}
+
+/** The newest MCP tool calls, newest first (#2098). */
+export async function mcpListActivity(limit = 50): Promise<McpActivityEntry[]> {
+  return invoke<McpActivityEntry[]>("mcp_list_activity", { limit });
+}
+
+/** Drop the whole MCP activity log (#2098). */
+export async function mcpClearActivity(): Promise<void> {
+  return invoke("mcp_clear_activity");
 }
 
 /** Best-effort path to the stdio shim next to the desktop binary. */
