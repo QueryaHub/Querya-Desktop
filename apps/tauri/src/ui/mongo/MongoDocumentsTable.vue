@@ -154,7 +154,7 @@ function selectRow(index: number) {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -183,7 +183,7 @@ function selectRow(index: number) {
   font-size: 0.78rem;
   padding: 0.2rem 0.6rem;
   border-radius: 6px;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
   cursor: pointer;

@@ -622,7 +622,7 @@ function settleKids(html: HTMLElement, done: () => void) {
 .spinner {
   width: var(--q-tree-spinner-nested);
   height: var(--q-tree-spinner-nested);
-  border: var(--q-tree-spinner-stroke)  color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border: var(--q-tree-spinner-stroke) solid color-mix(in srgb, var(--q-primary) 35%, transparent);
   border-top-color: var(--q-primary);
   border-radius: 999px;
   animation: tree-spin 0.7s linear infinite;

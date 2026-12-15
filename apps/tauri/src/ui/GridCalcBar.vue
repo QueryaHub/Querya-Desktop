@@ -90,12 +90,7 @@ async function copy(text: string) {
   height: 26px;
   padding: 0 10px;
   background: var(--q-card, var(--q-surface));
-  border-top: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 0.35),
-      transparent
-    );
+  border-top: 1px solid var(--q-border-guide);
 }
 
 .badges {

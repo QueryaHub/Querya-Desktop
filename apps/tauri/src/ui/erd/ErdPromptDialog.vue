@@ -158,7 +158,7 @@ form > h2 {
   font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 6px 10px;
   resize: vertical;

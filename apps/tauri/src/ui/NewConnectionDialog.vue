@@ -1919,7 +1919,7 @@ h2 {
 .filter select {
   height: var(--q-control-h-lg);
   border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;
@@ -2092,7 +2092,7 @@ h2 {
 .form-body label select {
   height: 36px;
   border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;

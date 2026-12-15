@@ -59,7 +59,7 @@ const emit = defineEmits<{ click: [index: number] }>();
   width: 1px;
   align-self: stretch;
   flex: 0 0 auto;
-  background: var(--q-border);
+  background: var(--q-border-hairline);
 }
 
 /* Segments share the group's outline — no per-segment radius or border;

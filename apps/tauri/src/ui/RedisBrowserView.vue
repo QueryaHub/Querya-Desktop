@@ -1787,12 +1787,7 @@ th {
 
 .members li {
   padding: 5px 4px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 50%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-guide);
 }
 
 .idx {

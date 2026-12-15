@@ -1761,7 +1761,7 @@ onUnmounted(() => {
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1843,7 +1843,7 @@ onUnmounted(() => {
 
 .url-install input {
   height: var(--q-control-h-lg);
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
