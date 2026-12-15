@@ -107,14 +107,21 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     );
   }
 
-  function addTab(partial?: Partial<Pick<WorkspaceTab, "title" | "kind">>) {
+  /** `initialSql` seeds a fresh SQL tab's buffer — the Flutter
+   * `addNewTab(initialSql:)` parity (#2081 history dialog's Open in New Tab). */
+  function addTab(
+    partial?: Partial<Pick<WorkspaceTab, "title" | "kind">> & {
+      initialSql?: string;
+    },
+  ) {
     const tab: WorkspaceTab = {
       id: nextId(),
       title: partial?.title ?? `Query ${seq}`,
       kind: partial?.kind ?? "sql",
     };
     tabs.value = [...tabs.value, tab];
-    if (tab.kind === "sql") ensureSql(tab.id);
+    if (tab.kind === "sql")
+      ensureSql(tab.id, partial?.initialSql ?? DEFAULT_SQL);
     activeId.value = tab.id;
     return tab;
   }
