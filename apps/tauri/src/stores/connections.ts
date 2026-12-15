@@ -1198,6 +1198,15 @@ export const useConnectionsStore = defineStore("connections", () => {
     // dialog passes no initiating generation (a fresh row goes live even
     // when a tree click bumped selectGen mid-connect).
     const entry = connectEntryGates(opts.id);
+    // #2448: the deleted-run compensation — remove() landed mid-flight
+    // (the delete epoch moved) and this run's upsert resurrected the
+    // profile of a gone row; the DB keeps no orphan (profiles_delete also
+    // clears the keyring slots). A no-op while the epoch stands.
+    const compensateDeletedRun = async (id: string) => {
+      if ((deleteEpoch.get(id) ?? 0) === entry.epoch) return;
+      await profilesDelete(id).catch(() => undefined);
+      sessionPasswords.delete(id);
+    };
     status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
     // #2103 parity for the edit path: the live session belongs to the
     // pre-edit config — close it so ext_driver_start respawns.
@@ -1225,8 +1234,13 @@ export const useConnectionsStore = defineStore("connections", () => {
           // #2448: the failed EDIT's profile now carries the NEW config —
           // re-materialize the row (disconnected) so the store, the
           // profile and the keyring agree, and the next ensureConnected
-          // retries under it. A row deleted mid-flight stays deleted.
+          // retries under it.
           upsert({ ...rowFromSaved(saved), connected: false });
+        } else {
+          // A deletion landed mid-flight — the row stays deleted and the
+          // profile this run resurrected gets compensated (the same
+          // compensation the gate-closed tail applies).
+          await compensateDeletedRun(saved.id);
         }
         throw err;
       }
@@ -1241,9 +1255,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         // superseded): compensate for the profile this run's upsert may
         // have resurrected after remove() — the store row is gone, and
         // an orphaned profile would outlive the connection.
-        if ((deleteEpoch.get(saved.id) ?? 0) !== entry.epoch) {
-          await profilesDelete(saved.id).catch(() => undefined);
-        }
+        await compensateDeletedRun(saved.id);
         return saved;
       }
       upsert(conn);
