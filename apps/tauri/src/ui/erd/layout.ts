@@ -63,14 +63,41 @@ const HEADER_CHAR_PX = 8.0;
 const NAME_CHAR_PX = 7.0;
 const TYPE_CHAR_PX = 6.3;
 
-/** Short markers after the type — ErdColumn.badges (erd_model.dart:48-53).
- * EN needs enum values, which the Tauri catalog does not carry. */
+/** Short markers after the type — ErdColumn.badges (erd_model.dart:48-53). */
 export function columnBadges(c: ErdColumn): string[] {
   return [
+    ...(c.enumValues && c.enumValues.length > 0 ? ["EN"] : []),
     ...(c.isUnique && !c.isPrimaryKey ? ["UQ"] : []),
     ...(c.isIdentity ? ["AI"] : []),
     ...(c.defaultValue != null && !c.isIdentity ? ["DF"] : []),
   ];
+}
+
+/** At most [cap] enum labels, then how many more — ErdTableCard._enumList,
+ * erd_table_card.dart:82-86. */
+function enumList(values: string[], cap = 12): string {
+  return values.length <= cap
+    ? values.join(", ")
+    : `${values.slice(0, cap).join(", ")} (+${values.length - cap} more)`;
+}
+
+/** Everything a column row knows, one fact a line — the card's tooltip
+ * (ErdTableCard._columnTip, erd_table_card.dart:64-75). */
+export function columnTip(c: ErdColumn): string {
+  return [
+    `${c.name}  ${c.dataType}`,
+    ...(c.isPrimaryKey ? ["Primary key"] : []),
+    ...(c.isForeignKey ? ["Foreign key"] : []),
+    c.isNullable ? "Nullable" : "Not null",
+    ...(c.isUnique && !c.isPrimaryKey ? ["Unique"] : []),
+    ...(c.isIdentity ? ["Generated (identity / auto increment)"] : []),
+    ...(c.defaultValue != null ? [`Default: ${c.defaultValue}`] : []),
+    ...(c.domainBase != null ? [`Domain over ${c.domainBase}`] : []),
+    ...(c.enumValues && c.enumValues.length > 0
+      ? [`Values: ${enumList(c.enumValues)}`]
+      : []),
+    ...(c.comment != null && c.comment !== "" ? [`Note: ${c.comment}`] : []),
+  ].join("\n");
 }
 
 /** Width that shows the table name and every `column  type` row without

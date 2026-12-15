@@ -127,6 +127,55 @@ describe("toDbml", () => {
     expect(richOut).toContain('"code" VARCHAR(8) [not null, unique, default: \'A\']');
   });
 
+  it("writes Enum blocks with the Flutter naming and the comments (#2488)", () => {
+    const out = toDbml({
+      tables: [
+        {
+          name: "orders",
+          comment: "sales orders",
+          columns: [
+            {
+              name: "id",
+              dataType: "INTEGER",
+              isPrimaryKey: true,
+              isForeignKey: false,
+              isNullable: false,
+            },
+            // A PG enum type: the Enum block is named after the plain type.
+            {
+              name: "state",
+              dataType: "order_state",
+              isPrimaryKey: false,
+              isForeignKey: false,
+              isNullable: false,
+              enumValues: ["new", "paid'due"],
+              comment: "order state",
+            },
+            // A MySQL inline enum: the type is no plain word — the column
+            // names the block.
+            {
+              name: "grade",
+              dataType: "enum('a','b')",
+              isPrimaryKey: false,
+              isForeignKey: false,
+              isNullable: false,
+              enumValues: ["a", "b"],
+            },
+          ],
+        },
+      ],
+      relations: [],
+    });
+    expect(out).toContain(`Enum "order_state" {\n  "new"\n  "paid'due"\n}`);
+    expect(out).toContain(`Enum "orders_grade" {\n  "a"\n  "b"\n}`);
+    // The enum column references its block instead of the type text.
+    expect(out).toContain(`"state" "order_state" [not null, note: 'order state']`);
+    expect(out).toContain('"grade" "orders_grade" [not null]');
+    // The table comment is a DBML note setting; the enums come first.
+    expect(out).toContain(`Table "orders" [note: 'sales orders'] {`);
+    expect(out.indexOf("Enum")).toBeLessThan(out.indexOf("Table"));
+  });
+
   it("quotes multi-word types, splits schema.table and writes Refs", () => {
     const out = toDbml({
       tables: [
