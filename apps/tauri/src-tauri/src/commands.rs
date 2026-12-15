@@ -4,10 +4,11 @@ use crate::connection::url_sanitize::{
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MySqlOverview, MysqlObjectDetail,
-    PostgresObjectDetail, PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta,
-    RedisKeyView, RedisScanPage, RedisScanPageWithMetas, SchemaObject, SchemaObjectKind,
-    SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema, Ttl,
+    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoMqlResult, MqlStatement,
+    MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview, RedisDbKeyspace,
+    RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
+    SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview, TableSchema,
+    Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -518,6 +519,25 @@ pub async fn mongo_delete_document(
 ) -> Result<u64, ConnectionError> {
     registry.with_mongo(&id, |s| {
         s.delete_document(&database, &collection, filter_json.as_deref())
+    })
+}
+
+/// #2091: the MQL console's executor — one parsed statement (the webview's
+/// `mqlParser.ts` output, `mongo_query_executor.dart` parity) against
+/// `database`; `default_collection` is the explorer's selection the
+/// statement falls back to.
+#[tauri::command]
+pub async fn mongo_mql_execute(
+    id: ConnectionId,
+    database: String,
+    default_collection: Option<String>,
+    statement_json: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<MongoMqlResult, ConnectionError> {
+    let statement: MqlStatement = serde_json::from_str(&statement_json)
+        .map_err(|e| ConnectionError::invalid_config(format!("invalid MQL statement: {e}")))?;
+    registry.with_mongo(&id, |s| {
+        s.execute_mql(&database, default_collection.as_deref(), &statement)
     })
 }
 
