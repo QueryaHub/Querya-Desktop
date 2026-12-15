@@ -100,6 +100,7 @@ vi.mock("../api/queryHistory", () => ({
 import { flushPromises } from "@vue/test-utils";
 import { dbCancelQuery } from "../api/query";
 import { useQueryResultStore } from "./queryResult";
+import { splitStatements } from "../ui/sqlStatementSplitter";
 import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
 import { useShellStatusStore } from "./shellStatus";
@@ -609,6 +610,86 @@ describe("script execution (#2077)", () => {
   function statusOf() {
     return useShellStatusStore().statusMessage;
   }
+});
+
+/* #2590: the palette's Execute Query routes a multi-statement script
+   through the script loop — the whole text never reaches a one-statement
+   driver. The real `onExecuteQuery` handler is copied here: pg's raw
+   «cannot insert multiple commands into a prepared statement» and rusqlite's
+   silent tail-drop both happen at prepare, which the per-statement stream
+   avoids. */
+function executeQuery(
+  text: string,
+  query: ReturnType<typeof useQueryResultStore>,
+) {
+  const spans = splitStatements(text, /* backslashEscapes */ false);
+  const statements = spans.map((s) => ({
+    sql: text.slice(s.start, s.end),
+    line: s.line,
+  }));
+  if (statements.length <= 1) {
+    void query.run(statements[0]?.sql ?? text);
+    return;
+  }
+  void query.runScript(statements, text);
+}
+
+describe("palette whole-scope routing (#2590)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+    historyCalls.length = 0;
+    gridSchemas.clear();
+  });
+
+  /** Let the run's promise chain reach the next statement (or settle). */
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("multi-text goes to the script loop, not the one-shot prepare", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    // The pre-#2590 failure: the whole text reached pg as ONE prepare.
+    const p = new Promise<void>((resolve) => {
+      executeQuery("SELECT 1;\nSELECT 2;", query);
+      (async () => {
+        streams[0].onEvent({ type: "columns", names: ["A"] });
+        streams[0].onEvent(done(1, 1));
+        streams[0].resolve();
+        await tick();
+        streams[1].onEvent({ type: "columns", names: ["B"] });
+        streams[1].onEvent(done(1, 2));
+        streams[1].resolve();
+        resolve();
+      })();
+    });
+    // Each statement runs alone — the split keeps the drivers happy.
+    await tick();
+    expect(streams.map((s) => s.sql)).toEqual(["SELECT 1", "SELECT 2"]);
+    await p;
+    expect(status.statusMessage).toMatch(/^2 statements · \d+ ms$/);
+    expect(query.error).toBeNull();
+  });
+
+  it("SQLite tail executes — the silent truncation is gone", async () => {
+    const query = useQueryResultStore();
+    executeQuery("INSERT INTO a VALUES (1); INSERT INTO a VALUES (2);", query);
+    streams[0].onEvent(done(0, 1));
+    streams[0].resolve();
+    await tick();
+    expect(streams.map((s) => s.sql)).toEqual([
+      "INSERT INTO a VALUES (1)",
+      "INSERT INTO a VALUES (2)",
+    ]);
+    streams[1].onEvent(done(0, 1));
+    streams[1].resolve();
+  });
+
+  it("single text keeps the one-shot run path", async () => {
+    const query = useQueryResultStore();
+    executeQuery("SELECT 1;", query);
+    expect(streams).toHaveLength(1);
+    expect(streams[0].sql).toBe("SELECT 1");
+  });
 });
 
 describe("query cancellation (#2036)", () => {
