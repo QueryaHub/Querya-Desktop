@@ -92,6 +92,9 @@ function harness(overrides: Partial<ErdActionDeps> = {}) {
     relayout,
     refit,
     fileStem: () => "db-erd",
+    getGroups: () => [],
+    getFrameGroups: () => [],
+    getNotes: () => [],
     ...overrides,
   };
   return { ...createErdActions(deps), relayout, refit, captureCanvas, deps };
@@ -171,6 +174,32 @@ describe("export flows (#2094)", () => {
     expect(String(args.contents)).toContain(
       'Ref: "orders"."user_id" > "users"."id"',
     );
+  });
+
+  it("DBML and SVG carry the document's groups and notes (#2481)", async () => {
+    const groups = [
+      { id: "g1", name: "Core", color: "type1", tables: ["users"] },
+    ];
+    const notes = [
+      { id: "n1", text: "check the FK", x: 0, y: 0, width: 120, height: 60 },
+    ];
+    const h = harness({
+      getGroups: () => groups,
+      getFrameGroups: () => groups,
+      getNotes: () => notes,
+    });
+    await h.run("dbml");
+    const dbml = String(writeCalls()[0]![1].contents);
+    expect(dbml).toContain('TableGroup "Core" {\n  "users"\n}');
+    expect(dbml).toContain(`Note "note_n1" {\n  'check the FK'\n}`);
+
+    vi.mocked(invoke).mockClear();
+    await h.run("svg");
+    const svg = String(writeCalls()[0]![1].contents);
+    expect(svg).toContain('class="erd-group"');
+    expect(svg).toContain(">Core</text>");
+    expect(svg).toContain('class="erd-note"');
+    expect(svg).toContain("check the FK");
   });
 
   it("PNG snapshots the canvas into bytes", async () => {
