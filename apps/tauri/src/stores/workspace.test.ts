@@ -183,3 +183,24 @@ describe("workspace.addTab initialSql (#2510)", () => {
     expect(ws.isDirty(tab.id)).toBe(false); // seeded text counts as saved
   });
 });
+
+describe("workspace tab titles (#2585)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it("unnamed tabs get unique Untitled-N labels", () => {
+    const ws = useWorkspaceStore();
+    const a = ws.addTab();
+    const b = ws.addTab();
+    expect(a.title).toMatch(/^Untitled-\d+$/);
+    expect(b.title).toMatch(/^Untitled-\d+$/);
+    expect(a.title).not.toBe(b.title);
+  });
+
+  it("a blank title falls back to the default label", () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab({ title: "  " });
+    expect(tab.title).toMatch(/^Untitled-\d+$/);
+  });
+});
