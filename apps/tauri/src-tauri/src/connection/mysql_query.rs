@@ -10,7 +10,9 @@ use futures_util::TryStreamExt;
 use rust_decimal::Decimal;
 use serde_json::value::RawValue;
 use sqlx::mysql::{MySqlRow, MySqlTypeInfo, MySqlValueRef};
-use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
+use sqlx::{
+    AssertSqlSafe, Column, Decode, Executor, Row, SqlSafeStr, Statement, TypeInfo, ValueRef,
+};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -62,10 +64,10 @@ pub fn execute_streaming(
         // default, so a pooled connection cannot carry a stale override
         // into a caller that passed `None`.
         let secs = timeout_secs.unwrap_or_else(|| super::query_timeout().as_secs());
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "SET SESSION max_execution_time = {}",
             secs.saturating_mul(1_000)
-        ))
+        )))
         .execute(&mut *conn)
         .await
         .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
@@ -77,13 +79,13 @@ pub fn execute_streaming(
         // query text keeps the cached metadata until the connection
         // recycles — same behaviour as before.
         let stmt = conn
-            .prepare(&sql)
+            .prepare(AssertSqlSafe(sql.as_str()).into_sql_str())
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
 
         let columns = stmt.columns();
         if columns.is_empty() {
-            let result = sqlx::query(&sql)
+            let result = sqlx::query(AssertSqlSafe(sql.as_str()))
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
@@ -116,7 +118,7 @@ pub fn execute_streaming(
             None => None,
         };
 
-        let mut stream = sqlx::query(&sql).fetch(&mut *conn);
+        let mut stream = sqlx::query(AssertSqlSafe(sql.as_str())).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
         let mut buf = String::with_capacity(batch_size * 64);
@@ -143,7 +145,7 @@ pub fn execute_streaming(
                             None => true,
                             Some(cid) => match pool.acquire().await {
                                 Ok(mut cancel_conn) => {
-                                    sqlx::query(&format!("KILL QUERY {cid}"))
+                                    sqlx::query(AssertSqlSafe(format!("KILL QUERY {cid}")))
                                         .execute(&mut *cancel_conn)
                                         .await
                                         .is_ok()

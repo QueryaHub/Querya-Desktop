@@ -11,7 +11,7 @@ use super::object_tree::{
 };
 use super::postgres::PostgresSession;
 use super::runtime;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use std::fmt::Display;
 
 const DRIVER: DriverKind = DriverKind::Postgres;
@@ -463,7 +463,7 @@ impl PostgresObjectTree {
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
-            let rows = sqlx::query(&sql)
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
                 .bind(&schema_owned)
                 .fetch_all(&pool)
                 .await
@@ -502,7 +502,7 @@ impl PostgresObjectTree {
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
-            let rows = sqlx::query(&sql)
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
                 .bind(&schema_owned)
                 .fetch_all(&pool)
                 .await
