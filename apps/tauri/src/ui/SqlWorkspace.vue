@@ -51,6 +51,15 @@ async function onRun() {
   await query.run(text);
 }
 
+/* #2080: the Flutter toolbar's format button (disabled while running) +
+   the editor's Shift+Alt+F emit, both routed through the store action. */
+async function onFormat() {
+  if (running.value) return;
+  const id = nav.selectedConnectionId;
+  const conn = id ? (connections.byId.get(id) ?? null) : null;
+  await workspace.formatActiveSql(conn);
+}
+
 const hasGrid = computed(() => columns.value.length > 0);
 
 /* C63: the result pane unmounted on every re-run (columns clear while the
@@ -95,6 +104,16 @@ const resultSummary = computed(() =>
       >
         {{ running ? "Running…" : "Run" }}
       </button>
+      <button
+        type="button"
+        class="format"
+        data-testid="sql-format"
+        title="Format (Shift+Alt+F)"
+        :disabled="running"
+        @click="onFormat"
+      >
+        Format
+      </button>
       <span class="hint">Parked under Overview · Ctrl/Cmd+Enter</span>
       <span v-if="!hasLiveConnection" class="warn">
         Live SQLite required for Run (Demo uses table Data view)
@@ -106,6 +125,7 @@ const resultSummary = computed(() =>
         v-model="sql"
         :disabled="running"
         @run="onRun"
+        @format="onFormat"
       />
     </div>
     <div class="result-pane" data-testid="sql-result-preview">
@@ -173,6 +193,30 @@ const resultSummary = computed(() =>
 }
 
 .run:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.format {
+  appearance: none;
+  height: var(--q-control-h-sm);
+  padding: 0 12px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+  border-radius: var(--q-radius-control);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.format:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
