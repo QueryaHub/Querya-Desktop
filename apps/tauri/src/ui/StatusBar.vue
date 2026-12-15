@@ -52,7 +52,7 @@ const activeEnvironment = computed(() => {
  * surface, staging @0.1 (the `environmentChromeColor` parity); development
  * and untagged keep the bar as-is. */
 const tintStyle = computed(() => {
-  const tint = environmentChromeTint(activeEnvironment.value, "var(--q-surface)");
+  const tint = environmentChromeTint(activeEnvironment.value, "var(--q-glass-bg)");
   return tint ? { backgroundColor: tint } : {};
 });
 
@@ -81,7 +81,7 @@ const updateChip = computed(() => {
 </script>
 
 <template>
-  <footer class="status-bar" data-testid="status-bar" :style="tintStyle">
+  <footer class="status-bar q-glass-bar" data-testid="status-bar" :style="tintStyle">
     <div class="left">
       <button
         type="button"
@@ -183,7 +183,8 @@ const updateChip = computed(() => {
   justify-content: space-between;
   gap: var(--q-space-3);
   padding: 0 10px;
-  background: var(--q-surface);
+  /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`; the
+     environment tint (#2105) paints over it inline, as on the title bar. */
   border-top: 1px solid
     color-mix(
       in srgb,

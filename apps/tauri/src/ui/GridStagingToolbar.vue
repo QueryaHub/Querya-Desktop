@@ -42,7 +42,7 @@ function onApply() {
 
 <template>
   <div
-    class="staging-bar"
+    class="staging-bar q-glass-bar"
     data-testid="grid-staging-toolbar"
     :data-dirty="isDirty ? 'true' : 'false'"
   >
@@ -131,7 +131,7 @@ function onApply() {
   height: 38px;
   padding: 0 8px 0 6px;
   flex-shrink: 0;
-  background: var(--q-sidebar-bg);
+  /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
   border-bottom: 1px solid
     color-mix(
       in srgb,

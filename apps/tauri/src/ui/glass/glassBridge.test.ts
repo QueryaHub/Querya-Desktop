@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { glassSettings } from "@bitoflab/liquid-glass-core";
+import { nextTick, ref } from "vue";
+import type { QueryaMotionLevel } from "../../motion/types";
 import {
+  bindGlassMotionBridge,
   effectiveGlassTheme,
   frostForMotionLevel,
   GLASS_FROST_FULL,
   readTokenColor,
+  subscribeGlassTheme,
 } from "./glassBridge";
 
 // matchMedia stub — the SqlEditor.test.ts / PreferencesDialog.test.ts
@@ -63,6 +68,45 @@ describe("frostForMotionLevel", () => {
     expect(frostForMotionLevel("full")).toBe(GLASS_FROST_FULL);
     expect(frostForMotionLevel("reduced")).toBe(0);
     expect(frostForMotionLevel("off")).toBe(0);
+  });
+});
+
+describe("bindGlassMotionBridge (#2612 wave 1)", () => {
+  afterEach(() => {
+    glassSettings.frost = GLASS_FROST_FULL;
+  });
+
+  it("keeps the sink on the motion level: Full → default, Reduced/Off → 0", async () => {
+    const level = ref<QueryaMotionLevel>("full");
+    const unbind = bindGlassMotionBridge(level);
+    expect(glassSettings.frost).toBe(GLASS_FROST_FULL);
+
+    level.value = "reduced";
+    await nextTick();
+    expect(glassSettings.frost).toBe(0);
+
+    level.value = "off";
+    await nextTick();
+    expect(glassSettings.frost).toBe(0);
+
+    unbind();
+    level.value = "full";
+    await nextTick();
+    expect(glassSettings.frost).toBe(0); // unwatched — the sink stays
+  });
+});
+
+describe("subscribeGlassTheme (#2612 wave 1)", () => {
+  it("hands the effective theme on data-theme changes", async () => {
+    const seen: string[] = [];
+    const unsub = subscribeGlassTheme((theme) => seen.push(theme));
+    root.setAttribute("data-theme", "dark");
+    // MutationObserver delivers as a microtask — the two-tick yield of
+    // the glide precedent (queryaGlideTheme.test.ts).
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(seen).toEqual(["dark"]);
+    unsub();
   });
 });
 

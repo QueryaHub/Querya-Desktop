@@ -1,11 +1,20 @@
 /**
- * #2593: the glass spike's bridge between @bitoflab/liquid-glass-vue and
+ * #2593: the glass spike's bridge between @bitoflab/liquid-glass and
  * the Querya theme/motion system — the package knows nothing about our
  * `data-theme`/`data-motion` attributes, so every cross it needs lives
  * here (the adoption wave reuses the same helpers).
+ *
+ * #2612 wave 1: the app-level half moved here from the spike —
+ * `bindGlassMotionBridge` keeps `glassSettings.frost` on the motion
+ * setting (Reduced/Off → frost 0), `subscribeGlassTheme` the theme
+ * half. Imports come from `liquid-glass-core` (same modules the vue
+ * entry re-exports) so production code never pulls the package's
+ * 257 kB CSS sheet — that stays in the dev-only spike chunk.
  */
-import { glassSupported } from "@bitoflab/liquid-glass-vue";
+import { glassSettings, glassSupported } from "@bitoflab/liquid-glass-core";
+import { watch, type Ref } from "vue";
 import type { QueryaMotionLevel } from "../../motion/types";
+import { subscribeThemeChanges } from "../glide/queryaGlideTheme";
 
 export type GlassThemeMode = "light" | "dark";
 
@@ -53,4 +62,32 @@ export function readTokenColor(name: string, fallback: string): string {
  * paints its CSS `backdrop-filter` fallback. */
 export function glassLensSupported(): boolean {
   return glassSupported();
+}
+
+/**
+ * #2612 wave 1: the app-level motion bridge — keeps the package's frost
+ * sink on the app's motion level (Full → package default, Reduced/Off → 0,
+ * the glass.css lesson). Called once at boot; returns the unwatch.
+ * shortcut: frost 0 still leaves the shader's 0.55× base blur — a true
+ * blur-0 needs the GlassOptions.blur override (useGlass), same note as
+ * `frostForMotionLevel`.
+ */
+export function bindGlassMotionBridge(level: Ref<QueryaMotionLevel>): () => void {
+  const apply = () => {
+    glassSettings.frost = frostForMotionLevel(level.value);
+  };
+  apply();
+  return watch(level, apply);
+}
+
+/**
+ * #2612 wave 1: the app-level theme bridge — `subscribeThemeChanges`
+ * (data-theme attribute + the OS media query) re-read on every change and
+ * hands the effective light/dark to the callback, so every GlassSurface
+ * consumer wires the same rule instead of re-deriving it.
+ */
+export function subscribeGlassTheme(
+  onChange: (theme: GlassThemeMode) => void,
+): () => void {
+  return subscribeThemeChanges(() => onChange(effectiveGlassTheme()));
 }
