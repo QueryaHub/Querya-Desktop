@@ -414,12 +414,14 @@ You do not need this repository to write a database-driver extension. Start from
   database to the build by itself.
 
 The whole path from the template to the Marketplace is in
-[extension-registry.md](extension-registry.md).
+[extension-registry.md](extension-registry.md); running an extension on the
+Tauri host is [extension-tauri-authoring.md](extension-tauri-authoring.md).
 
 ## Known gaps
 
-- **The registry has no extensions yet**, so the Marketplace tab is empty until
-  authors add records (see [extension-registry.md](extension-registry.md)).
+- **The registry has one record** (`queryahub.clickhouse-driver`) — the
+  Marketplace tab fills in as authors add records (see
+  [extension-registry.md](extension-registry.md)).
 
 ## Troubleshooting
 

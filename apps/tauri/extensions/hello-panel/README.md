@@ -3,11 +3,14 @@
 Minimal Querya extension that speaks NDJSON JSON-RPC over stdio and returns an
 SDUI panel descriptor (`panel.get`) for the Vue host renderer (#1905).
 
+Authoring reference for the Tauri host (wire surface, manifest contract, spawn
+expectations): [docs/extension-tauri-authoring.md](../../../../docs/extension-tauri-authoring.md).
+
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `manifest.json` | Package id `querya.hello-panel`, command `helloPanel.open` |
+| `manifest.json` | Package id `querya.hello-panel`, command `ext.helloPanel.open` |
 | `querya-ext-hello-panel` | Process entry (`main`) — the **tracked** release build of the Cargo bin, see [Tracked-binary contract](#tracked-binary-contract) |
 
 The executable lives in the Tauri crate as `querya-ext-hello-panel` (same package
