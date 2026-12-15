@@ -419,4 +419,26 @@ describe("gridStaging tunnel-death surfacing (#2577)", () => {
     expect(store.applyError).toBeNull();
     expect(conns.byId.get("c1")?.connected).toBe(false);
   });
+
+  it("an edit during the liveness await retires the stale apply error", async () => {
+    applyFails = true;
+    const { store } = dirtyOnTunnelRow();
+    let release: (() => void) | null = null;
+    vi.mocked(sshTunnelList).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([DEAD_TUNNEL]);
+        }),
+    );
+    const p = store.applyChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // #2471's voice: an edit made while the death check is in flight
+    // retires the apply error this run would have painted — the revision
+    // guard skips the paint, the row un-marking still lands.
+    store.setCell(0, 1, "C");
+    release!();
+    expect(await p).toBeNull();
+    expect(store.applyError).toBeNull();
+  });
 });

@@ -222,6 +222,10 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     // surface. A tab switch mid-apply bumps the generation (#2470/#2550),
     // retiring the refresh instead of resurrecting the new tab's grid.
     const gen = useQueryResultStore().generation;
+    /* #2577 review: the retirement fingerprint — the buffer revision at
+       entry, so an edit/revert made while the catch's liveness await is
+       in flight retires the stale error paint (#2471's voice). */
+    const revAtEntry = buf.getRevision();
     try {
       // `captured` — the reviewed apply's gate/action parity (#2087
       // security review): the statements the user edited were generated
@@ -256,8 +260,15 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       );
       // The liveness await can be retired mid-flight — an edit/clear/
       // retarget (#2471/#2550) replaced the state this error belongs to;
-      // the stale voice must not paint over it.
-      if (buffer.value === buf && target.value === t) applyError.value = msg;
+      // the stale voice must not paint over it. The identity checks cover
+      // a replaced buffer/target; the revision covers in-place edits.
+      if (
+        buffer.value === buf &&
+        target.value === t &&
+        buf.getRevision() === revAtEntry
+      ) {
+        applyError.value = msg;
+      }
       return null;
     } finally {
       saving.value = false;
@@ -282,6 +293,8 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     const dlg = useDmlPreviewStore();
     if (dlg.request != null) return null;
     const request = buildApplyRequest(t, buf.toApplySnapshot());
+    // #2577 review: the same retirement fingerprint as applyChanges.
+    const revAtEntry = buf.getRevision();
     let plan: StagingPreview;
     try {
       plan = await dbPreviewStaging(request);
@@ -292,7 +305,13 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
         err,
         t.connectionId,
       );
-      if (buffer.value === buf && target.value === t) applyError.value = msg;
+      if (
+        buffer.value === buf &&
+        target.value === t &&
+        buf.getRevision() === revAtEntry
+      ) {
+        applyError.value = msg;
+      }
       return null;
     }
     let applied: number | null = null;
