@@ -29,7 +29,10 @@
   display: grid;
 }
 
-.shell {
+/* #2583: scoped under .overlay — the bare `.shell` rule leaked onto the
+   main window root (App.vue's `<div class="shell">`), squeezing the whole
+   UI into a 520px card. The card chrome belongs to dialog overlays only. */
+.overlay .shell {
   display: flex;
   flex-direction: column;
   gap: 12px;
