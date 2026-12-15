@@ -18,7 +18,24 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
+
+/// The `app_settings` key holding the recent-connection id list — the
+/// Flutter `AppSettingsKeys.recentConnectionIds` parity (#2108).
+const RECENT_CONNECTION_IDS_KEY: &str = "recent_connection_ids";
+
+/// Flutter `kMaxRecentConnections` — the hero's Recent section cap.
+const MAX_RECENT_CONNECTIONS: usize = 5;
+
+/// One SERVERS folder — the Flutter `folders` table parity (#2108): the
+/// id rides from the frontend (`folder-<uuid>`), the name is unique and
+/// case-sensitive here (the store's duplicate check is case-insensitive).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+}
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -779,6 +796,123 @@ impl ProfileStore {
         Ok(())
     }
 
+    /// All folders in creation order (#2108 — Flutter `getFolders` parity;
+    /// the Tauri store keeps the frontend string ids).
+    pub fn list_folders(&self) -> Result<Vec<Folder>, ProfileStoreError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, sort_order FROM folders ORDER BY sort_order ASC, name ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                sort_order: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Insert or replace one folder (#2108). A new row joins at the end of
+    /// the order; the ON CONFLICT path renames in place. The frontend
+    /// generates the id and owns the duplicate-name check — this only
+    /// validates what the UI could not have caught (the UNIQUE name still
+    /// rejects a case-variant collision).
+    pub fn upsert_folder(&self, id: &str, name: &str) -> Result<(), ProfileStoreError> {
+        if id.trim().is_empty() {
+            return Err(ProfileStoreError::Invalid {
+                message: "folder id is empty".into(),
+            });
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ProfileStoreError::Invalid {
+                message: "folder name is empty".into(),
+            });
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO folders (id, name, sort_order)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM folders))
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name",
+            params![id.trim(), name],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_folder(&self, id: &str) -> Result<bool, ProfileStoreError> {
+        let conn = self.lock()?;
+        let n = conn.execute("DELETE FROM folders WHERE id = ?1", params![id])?;
+        Ok(n > 0)
+    }
+
+    /// The persisted recent-connection ids, newest first (#2108 — the
+    /// Flutter `getRecentConnectionIds` parity). A corrupt or unset value
+    /// reads as empty instead of erroring, like `app_setting`.
+    pub fn recent_connection_ids(&self) -> Result<Vec<String>, ProfileStoreError> {
+        let raw = self.app_setting(RECENT_CONNECTION_IDS_KEY)?;
+        let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw) else {
+            return Ok(Vec::new());
+        };
+        let mut out: Vec<String> = Vec::new();
+        for id in parsed {
+            let id = id.trim().to_owned();
+            if id.is_empty() || out.contains(&id) {
+                continue;
+            }
+            out.push(id);
+            if out.len() >= MAX_RECENT_CONNECTIONS {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Record one connection as the most recently used (#2108 — the
+    /// Flutter `recordRecentConnection` parity): move the id to the front,
+    /// keep the newest five.
+    pub fn record_recent_connection(&self, id: &str) -> Result<(), ProfileStoreError> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(ProfileStoreError::Invalid {
+                message: "connection id is empty".into(),
+            });
+        }
+        let current = self.recent_connection_ids()?;
+        let mut next: Vec<String> = vec![id.to_owned()];
+        next.extend(current.into_iter().filter(|c| c != id));
+        next.truncate(MAX_RECENT_CONNECTIONS);
+        let json = serde_json::to_string(&next).map_err(|e| ProfileStoreError::Io {
+            message: e.to_string(),
+        })?;
+        self.write_app_setting(RECENT_CONNECTION_IDS_KEY, &json)
+    }
+
+    /// Insert or replace one `app_settings` value. The table belongs to the
+    /// fixture seed (#2372), so the write self-creates it — the same
+    /// idempotent shape `headless.rs` seeds with.
+    fn write_app_setting(&self, key: &str, value: &str) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
+             );",
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     fn lock(&self) -> Result<ConnGuard<'_>, ProfileStoreError> {
         let guard = locked(&self.conn)?;
         if guard.is_none() {
@@ -903,6 +1037,19 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 duration_ms INTEGER NOT NULL,
                 error TEXT,
                 refusal_rule TEXT
+             );
+             -- #2108: the SERVERS folders (the same DDL as the v9 gate —
+             -- flutter `folders` table parity, TEXT ids for the frontend's
+             -- `folder-<uuid>` vocabulary) and the settings table the
+             -- recents list rides in (#2372's fixture seeds it too).
+             CREATE TABLE IF NOT EXISTS folders (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL UNIQUE,
+                sort_order INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
              );",
         )?;
         conn.execute(
@@ -1069,6 +1216,27 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![8],
+        )?;
+    }
+
+    if current < 9 {
+        // #2108: the SERVERS folders and the settings table the persisted
+        // recents ride in. Same self-heal idempotence as the v7 gate —
+        // CREATE TABLE IF NOT EXISTS.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS folders (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL UNIQUE,
+                sort_order INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
+             );",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![9],
         )?;
     }
     Ok(())
@@ -1399,6 +1567,105 @@ mod tests {
         // a saved connection stays one word (parity: ConnectionRow).
         let json = serde_json::to_value(got).unwrap();
         assert_eq!(json["driver"], serde_json::json!("clickhouse"));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2108: folders persist in the profiles store — create/list keeps the
+    /// insertion order, a same-id upsert renames in place, and delete removes.
+    #[test]
+    fn folders_persistence_round_trip() {
+        let (store, path) = temp_store();
+        assert!(store.list_folders().unwrap().is_empty());
+
+        let p = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        store.upsert(&p).unwrap();
+
+        store.upsert_folder("folder-a", "Prod").unwrap();
+        store.upsert_folder("folder-b", "Samples").unwrap();
+        let listed = store.list_folders().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "Prod");
+        assert_eq!(listed[1].name, "Samples");
+
+        // Rename in place: the id keeps its slot, the name replaces.
+        store.upsert_folder("folder-a", "Production").unwrap();
+        let listed = store.list_folders().unwrap();
+        assert_eq!(listed[0].name, "Production");
+        assert_eq!(listed[0].id, "folder-a");
+
+        store.delete_folder("folder-a").unwrap();
+        assert!(!store.delete_folder("folder-a").unwrap());
+        assert_eq!(store.list_folders().unwrap().len(), 1);
+
+        // Validation: an empty id or name is rejected, not stored.
+        assert!(matches!(
+            store.upsert_folder(" ", "x"),
+            Err(ProfileStoreError::Invalid { .. })
+        ));
+        assert!(matches!(
+            store.upsert_folder("folder-c", "  "),
+            Err(ProfileStoreError::Invalid { .. })
+        ));
+
+        // The folders survive a reopen of the same file.
+        drop(store);
+        let reopened = ProfileStore::open(&path).unwrap();
+        assert_eq!(reopened.list_folders().unwrap().len(), 1);
+
+        // A pre-v9 database (the gate's own path): roll the version row and
+        // drop the table back — the reopen re-runs the v9 gate and the
+        // connections keep reading.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute("DELETE FROM schema_migrations WHERE version = 9", [])
+                .unwrap();
+            conn.execute("DROP TABLE folders", []).unwrap();
+        }
+        let migrated = ProfileStore::open(&path).unwrap();
+        assert!(migrated.list_folders().unwrap().is_empty());
+        assert_eq!(migrated.list().unwrap().len(), 1);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2108: the recents list persists — record moves an id to the front
+    /// and trims to the newest five (the Flutter `recordRecentConnection`
+    /// parity), and the list survives a reopen.
+    #[test]
+    fn recents_persistence_records_and_trims() {
+        let (store, path) = temp_store();
+        assert!(store.recent_connection_ids().unwrap().is_empty());
+
+        for id in ["c1", "c2", "c3", "c4", "c5", "c6"] {
+            store.record_recent_connection(id).unwrap();
+        }
+        // Newest first, capped at five — c1 fell off.
+        assert_eq!(
+            store.recent_connection_ids().unwrap(),
+            vec!["c6", "c5", "c4", "c3", "c2"]
+        );
+
+        // Re-recording an existing id moves it to the front, no duplicate.
+        store.record_recent_connection("c3").unwrap();
+        assert_eq!(
+            store.recent_connection_ids().unwrap(),
+            vec!["c3", "c6", "c5", "c4", "c2"]
+        );
+
+        // The list survives a reopen of the same file.
+        store.record_recent_connection("c7").unwrap();
+        drop(store);
+        let reopened = ProfileStore::open(&path).unwrap();
+        assert_eq!(
+            reopened.recent_connection_ids().unwrap(),
+            vec!["c7", "c3", "c6", "c5", "c4"]
+        );
+        // A corrupt value reads as empty instead of erroring.
+        reopened
+            .write_app_setting(RECENT_CONNECTION_IDS_KEY, "[oops")
+            .unwrap();
+        assert!(reopened.recent_connection_ids().unwrap().is_empty());
 
         let _ = std::fs::remove_file(&path);
     }

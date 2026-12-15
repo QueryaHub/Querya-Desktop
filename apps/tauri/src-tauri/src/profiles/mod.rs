@@ -3,4 +3,4 @@
 
 mod store;
 
-pub use store::{ConnectionProfile, McpActivityEntry, ProfileStore, ProfileStoreError};
+pub use store::{ConnectionProfile, Folder, McpActivityEntry, ProfileStore, ProfileStoreError};

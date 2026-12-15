@@ -855,6 +855,10 @@ const bootAppVersion = ref("");
 /** The post-`app_info` boot steps — a normal startup runs them once, and
  * they re-run after a recovery action opened the database (#2107). */
 async function bootMain() {
+  // #2108: folders hydrate before connections — launchDemo's
+  // ensureDemoFolder and the panel's folder-scoped dialogs read the
+  // store; a failed read names itself on the status bar inside.
+  await folders.hydrate();
   await connections.hydrate();
   // #2100: first launch — nothing saved and the tour never seen
   // (Flutter main_screen's post-frame auto-open, minus the file-launch
