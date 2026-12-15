@@ -1,6 +1,6 @@
 //! PostgreSQL ER catalog — mirrors Flutter `ErdCatalog` pg_catalog queries.
 
-use super::erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
+use super::erd::{non_empty, ErdColumn, ErdRelation, ErdSchema, ErdTable};
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::runtime;
@@ -184,6 +184,10 @@ async fn load_tables_batch(
         is_unique: i32,
         column_default: Option<String>,
         is_identity: i32,
+        /// #2488: the catalog fields the card and the DBML export read.
+        column_comment: Option<String>,
+        enum_values: Option<Vec<String>>,
+        domain_base: Option<String>,
     }
 
     // Class-driven: pg_class is the FROM side with a LEFT JOIN on
@@ -210,11 +214,22 @@ async fn load_tables_batch(
                 pg_get_expr(df.adbin, df.adrelid) AS column_default,
                 CASE WHEN a.attidentity <> ''
                   OR pg_get_expr(df.adbin, df.adrelid) LIKE 'nextval(%'
-                  THEN 1 ELSE 0 END AS is_identity
+                  THEN 1 ELSE 0 END AS is_identity,
+                col_description(c.oid, a.attnum) AS column_comment,
+                obj_description(c.oid, 'pg_class') AS table_comment,
+                (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)
+                   FROM pg_catalog.pg_enum e
+                  WHERE e.enumtypid = CASE WHEN ty.typtype = 'd'
+                    THEN ty.typbasetype ELSE ty.oid END) AS enum_values,
+                CASE WHEN ty.typtype = 'd'
+                  THEN format_type(ty.typbasetype, ty.typtypmod) END AS domain_base
          FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
          LEFT JOIN pg_catalog.pg_attribute a
            ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         -- The column's type, so a DOMAIN's base type and the enum labels
+         -- behind it resolve (Flutter ErdCatalog.columnsSql, #2488).
+         LEFT JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
          LEFT JOIN pg_catalog.pg_constraint pk
            ON pk.conrelid = c.oid AND pk.contype = 'p' AND a.attnum = ANY (pk.conkey)
          LEFT JOIN pg_catalog.pg_attrdef df
@@ -230,7 +245,17 @@ async fn load_tables_batch(
     .map_err(pg_err)?;
 
     use std::collections::HashMap;
-    let mut grouped: HashMap<(String, String), (String, bool, Vec<ColRow>)> = HashMap::new();
+
+    /// One relation's rows on their way to the [`ErdTable`].
+    #[derive(Default)]
+    struct Grouped {
+        name: String,
+        is_view: bool,
+        comment: Option<String>,
+        cols: Vec<ColRow>,
+    }
+
+    let mut grouped: HashMap<(String, String), Grouped> = HashMap::new();
     for r in rows {
         let schema_name: String = r.get("schema_name");
         let bare: String = r.get("bare_name");
@@ -238,13 +263,22 @@ async fn load_tables_batch(
         let relkind: String = r.get("relkind");
         let entry = grouped
             .entry((schema_name, bare))
-            .or_insert_with(|| (table_name, relkind == "v" || relkind == "m", Vec::new()));
+            .or_insert_with(|| Grouped {
+                name: table_name,
+                is_view: relkind == "v" || relkind == "m",
+                ..Default::default()
+            });
+        // The table comment (#1279): every row of one relation carries the
+        // same text — the first seen stands.
+        if entry.comment.is_none() {
+            entry.comment = non_empty(r.get::<Option<String>, _>("table_comment"));
+        }
         // Zero-column relations yield one row with NULL attribute fields —
         // the class entry stands, the column list stays empty.
         let Some(column_name) = r.get::<Option<String>, _>("column_name") else {
             continue;
         };
-        entry.2.push(ColRow {
+        entry.cols.push(ColRow {
             column_name,
             data_type: r.get("data_type"),
             is_pk: r.get("is_pk"),
@@ -252,6 +286,9 @@ async fn load_tables_batch(
             is_unique: r.get("is_unique"),
             column_default: r.get("column_default"),
             is_identity: r.get("is_identity"),
+            column_comment: non_empty(r.get("column_comment")),
+            enum_values: r.get("enum_values"),
+            domain_base: non_empty(r.get("domain_base")),
         });
     }
 
@@ -259,9 +296,15 @@ async fn load_tables_batch(
     // dropped (the old load_one_table returned None for them).
     let mut out = Vec::with_capacity(grouped.len());
     for (schema, bare) in keys {
-        let Some((name, is_view, cols)) = grouped.remove(&(schema.clone(), bare.clone())) else {
+        let Some(entry) = grouped.remove(&(schema.clone(), bare.clone())) else {
             continue;
         };
+        let Grouped {
+            name,
+            is_view,
+            comment,
+            cols,
+        } = entry;
         out.push(ErdTable {
             name,
             schema: Some(schema.clone()),
@@ -276,9 +319,15 @@ async fn load_tables_batch(
                     is_unique: c.is_unique == 1,
                     default_value: c.column_default,
                     is_identity: !is_view && c.is_identity == 1,
+                    comment: c.column_comment,
+                    // A zero-column relation's rows carry no labels; a
+                    // non-enum type's subselect is NULL (#2488).
+                    enum_values: c.enum_values.unwrap_or_default(),
+                    domain_base: c.domain_base,
                 })
                 .collect(),
             is_view,
+            comment,
         });
     }
     Ok(out)
@@ -331,4 +380,141 @@ fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
 
 fn pg_err(e: impl ToString) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::postgres::{open_postgres, PostgresConnectParams, PostgresSession};
+
+    /// The PG live-test harness of the object-detail tests: QUERYA_SKIP_PG
+    /// skips, a failed connect ECHOes its reason.
+    fn live_session() -> Option<PostgresSession> {
+        if std::env::var_os("QUERYA_SKIP_PG").is_some() {
+            eprintln!("skip postgres live test (QUERYA_SKIP_PG)");
+            return None;
+        }
+        let host = std::env::var("QUERYA_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port: u16 = std::env::var("QUERYA_PG_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let database = std::env::var("QUERYA_PG_DB").unwrap_or_else(|_| "querya".into());
+        let user = std::env::var("QUERYA_PG_USER").unwrap_or_else(|_| "querya".into());
+        let password = std::env::var("QUERYA_PG_PASSWORD").unwrap_or_else(|_| "querya".into());
+        match open_postgres(PostgresConnectParams {
+            host,
+            port,
+            database,
+            user,
+            password: Some(password),
+            id: None,
+            ssl_mode: None,
+        }) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("skip postgres erd live test: {e}");
+                None
+            }
+        }
+    }
+
+    /// #2488: the catalog carries what the card and the DBML export read —
+    /// pg_enum labels in their sort order, a domain's base type, and the
+    /// table/column comments (#1279/#1280).
+    #[test]
+    fn live_pg_erd_enum_domain_and_comments() {
+        let Some(session) = live_session() else {
+            return;
+        };
+        session
+            .with_pool(|pool| {
+                let pool = pool.clone();
+                runtime::block_on_handed_off(async move {
+                    for stmt in [
+                        "DROP TABLE IF EXISTS q2488_orders",
+                        "DROP DOMAIN IF EXISTS q2488_code",
+                        "DROP TYPE IF EXISTS q2488_state",
+                        "CREATE TYPE q2488_state AS ENUM ('new', 'paid', 'due')",
+                        "CREATE DOMAIN q2488_code AS varchar(8)",
+                        "CREATE TABLE q2488_orders (
+                            id integer PRIMARY KEY,
+                            state q2488_state NOT NULL,
+                            code q2488_code,
+                            note text
+                        )",
+                        "COMMENT ON TABLE q2488_orders IS 'seeded orders'",
+                        "COMMENT ON COLUMN q2488_orders.note IS 'free text'",
+                    ] {
+                        sqlx::query(stmt).execute(&pool).await.map_err(pg_err)?;
+                    }
+                    Ok::<(), ConnectionError>(())
+                })
+            })
+            .expect("seed erd probe");
+
+        let schema = session
+            .with_pool(|pool| {
+                let pool = pool.clone();
+                runtime::block_on_handed_off(async move {
+                    load_schema(&pool, None, None, 1)
+                })
+            })
+            .expect("erd catalog");
+
+        let orders = schema
+            .tables
+            .iter()
+            .find(|t| t.name == "q2488_orders")
+            .expect("seeded orders");
+        assert_eq!(orders.comment.as_deref(), Some("seeded orders"));
+
+        let state = orders
+            .columns
+            .iter()
+            .find(|c| c.name == "state")
+            .expect("state");
+        assert_eq!(state.data_type, "q2488_state");
+        // pg_enum labels in enumsortorder — the enum type's own order.
+        assert_eq!(state.enum_values, ["new", "paid", "due"]);
+        assert!(state.domain_base.is_none(), "an enum is no domain");
+
+        let code = orders
+            .columns
+            .iter()
+            .find(|c| c.name == "code")
+            .expect("code");
+        // format_type() gives only the domain name — the base type is the
+        // domain's, resolved through pg_type.
+        assert_eq!(code.domain_base.as_deref(), Some("character varying(8)"));
+        assert!(code.enum_values.is_empty());
+
+        let note = orders
+            .columns
+            .iter()
+            .find(|c| c.name == "note")
+            .expect("note");
+        assert_eq!(note.comment.as_deref(), Some("free text"));
+        assert!(orders.columns.iter().all(|c| c.name != "id" || c.comment.is_none()));
+
+        session.with_pool(|pool| {
+            let pool = pool.clone();
+            runtime::block_on_handed_off(async move {
+                sqlx::query("DROP TABLE IF EXISTS q2488_orders")
+                    .execute(&pool)
+                    .await
+                    .map_err(pg_err)?;
+                sqlx::query("DROP DOMAIN IF EXISTS q2488_code")
+                    .execute(&pool)
+                    .await
+                    .map_err(pg_err)?;
+                sqlx::query("DROP TYPE IF EXISTS q2488_state")
+                    .execute(&pool)
+                    .await
+                    .map_err(pg_err)?;
+                Ok::<(), ConnectionError>(())
+            })
+        })
+        .expect("clean erd probe");
+    }
 }

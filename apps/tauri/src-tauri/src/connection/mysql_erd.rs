@@ -12,7 +12,7 @@
 //! tree — a `Row::get::<String>` panic would take the app down under
 //! `panic = "abort"`.
 
-use super::erd::{ErdColumn, ErdRelation, ErdSchema, ErdTable};
+use super::erd::{non_empty, ErdColumn, ErdRelation, ErdSchema, ErdTable};
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::mysql::{decode_opt_text, decode_text, MySqlPool};
@@ -72,7 +72,9 @@ fn load_tables(
                     C.IS_NULLABLE,
                     C.COLUMN_KEY,
                     C.COLUMN_DEFAULT,
-                    C.EXTRA
+                    C.EXTRA,
+                    C.COLUMN_COMMENT,
+                    T.TABLE_COMMENT
              FROM information_schema.TABLES T
              JOIN information_schema.COLUMNS C
                ON C.TABLE_SCHEMA = T.TABLE_SCHEMA
@@ -99,14 +101,16 @@ fn load_tables(
         // each entry's columns its OWN object's (a CI join would union
         // both objects' columns into each entry, and the duplicate
         // column rows would then be an arrival-order first match).
-        let mut grouped: HashMap<(String, bool), Vec<ErdColumn>> = HashMap::new();
+        let mut grouped: HashMap<(String, bool), (Vec<ErdColumn>, Option<String>)> =
+            HashMap::new();
         for r in rows {
             let table_name = text(&r, 0)?;
             let is_view = text(&r, 1)? == "VIEW";
             let column_name = text(&r, 2)?;
+            let column_type = text(&r, 3)?;
             let column = ErdColumn {
                 name: column_name.clone(),
-                data_type: text(&r, 3)?,
+                data_type: column_type.clone(),
                 is_primary_key: !is_view && text(&r, 5)? == "PRI",
                 is_foreign_key: false,
                 // Views report their own nullability; the ER card shows them
@@ -120,16 +124,28 @@ fn load_tables(
                 is_unique: !is_view && unique.contains(&(table_name.clone(), column_name.clone())),
                 default_value: opt_text(&r, 6)?,
                 is_identity: !is_view && text(&r, 7)?.contains("auto_increment"),
+                comment: non_empty(opt_text(&r, 8)?),
+                // The labels of an `enum('a','b')` column, parsed from the
+                // type text already selected — no second query (#2488).
+                enum_values: parse_mysql_enum(&column_type),
+                domain_base: None,
             };
-            grouped.entry((table_name, is_view)).or_default().push(column);
+            // The table comment (#1279): the first non-empty one of the
+            // object's rows — every row of an object carries the same text.
+            let entry = grouped.entry((table_name.clone(), is_view)).or_default();
+            if entry.1.is_none() {
+                entry.1 = non_empty(opt_text(&r, 9)?);
+            }
+            entry.0.push(column);
         }
         let mut tables: Vec<ErdTable> = grouped
             .into_iter()
-            .map(|((name, is_view), columns)| ErdTable {
+            .map(|((name, is_view), (columns, comment))| ErdTable {
                 name,
                 schema: None,
                 columns,
                 is_view,
+                comment,
             })
             .collect();
         tables.sort_by(|a, b| {
@@ -223,6 +239,41 @@ fn mysql_err(e: impl ToString) -> ConnectionError {
     ConnectionError::driver(DriverKind::Mysql, e.to_string())
 }
 
+/// The labels of a MySQL `enum('a','b')` column type, in declaration
+/// order — quote-escape aware (`''` inside a label stands for one quote),
+/// Flutter `_enumValues` parity (#1280, #2488). Any other type reads as no
+/// labels.
+fn parse_mysql_enum(column_type: &str) -> Vec<String> {
+    let t = column_type.trim();
+    if !t.to_ascii_lowercase().starts_with("enum(") || !t.ends_with(')') {
+        return Vec::new();
+    }
+    let body = &t[5..t.len() - 1];
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    let mut chars = body.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if in_quote {
+            if ch == '\'' {
+                if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                    // An escaped quote — one label character, not a close.
+                    cur.push('\'');
+                    chars.next();
+                } else {
+                    in_quote = false;
+                    out.push(std::mem::take(&mut cur));
+                }
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '\'' {
+            in_quote = true;
+        }
+    }
+    out
+}
+
 /// [`decode_text`](super::mysql::decode_text) mapped into the connection's
 /// error taxonomy (#2268).
 fn text(row: &sqlx::mysql::MySqlRow, index: usize) -> ConnectionResult<String> {
@@ -287,17 +338,20 @@ mod tests {
             format!("DROP TABLE IF EXISTS {orders}"),
             format!("DROP TABLE IF EXISTS {prefix}_dup"),
             format!("DROP TABLE IF EXISTS {users}"),
+            // #2488: the comment columns (#1279) and the MySQL enum labels
+            // (#1280) — an escaped quote inside a label (`paid''due`).
             format!(
                 "CREATE TABLE {users} (
                     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    email VARCHAR(191) NOT NULL UNIQUE
-                )"
+                    email VARCHAR(191) NOT NULL UNIQUE COMMENT 'contact email'
+                ) COMMENT='seeded people'"
             ),
             format!(
                 "CREATE TABLE {orders} (
                     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                     user_id INT NOT NULL,
                     note VARCHAR(64) NULL DEFAULT 'n',
+                    state ENUM('new', 'paid''due') NOT NULL COMMENT 'order state',
                     CONSTRAINT fk_{prefix}_orders_user
                         FOREIGN KEY (user_id) REFERENCES {users} (id)
                 )"
@@ -373,6 +427,9 @@ mod tests {
             .expect("email");
         assert!(email.is_unique, "UNIQUE index marks the column");
         assert!(!email.is_nullable);
+        // #2488: catalog comments (#1279) and the enum labels (#1280).
+        assert_eq!(email.comment.as_deref(), Some("contact email"));
+        assert_eq!(users.comment.as_deref(), Some("seeded people"));
 
         let orders = schema
             .tables
@@ -393,6 +450,16 @@ mod tests {
         assert!(note.is_nullable);
         // MySQL 8 reports COLUMN_DEFAULT unquoted (`n`, not `'n'`).
         assert_eq!(note.default_value.as_deref(), Some("n"));
+        // #2488: the enum labels parse from the COLUMN_TYPE text, the
+        // comment is the column's (#1279).
+        let state = orders
+            .columns
+            .iter()
+            .find(|c| c.name == "state")
+            .expect("state");
+        assert_eq!(state.enum_values, ["new", "paid'due"]);
+        assert_eq!(state.comment.as_deref(), Some("order state"));
+        assert!(id.enum_values.is_empty(), "INT has no labels");
 
         let rel = schema
             .relations
@@ -474,5 +541,22 @@ mod tests {
             .iter()
             .all(|r| names.contains(r.from_table.as_str())
                 && names.contains(r.to_table.as_str())));
+    }
+}
+#[cfg(test)]
+mod parse_tests {
+    use super::parse_mysql_enum;
+
+    /// #2488: the labels of `enum('a','b')` in declaration order, an
+    /// escaped quote one label character, anything else no labels —
+    /// Flutter `_enumValues` parity.
+    #[test]
+    fn parses_enum_labels() {
+        assert_eq!(parse_mysql_enum("enum('a','b')"), ["a", "b"]);
+        assert_eq!(parse_mysql_enum("enum('it''s','x')"), ["it's", "x"]);
+        assert_eq!(parse_mysql_enum("ENUM('A')"), ["A"]);
+        assert!(parse_mysql_enum("varchar(191)").is_empty());
+        assert!(parse_mysql_enum("set('a','b')").is_empty());
+        assert!(parse_mysql_enum("enum()").is_empty());
     }
 }
