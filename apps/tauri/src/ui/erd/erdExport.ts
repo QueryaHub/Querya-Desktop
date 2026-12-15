@@ -127,21 +127,45 @@ function dbmlString(s: string): string {
   return `'${text.replace(/'/g, "\\'")}'`;
 }
 
-/** The DBML of the shown tables for dbdiagram/dbdocs (ErdExport.toDbml,
- * minus the enums the Tauri catalog does not carry; the notes/groups the
- * #2093 document carries arrive as `opts.groups`/`opts.notes`):
- * tables with `pk`, `increment`, `not null`, `unique`, `default`,
- * `headercolor`, composite primary keys in an `indexes` block, `Ref`s,
- * `TableGroup` blocks and sticky `Note`s.
+/** The DBML of the shown tables for dbdiagram/dbdocs (ErdExport.toDbml;
+ * the notes/groups the #2093 document carries arrive as
+ * `opts.groups`/`opts.notes`): `Enum` blocks for the catalog's enum
+ * columns, tables with `pk`, `increment`, `not null`, `unique`, `default`,
+ * comments as `note`s, `headercolor`, composite primary keys in an
+ * `indexes` block, `Ref`s, `TableGroup` blocks and sticky `Note`s.
  * A foreign key on its own unique column is `-` (one-to-one), else `>`. */
 export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
   const names = new Set(schema.tables.map((t) => t.name));
   const b: string[] = ["// Exported from Querya"];
 
+  // Enums by the name of their type; a type that is no plain word (MySQL's
+  // enum('a','b')) is named after its column (#2488 Flutter parity). The
+  // first column of a type wins — the labels are the same for all of them.
+  const enums = new Map<string, string[]>();
+  const enumOf = new Map<string, string>();
+  for (const t of schema.tables) {
+    for (const c of t.columns) {
+      if (c.enumValues == null || c.enumValues.length === 0) continue;
+      const type = c.dataType.trim();
+      const name =
+        DBML_PLAIN_TYPE.test(type) && !type.includes("(")
+          ? type
+          : `${t.name.replace(/\./g, "_")}_${c.name}`;
+      if (!enums.has(name)) enums.set(name, c.enumValues);
+      enumOf.set(`${t.name}\u0000${c.name}`, name);
+    }
+  }
+  for (const [name, values] of enums) {
+    b.push("", `Enum ${dbmlTable(name)} {`);
+    for (const v of values) b.push(`  ${q(v)}`);
+    b.push("}");
+  }
+
   for (const t of schema.tables) {
     const settings: string[] = [];
     const hc = opts.headerColors?.[t.name];
     if (hc != null) settings.push(`headercolor: ${hc}`);
+    if (t.comment != null) settings.push(`note: ${dbmlString(t.comment)}`);
     b.push(
       `\nTable ${dbmlTable(t.name)}${settings.length === 0 ? "" : ` [${settings.join(", ")}]`} {`,
     );
@@ -157,8 +181,12 @@ export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
       if (c.defaultValue != null && !c.isIdentity) {
         attrs.push(`default: ${dbmlDefault(c.defaultValue)}`);
       }
+      if (c.comment != null) attrs.push(`note: ${dbmlString(c.comment)}`);
+      const enumName = enumOf.get(`${t.name}\u0000${c.name}`);
+      const type =
+        enumName != null ? dbmlTable(enumName) : dbmlType(c.dataType);
       b.push(
-        `  ${q(c.name)} ${dbmlType(c.dataType)}${attrs.length === 0 ? "" : ` [${attrs.join(", ")}]`}`,
+        `  ${q(c.name)} ${type}${attrs.length === 0 ? "" : ` [${attrs.join(", ")}]`}`,
       );
     }
     if (pks.length > 1) {
