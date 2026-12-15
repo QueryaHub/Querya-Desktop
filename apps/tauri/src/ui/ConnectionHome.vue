@@ -459,7 +459,10 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
                    there. Deliberate: the chip mirrors the sidebar. -->
               <span class="chip-l">Schemas / tables</span>
               <span class="chip-v"
-                >{{ tables.length }} tables · {{ views.length }} views</span
+                >{{ tables.length }} table{{
+                  tables.length === 1 ? "" : "s"
+                }}
+                · {{ views.length }} view{{ views.length === 1 ? "" : "s" }}</span
               >
             </div>
           </div>
@@ -632,7 +635,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
           <h2>Tables</h2>
           <span class="count">{{ tables.length }}</span>
           <span v-if="views.length" class="count muted"
-            >{{ views.length }} views</span
+            >{{ views.length }} view{{ views.length === 1 ? "" : "s" }}</span
           >
         </div>
         <p v-if="tables.length === 0 && views.length === 0" class="empty">
