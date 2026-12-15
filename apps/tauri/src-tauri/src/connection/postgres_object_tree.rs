@@ -929,6 +929,20 @@ mod tests {
         assert!(indexes.iter().any(|i| i.name.contains("customers")));
         assert!(indexes.iter().all(|i| i.kind == SqlObjectKind::Index));
 
+        // #2100: the switcher's count batch spans the same tree — the
+        // seeded shop.customers row carries its database segment and a
+        // table kind (reltuples is an estimate, None until analyzed).
+        let counts = crate::connection::row_counts::postgres_counts(&session).expect("counts");
+        let customers_count = counts
+            .iter()
+            .find(|c| c.name == "customers" && c.schema == "shop")
+            .expect("shop.customers in the count batch");
+        assert_eq!(
+            customers_count.database.as_deref(),
+            Some(connected_db.as_str())
+        );
+        assert_eq!(customers_count.kind, SqlObjectKind::Table);
+
         session.disconnect().ok();
     }
 }
