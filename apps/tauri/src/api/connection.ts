@@ -135,6 +135,11 @@ export type ConnectionProfile = {
   /// decomposed fields cannot carry them. Absent when the profile was
   /// never created from a URI (or a host-mode edit cleared it).
   connection_string?: string | null;
+  /// The environment tag (#2105): `development` | `staging` |
+  /// `production`; absent/null = untagged. The badge + chrome tints read
+  /// it (the Flutter `ConnectionRow.environment` parity); the UI narrows
+  /// it with `asEnvironment` — an unknown value reads as untagged.
+  environment?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
