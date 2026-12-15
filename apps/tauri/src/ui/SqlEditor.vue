@@ -85,7 +85,7 @@ const theme = EditorView.theme({
     backgroundColor: "var(--q-sidebar-bg)",
     color: "var(--q-muted-foreground)",
     borderRight:
-      "1px solid color-mix(in srgb, var(--q-border) 60%, transparent)",
+      "1px solid var(--q-border-strong)",
   },
   "&.cm-focused": { outline: "none" },
   ".cm-activeLine": {
@@ -281,12 +281,7 @@ defineExpose({ getRunnableSql, getRunScope, run, reveal });
   height: 100%;
   min-height: 120px;
   overflow: hidden;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
   background: var(--q-surface);
 }

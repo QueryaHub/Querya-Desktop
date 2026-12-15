@@ -389,7 +389,7 @@ onUnmounted(() => {
 }
 
 .caption:active {
-  background: color-mix(in srgb, var(--q-border) 55%, transparent);
+  background: var(--q-border-strong);
 }
 
 /* closeButtonColors — close hover floods with destructive, glyph onAccent. */

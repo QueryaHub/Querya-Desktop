@@ -185,12 +185,7 @@ const updateChip = computed(() => {
   padding: 0 10px;
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`; the
      environment tint (#2105) paints over it inline, as on the title bar. */
-  border-top: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-top: 1px solid var(--q-border-hairline);
   font-size: 11px;
   color: var(--q-foreground);
   user-select: none;
@@ -212,8 +207,7 @@ const updateChip = computed(() => {
   /* 24px minimum hit target (#2143); the bar is 26px tall. */
   height: 24px;
   padding: 0 8px;
-  border: 1px solid
-    color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
   color: var(--q-primary);
