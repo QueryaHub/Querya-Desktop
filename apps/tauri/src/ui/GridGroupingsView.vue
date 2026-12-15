@@ -8,6 +8,7 @@
  */
 import { computed, ref, watch } from "vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 import {
   GROUPING_AGG_LABELS,
   GROUPING_AGG_TYPES,
@@ -112,7 +113,14 @@ const showAggChip = (g: GroupedCategory) =>
   g.aggValue !== null && aggType.value !== "count";
 
 async function copyPivotCsv() {
-  await navigator.clipboard.writeText(exportPivotToCsv({ groups: groups.value }));
+  try {
+    await navigator.clipboard.writeText(exportPivotToCsv({ groups: groups.value }));
+  } catch {
+    // Denied permission (or a missing API) — the same voice
+    // ConfirmDialog/DdlDialog use (#2471/#2533/#2565), instead of an
+    // unhandled rejection (#2570).
+    useShellStatusStore().setError("Clipboard unavailable");
+  }
 }
 </script>
 

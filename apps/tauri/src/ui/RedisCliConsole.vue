@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import { formatConnectionError } from "../api/connection";
 import { redisExec } from "../api/redis";
 import { useConfirmStore } from "../stores/confirm";
+import { useShellStatusStore } from "../stores/shellStatus";
 import { QueryaIcon } from "./icons";
 import {
   checkCliDangerousCommand,
@@ -295,8 +296,15 @@ const copiedId = ref(0);
 let copyTimer: number | undefined;
 
 async function copyOutput(entry: CliEntry) {
-  if (!navigator.clipboard) return;
-  await navigator.clipboard.writeText(entry.output);
+  try {
+    // The old `if (!navigator.clipboard) return;` guard only muted the
+    // missing API — a denied permission rejected past it silently (#2570).
+    await navigator.clipboard.writeText(entry.output);
+  } catch {
+    // The same voice ConfirmDialog/DdlDialog use (#2471/#2533/#2565).
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   copiedId.value = entry.id;
   window.clearTimeout(copyTimer);
   copyTimer = window.setTimeout(() => (copiedId.value = 0), 2000);
