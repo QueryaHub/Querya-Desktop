@@ -295,10 +295,11 @@ async function loadTableData() {
       objectId: obj.objectId ?? null,
       primaryKeys: pks,
     });
-    // shortcut: an unmaterialized driver connection loses the dialect
-    // (ANSI double quotes — clickhouse accepts them; a MySQL-family
-    // extension driver would need the backtick branch), upgrade when the
-    // store materialization lands (#2448).
+    // shortcut: the driver id rides the materialized row (#2448), but
+    // sqlIdent only knows MySQL from the LITERAL "mysql" — a MySQL-family
+    // extension driver still gets ANSI double quotes (clickhouse accepts
+    // them; MySQL would not). Upgrade when the catalog carries a dialect
+    // family.
     const ident = (s: string) => sqlIdent(c?.driver ?? "", s);
     const sql =
       (c?.driver === "postgres" || c?.driver === "mysql") && obj.schema

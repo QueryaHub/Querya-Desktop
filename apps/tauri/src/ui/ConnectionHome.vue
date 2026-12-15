@@ -53,10 +53,16 @@ const conn = computed(() =>
     : null,
 );
 
-/** Narrowed SQL-server variant for the info chips (#2118 union). */
+/** Narrowed SQL-server variant for the info chips (#2118 union). The
+ * extension variant's open driver id defeats literal narrowing — the
+ * `in` exclusion restores it (#2448). */
 const serverConn = computed(() => {
   const c = conn.value;
-  return c && (c.driver === "postgres" || c.driver === "mysql") ? c : null;
+  return c &&
+    !("extensionId" in c) &&
+    (c.driver === "postgres" || c.driver === "mysql")
+    ? c
+    : null;
 });
 
 const tables = computed(() =>
@@ -237,7 +243,9 @@ const driverLabel = computed(() => {
 const endpointLabel = computed(() => {
   const c = conn.value;
   if (!c) return "";
-  if (c.driver === "sqlite") return c.path ?? "";
+  // `"path" in c` ⇔ the sqlite variant — the extension variant's wide
+  // driver string would not narrow the literal comparison (#2448).
+  if ("path" in c) return c.path;
   const port =
     c.port ??
     (c.driver === "mysql"

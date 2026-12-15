@@ -602,43 +602,73 @@ function requireSshValid(): boolean {
    (Flutter mergeSecretsForConnectionUpdate); the SSH form rehydrates
    through `profiles_bastion_form`, whose payload carries the keyring
    secret back (#2150). */
+/// The persisted options bag's safeMode flag — the edit prefill's only
+/// knob read from it (#2448).
+function readSafeMode(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { safeMode?: unknown }).safeMode === true;
+  } catch {
+    return false;
+  }
+}
+
 async function prefillEdit(conn: LiveConnection) {
   reset();
   name.value = conn.name;
   password.value = "";
   error.value = null;
-  switch (conn.driver) {
-    case "sqlite":
-      step.value = "sqlite";
-      path.value = conn.path;
-      readOnly.value = conn.readOnly === true;
-      break;
-    case "postgres":
-    case "mysql":
-      step.value = conn.driver === "postgres" ? "postgres" : "mysql";
-      host.value = conn.host;
-      port.value = String(conn.port);
-      database.value = conn.database;
-      user.value = conn.user;
-      sslMode.value = conn.sslMode ?? "prefer";
-      break;
-    case "redis":
-      step.value = "redis";
-      host.value = conn.host;
-      port.value = String(conn.port);
-      database.value = String(conn.database);
-      user.value = conn.user ?? "";
-      break;
-    case "mongo":
-      step.value = "mongo";
-      host.value = conn.host;
-      port.value = String(conn.port);
-      database.value = conn.database;
-      user.value = conn.user ?? "";
-      // authSource is not a profile column (#2396 kept it out of the
-      // wire) — the form's canonical default, as ensureConnected dials.
-      authSource.value = "admin";
-      break;
+  // #2448: the extension-driver row — re-open the extension step with the
+  // saved row. The catalog resolves the driver card to re-select; a row
+  // whose extension is gone degrades to the pick step (the name rides).
+  if ("extensionId" in conn) {
+    await loadExtensionDrivers();
+    host.value = conn.host;
+    port.value = String(conn.port);
+    database.value = conn.database;
+    user.value = conn.user;
+    safeMode.value = readSafeMode(conn.driverOptions);
+    const match = extensionDrivers.value.find(
+      (d) => d.extension?.driverId === conn.driver,
+    );
+    if (match) {
+      selectedId.value = match.id;
+      step.value = "extension";
+    }
+  } else {
+    switch (conn.driver) {
+      case "sqlite":
+        step.value = "sqlite";
+        path.value = conn.path;
+        readOnly.value = conn.readOnly === true;
+        break;
+      case "postgres":
+      case "mysql":
+        step.value = conn.driver === "postgres" ? "postgres" : "mysql";
+        host.value = conn.host;
+        port.value = String(conn.port);
+        database.value = conn.database;
+        user.value = conn.user;
+        sslMode.value = conn.sslMode ?? "prefer";
+        break;
+      case "redis":
+        step.value = "redis";
+        host.value = conn.host;
+        port.value = String(conn.port);
+        database.value = String(conn.database);
+        user.value = conn.user ?? "";
+        break;
+      case "mongo":
+        step.value = "mongo";
+        host.value = conn.host;
+        port.value = String(conn.port);
+        database.value = conn.database;
+        user.value = conn.user ?? "";
+        // authSource is not a profile column (#2396 kept it out of the
+        // wire) — the form's canonical default, as ensureConnected dials.
+        authSource.value = "admin";
+        break;
+    }
   }
   if (conn.sshEnabled === true) {
     try {

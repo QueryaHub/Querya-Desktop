@@ -41,11 +41,15 @@ const { selectedConnectionId } = storeToRefs(nav);
  * key mirrors Flutter's `ValueKey('mql_<db>_<coll>')`: a collection switch
  * remounts the console, so its starter text follows the selection. */
 const showConsole = ref(false);
-/** `host:port` — the console's header chip (connLabel parity). */
+/** `host:port` — the console's header chip (connLabel parity). The
+ * extension variant's open driver id defeats literal narrowing — the
+ * `in` exclusion restores it (#2448). */
 const endpointLabel = computed(() => {
   const id = selectedConnectionId.value;
   const conn = id ? connections.byId.get(id) : undefined;
-  return conn && conn.driver === "mongo" ? `${conn.host}:${conn.port}` : "";
+  return conn && !("extensionId" in conn) && conn.driver === "mongo"
+    ? `${conn.host}:${conn.port}`
+    : "";
 });
 
 type ViewMode = "table" | "tree" | "json";
@@ -141,7 +145,9 @@ async function loadDatabases() {
   const id = selectedConnectionId.value;
   if (!id) return;
   const conn = connections.byId.get(id);
-  if (!conn || conn.driver !== "mongo") return;
+  // The extension variant's open driver id defeats literal narrowing —
+  // the `in` exclusion restores it (#2448).
+  if (!conn || "extensionId" in conn || conn.driver !== "mongo") return;
 
   /* The db switch supersedes any find in flight (#2249 review). */
   findGen++;
