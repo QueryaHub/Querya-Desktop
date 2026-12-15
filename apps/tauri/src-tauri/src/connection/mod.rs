@@ -78,7 +78,7 @@ pub use error::{ConnectionError, ConnectionResult};
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
-pub use mongo::MongoFindResult;
+pub use mongo::{MongoFindResult, MongoMqlResult, MqlStatement};
 pub use mysql_object_detail::MysqlObjectDetail;
 pub use mysql_stats::MySqlOverview;
 pub use object_tree::{database_id, schema_id, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
