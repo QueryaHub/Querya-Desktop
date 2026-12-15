@@ -20,6 +20,7 @@ import {
 import { extDriverStart, extDriverStop } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
+import { mark } from "../perfMarks";
 import {
   sshTunnelClose,
   sshTunnelList,
@@ -127,6 +128,8 @@ export function connTargetText(conn: LiveConnection): string {
 
 /** Session-only passwords — never written to ProfileStore (keyring: #1878). */
 const sessionPasswords = reactive(new Map<string, string>());
+// #2628 cold start: the first established connection is the mark, once.
+let firstConnectMarked = false;
 
 /** Annotate a thrown error with the credential whose check failed — the
  * re-auth dialog writes the slot that actually rejected (#2133 review).
@@ -635,6 +638,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const now = Date.now();
       recent.forEach((id, i) => lastUsedAt.set(id, now - i));
       hydrated.value = true;
+      mark("rows_hydrated");
       if (items.value.length > 0) {
         status.setDone(
           `${items.value.length} saved connection${items.value.length === 1 ? "" : "s"}`,
@@ -1612,6 +1616,10 @@ export const useConnectionsStore = defineStore("connections", () => {
         // helper starts, and a newer select() must not let this run's
         // tail pass its supersede gate (#2109 review, security round).
         conn = (await ensureConnected(id, gen)) ?? conn;
+        if (!firstConnectMarked) {
+          firstConnectMarked = true;
+          mark("first_connect");
+        }
       } catch (err) {
         // Still select so Overview/SQL are reachable. An auth-class
         // failure offers re-auth right away (Flutter parity, #2133);

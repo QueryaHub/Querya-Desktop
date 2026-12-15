@@ -153,8 +153,9 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
     },
     // #2593: the glass spike's demo surface — dev-only; the production
     // build (import.meta.env.DEV = false) drops the command and its lazy
-    // chunk with it.
-    ...(import.meta.env.DEV
+    // chunk with it. #2617 perf gate: VITE_GLASS_SPIKE=1 re-includes it in
+    // a production build for release profiling.
+    ...(import.meta.env.DEV || import.meta.env.VITE_GLASS_SPIKE === "1"
       ? ([
           {
             id: "glass.spike",
