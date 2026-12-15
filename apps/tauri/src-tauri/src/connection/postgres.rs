@@ -319,7 +319,10 @@ impl ConnectionSession for PostgresSession {
             closing.push(pool);
         }
         if !closing.is_empty() {
-            runtime::block_on(futures_util::future::join_all(
+            // #2454: handed off — Test Connection tears the session down
+            // from a tauri worker whose entered context panicked plain
+            // `block_on` (#2267 pattern).
+            runtime::block_on_handed_off(futures_util::future::join_all(
                 closing
                     .into_iter()
                     .map(|pool| async move { pool.close().await }),
@@ -410,12 +413,18 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
     // The pool carries the #2022 server-side cancellation hook
     // (`pg_pool_options`); the options are kept on the session so #2109's
     // sibling pools clone them per database.
-    let pool = runtime::block_on(async { pg_pool_options(4).connect_with(opts.clone()).await })
-        .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+    // #2454: handed off — Test Connection calls this from a tauri worker
+    // whose entered context panicked plain `block_on` (#2267 pattern).
+    let connect_opts = opts.clone();
+    let pool = runtime::block_on_handed_off(async move {
+        pg_pool_options(4).connect_with(connect_opts).await
+    })
+    .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
-    runtime::block_on(async {
+    let probe_pool = pool.clone();
+    runtime::block_on_handed_off(async move {
         sqlx::query("SELECT 1")
-            .execute(&pool)
+            .execute(&probe_pool)
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))
     })?;
