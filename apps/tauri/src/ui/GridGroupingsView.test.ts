@@ -250,3 +250,68 @@ describe("GridGroupingsView — subtable windowing (#2630)", () => {
     expect(dataRows(wrapper)[0]!.text()).toContain("v0");
   });
 });
+
+/* #2630 review round — the scroll-window cleanup scope: a group-by
+ * change and a PARENT collapse both drop the nested windows. */
+describe("GridGroupingsView — window cleanup scope (#2630)", () => {
+  const bigRows = Array.from({ length: 600 }, (_, i) => ["g0", `v${i}`]);
+
+  it("a group-by change drops the stale scroll window", async () => {
+    const wrapper = mount(GridGroupingsView, {
+      props: { columns: ["k", "v"], rows: bigRows },
+    });
+    await wrapper
+      .get('[data-testid="groupings-group-header"]')
+      .trigger("click");
+    const el = wrapper.get('[data-testid="groupings-subgrid"]').element;
+    el.scrollTop = 300 * 22;
+    el.dispatchEvent(new Event("scroll"));
+    await nextTick();
+    // Regroup and come back WITHOUT a collapse toggle — the stale
+    // `["g0"]|rows` window must not survive the expandedKeys reset.
+    const col = wrapper.get('[data-testid="groupings-group-col"]');
+    await col.setValue("1");
+    await col.setValue("0");
+    await wrapper
+      .get('[data-testid="groupings-group-header"]')
+      .trigger("click");
+    const rows = wrapper.findAll(
+      '[data-testid="groupings-subgrid"] tbody tr:not(.win-pad)',
+    );
+    expect(rows[0]!.text()).toContain("v0");
+  });
+
+  it("collapsing a group purges its nested subtables' windows", async () => {
+    // Two levels: "a" → subgroups x (550 rows, windowed) / y (50).
+    const nested = [
+      ...Array.from({ length: 550 }, (_, i) => ["a", "x", `v${i}`]),
+      ...Array.from({ length: 50 }, (_, i) => ["a", "y", `w${i}`]),
+    ];
+    const wrapper = mount(GridGroupingsView, {
+      props: { columns: ["k", "s", "v"], rows: nested },
+    });
+    await wrapper
+      .get('[data-testid="groupings-add-level"]')
+      .trigger("click");
+    const headers = () =>
+      wrapper.findAll('[data-testid="groupings-group-header"]');
+    await headers()[0]!.trigger("click"); // expand "a"
+    await headers()[1]!.trigger("click"); // expand "x" → subtable
+    const el = wrapper.get('[data-testid="groupings-subgrid"]').element;
+    el.scrollTop = 300 * 22;
+    el.dispatchEvent(new Event("scroll"));
+    await nextTick();
+    const rows = () =>
+      wrapper.findAll(
+        '[data-testid="groupings-subgrid"] tbody tr:not(.win-pad)',
+      );
+    expect(rows()[0]!.text()).toContain("v280");
+    // Collapse the PARENT and re-expand it: the nested groups stay in
+    // expandedKeys (pre-existing behaviour), and the nested scroll state
+    // died with the parent (prefix purge, not exact-path only) — the
+    // remounted subtable starts at row 0, not the stale row 280.
+    await headers()[0]!.trigger("click");
+    await headers()[0]!.trigger("click");
+    expect(rows()[0]!.text()).toContain("v0");
+  });
+});

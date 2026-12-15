@@ -100,16 +100,26 @@ const renderRows = computed<(GroupRow | SubtableRow)[]>(() => {
   return out;
 });
 
+/* #2630 — purge the scroll windows under a collapsed group: its own
+ * entry, its `|rows` subtable, and EVERY nested descendant (a group key
+ * is a JSON array, so descendants nest as `["a"]` ⊂ `["a",…`). The
+ * subgrids remount at scrollTop 0 — a stale entry would start their
+ * window mid-list. */
+function dropWindow(path: string) {
+  const prefix = `${path.slice(0, -1)},`; // `["a"]` → `["a",`
+  for (const key of [...subViewports.keys()]) {
+    if (key === path || key === `${path}|rows` || key.startsWith(prefix)) {
+      subViewports.delete(key);
+    }
+  }
+}
+
 function toggle(path: string) {
   const next = new Set(expandedKeys.value);
   if (next.has(path)) next.delete(path);
   else next.add(path);
   expandedKeys.value = next;
-  // #2630 — the subgrid remounts at scrollTop 0; a stale window would
-  // start mid-list. The scroll state lives under the SUBTABLE's path
-  // (`…|rows`), not the group's — both die with the collapse.
-  subViewports.delete(path);
-  subViewports.delete(`${path}|rows`);
+  if (!next.has(path)) dropWindow(path); // collapsed — the subtree died
 }
 
 /** #2630 — the rendered row window per expanded subtable (pure math in
@@ -143,6 +153,11 @@ function subtableWindow(row: SubtableRow): RowWindow {
 function setGroupCol(level: number, col: number) {
   groupCols.value = groupCols.value.map((c, i) => (i === level ? col : c));
   expandedKeys.value = new Set();
+  // #2630 — the reset drops every expand state without going through
+  // toggle(); the scroll windows die with it (same-columns new-result
+  // swaps keep their entries: the subgrid DOM is reused, scrollTop
+  // still matches, and windowRows clamps a shrunken total).
+  subViewports.clear();
 }
 
 function addGroupLevel() {
