@@ -20,7 +20,9 @@ const hasLiveConnection = computed(() => {
   const id = nav.selectedConnectionId;
   if (!id) return false;
   const c = connections.byId.get(id);
-  return !!c && !c.mock;
+  // #2462: a disconnected row stays selected — Run must not stay enabled
+  // over a dead session (the first click fell into not_found/disconnected).
+  return !!c && !c.mock && c.connected;
 });
 
 const editorRef = ref<InstanceType<typeof SqlEditor> | null>(null);
