@@ -389,7 +389,9 @@ fn install_dir_for(root: &Path, id: &str) -> Result<PathBuf, String> {
 /// the staging directory.
 fn validate_main(main: &str) -> Result<(), String> {
     let path = Path::new(main);
-    if path.is_absolute() {
+    // has_root, not is_absolute: windows root-relative ("/etc/passwd")
+    // is not absolute but still replaces the root on join — same refusal.
+    if path.has_root() {
         return Err(format!("main {main:?} is absolute"));
     }
     if path.components().any(|c| {

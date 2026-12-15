@@ -328,6 +328,53 @@ jobs:
         working-directory: apps/tauri/src-tauri
         run: cargo test --locked
 
+  rust-windows:
+    name: Rust windows (clippy + extension tests)
+    runs-on: windows-latest
+    # #2380: the Job Object kill-group path compiles and runs HERE only —
+    # the ubuntu rust job never sees the cfg(windows) half (3e40c04e: two
+    # platform bugs sat unseen on epic pushes for days). The cost is the
+    # cold compile of the tauri/sqlx graph on windows; rust-cache shares
+    # package-windows' workspace key, so later runs stay lean.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      # clippy --all-targets doubles as the compile proof for the windows
+      # gates; -D warnings keeps them honest.
+      - name: cargo clippy
+        working-directory: apps/tauri/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build the sidecar binaries
+        # The live-extension tests resolve sidecars through the profile
+        # directory — same reason as the rust job (#2374).
+        working-directory: apps/tauri/src-tauri
+        run: cargo build --locked --bins
+
+      # The extension-host gates: the kill-group tests (stop_kills_the_
+      # grandchildren, dropping_the_job_handle_kills_the_group) run here.
+      # No docker services on this job — the live-service tests skip
+      # (the same escape hatches local runs without Docker use).
+      - name: cargo test
+        working-directory: apps/tauri/src-tauri
+        env:
+          QUERYA_SKIP_CLICKHOUSE: "1"
+          QUERYA_SKIP_KEYRING: "1"
+          QUERYA_SKIP_MCP: "1"
+          QUERYA_SKIP_MONGO: "1"
+          QUERYA_SKIP_MYSQL: "1"
+          QUERYA_SKIP_PG: "1"
+          QUERYA_SKIP_REDIS: "1"
+          QUERYA_SKIP_SSH: "1"
+        run: cargo test --locked --lib --test extension_host_rpc --test extension_hello_panel
+
   package-linux:
     name: Linux packages (AppImage + deb)
     # Proves `tauri.linux.conf.json` targets for release (#1906). Heavier than

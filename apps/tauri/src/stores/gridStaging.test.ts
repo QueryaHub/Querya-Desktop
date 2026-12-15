@@ -180,6 +180,20 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     expect(await p).toBeNull();
   });
 
+  it("bumps appliedCount only on a successful apply (#2539)", async () => {
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    applyFails = true;
+    await dlg.confirm(`UPDATE "users" SET "name" = 'Z' WHERE "id" = 1`);
+    expect(store.appliedCount).toBe(0); // failure — no reload token
+    applyFails = false;
+    await dlg.confirm(`UPDATE "users" SET "name" = 'B' WHERE "id" = 1`);
+    expect(await p).toBe(1);
+    expect(store.appliedCount).toBe(1); // success — the reload signal fires
+  });
+
   it("an emptied script reports without applying", async () => {
     const store = dirtyStore();
     const p = store.applyChangesReviewed();
@@ -201,6 +215,7 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     expect(await p).toBeNull();
     expect(store.isDirty).toBe(true);
     expect(applyRequests).toHaveLength(0);
+    expect(store.appliedCount).toBe(0); // #2539: cancel fires no reload
   });
 
   it("a second request while the dialog is open no-ops", async () => {
