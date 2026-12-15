@@ -1,7 +1,7 @@
 /// #2395: the driver catalog — the dialog's driver choices resolve from
 /// the SAME registry scan the runtime uses.
 import { describe, expect, it } from "vitest";
-import { driverCatalog } from "./driverCatalog";
+import { dialectFamily, driverCatalog } from "./driverCatalog";
 import type { InstalledExtension } from "../api/extensions";
 
 function ext(overrides: Partial<InstalledExtension>): InstalledExtension {
@@ -95,6 +95,25 @@ describe("driverCatalog (#2395)", () => {
       new Set(["postgres", "mysql"]),
     );
     expect(entries.map((e) => e.driverId)).toEqual(["clickhouse"]);
+  });
+
+  it("carries the dialect family and resolves it (#2485)", () => {
+    const entries = driverCatalog({
+      installed: [
+        ext({
+          id: "q.family",
+          drivers: [
+            { driverId: "tidb", family: "mysql" },
+            { driverId: "bare-driver" },
+          ],
+        }),
+      ],
+    });
+    expect(entries.find((e) => e.driverId === "tidb")?.family).toBe("mysql");
+    expect(dialectFamily("tidb", entries)).toBe("mysql");
+    // Absent family → the driver id IS its own family (built-in axis).
+    expect(dialectFamily("bare-driver", entries)).toBe("bare-driver");
+    expect(dialectFamily("postgres", entries)).toBe("postgres");
   });
 
   it("keeps the scan's order — install shadows catalog upstream", () => {
