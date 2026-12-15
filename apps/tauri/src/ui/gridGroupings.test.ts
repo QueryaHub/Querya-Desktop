@@ -67,6 +67,13 @@ describe("buildGroups (#2085)", () => {
       aggConfig: { aggType: "sum", targetColIndex: 3 },
     });
     expect(byKey(groups, "us").aggValue).toBe(1234.5);
+    // An empty cell is skipped, not summed as zero (AVG stays honest).
+    const blanks = buildGroups({
+      groupColIndices: [0],
+      rows: [["a", ""], ["a", "5"], ["a", "9"]],
+      aggConfig: { aggType: "avg", targetColIndex: 1 },
+    });
+    expect(blanks[0]!.aggValue).toBe(7);
   });
 
   it("builds multi-level nested groups", () => {
