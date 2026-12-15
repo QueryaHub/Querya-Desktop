@@ -201,6 +201,10 @@ export function extractTableTarget(sql: string): SqlTableTarget | null {
     // A third part re-splits (`catalog.schema.table` in pg): the LAST
     // identifier is the table, the one before it the schema — a bare
     // two-name target would name the schema as the table (#2087 review).
+    // The catalog part needs no threading: pg rejects cross-database
+    // references, so a three-part FROM only resolves when its catalog IS
+    // the connection's own database — the main-pool apply and describe
+    // both honor that.
     i = skipTrivia(trimmed, i);
     if (i < trimmed.length && trimmed[i] === ".") {
       i = skipTrivia(trimmed, i + 1);
