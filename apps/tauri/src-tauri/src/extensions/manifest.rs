@@ -299,6 +299,12 @@ pub struct ManifestDriverContribution {
     pub connection_form_schema: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Dialect family (#2485) — the quoting axis's input: a MySQL-family
+    /// extension driver names "mysql" so `sqlIdent` gives it backticks
+    /// instead of ANSI double quotes. Absent means the driver id IS its
+    /// own family (the built-ins' axis stays literal).
+    #[serde(default)]
+    pub family: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
