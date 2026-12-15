@@ -3,6 +3,7 @@
 //! hand-written PDF (plan fit + byte layout).
 import { describe, expect, it } from "vitest";
 import type { ErdSchema } from "../../api/connection";
+import type { ErdGroupDoc, ErdNoteDoc } from "./erdModel";
 import {
   PDF_A4,
   PDF_A3,
@@ -175,6 +176,38 @@ describe("toDbml", () => {
     expect(out).toContain('Table "orders" [headercolor: #2eb88a] {');
     expect(out).toContain('Table "users" {');
   });
+
+  it("writes TableGroup and Note blocks for the document's groups/notes", () => {
+    const groups: ErdGroupDoc[] = [
+      {
+        id: "g1",
+        name: "Core",
+        color: "type1",
+        note: "shared",
+        tables: ["orders", "users", "gone"],
+      },
+      { id: "g2", name: "Empty", color: "type2", tables: ["gone"] },
+    ];
+    const notes: ErdNoteDoc[] = [
+      { id: "n1", text: "check the FK", x: 0, y: 0, width: 200, height: 100 },
+      { id: "n2", text: "line one\nline two", x: 0, y: 0, width: 200, height: 100 },
+    ];
+    const out = toDbml(fixture, { groups, notes });
+    // Only the shown members, in the group's own order.
+    expect(out).toContain(
+      `TableGroup "Core" [note: 'shared'] {\n  "orders"\n  "users"\n}`,
+    );
+    // A group with no shown member is skipped.
+    expect(out).not.toContain('TableGroup "Empty"');
+    expect(out).toContain(`Note "note_n1" {\n  'check the FK'\n}`);
+    // A line break makes the literal a ''' block.
+    expect(out).toContain(`Note "note_n2" {\n  '''\nline one\nline two\n'''\n}`);
+    // The blocks come after the Refs, the notes after the groups.
+    expect(out.indexOf("Ref:")).toBeLessThan(out.indexOf("TableGroup"));
+    expect(out.indexOf('Note "note_n1"')).toBeGreaterThan(
+      out.indexOf("TableGroup"),
+    );
+  });
 });
 
 describe("toSvg", () => {
@@ -244,6 +277,55 @@ describe("toSvg", () => {
       { positions: new Map([[longName, { x: 0, y: 0 }]]) },
     );
     expect(out).toContain("…</text>");
+  });
+
+  it("draws the group frames under the edges and cards (#1282 parity)", () => {
+    const svg = toSvg(fixture, {
+      positions: POSITIONS,
+      groups: [
+        { id: "g1", name: "Core", color: "type1", tables: ["users", "orders"] },
+      ],
+    });
+    expect(svg).toContain('class="erd-group"');
+    expect(svg).toContain('class="erd-group-title"');
+    expect(svg).toContain(">Core</text>");
+    // Frames paint first — under the edges, which are under the cards.
+    expect(svg.indexOf('class="erd-group"')).toBeLessThan(
+      svg.indexOf('class="erd-edge"'),
+    );
+    expect(svg.indexOf('class="erd-edge"')).toBeLessThan(
+      svg.indexOf('clipPath id="card-users"'),
+    );
+  });
+
+  it("skips a group frame whose members have no position", () => {
+    const svg = toSvg(fixture, {
+      positions: POSITIONS,
+      groups: [{ id: "g2", name: "Gone", color: "type2", tables: ["gone"] }],
+    });
+    expect(svg).not.toContain("erd-group");
+  });
+
+  it("draws sticky notes above the cards, wrapped and bolded (#1283 parity)", () => {
+    const note: ErdNoteDoc = {
+      id: "n1",
+      text: "**bold** tail\n- list item",
+      x: 0,
+      y: 900,
+      width: 200,
+      height: 100,
+    };
+    const svg = toSvg(fixture, { positions: POSITIONS, notes: [note] });
+    expect(svg).toContain('class="erd-note"');
+    // The bold run survives as a tspan; the bullet keeps its marker.
+    expect(svg).toContain('<tspan font-weight="bold">bold</tspan>');
+    expect(svg).toContain("•  list item");
+    // Notes paint above the cards, so after them.
+    expect(svg.indexOf('class="erd-note"')).toBeGreaterThan(
+      svg.indexOf('clipPath id="card-users"'),
+    );
+    // The bounds include the note: its bottom (1000) + the 24px margin.
+    expect(svg).toContain("1048.0");
   });
 });
 
