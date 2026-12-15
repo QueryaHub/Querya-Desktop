@@ -42,4 +42,34 @@ describe("formatResult (#2099 export parity)", () => {
   it("returns an empty markdown table for no columns", () => {
     expect(formatResult([], [["x"]], "markdown")).toBe("");
   });
+
+  it("tab-separates TSV and quotes only on quote/CR-LF/tab (#2082)", () => {
+    const tsv = formatResult(
+      columns,
+      [["a\tb", 'say "hi"'], ["plain", null]],
+      "tsv",
+    );
+    expect(tsv).toBe(
+      ["name\tnote", '"a\tb"\t"say ""hi"""', "plain\tNULL"].join("\n"),
+    );
+  });
+
+  it("renders the SQL INSERT dump with quote escaping and NULLs (#2082)", () => {
+    const dump = formatResult(
+      ["name", "my col"],
+      [["O'Brien", null]],
+      "sqlDump",
+      "users",
+    );
+    expect(dump).toBe(
+      'INSERT INTO users (name, "my col") VALUES (\'O\'\'Brien\', NULL);\n',
+    );
+  });
+
+  it("falls back to export_table and empty dump for no rows (#2082)", () => {
+    expect(formatResult(["a"], [], "sqlDump")).toBe("");
+    expect(formatResult(["a"], [["x"]], "sqlDump")).toContain(
+      "INSERT INTO export_table (a) VALUES ('x');",
+    );
+  });
 });
