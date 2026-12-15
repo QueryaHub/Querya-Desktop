@@ -2,7 +2,7 @@
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::query::{self, QueryEvent};
-use rusqlite::{types::ValueRef, Connection, Statement};
+use rusqlite::{types::ValueRef, Connection, Error, Statement};
 use serde_json::value::RawValue;
 use std::time::Instant;
 
@@ -26,7 +26,19 @@ pub fn execute_streaming(
     let batch_size = batch_size.unwrap_or(DEFAULT_BATCH).max(1);
     let started = Instant::now();
 
-    let mut stmt = conn.prepare(sql)?;
+    // rusqlite ≥0.33 moved the multi-statement tail check INTO
+    // `Connection::prepare` (0.32 only checked it via the `extra_check`
+    // feature), so "SELECT 1; SELECT 2" now errors where it used to
+    // prepare the first statement. Script mode splits in the UI (#2077),
+    // but the driver-level tolerance is pinned by the registry test
+    // `execute_query_allows_multi_statement` — cut at the first statement
+    // boundary and prepare that, the way 0.32's tail-discarding prepare
+    // behaved.
+    let mut stmt = match conn.prepare(sql) {
+        Ok(stmt) => stmt,
+        Err(Error::MultipleStatement) => conn.prepare(first_statement(sql))?,
+        Err(e) => return Err(e.into()),
+    };
 
     let col_count = stmt.column_count();
     if col_count == 0 {
@@ -47,6 +59,56 @@ pub fn execute_streaming(
     emit(QueryEvent::Columns { names })?;
 
     stream_rows(&mut stmt, col_count, limit, batch_size, started, &mut emit)
+}
+
+/// The text up to the first top-level `;` — the boundary SQLite's
+/// `sqlite3_prepare_v2` reports as the statement tail. Quote/comment aware:
+/// a `;` inside a string, a double-quoted identifier, a backtick/bracket
+/// identifier, a `--` line or a `/* */` block does not count. Doubled-quote
+/// escapes (`''`, `""`) stay inside the string.
+fn first_statement(sql: &str) -> &str {
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' | b'[' => {
+                let open = bytes[i];
+                // A bracket identifier closes on `]`, not on a second `[`.
+                let close = if open == b'[' { b']' } else { open };
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == close {
+                        // '' / "" escape — ` and [ have no doubling.
+                        if (open == b'\'' || open == b'"')
+                            && i + 1 < bytes.len()
+                            && bytes[i + 1] == close
+                        {
+                            i += 2;
+                            continue;
+                        }
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b';' => return &sql[..i],
+            _ => i += 1,
+        }
+    }
+    sql
 }
 
 fn stream_rows(
@@ -173,6 +235,32 @@ fn write_value_ref(out: &mut String, v: ValueRef<'_>) {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+
+    /// The multi-statement tail slice (rusqlite ≥0.33 prepare rejects tails):
+    /// every quote/comment form that must NOT count as a boundary.
+    #[test]
+    fn first_statement_cuts_at_the_first_top_level_semicolon() {
+        assert_eq!(first_statement("SELECT 1; SELECT 2"), "SELECT 1");
+        assert_eq!(first_statement("SELECT 'a;b'; SELECT 2"), "SELECT 'a;b'");
+        assert_eq!(
+            first_statement("SELECT 'it''s; ok'; SELECT 2"),
+            "SELECT 'it''s; ok'"
+        );
+        assert_eq!(
+            first_statement("SELECT \"a;b\", `c;d`, [e;f]; SELECT 2"),
+            "SELECT \"a;b\", `c;d`, [e;f]"
+        );
+        assert_eq!(
+            first_statement("-- x;y\nSELECT 1; SELECT 2"),
+            "-- x;y\nSELECT 1"
+        );
+        assert_eq!(
+            first_statement("/* a;b */ SELECT 1 ; SELECT 2"),
+            "/* a;b */ SELECT 1 "
+        );
+        // No boundary — the whole text is the first statement.
+        assert_eq!(first_statement("SELECT 1"), "SELECT 1");
+    }
 
     fn seed_nums() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
