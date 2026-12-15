@@ -22,11 +22,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
+#[cfg(test)]
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, Mutex, Notify};
 #[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_SUSPENDED;
 
@@ -204,7 +206,8 @@ struct LiveSession {
 
 /// In-process registry of running extension sessions. The Arc is shared
 /// with the watchdog (#2299): auto-restart swaps the registry entry's rpc
-/// in place.
+/// in place. Clone = a cheap handle to the SAME registry/generation/
+/// consent (every field is an Arc).
 #[derive(Default)]
 pub struct ExtensionHost {
     sessions: Arc<Mutex<HashMap<String, LiveSession>>>,
@@ -212,7 +215,113 @@ pub struct ExtensionHost {
     /// swaps a respawn into the registry ONLY while the entry is still
     /// its own generation, so a stale watchdog from a replaced session
     /// cannot bleed its rpc/drain into the new one.
-    generation: AtomicU64,
+    generation: Arc<AtomicU64>,
+    /// #2563: the sandbox consent gate — one shared gate for every
+    /// direct launch (a consent covers the launch SHAPE, not one child).
+    /// `None` = no gate configured: every launch proceeds (the pre-#2563
+    /// behaviour, and the driver path, which has no dialog yet).
+    consent: Option<Arc<SandboxConsent>>,
+}
+
+impl Clone for ExtensionHost {
+    /// Clone = the SAME registry/generation/consent (every field is an
+    /// Arc) — a cheap handle for a concurrent `start` (#2563 tests drive
+    /// start from a spawned task).
+    fn clone(&self) -> Self {
+        Self {
+            sessions: Arc::clone(&self.sessions),
+            generation: Arc::clone(&self.generation),
+            consent: self.consent.as_ref().map(Arc::clone),
+        }
+    }
+}
+
+/// The unenforced-network-policy consent gate (#2563) — the Flutter
+/// `UnsandboxedLaunchConsentGate` parity: the direct path (Windows,
+/// Linux probe-failure) does not enforce a declared `network: none`, so
+/// a launch that declares none must be confirmed by the user ONCE
+/// before the host spawns it. `pending` = a dialog request is live;
+/// `approved` = the user confirmed (a consent covers the launch shape,
+/// not one child); `denied` = the launch fell back to the R1-R3 text
+/// note (the sandbox_note path) — never re-asks within the process.
+#[derive(Default)]
+pub struct SandboxConsent {
+    state: StdMutex<ConsentState>,
+    /// Notified on every state landing (approve/deny/fresh request), so
+    /// a start() parked on `wait` wakes without polling.
+    changed: Notify,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentState {
+    /// Nothing asked yet — `start` parks here and requests the dialog.
+    #[default]
+    Fresh,
+    /// A dialog request is pending (or was requested and is unanswered).
+    Pending,
+    /// The user confirmed the unenforced launch.
+    Approved,
+    /// The user declined — the launch proceeds with the R1-R3 text
+    /// fallback (sandbox_note), and no further dialog is requested.
+    Denied,
+}
+
+impl SandboxConsent {
+    /// The current state.
+    pub fn state(&self) -> ConsentState {
+        self.state
+            .lock()
+            .map(|s| *s)
+            .unwrap_or(ConsentState::Fresh)
+    }
+
+    /// #2563: park until the state leaves `Fresh` — a fresh unenforced
+    /// launch requests the dialog by moving to `Pending`; the caller
+    /// (the command layer) then settles it with `settle`. Returns the
+    /// settled state. The notify is enabled BEFORE the re-check so a
+    /// settle landing between the check and the enable is never missed.
+    pub async fn wait(&self) -> ConsentState {
+        loop {
+            let notified = self.changed.notified();
+            let settled = {
+                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                (*guard != ConsentState::Fresh).then(|| *guard)
+            };
+            if let Some(state) = settled {
+                return state;
+            }
+            notified.await;
+        }
+    }
+
+    /// Request the consent dialog for a fresh unenforced launch: parks
+    /// the state at `Pending` (waking `wait`) and returns whether a
+    /// dialog must actually be shown — `false` when the state already
+    /// moved (another start raced, or the user already settled it).
+    pub fn request_dialog(&self) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard != ConsentState::Fresh {
+            return false;
+        }
+        *guard = ConsentState::Pending;
+        drop(guard);
+        self.changed.notify_waiters();
+        true
+    }
+
+    /// Settle the pending dialog: `approve` confirms the unenforced
+    /// launch; `deny` keeps the R1-R3 text note as the only honesty
+    /// signal. Both wake the parked starts.
+    pub fn settle(&self, approved: bool) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = if approved {
+            ConsentState::Approved
+        } else {
+            ConsentState::Denied
+        };
+        drop(guard);
+        self.changed.notify_waiters();
+    }
 }
 
 /// Spawn an extension child: its own process group (setsid — stop() kills
@@ -611,6 +720,39 @@ impl ExtensionHost {
         Self::default()
     }
 
+    /// #2563: attach the sandbox consent gate — the command layer
+    /// creates it once and shares it with the UI; every direct launch
+    /// then routes through the gate in `start`.
+    pub fn with_consent(&self, consent: Arc<SandboxConsent>) -> Self {
+        Self {
+            consent: Some(consent),
+            ..Self::default()
+        }
+    }
+
+    /// #2563: the gate itself, for the command layer's dialog commands.
+    pub fn consent(&self) -> Option<&Arc<SandboxConsent>> {
+        self.consent.as_ref()
+    }
+
+    /// #2563: the gate's view — `true` when a dialog is live (the UI
+    /// must show it); `false` when no gate is attached, the policy is
+    /// enforced, or the user already settled it.
+    pub fn consent_pending(&self) -> bool {
+        self.consent
+            .as_ref()
+            .is_some_and(|c| c.state() == ConsentState::Pending)
+    }
+
+    /// #2563: settle the dialog (approve/deny) — the parked start
+    /// resumes with the outcome; denied keeps the R1-R3 sandbox_note as
+    /// the only honesty signal.
+    pub fn settle_consent(&self, approved: bool) {
+        if let Some(consent) = &self.consent {
+            consent.settle(approved);
+        }
+    }
+
     /// Spawn `executable` with `args`, run `system.handshake`, return session
     /// info. The session gains a watchdog (#2299): a crash is detected,
     /// auto-restarted (bounded), and reported through stop()/list()/call().
@@ -682,6 +824,22 @@ impl ExtensionHost {
             .and_then(|(m, _)| m.sandbox.as_ref())
             .map(|sandbox| sandbox.wants_network())
             .unwrap_or(true);
+        // #2563: a DIRECT launch of a `network: none` manifest cannot
+        // enforce the policy — the consent gate decides whether the UI
+        // already confirmed the launch shape (approve) or declined it
+        // (the R1-R3 sandbox_note stays the only honesty signal). An
+        // enforced sandbox needs no consent; no gate attached (the
+        // driver path) proceeds untouched.
+        let unenforced = !network && !sandbox::wraps_launch();
+        if unenforced {
+            if let Some(consent) = &self.consent {
+                // Request the dialog (idempotent: racing starts see the
+                // move to Pending and wait on the same notify) and park
+                // until the UI settles it.
+                consent.request_dialog();
+                consent.wait().await;
+            }
+        }
         // The manifest declares intent, not a blank cheque: a declared
         // timeout is clamped to a generous ceiling (a year would hang a
         // dead child's call for a year), the zero/negative case falls
@@ -735,7 +893,7 @@ impl ExtensionHost {
         // ext_host_stderr_tail), NOT the bounded ring: a chatty
         // extension evicts the ring, and the honesty signal must
         // survive the eviction.
-        let sandbox_note = (!network && !sandbox::wraps_launch()).then(|| {
+        let sandbox_note = unenforced.then(|| {
             String::from("querya: sandbox — network policy 'none' is not enforced (direct launch)")
         });
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
@@ -986,5 +1144,124 @@ impl ExtensionHost {
             .filter(|s| !s.dead.load(Ordering::SeqCst))
             .map(|s| s.info.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two consent tests read the SAME process-global sandbox env
+    /// knobs while the harness runs lib tests concurrently — the tokio
+    /// mutex serialises them (Send guard: the tests may await while
+    /// holding it) so each sees a deterministic `wraps_launch()`.
+    static ENV_GUARD: OnceLock<Mutex<()>> = OnceLock::new();
+
+    /// A fixture extension directory: the echo sidecar copied in under a
+    /// manifest that declares (or not) `network: none` (#2563).
+    fn fixture_dir(prefix: &str, network_none: bool) -> (std::path::PathBuf, std::path::PathBuf) {
+        let echo_name = format!("querya-ext-echo{}", std::env::consts::EXE_SUFFIX);
+        let echo = super::super::paths::sidecar_executable(&echo_name)
+            .expect("echo sidecar — tauri-ci builds the package's bins before cargo test");
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(&echo, dir.join(&echo_name)).unwrap();
+        let sandbox = if network_none {
+            json!({ "permissions": { "network": { "mode": "none" } } })
+        } else {
+            json!({ "permissions": { "network": { "mode": "connection_host_only" } } })
+        };
+        let manifest = json!({
+            "manifestVersion": 1,
+            "id": "querya.ext-echo",
+            "name": "Echo",
+            "version": "1.0.0",
+            "main": echo_name,
+            "engines": { "querya_desktop": ">=0.1.0" },
+            "sandbox": sandbox,
+        });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let exe = dir.join(&echo_name);
+        (dir, exe)
+    }
+
+    /// #2563 positive: a DIRECT launch of a `network: none` manifest
+    /// parks on the consent gate until the UI settles it — and once the
+    /// gate says approved, the launch proceeds.
+    #[tokio::test]
+    async fn an_unenforced_network_policy_asks_consent_before_launching() {
+        let _guard = ENV_GUARD.get_or_init(|| Mutex::new(())).lock().await;
+        std::env::set_var("QUERYA_FORCE_NO_SANDBOX", "1");
+        std::env::set_var("QUERYA_FORCE_SANDBOX", "");
+        let (_dir, exe) = fixture_dir("querya-consent-ask", true);
+        let consent = Arc::new(SandboxConsent::default());
+        let host = ExtensionHost::new().with_consent(Arc::clone(&consent));
+
+        let launching = tokio::spawn({
+            let host = host.clone();
+            async move {
+                host.start(
+                    "consent-1".to_string(),
+                    exe,
+                    Vec::new(),
+                    json!({ "pluginId": "querya.ext-echo" }),
+                )
+                .await
+            }
+        });
+        // The spawned start parks on the gate — poll until it requests
+        // the dialog (the UI would show it here).
+        let mut asked = false;
+        for _ in 0..100 {
+            if consent.state() == ConsentState::Pending {
+                asked = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(asked, "the direct launch must request the dialog");
+        consent.settle(true);
+        let info = launching.await.expect("join").expect("start after consent");
+        assert_eq!(info.extension_id, "querya.ext-echo");
+        host.stop("consent-1").await.expect("stop");
+        let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2563 negative: an ENFORCED sandbox (bwrap/seatbelt) never asks —
+    /// the launch proceeds without touching the gate.
+    ///
+    /// The two force knobs are process-global env reads and the lib
+    /// tests run concurrently in one process, so the pair takes a shared
+    /// mutex and each test sets BOTH knobs — every reader then sees one
+    /// deterministic answer (the direct path or the wrapped one)
+    /// regardless of which test runs first.
+    #[tokio::test]
+    async fn an_enforced_sandbox_needs_no_consent() {
+        let _guard = ENV_GUARD.get_or_init(|| Mutex::new(())).lock().await;
+        std::env::set_var("QUERYA_FORCE_NO_SANDBOX", "");
+        std::env::set_var("QUERYA_FORCE_SANDBOX", "1");
+        let (_dir, exe) = fixture_dir("querya-consent-none", true);
+        let consent = Arc::new(SandboxConsent::default());
+        let host = ExtensionHost::new().with_consent(Arc::clone(&consent));
+        let info = host
+            .start(
+                "consent-2".to_string(),
+                exe.clone(),
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            )
+            .await
+            .expect("an enforced launch never parks on the gate");
+        assert_eq!(info.extension_id, "querya.ext-echo");
+        assert_eq!(consent.state(), ConsentState::Fresh);
+        host.stop("consent-2").await.expect("stop");
+        let _ = std::fs::remove_dir_all(_dir);
     }
 }

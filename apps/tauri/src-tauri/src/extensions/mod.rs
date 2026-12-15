@@ -15,6 +15,9 @@ pub mod rpc;
 pub mod sandbox;
 
 pub use driver_session::{DriverSession, DriverSessionManager, DriverStatus};
-pub use host::{ExtHostError, ExtensionHost, ExtensionSessionInfo, ExtensionStopOutcome};
+pub use host::{
+    ConsentState, ExtHostError, ExtensionHost, ExtensionSessionInfo, ExtensionStopOutcome,
+    SandboxConsent,
+};
 pub use paths::hello_panel_executable;
 pub use registry::{InstalledExtension, RegistryScan, RegistrySkip, Source};
