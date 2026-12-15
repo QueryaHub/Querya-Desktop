@@ -71,7 +71,11 @@ function readPersistedSelection(): PersistedSelection | null {
 function themesRootOf(path: string): string {
   const norm = path.replace(/\\/g, "/");
   const i = norm.lastIndexOf("/");
-  return i > 0 ? norm.slice(0, i) : norm;
+  // #2471: a path with no directory above the file (relative "dark.json")
+  // roots at the cwd ("") — never at the file itself, which would make
+  // every include "outside the root". "/dark.json" roots at "" too; the
+  // boundary check treats "" as the open cwd root.
+  return i < 0 ? "" : norm.slice(0, i);
 }
 
 export const useThemeStore = defineStore("theme", () => {

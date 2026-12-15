@@ -79,6 +79,9 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     target.value = next;
     if (next && buffer.value) {
       buffer.value.setPrimaryKeys(next.primaryKeys);
+      // #2471: a resolved PK target retires a stale "Primary key
+      // required…" apply failure.
+      applyError.value = null;
       bump();
     }
   }
@@ -121,6 +124,10 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
 
   function setCell(row: number, col: number, value: string) {
     buffer.value?.setCell(row, col, value);
+    // #2471: a fresh edit retires the previous apply failure — the stale
+    // "Primary key required…" voice must not outlive the state that
+    // caused it.
+    applyError.value = null;
     bump();
   }
 
@@ -142,6 +149,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
 
   function addRow() {
     buffer.value?.addRow();
+    applyError.value = null; // #2471: an edit retires the stale apply error
     bump();
   }
 
@@ -149,6 +157,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     const row = selectedRowIndex.value;
     if (row == null) return;
     buffer.value?.toggleDeleteRow(row);
+    applyError.value = null; // #2471: an edit retires the stale apply error
     bump();
   }
 

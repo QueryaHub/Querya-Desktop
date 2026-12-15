@@ -56,9 +56,15 @@ export async function resolveThemeIncludes(
   const root = decodeLayer(path, raw);
   if (!root.ok) return root;
   const rootPrefix = normalizePath(rootDir);
-  const rootBoundary = rootPrefix.endsWith("/")
-    ? rootPrefix
-    : `${rootPrefix}/`;
+  // #2471: an empty root is the cwd — every resolved path is inside it.
+  // (Without this, a root-level file's own directory include failed: the
+  // boundary would be "/" while the resolved include stays relative.)
+  const rootBoundary =
+    rootPrefix === ""
+      ? ""
+      : rootPrefix.endsWith("/")
+        ? rootPrefix
+        : `${rootPrefix}/`;
 
   // layers[0] is the including theme; later entries are deeper bases.
   const layers: Record<string, unknown>[] = [root.root];
