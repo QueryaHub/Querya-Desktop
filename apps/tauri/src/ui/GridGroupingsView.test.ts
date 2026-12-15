@@ -2,9 +2,11 @@
 //! expand/collapse sub-grids, aggregate chips, group-by level selects,
 //! sort direction and the pivot-CSV copy (the
 //! `data_grid_groupings_view.dart` behaviours).
+import { createPinia, setActivePinia } from "pinia";
 import { mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GridGroupingsView from "./GridGroupingsView.vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 
 const COLUMNS = ["region", "name", "amount"];
 const ROWS = [
@@ -161,5 +163,23 @@ describe("GridGroupingsView (#2085)", () => {
   it("shows the empty state without rows", () => {
     const wrapper = view({ rows: [] });
     expect(wrapper.text()).toContain("No data to group");
+  });
+
+  /// #2570: a denied clipboard permission is the named voice (the
+  /// ConfirmDialog/DdlDialog/#2565 parity), not an unhandled rejection
+  /// over a dead Copy button.
+  it("a clipboard rejection names the voice instead of rejecting unhandled", async () => {
+    setActivePinia(createPinia());
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error("denied");
+        }),
+      },
+      configurable: true,
+    });
+    const wrapper = view();
+    await wrapper.get('[data-testid="groupings-copy-csv"]').trigger("click");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });
