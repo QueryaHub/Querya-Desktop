@@ -118,3 +118,10 @@ export function mcpClientSnippet(
         };
   return `${JSON.stringify(body, null, 2)}\n`;
 }
+
+/** #2039: persist the GUI's shared-connection ids under the headless
+ * MCP's `mcp_read_connection_ids` app_settings key — the headless process
+ * reads the list on its own startup. */
+export async function mcpSetSharedIds(ids: string[]): Promise<void> {
+  return invoke("mcp_set_shared_ids", { ids });
+}

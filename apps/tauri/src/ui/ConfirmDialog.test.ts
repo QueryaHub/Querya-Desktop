@@ -48,6 +48,18 @@ describe("ConfirmDialog (#2104)", () => {
     expect(wrapper.emitted("cancel")).toBeUndefined();
   });
 
+  it("holdSeconds: 0 arms the accept button at once (#2467)", async () => {
+    // The dirty-tab-close guard must not gate «Discard & close» behind
+    // the destructive-run countdown.
+    vi.useFakeTimers();
+    const wrapper = mountDialog({ holdSeconds: 0, confirmLabel: "Discard & close" });
+    const accept = wrapper.get("[data-testid='confirm-accept']");
+    expect(accept.text()).toBe("Discard & close");
+    expect((accept.element as HTMLButtonElement).disabled).toBe(false);
+    await accept.trigger("click");
+    expect(wrapper.emitted("confirm")).toBeTruthy();
+  });
+
   it("a preview-less request renders no preview block", () => {
     const wrapper = mountDialog({ preview: null });
     expect(wrapper.find("[data-testid='confirm-preview']").exists()).toBe(

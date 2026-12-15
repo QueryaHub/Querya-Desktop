@@ -137,6 +137,7 @@ describe("connections store — SSH reconnect (#2029)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
@@ -427,6 +428,7 @@ describe("connections store — re-auth on select (#2133)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
@@ -497,6 +499,7 @@ describe("connections store — re-auth on select (#2133)", () => {
         localPort: 54321,
         remoteHost: "db.example.com",
         remotePort: 5432,
+        dead: false,
       });
 
     await store.select("pg1");
@@ -536,6 +539,7 @@ describe("connections store — re-auth on select (#2133)", () => {
         localPort: 54321,
         remoteHost: "db.example.com",
         remotePort: 5432,
+        dead: false,
       });
 
     await store.select("pg1");
@@ -596,6 +600,7 @@ describe("connections store — select ordering gates (#2109 review)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
@@ -797,6 +802,7 @@ describe("connections store — select ordering gates (#2109 review)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelOpen)
       .mockResolvedValueOnce(tunnel("tFixture"))
@@ -854,6 +860,7 @@ describe("connections store — edit-save write path (#2103)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
     vi.mocked(dbDisconnect).mockResolvedValue(undefined);
@@ -952,6 +959,7 @@ describe("connections store — edit-save write path (#2103)", () => {
       localPort: 54322,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
     vi.mocked(dbDisconnect).mockResolvedValue(undefined);
@@ -1644,6 +1652,7 @@ describe("connections store — recents persistence (#2108)", () => {
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
@@ -1684,6 +1693,7 @@ describe("connections store — query result on connection switch (#2460)", () =
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
@@ -1867,6 +1877,7 @@ describe("connections store — removeConnection successor status (#2465)", () =
       localPort: 54321,
       remoteHost: "db.example.com",
       remotePort: 5432,
+      dead: false,
     });
     vi.mocked(sshTunnelClose).mockResolvedValue(true);
   });
