@@ -163,6 +163,9 @@ watch([selectedDb, selectedColl], () => {
   // collection must fail its gen check even when this tick only clears
   // (runFind's own ++ would never run on a cleared selection).
   findGen++;
+  // The cleared-selection path never runs a new find — the spinner must
+  // clear here or it strands over an empty pane.
+  loadingDocs.value = false;
   skip.value = 0;
   result.value = null;
   total.value = null;

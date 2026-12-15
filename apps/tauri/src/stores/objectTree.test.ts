@@ -213,4 +213,12 @@ describe("globToRegExp — redis MATCH semantics", () => {
     expect(matches("[abc", "[abc")).toBe(true);
     expect(matches("[abc", "a")).toBe(false);
   });
+
+  it("an empty class and a bad range degrade instead of throwing", () => {
+    expect(matches("[]", "[]")).toBe(true);
+    expect(matches("[]", "a")).toBe(false);
+    expect(matches("[^]", "[^]")).toBe(true);
+    expect(() => globToRegExp("[z-a]")).not.toThrow();
+    expect(matches("[z-a]", "z-a")).toBe(false);
+  });
 });
