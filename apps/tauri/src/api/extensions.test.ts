@@ -22,6 +22,8 @@ function mockHostCallSequence(opts: {
   panel?: unknown;
   panelError?: unknown;
   tail?: string[];
+  /** #2563: the Rust consent gate is pending (a direct launch needs it). */
+  consentPending?: boolean;
 }): void {
   invokeMock.mockReset();
   invokeMock.mockImplementation((cmd: string) => {
@@ -38,6 +40,13 @@ function mockHostCallSequence(opts: {
         return Promise.resolve(opts.tail ?? []);
       case "ext_host_stop":
         return Promise.resolve({ kind: "exited", code: 0 });
+      // #2563: the sandbox consent gate — the default (no consent
+      // needed) is the enforced-sandbox shape; the pending shape is
+      // opted into per test.
+      case "ext_host_consent_pending":
+        return Promise.resolve(opts.consentPending ?? false);
+      case "ext_host_consent_settle":
+        return Promise.resolve(undefined);
       default:
         throw new Error(`unexpected invoke: ${String(cmd)}`);
     }
@@ -56,13 +65,40 @@ describe("mountExtensionPanel (#2309/#2374)", () => {
       id: "querya.hello-panel",
     });
     // …and the session stays RUNNING for the caller (teardown is theirs).
+    // The consent check rides between the stop and the start (#2563):
+    // an enforced sandbox answers `false` and no settle happens.
     const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
     expect(commands).toEqual([
       "ext_extension_executable",
       "ext_host_stop",
+      "ext_host_consent_pending",
       "ext_host_start",
       "ext_host_call",
     ]);
+  });
+
+  it("asks the consent hook when the gate is pending (#2563)", async () => {
+    mockHostCallSequence({ consentPending: true });
+    const hook = vi.fn().mockResolvedValue(true);
+    await mountExtensionPanel("querya.hello-panel", "hello-panel", hook);
+    expect(hook).toHaveBeenCalledTimes(1);
+    const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
+    expect(commands).toContain("ext_host_consent_settle");
+    // The settle rides the hook's decision — approve here.
+    expect(invokeMock).toHaveBeenCalledWith("ext_host_consent_settle", {
+      approved: true,
+    });
+  });
+
+  it("a denied consent still launches (the noted fallback) (#2563)", async () => {
+    mockHostCallSequence({ consentPending: true });
+    const hook = vi.fn().mockResolvedValue(false);
+    await mountExtensionPanel("querya.hello-panel", "hello-panel", hook);
+    expect(invokeMock).toHaveBeenCalledWith("ext_host_consent_settle", {
+      approved: false,
+    });
+    const commands = invokeMock.mock.calls.map(([cmd]) => cmd);
+    expect(commands).toContain("ext_host_start");
   });
 
   it("a failed panel.get stops the session and wraps stderrTail (#2301)", async () => {
