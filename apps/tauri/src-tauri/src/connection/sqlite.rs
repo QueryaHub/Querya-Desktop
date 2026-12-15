@@ -103,10 +103,15 @@ impl SqliteSession {
     /// the database itself rejects accidental writes, defence in depth under
     /// the SQL-level read-only gate, #2026). It is ignored for `:memory:`:
     /// that branch runs on the primary handle anyway.
+    ///
+    /// `timeout_secs` (#2039): the preference's statement budget —
+    /// `Some(secs)` replaces [`super::query_timeout`], `Some(0)` is "No
+    /// limit", `None` keeps the global default (#2022).
     pub fn execute_streaming(
         &self,
         sql: &str,
         limit: Option<usize>,
+        timeout_secs: Option<u64>,
         read_only: bool,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
@@ -121,6 +126,7 @@ impl SqliteSession {
                     c,
                     sql,
                     limit,
+                    timeout_secs,
                     emit,
                     &self.stream_ctl,
                     &self.disconnecting,
@@ -206,6 +212,7 @@ impl SqliteSession {
             stream_conn,
             sql,
             limit,
+            timeout_secs,
             emit,
             &self.stream_ctl,
             &self.disconnecting,
@@ -387,11 +394,18 @@ fn stream_with_deadline(
     c: &Connection,
     sql: &str,
     limit: Option<usize>,
+    timeout_secs: Option<u64>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ctl: &Arc<Mutex<Vec<Arc<InterruptHandle>>>>,
     gone: &Arc<AtomicBool>,
 ) -> (ConnectionResult<()>, bool) {
-    let timeout = super::query_timeout();
+    // #2039: the preference's budget replaces the global default;
+    // `Some(0)` is "No limit" — a deadline the clock never reaches.
+    let timeout = match timeout_secs {
+        Some(0) => Duration::from_secs(3_650 * 24 * 365),
+        Some(secs) => Duration::from_secs(secs),
+        None => super::query_timeout(),
+    };
     let published = Arc::new(c.get_interrupt_handle());
     {
         let mut live = match ctl.lock() {
@@ -626,7 +640,7 @@ mod tests {
         // CTE must interrupt through the handle, not hang. The guard keeps
         // the knob from racing the parallel pg/mysql timeout tests.
         let result = crate::connection::with_query_timeout_env("1", || {
-            session.execute_streaming(HEAVY_CTE, None, false, |_| Ok(()))
+            session.execute_streaming(HEAVY_CTE, None, None, false, |_| Ok(()))
         });
         match result {
             Err(ConnectionError::Driver { driver, message }) => {
@@ -650,10 +664,10 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         session
-            .execute_streaming("SELECT 1", None, false, |_| Ok(()))
+            .execute_streaming("SELECT 1", None, None, false, |_| Ok(()))
             .unwrap();
         session
-            .execute_streaming("SELECT 2", None, false, |_| Ok(()))
+            .execute_streaming("SELECT 2", None, None, false, |_| Ok(()))
             .unwrap();
         assert_eq!(
             session.stream_opens(),
@@ -672,7 +686,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let heavy = session.clone_handle();
         let streamer = std::thread::spawn(move || {
-            let outcome = heavy.execute_streaming(HEAVY_CTE, None, false, |_| Ok(()));
+            let outcome = heavy.execute_streaming(HEAVY_CTE, None, None, false, |_| Ok(()));
             let _ = tx.send(outcome.is_ok());
         });
 
@@ -725,7 +739,7 @@ mod tests {
         // writer instead of failing instantly.
         let started = Instant::now();
         session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, false, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, |_| {
                 Ok(())
             })
             .expect("write must wait for the external writer, not BUSY");
@@ -800,7 +814,7 @@ mod tests {
         // reads the pre-transaction snapshot and finishes immediately.
         let started = Instant::now();
         session
-            .execute_streaming("SELECT v FROM t", None, false, |_| Ok(()))
+            .execute_streaming("SELECT v FROM t", None, None, false, |_| Ok(()))
             .expect("read must not BUSY behind the writer");
         let waited = started.elapsed();
         releaser.join().unwrap();
@@ -830,7 +844,7 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         let result = crate::connection::with_query_timeout_env("1", || {
-            session.execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, false, |_| {
+            session.execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, |_| {
                 Ok(())
             })
         });
@@ -867,7 +881,7 @@ mod tests {
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         let err = session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, true, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, true, |_| {
                 Ok(())
             })
             .unwrap_err();
@@ -882,7 +896,7 @@ mod tests {
         }
         // The writable handle of the same session still writes.
         session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (2, 'y')", None, false, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (2, 'y')", None, None, false, |_| {
                 Ok(())
             })
             .expect("read-write stream still writes");

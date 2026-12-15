@@ -22,6 +22,9 @@ export async function dbExecuteQuery(
   onEvent: QueryEventHandler,
   opts?: {
     limit?: number;
+    /** #2039: the per-driver statement budget in seconds — `0` is the
+     * UI's "No limit"; absent keeps the backend's global default (#2022). */
+    timeoutSecs?: number | null;
     confirmed?: boolean;
     /** #2109: the selected object's tree id — routes the stream to that
      * object's PG database (sibling pool). Absent → the connection's own
@@ -35,6 +38,7 @@ export async function dbExecuteQuery(
     id,
     sql,
     limit: opts?.limit ?? null,
+    timeoutSecs: opts?.timeoutSecs ?? null,
     confirmed: opts?.confirmed ?? false,
     objectId: opts?.objectId ?? null,
     onEvent: channel,
