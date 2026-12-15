@@ -15,6 +15,8 @@ use sqlx::postgres::types::{
 use sqlx::postgres::PgRow;
 use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
 use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Instant;
 
 const DEFAULT_BATCH: usize = 256;
@@ -37,6 +39,10 @@ pub fn execute_streaming(
     // query, `Some(0)` disables it ("No limit"), `None` re-asserts the
     // global default (#2022).
     timeout_secs: Option<u64>,
+    // #2036: the UI stream's cancel flag — the loop below races
+    // `try_next` against it and fires `pg_cancel_backend` (the pg cancel
+    // key) on a second pool connection. `None` = no cancel control.
+    cancel: Option<Arc<AtomicBool>>,
     batch_size: Option<usize>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
 ) -> ConnectionResult<()> {
@@ -105,6 +111,19 @@ pub fn execute_streaming(
         let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
         emit(QueryEvent::Columns { names })?;
 
+        // #2036: `pg_cancel_backend` needs the running query's backend pid
+        // — fetched once up front so the cancel branch can fire it from a
+        // second pool connection while this one sits inside the stream.
+        let backend_pid = match &cancel {
+            Some(_) => {
+                sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .ok()
+            }
+            None => None,
+        };
+
         let mut stream = sqlx::query(&sql).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
@@ -113,12 +132,50 @@ pub fn execute_streaming(
         let mut offset: u64 = 0;
         let mut row_count: u64 = 0;
         let mut truncated = false;
+        let mut cancel_fired = false;
 
-        while let Some(row) = stream
-            .try_next()
-            .await
-            .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?
-        {
+        loop {
+            // #2036: race the row fetch against the cancel flag — the
+            // cancelled statement surfaces as the driver's 57014 error.
+            let row = if let Some(flag) = &cancel {
+                tokio::select! {
+                    r = stream.try_next() => r,
+                    _ = super::wait_for_cancel(flag), if !cancel_fired => {
+                        // Review round: the cancel is consumed only when
+                        // the kill actually dispatches — a failed
+                        // acquire/execute re-arms the retry on the next
+                        // poll instead of failing open. `None` pid (the
+                        // fetch failed) consumes the flag: retrying the
+                        // fetch per poll would spin.
+                        let sent = match backend_pid {
+                            None => true,
+                            Some(pid) => match pool.acquire().await {
+                                Ok(mut cancel_conn) => {
+                                    sqlx::query("SELECT pg_cancel_backend($1)")
+                                        .bind(pid)
+                                        .execute(&mut *cancel_conn)
+                                        .await
+                                        .is_ok()
+                                }
+                                Err(_) => false,
+                            },
+                        };
+                        if sent {
+                            cancel_fired = true;
+                        } else {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                stream.try_next().await
+            };
+            let Some(row) =
+                row.map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?
+            else {
+                break;
+            };
             // Check after fetch (the row is in hand): `truncated` means "a
             // (limit+1)th row exists" — exactly-`limit` rows stay untruncated (#2031).
             if row_count as usize >= limit {
@@ -582,6 +639,7 @@ mod tests {
                 "SELECT id, name FROM shop.customers ORDER BY id LIMIT 5",
                 Some(5),
                 None,
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -647,6 +705,7 @@ mod tests {
                 "SELECT count(*) AS n FROM metrics.daily_sales",
                 Some(1),
                 None,
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -682,6 +741,7 @@ mod tests {
             .execute_streaming(
                 "SELECT id, total, discount FROM shop.orders ORDER BY id LIMIT 3",
                 Some(3),
+                None,
                 None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
@@ -724,6 +784,7 @@ mod tests {
             .execute_streaming(
                 "SELECT tags FROM shop.products WHERE tags IS NOT NULL LIMIT 1",
                 Some(1),
+                None,
                 None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
@@ -773,7 +834,7 @@ mod tests {
             let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let sink = std::sync::Arc::clone(&events);
             if session
-                .execute_streaming(&sql, Some(1), None, move |ev| {
+                .execute_streaming(&sql, Some(1), None, None, move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 })
@@ -834,6 +895,7 @@ mod tests {
         session
             .execute_streaming(
                 "UPDATE shop.customers SET name = name WHERE id = -1",
+                None,
                 None,
                 None,
                 move |ev| {
@@ -918,7 +980,7 @@ mod timeout_tests {
         // from racing the parallel timeout tests.
         let outcome: Option<Result<(), crate::connection::ConnectionError>> =
             crate::connection::with_query_timeout_env("1", || match open_postgres(params) {
-                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, None, |_| Ok(()))),
+                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, None, None, |_| Ok(()))),
                 Err(e) => {
                     eprintln!("skip postgres timeout test: {e}");
                     None
@@ -931,5 +993,40 @@ mod timeout_tests {
         };
         let msg = err.to_string().to_lowercase();
         assert!(msg.contains("timeout"), "unexpected error: {msg}");
+    }
+
+    /// #2036: a mid-stream cancel fires the pg cancel key — the heavy CTE
+    /// dies with the driver's cancellation error instead of running out.
+    #[test]
+    fn live_postgres_cancel_interrupts_heavy_query() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let Some(params) = live_params() else {
+            eprintln!("skip postgres cancel test (QUERYA_SKIP_PG)");
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let opened = match open_postgres(params) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip postgres cancel test: {e}");
+                return;
+            }
+        };
+        // The default 30 s budget is far out — the 400 ms cancel wins.
+        let result = opened.execute_streaming(HEAVY_CTE, None, None, Some(cancel), |_| Ok(()));
+        setter.join().unwrap();
+        let err = match result {
+            Ok(()) => panic!("expected the cancel to interrupt the CTE"),
+            Err(e) => e,
+        };
+        let msg = err.to_string().to_lowercase();
+        assert!(msg.contains("cancel"), "unexpected error: {msg}");
     }
 }
