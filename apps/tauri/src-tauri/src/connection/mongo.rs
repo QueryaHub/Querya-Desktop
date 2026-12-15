@@ -1388,7 +1388,12 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
         )
     };
 
-    let client = runtime::block_on(async {
+    // #2454: handed off — Test Connection calls this from a tauri worker
+    // whose entered context panicked plain `block_on` (#2267 pattern).
+    // The hand-off future must own its captures ('static), so the ssl mode
+    // and the ping's client clone move in; `params` and `client` outlive it.
+    let ssl_mode = params.ssl_mode.clone();
+    let client = runtime::block_on_handed_off(async move {
         let mut opts = ClientOptions::parse(&uri)
             .await
             .map_err(|e| ConnectionError::invalid_config(format!("invalid mongo uri: {e}")))?;
@@ -1397,15 +1402,16 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
         // #2415: the session-layer TLS intent (canonical ssl mode) lands
         // here — after the URI parse so a mode always beats the scheme
         // default, and `None` keeps whatever the URI carried.
-        if let Some(tls) = tls_option(params.ssl_mode.as_deref()) {
+        if let Some(tls) = tls_option(ssl_mode.as_deref()) {
             opts.tls = Some(tls);
         }
         Client::with_options(opts)
             .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
     })?;
 
-    runtime::block_on(async {
-        client
+    let ping_client = client.clone();
+    runtime::block_on_handed_off(async move {
+        ping_client
             .database("admin")
             .run_command(doc! { "ping": 1 })
             .await

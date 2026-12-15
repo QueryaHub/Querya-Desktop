@@ -1856,8 +1856,11 @@ fn apply_saved_test_secret(
 
 /// Async on purpose (the #2042 lesson): the probe is a network round trip,
 /// so it blocks a `tauri::async_runtime` worker, not the GTK main thread.
-/// The drivers enter their own runtime via `connection::runtime` — nothing
-/// nests the same runtime.
+/// That worker is an ENTERED tokio context, so the drivers enter their own
+/// runtime via `connection::runtime::block_on_handed_off` — the plain
+/// `block_on` this used to call panicked in `enter_runtime` there (#2267),
+/// the panic killed the task before the invoke promise settled, and Test
+/// Connection spun on «Testing…» forever for PG/MySQL/Mongo (#2454).
 #[tauri::command]
 pub async fn db_test_connection(
     mut config: ConnectionConfig,
@@ -3094,6 +3097,33 @@ mod tests {
         // paths, and the probe never touches the saved profiles.
         assert!(registry.list_sessions().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2454: Test Connection spun on «Testing…» forever for PG/MySQL/Mongo
+    /// — the async command body runs on a tauri worker whose ENTERED
+    /// runtime context panicked the plain `block_on` inside `open_postgres`
+    /// (#2267 pattern), and the panic killed the task before the invoke
+    /// promise settled. `run_connection_test` must survive ANY entered
+    /// context: the handed-off connect runs on the querya runtime, and a
+    /// dead port fails fast as a driver error instead of hanging.
+    #[tokio::test]
+    async fn db_test_connection_postgres_survives_an_entered_context() {
+        let registry = ConnectionRegistry::new();
+        let outcome = run_connection_test(
+            ConnectionConfig::Postgres {
+                host: "127.0.0.1".into(),
+                port: 1, // nothing listens — connection refused, no server needed
+                database: "querya".into(),
+                user: "querya".into(),
+                password: None,
+                id: None,
+                ssl_mode: None,
+            },
+            &registry,
+        );
+        assert!(!outcome.ok);
+        assert!(outcome.error.is_some());
+        assert!(registry.list_sessions().unwrap().is_empty());
     }
 
     /// #2103: the edit-mode Test Connection — a blank password + the row
