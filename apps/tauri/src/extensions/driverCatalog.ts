@@ -53,9 +53,12 @@ export function driverCatalog(
 /// #2485: the dialect family of a driver, resolved from the catalog — the
 /// manifest's `family` field when the driver names one, else the driver
 /// id itself (the built-ins are their own family: the "mysql" axis stays
-/// literal for them). The family is the resolution boundary: trimmed and
-/// lowercased here, so the consumers' exact-match axis ("mysql") sees one
-/// normalized vocabulary; blank-after-trim counts as absent.
+/// literal for them). This function IS the normalization boundary: both
+/// branches come out trimmed and lowercased, so the consumers'
+/// exact-match axis ("mysql") sees one vocabulary whichever branch ran;
+/// blank-after-trim family counts as absent. The catalog LOOKUP key stays
+/// exact — the runtime resolves drivers by exact id, and a manifest
+/// id that varies in case is the runtime's problem, not the axis's.
 export function dialectFamily(
   driverId: string,
   entries: ReadonlyArray<DriverCatalogEntry>,
@@ -64,5 +67,5 @@ export function dialectFamily(
     .find((e) => e.driverId === driverId)
     ?.family?.trim()
     .toLowerCase();
-  return family || driverId;
+  return family || driverId.trim().toLowerCase();
 }
