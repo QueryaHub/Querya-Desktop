@@ -32,7 +32,13 @@ export type SqlObjectKind =
   | "type"
   | "extension"
   | "foreign_data"
-  | "schemas";
+  | "schemas"
+  /* #2624 — the NoSQL leaves of the universal tree: a Mongo collection
+   * (opens the documents pane) and one Redis key (opens the value pane).
+   * Per-DB shape stays DATA: the driver fills `badge`, the tree never
+   * forks per driver. */
+  | "collection"
+  | "key";
 
 /** Stable tree node from `db_list_children`. */
 export type SqlObjectNode = {
@@ -42,6 +48,9 @@ export type SqlObjectNode = {
   schema?: string | null;
   parent_id?: string | null;
   expandable: boolean;
+  /** #2624 — driver metadata as a trailing badge (redis key type, mongo
+   * doc count, redis db key count); absent = no badge. */
+  badge?: string | null;
   /**
    * #2109 review — the PG database the node's query ran against, set on
    * schema-level and deeper nodes (Rust mirror: SqlObjectNode.database).

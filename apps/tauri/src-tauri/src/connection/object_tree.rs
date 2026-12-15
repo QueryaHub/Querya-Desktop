@@ -35,6 +35,12 @@ pub enum SqlObjectKind {
     /// schemas inside (Flutter pg_tree parity:
     /// connections_panel_pg_tree.dart:313 `_PgSchemasNode`).
     Schemas,
+    /// #2624 — a Mongo collection: the NoSQL leaf of the universal tree
+    /// (database → collection), the counterpart of SQL's table row.
+    Collection,
+    /// #2624 — one Redis key: the leaf of the redis branch (db → key).
+    /// The type badge rides `SqlObjectNode::badge`.
+    Key,
 }
 
 /// Schema-level folder keys (Flutter `connections_panel_pg_tree` parity).
@@ -153,6 +159,8 @@ impl SqlObjectKind {
             Self::Extension => "extension",
             Self::ForeignData => "foreign_data",
             Self::Schemas => "schemas",
+            Self::Collection => "collection",
+            Self::Key => "key",
         }
     }
 
@@ -217,6 +225,12 @@ pub struct SqlObjectNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub expandable: bool,
+    /// #2624 — the driver's per-node metadata rendered as a trailing
+    /// badge (a Redis key's type, a Mongo collection's document count, a
+    /// redis db's key count). `None` = no badge: the badge IS data the
+    /// driver fills, never a per-DB render fork.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 impl SqlObjectNode {
@@ -237,7 +251,15 @@ impl SqlObjectNode {
             database: None,
             parent_id,
             expandable: kind.is_expandable(),
+            badge: None,
         }
+    }
+
+    /// #2624 — builder-style driver metadata badge (the NoSQL providers'
+    /// key type / doc count); the SQL providers keep `None`.
+    pub fn with_badge(mut self, badge: Option<String>) -> Self {
+        self.badge = badge;
+        self
     }
 
     /// #2109 review — builder-style database segment: the PG tree stamps
