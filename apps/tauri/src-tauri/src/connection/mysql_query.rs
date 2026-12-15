@@ -166,8 +166,12 @@ impl CellKind {
     fn from_type_info(info: &MySqlTypeInfo) -> Self {
         let name = info.name();
         match name {
-            "TINYINT" | "BOOLEAN" | "BOOL" => Self::Bool,
-            "SMALLINT" | "MEDIUMINT" | "INT" | "INTEGER" | "BIGINT" | "YEAR" => Self::I64,
+            // sqlx-mysql names BOOLEAN only for TINYINT(1); a plain
+            // TINYINT counter (0..255) must stay a number (#2455).
+            "BOOLEAN" | "BOOL" => Self::Bool,
+            "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "INTEGER" | "BIGINT" | "YEAR" => {
+                Self::I64
+            }
             "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
             | "INTEGER UNSIGNED" | "BIGINT UNSIGNED" => Self::U64,
             "FLOAT" | "DOUBLE" | "REAL" => Self::F64,
@@ -362,6 +366,59 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, QueryEvent::Done { row_count: 1, .. })),
             "expected Done row_count=1"
+        );
+        session.disconnect().ok();
+    }
+
+    /// #2455: a plain TINYINT column (sqlx reports "TINYINT") must render
+    /// numbers, not booleans — only TINYINT(1)/BOOLEAN/BOOL are true/false.
+    #[test]
+    fn live_mysql_tinyint_renders_numbers() {
+        let Some(params) = live_params() else {
+            eprintln!("skip mysql tinyint test (QUERYA_SKIP_MYSQL)");
+            return;
+        };
+        let session = match open_mysql(params) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip mysql tinyint test: {e}");
+                return;
+            }
+        };
+        let run = |sql: &str| -> String {
+            let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = std::sync::Arc::clone(&events);
+            session
+                .execute_streaming(sql, Some(10), move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
+                    Ok(())
+                })
+                .expect("stream");
+            let events = events.lock().expect("events mutex");
+            events
+                .iter()
+                .find_map(|e| match e {
+                    QueryEvent::Rows { rows, .. } => Some(rows.get().to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        run("DROP TABLE IF EXISTS tinyint_probe");
+        run("CREATE TABLE tinyint_probe (n TINYINT, b BOOLEAN)");
+        run("INSERT INTO tinyint_probe VALUES (42, 1), (0, 0), (1, 1)");
+        let rows = run("SELECT n, b FROM tinyint_probe");
+        run("DROP TABLE tinyint_probe");
+        assert!(
+            rows.contains("42"),
+            "plain TINYINT must render the number 42, got: {rows}"
+        );
+        assert!(
+            rows.contains("[42,true]"),
+            "BOOLEAN (TINYINT(1)) must stay true/false, got: {rows}"
+        );
+        assert!(
+            rows.contains("[0,false]"),
+            "BOOLEAN false must render false, got: {rows}"
         );
         session.disconnect().ok();
     }
