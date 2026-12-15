@@ -21,6 +21,10 @@ export const QUERYA_ICONS = {
   chevronRight: "chevron_right",
   chevronDown: "expand_more",
   arrowLeft: "arrow_back",
+  /** Flutter `Icons.arrow_upward_rounded` / `arrow_downward_rounded`
+   * (the groupings sort-direction button, #2085). */
+  arrowUp: "arrow_upward",
+  arrowDown: "arrow_downward",
   house: "home",
   user: "person",
   sparkles: "auto_awesome",

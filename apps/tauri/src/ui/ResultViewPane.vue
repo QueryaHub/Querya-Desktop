@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  computed,
   defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
@@ -9,9 +10,11 @@ import {
 } from "vue";
 import { storeToRefs } from "pinia";
 import { useQueryResultStore } from "../stores/queryResult";
+import { useGridFilterStore } from "../stores/gridFilter";
 import { useQueryaMotion } from "../motion";
 import { useSlidingPill } from "./slidingPill";
 import ResultGrid from "./ResultGrid.vue";
+import GridGroupingsView from "./GridGroupingsView.vue";
 // echarts loads only when the Charts tab opens (#2048).
 const QuickChartView = defineAsyncComponent(
   () => import("./QuickChartView.vue"),
@@ -21,11 +24,29 @@ const emit = defineEmits<{
   applied: [];
 }>();
 
-type ResultViewMode = "grid" | "charts";
+type ResultViewMode = "grid" | "groupings" | "charts";
 
 const query = useQueryResultStore();
+const filter = useGridFilterStore();
 const { columns, rows, revision } = storeToRefs(query);
+const { filteredRows, displayRows, isFiltered } = storeToRefs(filter);
 const mode = ref<ResultViewMode>("grid");
+
+/* #2085: the groupings view reads the same staging-aware display rows
+   ResultGrid does — filtered when the quick filter is active. */
+const groupingsRows = computed(() =>
+  isFiltered.value ? filteredRows.value : displayRows.value,
+);
+
+/* #2085: Ctrl/Cmd+G toggles Grid ↔ Groupings (the Flutter results_tab's
+   `SingleActivator(keyG)` parity). Gated on a loaded result set, like
+   ResultGrid's Ctrl+F. */
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "g") return;
+  if (columns.value.length === 0) return;
+  e.preventDefault();
+  mode.value = mode.value === "grid" ? "groupings" : "grid";
+}
 
 const stripEl = ref<HTMLElement | null>(null);
 const pillEl = ref<HTMLElement | null>(null);
@@ -46,11 +67,15 @@ function syncPill() {
 }
 let pillRo: ResizeObserver | null = null;
 onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
   syncPill();
   pillRo = new ResizeObserver(syncPill);
   if (stripEl.value) pillRo.observe(stripEl.value);
 });
-onBeforeUnmount(() => pillRo?.disconnect());
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  pillRo?.disconnect();
+});
 watch(mode, () => {
   void nextTick(syncPill);
 });
@@ -75,6 +100,18 @@ watch(mode, () => {
       >
         Grid
       </button>
+      <!-- #2085: the Groupings / Pivot tab (Flutter QueryaTabStrip order:
+           Grid, Groupings, Charts). -->
+      <button
+        type="button"
+        class="q-tab-btn"
+        role="tab"
+        :aria-selected="mode === 'groupings'"
+        data-testid="result-mode-groupings"
+        @click="mode = 'groupings'"
+      >
+        Groupings
+      </button>
       <button
         type="button"
         class="q-tab-btn"
@@ -88,6 +125,11 @@ watch(mode, () => {
     </div>
     <div class="body">
       <ResultGrid v-if="mode === 'grid'" @applied="emit('applied')" />
+      <GridGroupingsView
+        v-else-if="mode === 'groupings'"
+        :columns="columns"
+        :rows="groupingsRows"
+      />
       <QuickChartView
         v-else
         :columns="columns"
