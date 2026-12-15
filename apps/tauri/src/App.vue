@@ -82,9 +82,10 @@ const SduiSampleDialog = defineAsyncComponent(
 // #2593: the glass spike's demo surface — the DEV gate on BOTH the palette
 // command and this import keeps the bitoflab chunk out of the production
 // build entirely (the `false` branch tree-shakes before rollup sees it).
-const GlassSpikeDialog = import.meta.env.DEV
-  ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
-  : null;
+const GlassSpikeDialog =
+  import.meta.env.DEV || import.meta.env.VITE_GLASS_SPIKE === "1"
+    ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
+    : null;
 const ExtensionPanelDialog = defineAsyncComponent(
   () => import("./ui/sdui/ExtensionPanelDialog.vue"),
 );
