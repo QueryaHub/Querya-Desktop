@@ -576,19 +576,21 @@ describe("script execution (#2077)", () => {
   /* Security review: a cancel landing on a catch-up statement (#2535 —
      the DML ran to completion) must end the script instead of leaking the
      flag into a later statement's genuine error. */
-  it("a cancel mid-script ends the script, not just its statement", async () => {
+  it("a cancel mid-script ends the script, keeping the shown result", async () => {
     const query = useQueryResultStore();
     const status = useShellStatusStore();
     const p = query.runScript(
       [
-        { sql: "UPDATE t SET x = 1", line: 1 },
+        { sql: "SELECT id FROM t", line: 1 },
         { sql: "SELECT 1", line: 2 },
       ],
-      "UPDATE t SET x = 1;\nSELECT 1;",
+      "SELECT id FROM t;\nSELECT 1;",
     );
     // The cancel arrives while statement one streams — its catch-up
     // completes (no driver error), then the loop must stop.
-    streams[0].onEvent(done(0, 1));
+    streams[0].onEvent({ type: "columns", names: ["id"] });
+    streams[0].onEvent({ type: "rows", rows: [[7]], offset: 0 });
+    streams[0].onEvent(done(1, 1));
     streams[0].resolve();
     query.cancel();
     await tick();
@@ -598,6 +600,10 @@ describe("script execution (#2077)", () => {
     expect(query.error).toBe("Cancelled");
     expect(status.statusMessage).toBe("Cancelled");
     expect(query.running).toBe(false);
+    // Security review: the completed statement's result survives the
+    // cancel instead of the grid going empty.
+    expect(query.columns).toEqual(["id"]);
+    expect(query.rows).toEqual([[7]]);
   });
 
   /* Security review / Flutter `lastExecutedSql`: the staged-apply re-run
