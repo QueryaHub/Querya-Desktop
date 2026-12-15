@@ -32,6 +32,11 @@ pub struct ApplyResult {
     /**
      * Sum of every `execute()`'s rowcount (#2545) — the per-statement
      * rowcounts the wire used to discard.
+     *
+     * Dialect caveat (#2545 review): MySQL reports CHANGED rows, not WHERE
+     * matches — sqlx never sets CLIENT_FOUND_ROWS — so a same-value UPDATE
+     * counts 0 there. The gate then errs toward keeping the buffer: a
+     * visible false positive, never a silent wipe.
      */
     pub rows_affected: u64,
     /**
@@ -39,7 +44,9 @@ pub struct ApplyResult {
      * hides a partial miss — one concurrent change among several statements
      * still totals > 0 — so the caller gates on this count, not the sum:
      * any 0-row statement keeps the buffer instead of wiping the user's
-     * edits silently.
+     * edits silently. An EDITED script's own statements can also match 0
+     * rows by intent (#2545 review) — counting them errs toward keeping
+     * the buffer, the same visible-not-silent direction.
      */
     pub unmatched_statements: usize,
 }
