@@ -116,6 +116,16 @@ flatpak install --user ./Querya-Desktop-X.Y.Z-linux.flatpak
 git-cliff --latest --strip header
 ```
 
+Для таури-потока (теги `querya-tauri-vX.Y.Z`) — отдельный конфиг [cliff-tauri.toml](../cliff-tauri.toml)
+(отличается только `tag_pattern`):
+
+```bash
+git-cliff --config cliff-tauri.toml --latest --strip header
+```
+
+Версию таури-триплета поднимает [scripts/release/prepare_tauri.sh](../scripts/release/prepare_tauri.sh)
+(бамп + `--check` на совпадение трёх версий); теги создаёт [tauri-release.yml](../.github/workflows/tauri-release.yml).
+
 Генерация git-cliff **не подключена** к `release.yml`; источник правды для релизов — **CHANGELOG.md**.
 
 ## Где смотреть настройки
@@ -125,7 +135,9 @@ git-cliff --latest --strip header
 | [.github/workflows/release.yml](../.github/workflows/release.yml) | Сборка + GitHub Release: **push тегов** `X.Y.Z` / `v*` или **ручной** запуск |
 | [.github/workflows/ci.yml](../.github/workflows/ci.yml) | Тесты, analyze, smoke-сборка Linux при push тегов `X.Y.Z` или `v*` |
 | [.github/workflows/version-bump.yml](../.github/workflows/version-bump.yml) | Автоподнятие patch/build при merge PR в `main` |
-| [cliff.toml](../cliff.toml) | Правила changelog (локально) |
+| [cliff.toml](../cliff.toml) | Правила changelog, Flutter-поток (локально) |
+| [cliff-tauri.toml](../cliff-tauri.toml) | То же для таури-тегов `querya-tauri-v*` (локально) |
+| [.github/workflows/tauri-release.yml](../.github/workflows/tauri-release.yml) | Tauri-релиз: push тега `querya-tauri-vX.Y.Z` или вручную |
 
 ## Версия в приложении
 
