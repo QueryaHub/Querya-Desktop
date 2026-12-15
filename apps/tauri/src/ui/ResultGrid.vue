@@ -29,10 +29,6 @@ import {
 } from "./glide/gridCalc";
 import "@glideapps/glide-data-grid/dist/index.css";
 
-const emit = defineEmits<{
-  applied: [];
-}>();
-
 const query = useQueryResultStore();
 const staging = useGridStagingStore();
 const filter = useGridFilterStore();
@@ -318,7 +314,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="result-grid-wrap" data-testid="result-grid-wrap">
-    <GridStagingToolbar v-if="showToolbar" @applied="emit('applied')" />
+    <GridStagingToolbar v-if="showToolbar" />
     <!-- #2084: the quick filter bar (Flutter DataGridFilterBar parity) —
          Ctrl/Cmd+F or the palette's Toggle Quick Filter shows it. -->
     <GridFilterBar

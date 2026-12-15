@@ -361,9 +361,16 @@ async function loadTableData() {
   }
 }
 
-function onStagingApplied() {
-  void loadTableData();
-}
+/* #2539: every successful apply bumps the staging store's appliedCount —
+   ONE reload surface for both apply paths (toolbar and the palette's
+   Ctrl+S, which previously dropped the apply result and kept baseline
+   rows). */
+watch(
+  () => staging.appliedCount,
+  () => {
+    void loadTableData();
+  },
+);
 
 watch(
   () =>
@@ -485,7 +492,7 @@ watch(
         </div>
       </section>
       <div v-if="!error && columns.length" class="grid-host">
-        <ResultViewPane @applied="onStagingApplied" />
+        <ResultViewPane />
       </div>
       <p v-else-if="!running && !error" class="empty">No rows</p>
     </div>

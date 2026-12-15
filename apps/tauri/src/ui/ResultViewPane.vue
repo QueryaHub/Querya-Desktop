@@ -20,10 +20,6 @@ const QuickChartView = defineAsyncComponent(
   () => import("./QuickChartView.vue"),
 );
 
-const emit = defineEmits<{
-  applied: [];
-}>();
-
 type ResultViewMode = "grid" | "groupings" | "charts";
 
 const query = useQueryResultStore();
@@ -124,7 +120,7 @@ watch(mode, () => {
       </button>
     </div>
     <div class="body">
-      <ResultGrid v-if="mode === 'grid'" @applied="emit('applied')" />
+      <ResultGrid v-if="mode === 'grid'" />
       <GridGroupingsView
         v-else-if="mode === 'groupings'"
         :columns="columns"

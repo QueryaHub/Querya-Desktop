@@ -763,7 +763,9 @@ function onSaveResultExport() {
 
 function onApplyStagedEdits() {
   // #2087: the reviewed apply — the preview dialog (editable script) gates
-  // the statements; an open dialog owns the scope and no-ops.
+  // the statements; an open dialog owns the scope and no-ops. #2539: the
+  // table reload rides gridStaging's appliedCount token (TableObjectView
+  // watches it), so the discarded result no longer loses the refresh.
   void gridStaging.applyChangesReviewed();
 }
 
