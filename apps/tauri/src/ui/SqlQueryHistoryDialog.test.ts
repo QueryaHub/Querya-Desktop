@@ -39,11 +39,20 @@ const ENTRIES: SqlHistoryEntry[] = [
   },
 ];
 
-function mountDialog() {
+function mountDialog(currentSql = "") {
   return mount(SqlQueryHistoryDialog, {
-    props: { open: true, connectionId: "conn1" },
+    props: { open: true, connectionId: "conn1", currentSql },
     attachTo: document.body,
   });
+}
+
+function mockClipboard() {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  return writeText;
 }
 
 describe("SqlQueryHistoryDialog (#2081)", () => {
@@ -121,5 +130,119 @@ describe("SqlQueryHistoryDialog (#2081)", () => {
     const w = mountDialog();
     await flushPromises();
     expect(w.find("[data-testid='history-empty']").exists()).toBe(true);
+  });
+});
+
+describe("SqlQueryHistoryDialog overwrite confirm (#2510)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.mocked(historyList).mockResolvedValue(ENTRIES.map((e) => ({ ...e })));
+    vi.mocked(historySetPinned).mockResolvedValue(undefined);
+    vi.mocked(historyClear).mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The recent row (SELECT 1) with a differing non-empty editor armed. */
+  async function mountArmed() {
+    const w = mountDialog("-- draft");
+    await flushPromises();
+    await w.findAll("[data-testid='history-row']")[1]!.trigger("click");
+    await flushPromises();
+    return w;
+  }
+
+  it("a differing non-empty editor asks Replace / Copy / Open in New Tab", async () => {
+    const w = await mountArmed();
+    // No silent overwrite: select waits for the confirm's action.
+    expect(w.emitted("select")).toBeUndefined();
+    const card = w.get("[data-testid='history-replace-confirm']");
+    expect(card.text()).toContain("Replace editor content?");
+    for (const id of ["replace-cancel", "replace-copy", "replace-newtab", "replace-accept"]) {
+      expect(card.find(`[data-testid='${id}']`).exists()).toBe(true);
+    }
+  });
+
+  it("empty or identical editor text applies directly", async () => {
+    const empty = mountDialog();
+    await flushPromises();
+    await empty.findAll("[data-testid='history-row']")[1]!.trigger("click");
+    expect(empty.emitted("select")?.[0]).toEqual(["SELECT 1\n  FROM t"]);
+    expect(empty.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+
+    const same = mountDialog("  SELECT 1\n  FROM t ");
+    await flushPromises();
+    await same.findAll("[data-testid='history-row']")[1]!.trigger("click");
+    expect(same.emitted("select")?.[0]).toEqual(["SELECT 1\n  FROM t"]);
+    expect(same.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+  });
+
+  it("Replace emits select and closes the dialog", async () => {
+    const w = await mountArmed();
+    await w.get("[data-testid='replace-accept']").trigger("click");
+    expect(w.emitted("select")?.[0]).toEqual(["SELECT 1\n  FROM t"]);
+    expect(w.emitted("close")).toHaveLength(1);
+    expect(w.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+  });
+
+  it("confirm's Copy to Clipboard copies, toasts, and keeps the list open", async () => {
+    const writeText = mockClipboard();
+    const w = await mountArmed();
+    await w.get("[data-testid='replace-copy']").trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("SELECT 1\n  FROM t");
+    expect(w.get("[data-testid='history-toast']").text()).toBe(
+      "Query copied to clipboard",
+    );
+    // The confirm closes, the history list stays (no close/select).
+    expect(w.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+    expect(w.emitted("close")).toBeUndefined();
+    expect(w.emitted("select")).toBeUndefined();
+  });
+
+  it("confirm's Open in New Tab emits openInNewTab and closes", async () => {
+    const w = await mountArmed();
+    await w.get("[data-testid='replace-newtab']").trigger("click");
+    expect(w.emitted("openInNewTab")?.[0]).toEqual(["SELECT 1\n  FROM t"]);
+    expect(w.emitted("close")).toHaveLength(1);
+  });
+
+  it("Cancel and Escape dismiss the confirm without emitting", async () => {
+    const w = await mountArmed();
+    await w.get("[data-testid='replace-cancel']").trigger("click");
+    expect(w.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+    expect(w.emitted("select")).toBeUndefined();
+
+    await w.findAll("[data-testid='history-row']")[1]!.trigger("click");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    // Escape pops the confirm first; the dialog itself stays open.
+    expect(w.find("[data-testid='history-replace-confirm']").exists()).toBe(false);
+    expect(w.emitted("close")).toBeUndefined();
+  });
+
+  it("a per-row copy icon copies the SQL and shows the success toast", async () => {
+    const writeText = mockClipboard();
+    const w = mountDialog();
+    await flushPromises();
+    await w.findAll("[data-testid='history-copy']")[1]!.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("SELECT 1\n  FROM t");
+    expect(w.get("[data-testid='history-toast']").text()).toBe(
+      "Query copied to clipboard",
+    );
+    // Copy is not a selection — the list stays.
+    expect(w.emitted("select")).toBeUndefined();
+    expect(w.emitted("close")).toBeUndefined();
+  });
+
+  it("a per-row open-in-new-tab icon emits openInNewTab with the SQL", async () => {
+    const w = mountDialog();
+    await flushPromises();
+    await w.findAll("[data-testid='history-newtab']")[0]!.trigger("click");
+    expect(w.emitted("openInNewTab")?.[0]).toEqual(["SELECT 2"]);
+    expect(w.emitted("close")).toHaveLength(1);
   });
 });

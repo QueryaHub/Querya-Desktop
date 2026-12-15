@@ -78,6 +78,13 @@ function onHistorySelect(text: string) {
   historyOpen.value = false;
 }
 
+/* #2510: the Flutter `onOpenInNewTab` wiring (generic_sql_workspace.dart:877,
+   `addNewTab(initialSql:)` parity) — the entry's SQL opens in a fresh tab. */
+function onHistoryOpenInNewTab(text: string) {
+  workspace.addTab({ initialSql: text });
+  historyOpen.value = false;
+}
+
 /* C63: the result pane unmounted on every re-run (columns clear while the
    query runs), resetting the Grid/Charts choice and flashing the empty
    placeholder. Once a query has produced a grid, the pane stays mounted. */
@@ -147,7 +154,9 @@ const resultSummary = computed(() =>
       <SqlQueryHistoryDialog
         :open="historyOpen"
         :connection-id="nav.selectedConnectionId"
+        :current-sql="sql"
         @select="onHistorySelect"
+        @open-in-new-tab="onHistoryOpenInNewTab"
         @close="historyOpen = false"
       />
     </div>
