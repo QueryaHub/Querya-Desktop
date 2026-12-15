@@ -36,6 +36,14 @@ pub(crate) mod ssl;
 pub(crate) mod url_naming;
 pub(crate) mod url_sanitize;
 
+/// #2036: resolves when the cancel flag is set — a 50 ms poll: cancelling
+/// is a user action, not a hot loop. Shared by the pg/mysql streamers.
+pub(crate) async fn wait_for_cancel(flag: &std::sync::atomic::AtomicBool) {
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Statement / execution timeout for streaming queries (#2022).
 ///
 /// Postgres gets it as `statement_timeout` and MySQL as

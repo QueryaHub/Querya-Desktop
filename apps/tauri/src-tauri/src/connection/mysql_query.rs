@@ -11,6 +11,8 @@ use rust_decimal::Decimal;
 use serde_json::value::RawValue;
 use sqlx::mysql::{MySqlRow, MySqlTypeInfo, MySqlValueRef};
 use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Instant;
 
 const DEFAULT_BATCH: usize = 256;
@@ -30,6 +32,10 @@ pub fn execute_streaming(
     // query, `Some(0)` disables it ("No limit"), `None` re-asserts the
     // global default (#2022).
     timeout_secs: Option<u64>,
+    // #2036: the UI stream's cancel flag — the loop below races
+    // `try_next` against it and fires `KILL QUERY` (the mysql kill) on a
+    // second pool connection. `None` = no cancel control.
+    cancel: Option<Arc<AtomicBool>>,
     batch_size: Option<usize>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
 ) -> ConnectionResult<()> {
@@ -97,6 +103,19 @@ pub fn execute_streaming(
         let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
         emit(QueryEvent::Columns { names })?;
 
+        // #2036: `KILL QUERY` needs the connection's thread id — fetched
+        // once up front so the cancel branch can fire it from a second
+        // pool connection while this one sits inside the stream.
+        let conn_id = match &cancel {
+            Some(_) => {
+                sqlx::query_scalar::<_, u32>("SELECT connection_id()")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .ok()
+            }
+            None => None,
+        };
+
         let mut stream = sqlx::query(&sql).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
@@ -105,12 +124,49 @@ pub fn execute_streaming(
         let mut offset: u64 = 0;
         let mut row_count: u64 = 0;
         let mut truncated = false;
+        let mut cancel_fired = false;
 
-        while let Some(row) = stream
-            .try_next()
-            .await
-            .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?
-        {
+        loop {
+            // #2036: race the row fetch against the cancel flag — the
+            // killed statement surfaces as MySQL's 1317 error.
+            let row = if let Some(flag) = &cancel {
+                tokio::select! {
+                    r = stream.try_next() => r,
+                    _ = super::wait_for_cancel(flag), if !cancel_fired => {
+                        // Review round: the cancel is consumed only when
+                        // the kill actually dispatches — a failed
+                        // acquire/execute re-arms the retry on the next
+                        // poll instead of failing open. `None` id (the
+                        // fetch failed) consumes the flag: retrying the
+                        // fetch per poll would spin.
+                        let sent = match conn_id {
+                            None => true,
+                            Some(cid) => match pool.acquire().await {
+                                Ok(mut cancel_conn) => {
+                                    sqlx::query(&format!("KILL QUERY {cid}"))
+                                        .execute(&mut *cancel_conn)
+                                        .await
+                                        .is_ok()
+                                }
+                                Err(_) => false,
+                            },
+                        };
+                        if sent {
+                            cancel_fired = true;
+                        } else {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                stream.try_next().await
+            };
+            let Some(row) =
+                row.map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?
+            else {
+                break;
+            };
             // Check after fetch (the row is in hand): `truncated` means "a
             // (limit+1)th row exists" — exactly-`limit` rows stay untruncated (#2031).
             if row_count as usize >= limit {
@@ -363,7 +419,7 @@ mod tests {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = std::sync::Arc::clone(&events);
         session
-            .execute_streaming("SELECT 1 AS n, 'ok' AS label", Some(10), None, move |ev| {
+            .execute_streaming("SELECT 1 AS n, 'ok' AS label", Some(10), None, None, move |ev| {
                 sink.lock().expect("events mutex").push(ev);
                 Ok(())
             })
@@ -408,7 +464,7 @@ mod tests {
             let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let sink = std::sync::Arc::clone(&events);
             session
-                .execute_streaming(sql, Some(10), None, move |ev| {
+                .execute_streaming(sql, Some(10), None, None, move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 })
@@ -511,7 +567,7 @@ mod timeout_tests {
         // from racing the parallel timeout tests.
         let outcome: Option<Result<(), crate::connection::ConnectionError>> =
             crate::connection::with_query_timeout_env("1", || match open_mysql(params) {
-                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, None, |_| Ok(()))),
+                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, None, None, |_| Ok(()))),
                 Err(e) => {
                     eprintln!("skip mysql timeout test: {e}");
                     None
@@ -525,6 +581,44 @@ mod timeout_tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("exceeded") || msg.contains("timeout"),
+            "unexpected error: {msg}"
+        );
+    }
+
+    /// #2036: a mid-stream cancel fires `KILL QUERY` — the heavy SELECT
+    /// dies with MySQL's interruption error instead of running out.
+    #[test]
+    fn live_mysql_cancel_interrupts_heavy_query() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let Some(params) = live_params() else {
+            eprintln!("skip mysql cancel test (QUERYA_SKIP_MYSQL)");
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let opened = match open_mysql(params) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skip mysql cancel test: {e}");
+                return;
+            }
+        };
+        // The default 30 s budget is far out — the 400 ms cancel wins.
+        let result = opened.execute_streaming(HEAVY_CTE, None, None, Some(cancel), |_| Ok(()));
+        setter.join().unwrap();
+        let err = match result {
+            Ok(()) => panic!("expected the cancel to interrupt the CTE"),
+            Err(e) => e,
+        };
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("interrupt") || msg.contains("kill"),
             "unexpected error: {msg}"
         );
     }

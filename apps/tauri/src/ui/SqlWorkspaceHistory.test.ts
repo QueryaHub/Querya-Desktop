@@ -15,6 +15,8 @@ import { useWorkspaceStore } from "../stores/workspace";
 import SqlEditor from "./SqlEditor.vue";
 import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
 import SqlWorkspace from "./SqlWorkspace.vue";
+import { dbCancelQuery } from "../api/query";
+import { useQueryResultStore } from "../stores/queryResult";
 
 vi.mock("../api/queryHistory", () => ({
   historyList: vi.fn(),
@@ -22,6 +24,12 @@ vi.mock("../api/queryHistory", () => ({
   historySetPinned: vi.fn(),
   historyRecord: vi.fn(),
   SQL_HISTORY_LIMIT: 100,
+}));
+
+// #2036: the cancel control fires `dbCancelQuery` through the store.
+vi.mock("../api/query", () => ({
+  dbExecuteQuery: vi.fn(),
+  dbCancelQuery: vi.fn(async () => true),
 }));
 
 // The DisconnectLiveState.test.ts precedent: the node test env has no
@@ -123,5 +131,44 @@ describe("SqlWorkspace history tab wiring (#2510)", () => {
     expect(active.kind).toBe("sql");
     expect(ws.sqlFor(active.id)).toBe("SELECT 1\n  FROM t");
     expect(ws.isDirty(active.id)).toBe(false); // seeded = saved, clean
+  });
+});
+describe("SqlWorkspace cancel control (#2036)", () => {
+  let wrapper: VueWrapper;
+
+  async function mountRunning(running: boolean) {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const store = useConnectionsStore();
+    store.items.push({ ...PG });
+    store.byId.set("pg1", store.items[0]!);
+    useShellNavStore().selectConnection("pg1");
+    useQueryResultStore().running = running;
+    wrapper = mount(SqlWorkspace, {
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+  }
+
+  beforeEach(() => {
+    vi.mocked(dbCancelQuery).mockClear();
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.restoreAllMocks();
+  });
+
+  it("surfaces the Cancel control while a query streams and fires the store cancel", async () => {
+    await mountRunning(true);
+    const cancel = wrapper.get('[data-testid="sql-cancel"]');
+    await cancel.trigger("click");
+    expect(vi.mocked(dbCancelQuery)).toHaveBeenCalledWith("pg1");
+  });
+
+  it("stays hidden while idle", async () => {
+    await mountRunning(false);
+    expect(wrapper.find('[data-testid="sql-cancel"]').exists()).toBe(false);
   });
 });
