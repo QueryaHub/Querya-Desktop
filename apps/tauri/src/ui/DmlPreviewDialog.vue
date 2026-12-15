@@ -95,11 +95,18 @@ watch(
   },
 );
 
+/** #2538: no-op while an apply is in flight — cancelling mid-apply would
+ * detach the dialog from the running continuation. */
+function onCancel() {
+  if (props.applying) return;
+  emit("cancel");
+}
+
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
   if (e.key === "Escape") {
     e.preventDefault();
-    emit("cancel");
+    onCancel();
   }
 }
 onUnmounted(() => window.removeEventListener("keydown", onKey, true));
@@ -120,7 +127,7 @@ watch(
     ref="overlayRef"
     class="overlay q-modal-scrim"
     data-testid="dml-preview-dialog"
-    @click.self="emit('cancel')"
+    @click.self="onCancel"
   >
     <div
       class="dialog q-dialog-card"
@@ -195,7 +202,7 @@ watch(
           size="lg"
           type="button"
           data-testid="dml-preview-cancel"
-          @click="emit('cancel')"
+          @click="onCancel"
         >
           Cancel
         </QueryaButton>
