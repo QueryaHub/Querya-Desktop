@@ -125,10 +125,11 @@ host and refresh it. The app reads it (#2306): the marketplace card shows
 «Tested on X» / «— failed» / «Untested» for the running host version, with a
 TTL cache; when the file cannot be fetched the badge simply hides.
 
-## Tauri port (as of 2026-12-11)
+## Tauri port (as of 2026-12-15)
 
 Everything above describes the **Flutter** client. The Tauri port
-(`apps/tauri`) carries the same protocol on its own stack:
+(`apps/tauri`) carries the same protocol on its own stack — and since the
+December 2026 waves, the same marketplace pipeline:
 
 - **Process host** — `extensions/host.rs`: spawn/handshake/ping/stop over
   NDJSON JSON-RPC (hand-rolled, `rpc.rs`, mirroring the Dart client's limits),
@@ -137,26 +138,70 @@ Everything above describes the **Flutter** client. The Tauri port
   read-back that makes stop outcomes honest (#2134/#2299).
 - **Sandbox** — `extensions/sandbox.rs`: `bwrap` on Linux, `sandbox-exec`
   (seatbelt) on macOS, direct launch elsewhere; the child never inherits the
-  parent environment, only a per-session scratch directory it owns.
+  parent environment, only a per-session scratch directory it owns. Only the
+  `process` engine runs under it — `wasm`/`quickjs` stay reserved (#2376).
 - **Manifest** — `extensions/manifest.rs`: `manifest.json` IS read and
-  validated (#2300/#2304): format version, `engines.querya_desktop` against
-  `CARGO_PKG_VERSION`, the `ext.`-prefix command rule and the capability
-  vocabulary (`databaseDriver`/`sduiForms`/`sduiPanels`) — with a CI schema
-  gate over the hello-panel sample.
+  validated (#2300/#2304/#2376): format version, `engines.querya_desktop`
+  against `CARGO_PKG_VERSION`, the `ext.`-prefix command rule, the capability
+  vocabulary, the sandbox policy and the `type` the driver runtime routes on
+  — unknown fields become visible scan warnings, never silent drops. A CI
+  schema gate covers the hello-panel sample.
+- **Discovery** — `extensions/registry.rs` (#2317, PR #2358): the folder
+  scan over the install directory and the dev catalog
+  (`apps/tauri/extensions`); `manifest.json` IS the identity, every drop
+  carries a visible reason (#2305), an installed extension shadows the
+  catalog copy, and the `engines` range filters what the running version may
+  spawn.
+- **Installer + marketplace client** — `extensions/installer.rs` /
+  `extensions/marketplace.rs` (#2318, PR #2359): download with one retry,
+  SHA-256 fail-closed, zip-bomb caps, staging → swap → rollback with the
+  working version kept as `.<id>.backup`; `index.json` parsing mirrors the
+  Dart repository's filters, with parse stats and a last-good cache (#2378,
+  PR #2400).
+- **Marketplace/Updates UI** — `ui/ExtensionsSection.vue` (#2319, PR #2360):
+  Installed / Marketplace / Updates tabs inside Preferences; install from the
+  marketplace or a local archive (sideload, #2377 PR #2399), update,
+  uninstall, reveal-the-extensions-folder; install progress streams as an
+  event.
+- **Spawn gate** — `ext_extension_executable` (#2374, PR #2393): the runtime
+  catalog IS the registry scan; an extension is spawnable iff its manifest
+  ships a `main` (the scan's `spawns` flag — a theme is not a spawn surface);
+  packaged builds resolve sidecars by id convention beside the app binary;
+  `QUERYA_HELLO_PANEL_BIN` stays the sample override.
+- **Driver runtime** — `extensions/driver_session.rs` (#2375, PR #2394;
+  object tree #2396 PR #2402, connection dialog #2395 PR #2401): resolves
+  the installed extension contributing a `driverId` and drives the full
+  `db.*` protocol over the host (injectCredentials → connect →
+  query/schema/stats/commands), with the Flutter client's 30 s call timeout.
+- **Palette commands** — `ext_palette_commands` + `commands.execute`
+  (#2379, PR #2398): `contributions.commands` feed the command palette under
+  the `ext.`-prefix rule; extension-vs-extension collisions resolve
+  last-wins in the TS layer.
 - **SDUI vocabulary** — the panel wire language is
   `panel` / `text` / `stack` / `button` / `divider` (`apps/tauri/src/sdui/`);
   the parser degrades liberal (#2303): a broken node is skipped with a JSON
   path diagnostic, never takes the descriptor down.
 - **Wire methods** — the same 16-method canon as the Flutter host
-  (`tz-block-c-rpc-bridge.md` §2.1); the Tauri host currently drives
-  `system.handshake` / `system.ping` / `system.shutdown`, `echo.*` (sample)
-  and `panel.get` (hello-panel).
+  (`tz-block-c-rpc-bridge.md` §2.1); the Tauri host drives all sixteen
+  (`system.*`, `db.*`, `commands.execute`) plus `panel.get` for SDUI
+  extensions. `querya-ext-echo` and the hello-panel are the in-repo samples.
+- **CI dogfood** — `.github/workflows/tauri-ci.yml`: the driver-session live
+  test speaks the full wire protocol against a real ClickHouse (#2375), the
+  tracked hello-panel binary and the published `test-extension` action copy
+  are drift-checked on every PR (#2307/#2382, PRs #2361/#2494), and
+  `cargo test` covers the host/rpc error surface (#2309, PR #2355).
 
-Still Flutter-only: discovery beyond the one catalog sidecar, the installer,
-and the Marketplace/Updates tab (epic #2110 children #2317–#2319). The
-install path on every platform, Windows included, is
-`~/.querya/extensions/<id>/` (portable-root aware — the same rule the Flutter
-client uses).
+What an extension needs to run on Tauri today — the wire-method surface, the
+manifest contract and the spawn expectations — is in
+[extension-tauri-authoring.md](extension-tauri-authoring.md).
+
+Still Flutter-only: the compat.json «Tested on X» badge (#2306, PR #2353) and
+the embedded `wasm`/`quickjs` sandbox engines (the Tauri policy reserves them
+for future embedded scripts). Windows group-kill parity (the job object) is
+#2380, in flight. The install path on every platform, Windows included, is
+`~/.querya/extensions/<id>/`; the Tauri host resolves it as
+`QUERYA_EXTENSIONS_DIR` → the home directory (the Flutter client's
+portable-root branch is Flutter-only for now).
 
 ## Following Querya's releases
 
