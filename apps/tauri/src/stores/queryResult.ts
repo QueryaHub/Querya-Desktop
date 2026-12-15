@@ -365,6 +365,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // resolves) — surface the tunnel death the same way the reject
         // path does, so the row un-marks on either failure channel.
         const death = await connections.surfaceTunnelDeath(id);
+        // The liveness await can be superseded — a newer run owns the
+        // store now (the #2033 generation rule, review round).
+        if (!isCurrent(gen)) return;
         if (death) error.value = death;
         status.setError(error.value);
       } else if (affectedRows.value != null && columns.value.length === 0) {
