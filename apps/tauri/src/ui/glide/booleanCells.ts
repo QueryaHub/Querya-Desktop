@@ -16,11 +16,17 @@ export function isBooleanColumn(name: string): boolean {
 }
 
 /**
- * A read-only boolean (checkbox) cell for boolean columns, `null` when the
- * column is not boolean or the value is not 0/1-shaped (NULL keeps the
- * italic "NULL" text cell; unexpected values like `2` fall back to text).
+ * A boolean (checkbox) cell for boolean columns, `null` when the column is
+ * not boolean or the value is not 0/1-shaped (NULL keeps the italic "NULL"
+ * text cell; unexpected values like `2` fall back to text). `editable`
+ * gates `readonly` so a staging grid can toggle booleans like any other
+ * editable cell (#2599).
  */
-export function booleanCellFor(colName: string, raw: unknown): BooleanCell | null {
+export function booleanCellFor(
+  colName: string,
+  raw: unknown,
+  editable = false,
+): BooleanCell | null {
   if (!isBooleanColumn(colName)) return null;
   let checked: boolean;
   if (raw === true || raw === 1 || raw === "1") checked = true;
@@ -29,7 +35,7 @@ export function booleanCellFor(colName: string, raw: unknown): BooleanCell | nul
   return {
     kind: GridCellKind.Boolean,
     data: checked,
-    readonly: true,
+    readonly: !editable,
     allowOverlay: false,
   };
 }
