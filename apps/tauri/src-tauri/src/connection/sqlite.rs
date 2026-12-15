@@ -113,6 +113,10 @@ impl SqliteSession {
         limit: Option<usize>,
         timeout_secs: Option<u64>,
         read_only: bool,
+        // #2036: the stream's cancel flag — the progress handler interrupts
+        // the VM when it is set (the sqlite interrupt path of the cancel
+        // trio: pg cancel key / mysql KILL QUERY / sqlite interrupt).
+        cancel: Option<Arc<AtomicBool>>,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
         // An in-memory database cannot be reopened — stream on the primary
@@ -127,6 +131,7 @@ impl SqliteSession {
                     sql,
                     limit,
                     timeout_secs,
+                    cancel.clone(),
                     emit,
                     &self.stream_ctl,
                     &self.disconnecting,
@@ -213,6 +218,7 @@ impl SqliteSession {
             sql,
             limit,
             timeout_secs,
+            cancel.clone(),
             emit,
             &self.stream_ctl,
             &self.disconnecting,
@@ -390,11 +396,15 @@ impl Drop for ProgressHandlerGuard<'_> {
 /// so there is no per-query watcher thread, and a latched interrupt cannot
 /// poison the next statement on a cached connection: the handler only
 /// fires while a statement is running and is cleared on scope exit.
+#[allow(clippy::too_many_arguments)] // #2036: cancel joined the deadline plumbing
 fn stream_with_deadline(
     c: &Connection,
     sql: &str,
     limit: Option<usize>,
     timeout_secs: Option<u64>,
+    // #2036: the UI's cancel flag — interrupts the VM like a deadline.
+    // Owned so the progress-handler closure can capture it ('static).
+    cancel: Option<Arc<AtomicBool>>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ctl: &Arc<Mutex<Vec<Arc<InterruptHandle>>>>,
     gone: &Arc<AtomicBool>,
@@ -427,9 +437,17 @@ fn stream_with_deadline(
     let deadline = Instant::now() + timeout;
     let fired = Arc::new(AtomicBool::new(false));
     let fired_watcher = Arc::clone(&fired);
+    // #2036: a cancel interrupt is attributed like the deadline's — the
+    // mapped error says "cancelled", not "timed out".
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled_watcher = Arc::clone(&cancelled);
+    let cancel_probe = cancel.clone();
     let _handler = ProgressHandlerGuard::new(c, move || {
         if Instant::now() >= deadline {
             fired_watcher.store(true, Ordering::SeqCst);
+            true
+        } else if cancel_probe.as_ref().is_some_and(|f| f.load(Ordering::SeqCst)) {
+            cancelled_watcher.store(true, Ordering::SeqCst);
             true
         } else {
             false
@@ -505,6 +523,17 @@ fn stream_with_deadline(
                     "query timed out after {}s (statement interrupted)",
                     timeout.as_secs()
                 ),
+            ))
+        }
+        // #2036: the UI's cancel interrupts the same way — label it.
+        Err(ConnectionError::Driver { message, .. })
+            if cancelled.load(Ordering::SeqCst)
+                && !gone.load(Ordering::SeqCst)
+                && message.contains("interrupt") =>
+        {
+            Err(ConnectionError::driver(
+                DriverKind::Sqlite,
+                "query cancelled (statement interrupted)".to_string(),
             ))
         }
         other => other,
@@ -640,7 +669,7 @@ mod tests {
         // CTE must interrupt through the handle, not hang. The guard keeps
         // the knob from racing the parallel pg/mysql timeout tests.
         let result = crate::connection::with_query_timeout_env("1", || {
-            session.execute_streaming(HEAVY_CTE, None, None, false, |_| Ok(()))
+            session.execute_streaming(HEAVY_CTE, None, None, false, None, |_| Ok(()))
         });
         match result {
             Err(ConnectionError::Driver { driver, message }) => {
@@ -656,6 +685,35 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// #2036: a mid-stream cancel interrupts the heavy CTE through the
+    /// progress handler — the mapped error says "cancelled".
+    #[test]
+    fn cancel_interrupts_slow_query() {
+        let path = temp_db();
+        let path_str = path.to_string_lossy().to_string();
+        let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        // The default 30 s budget is far out — the 300 ms cancel wins.
+        let result =
+            session.execute_streaming(HEAVY_CTE, None, None, false, Some(cancel), |_| Ok(()));
+        setter.join().unwrap();
+        match result {
+            Err(ConnectionError::Driver { message, .. }) => {
+                assert!(
+                    message.contains("cancelled"),
+                    "unexpected message: {message}"
+                );
+            }
+            other => panic!("expected a cancel error, got {other:?}"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// #2279: a re-run reuses the cached streaming handle — two streams,
     /// one open.
     #[test]
@@ -664,10 +722,10 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         session
-            .execute_streaming("SELECT 1", None, None, false, |_| Ok(()))
+            .execute_streaming("SELECT 1", None, None, false, None, |_| Ok(()))
             .unwrap();
         session
-            .execute_streaming("SELECT 2", None, None, false, |_| Ok(()))
+            .execute_streaming("SELECT 2", None, None, false, None, |_| Ok(()))
             .unwrap();
         assert_eq!(
             session.stream_opens(),
@@ -686,7 +744,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let heavy = session.clone_handle();
         let streamer = std::thread::spawn(move || {
-            let outcome = heavy.execute_streaming(HEAVY_CTE, None, None, false, |_| Ok(()));
+            let outcome = heavy.execute_streaming(HEAVY_CTE, None, None, false, None, |_| Ok(()));
             let _ = tx.send(outcome.is_ok());
         });
 
@@ -739,7 +797,7 @@ mod tests {
         // writer instead of failing instantly.
         let started = Instant::now();
         session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, None, |_| {
                 Ok(())
             })
             .expect("write must wait for the external writer, not BUSY");
@@ -814,7 +872,7 @@ mod tests {
         // reads the pre-transaction snapshot and finishes immediately.
         let started = Instant::now();
         session
-            .execute_streaming("SELECT v FROM t", None, None, false, |_| Ok(()))
+            .execute_streaming("SELECT v FROM t", None, None, false, None, |_| Ok(()))
             .expect("read must not BUSY behind the writer");
         let waited = started.elapsed();
         releaser.join().unwrap();
@@ -844,7 +902,7 @@ mod tests {
         let path_str = path.to_string_lossy().to_string();
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
         let result = crate::connection::with_query_timeout_env("1", || {
-            session.execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, |_| {
+            session.execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, false, None, |_| {
                 Ok(())
             })
         });
@@ -881,7 +939,7 @@ mod tests {
         let session = open_sqlite_with_id(&path_str, ConnectionId::new(), false).expect("open");
 
         let err = session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, true, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (1, 'x')", None, None, true, None, |_| {
                 Ok(())
             })
             .unwrap_err();
@@ -896,7 +954,7 @@ mod tests {
         }
         // The writable handle of the same session still writes.
         session
-            .execute_streaming("INSERT INTO t (id, v) VALUES (2, 'y')", None, None, false, |_| {
+            .execute_streaming("INSERT INTO t (id, v) VALUES (2, 'y')", None, None, false, None, |_| {
                 Ok(())
             })
             .expect("read-write stream still writes");

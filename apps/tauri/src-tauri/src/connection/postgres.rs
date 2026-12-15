@@ -9,6 +9,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Pool, Postgres};
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -172,11 +173,21 @@ impl PostgresSession {
         sql: &str,
         limit: Option<usize>,
         timeout_secs: Option<u64>,
+        // #2036: the stream's cancel flag — the pg_cancel_backend watcher.
+        cancel: Option<Arc<AtomicBool>>,
         // #2267: the bound comes from the query-side hand-off future.
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         self.with_pool(|pool| {
-            super::postgres_query::execute_streaming(pool, sql, limit, timeout_secs, None, emit)
+            super::postgres_query::execute_streaming(
+                pool,
+                sql,
+                limit,
+                timeout_secs,
+                cancel,
+                None,
+                emit,
+            )
         })
     }
 
@@ -195,6 +206,7 @@ impl PostgresSession {
         sql: &str,
         limit: Option<usize>,
         timeout_secs: Option<u64>,
+        cancel: Option<Arc<AtomicBool>>,
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         let session = self.clone_handle();
@@ -202,7 +214,7 @@ impl PostgresSession {
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
-            super::postgres_query::execute_streaming(&pool, &sql, limit, timeout_secs, None, emit)
+            super::postgres_query::execute_streaming(&pool, &sql, limit, timeout_secs, cancel, None, emit)
         })
     }
 
