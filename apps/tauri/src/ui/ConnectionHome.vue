@@ -704,7 +704,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 .redis-head h1 {
   margin: 0;
   font-size: 16px;
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
 }
 
 .redis-head .path {
@@ -780,15 +780,15 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 h1 {
   margin: 0;
   font-size: 18px;
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
   letter-spacing: -0.02em;
 }
 
 .driver-pill {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   background: var(--q-muted);
   color: var(--q-muted-foreground);
 }
@@ -799,7 +799,7 @@ h1 {
   border-radius: 999px;
   background: color-mix(in srgb, var(--q-primary) 22%, transparent);
   color: var(--q-primary);
-  font-weight: 700;
+  font-weight: var(--q-weight-bold);
 }
 
 .path {
@@ -886,7 +886,7 @@ h1 {
 .chip-v {
   display: block;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   color: var(--q-foreground);
   line-height: 1.25;
   word-break: break-word;
@@ -906,7 +906,7 @@ h1 {
 .stats-h {
   margin: 18px 0 10px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   color: var(--q-foreground);
 }
 
@@ -954,7 +954,7 @@ h1 {
 
 .stats-table th {
   text-align: left;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   color: var(--q-muted-foreground);
   padding: 6px 8px;
   border-bottom: 1px solid var(--q-border-strong);
@@ -993,13 +993,13 @@ h1 {
 .card-head h2 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
 }
 
 .count {
   font-size: 11px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   background: var(--q-muted);
   color: var(--q-muted-foreground);
 }
@@ -1028,7 +1028,7 @@ h1 {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-muted) 40%, transparent);
   color: var(--q-foreground);
@@ -1036,10 +1036,16 @@ h1 {
   font-size: 13px;
   line-height: 1.25;
   cursor: pointer;
+  /* Apple spring lift on hover (#2626) — Reduced/Off flatten through
+     --q-motion-spring (motion.css) like every other house transition. */
+  transition:
+    background var(--q-motion-fast) var(--q-motion-ease-enter),
+    transform var(--q-motion-fast) var(--q-motion-spring);
 }
 
 .table-chip:hover {
   background: color-mix(in srgb, var(--q-muted) 70%, transparent);
+  transform: translateY(-1px);
 }
 
 .table-chip.view {

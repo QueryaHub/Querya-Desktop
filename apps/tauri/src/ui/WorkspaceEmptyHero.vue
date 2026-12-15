@@ -117,7 +117,7 @@ const recents = computed(() =>
 .brand {
   margin: 0;
   font-size: var(--q-text-hero);
-  font-weight: 650;
+  font-weight: var(--q-weight-title);
   letter-spacing: -0.04em;
   color: var(--q-foreground);
 }
@@ -151,7 +151,7 @@ const recents = computed(() =>
 .recents h2 {
   margin: 0 0 8px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: var(--q-weight-bold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--q-muted-foreground);
@@ -188,7 +188,7 @@ const recents = computed(() =>
 }
 
 .r-name {
-  font-weight: 500;
+  font-weight: var(--q-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -213,7 +213,7 @@ kbd {
   font-family: var(--q-font-mono);
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
 }
