@@ -10,6 +10,9 @@ const props = defineProps<NodeProps<ErdTableNodeData>>();
 const table = props.data.table;
 const palette = chartPalette();
 
+/** The card is collapsed to its header (#1278 parity — the menu's Collapse). */
+const collapsed = computed(() => props.data.collapsed === true);
+
 /** Header tint and icon colour: the picked palette slot, or the accent for
  * a table of the current schema (erd_view.dart:876-882). */
 const headerColor = computed(() => {
@@ -52,7 +55,7 @@ function badgeColor(b: string): string {
       <span class="name">{{ table.name }}</span>
       <span class="count">{{ table.columns.length }}</span>
     </header>
-    <ul class="cols">
+    <ul v-if="!collapsed" class="cols">
       <li v-for="col in table.columns" :key="col.name" class="col">
         <Handle
           :id="`in-${col.name}`"
