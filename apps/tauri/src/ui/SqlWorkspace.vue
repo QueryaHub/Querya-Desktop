@@ -16,9 +16,10 @@ import { useGridStagingStore } from "../stores/gridStaging";
 import { useShellNavStore } from "../stores/shellNav";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useConnectionsStore } from "../stores/connections";
-import SqlEditor from "./SqlEditor.vue";
+import SqlEditor, { type SqlRunMode } from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
 import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
+import { splitStatements, statementAt } from "./sqlStatementSplitter";
 
 const workspace = useWorkspaceStore();
 const query = useQueryResultStore();
@@ -60,11 +61,52 @@ watch(
   { immediate: true },
 );
 
-async function onRun() {
+/* #2077: the Flutter execute modes (generic_sql_workspace.dart's
+   `execute`/`_runSpans`). Ctrl/Cmd+Enter runs the statement under the caret
+   (or the selection); the Run button / F5 / Ctrl+Shift+Enter run the whole
+   scope statement by statement, stopping at the first error. The selection
+   is split like any other text — the Dart "selection as one span" quirk
+   would hand a multi-statement selection to a driver that cannot prepare
+   it, and the split version reports the same k-of-n error. */
+async function onRun(mode: SqlRunMode = "script") {
   // #2462: Ctrl/Cmd+Enter bypasses the disabled button — same gate.
   if (running.value || !hasLiveConnection.value) return;
-  const text = editorRef.value?.getRunnableSql() ?? sql.value;
-  await query.run(text);
+  const id = nav.selectedConnectionId;
+  const conn = id ? connections.byId.get(id) : null;
+  // The splitter's quote-escape rule follows the dialect (Flutter passes
+  // `dialect.backslashEscapesQuotes`).
+  const backslashEscapes = conn?.driver === "mysql";
+  const scope = editorRef.value?.getRunScope();
+  const text = scope?.text ?? sql.value;
+  const selected = scope?.selected ?? false;
+  const from = selected && scope ? scope.from : 0;
+  const scopeText = selected && scope ? text.slice(from, scope.to) : text;
+  const caret = selected && scope ? from : (scope?.caret ?? scopeText.length);
+
+  let spans = splitStatements(scopeText, backslashEscapes);
+  if (mode === "statement") {
+    const at = statementAt(spans, caret - from);
+    spans = at ? [at] : [];
+  }
+  if (spans.length === 0) {
+    // Say so: a silent Run on an empty editor reads as a broken button
+    // (the Flutter "Nothing to run").
+    useShellStatusStore().setDone("Nothing to run");
+    return;
+  }
+  // Flutter's failure line counts newlines in the WHOLE text up to the
+  // statement's document offset — the selection's spans are scope-relative.
+  const statements = spans.map((s) => {
+    const at = from + s.start;
+    let line = 1;
+    for (let i = 0; i < at; i++) if (text.charCodeAt(i) === 0x0a) line++;
+    return { sql: scopeText.slice(s.start, s.end), line };
+  });
+  if (statements.length === 1) {
+    await query.run(statements[0].sql);
+    return;
+  }
+  await query.runScript(statements, text);
 }
 
 /* #2036: the cancel control — the store sets the backend cancel flag and
@@ -219,7 +261,7 @@ const resultSummary = computed(() =>
         class="run"
         data-testid="sql-run"
         :disabled="running || !hasLiveConnection"
-        @click="onRun"
+        @click="onRun()"
       >
         {{ running ? "Running…" : "Run" }}
       </button>
@@ -243,7 +285,9 @@ const resultSummary = computed(() =>
       >
         Format
       </button>
-      <span class="hint">Parked under Overview · Ctrl/Cmd+Enter</span>
+      <span class="hint">
+        Parked under Overview · Ctrl/Cmd+Enter statement · F5 script
+      </span>
       <span v-if="!hasLiveConnection" class="warn">
         Live SQLite required for Run (Demo uses table Data view)
       </span>

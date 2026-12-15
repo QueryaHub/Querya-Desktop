@@ -12,6 +12,14 @@
 //! created `CREATE_SUSPENDED`, assigned to the job, THEN resumed — a
 //! suspended process cannot spawn a grandchild before the assignment, so
 //! no member can escape the group.
+//!
+//! #2575: the SAME job carries the sandbox memory policy — a declared
+//! `memory_mb` (#2537) hangs off the job as `JOB_OBJECT_LIMIT_PROCESS_MEMORY`,
+//! the Windows analogue of the linux `RLIMIT_AS` (#2567's pre_exec, which
+//! has no Windows counterpart). Over the ceiling the process is terminated:
+//! the manifest-declared policy is ENFORCED on Windows, not advisory. The
+//! fd half has no job-object analogue and stays the env-hint floor — the
+//! session's honesty note says so (`extensions::host`).
 
 use std::io;
 use std::mem::size_of;
@@ -21,9 +29,10 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicLimitInformation,
-    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject,
     JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, OpenThread, ResumeThread, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -42,10 +51,16 @@ unsafe impl Send for ChildJob {}
 unsafe impl Sync for ChildJob {}
 
 impl ChildJob {
-    /// A fresh job whose last-handle-close kills the group.
-    pub fn create() -> io::Result<Self> {
+    /// A fresh job whose last-handle-close kills the group. #2575: a
+    /// declared `memory_mb` (the #2537 policy, already host-clamped) also
+    /// rides the job as `JOB_OBJECT_LIMIT_PROCESS_MEMORY` — the Windows
+    /// half of the enforcement. `None` = undeclared (kill-on-close only).
+    pub fn create(memory_mb: Option<i64>) -> io::Result<Self> {
         let job = unsafe { CreateJobObjectW(None, None) }
             .map_err(|e| io::Error::other(format!("CreateJobObjectW: {e}")))?;
+        // The same MB→bytes conversion as the linux RLIMIT_AS path (#2567);
+        // the host clamps the value, the saturating mul is only defensive.
+        let process_memory = memory_mb.map(|mb| (mb as usize).saturating_mul(1024 * 1024));
         let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
             LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             ..Default::default()
@@ -58,7 +73,11 @@ impl ChildJob {
                 size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
             )
         };
-        if basic.is_ok() {
+        // #2575: a declared ceiling ALWAYS rides the extended class —
+        // JOB_OBJECT_LIMIT_PROCESS_MEMORY (0x100) and its limit field
+        // exist only there (the basic class's valid flags stop at 0xFF),
+        // so the basic shortcut below is kill-on-close-only.
+        if basic.is_ok() && process_memory.is_none() {
             return Ok(Self(job));
         }
         // The Server 2025 runner answers 0x80070057 (E_INVALIDARG) to the
@@ -67,10 +86,14 @@ impl ChildJob {
         // first member — the same limit, the documented superset shape.
         // The error carries BOTH attempts until the root is pinned (the
         // ladder in the unit test below prints every suspect).
-        let extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        let mut extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
             BasicLimitInformation: limits,
             ..Default::default()
         };
+        if let Some(bytes) = process_memory {
+            extended.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            extended.ProcessMemoryLimit = bytes;
+        }
         match unsafe {
             SetInformationJobObject(
                 job,
@@ -97,6 +120,33 @@ impl ChildJob {
     /// grandchildren's statuses, the code is a formality.
     pub fn terminate(&self) {
         let _ = unsafe { TerminateJobObject(self.0, 1) };
+    }
+
+    /// The job's per-process memory ceiling in bytes (#2575); 0 = the
+    /// manifest declared none. Read back through the EXTENDED limit class
+    /// — the documented superset the create() fallback already relies on
+    /// (the basic class answers E_INVALIDARG on the Server 2025 runner).
+    pub fn process_memory_limit(&self) -> io::Result<usize> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let mut returned = 0u32;
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.0),
+                JobObjectExtendedLimitInformation,
+                &mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *mut _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                Some(&mut returned),
+            )
+        }?;
+        if info
+            .BasicLimitInformation
+            .LimitFlags
+            .contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY)
+        {
+            Ok(info.ProcessMemoryLimit)
+        } else {
+            Ok(0)
+        }
     }
 
     /// Join `process` to the job — BEFORE it can spawn, or a grandchild
@@ -249,7 +299,7 @@ mod tests {
         };
         eprintln!("ladder: second-handle basic → {r2:?}");
 
-        let job = ChildJob::create().expect("job");
+        let job = ChildJob::create(None).expect("job");
         let child = std::process::Command::new("ping")
             .args(["-n", "300", "127.0.0.1"])
             .stdout(std::process::Stdio::null())
@@ -264,5 +314,19 @@ mod tests {
         job.terminate();
         let status = child.wait_with_output().expect("wait");
         assert!(!status.status.success(), "terminated ping: {status:?}");
+    }
+
+    /// #2575: a declared memory_mb rides the job as the enforced ceiling —
+    /// read back through the extended limit class. Undeclared: no ceiling
+    /// (kill-on-close only, the #2380 promise is untouched).
+    #[test]
+    fn a_declared_memory_limit_lands_in_the_job() {
+        let job = ChildJob::create(Some(64)).expect("job");
+        assert_eq!(
+            job.process_memory_limit().expect("query"),
+            64 * 1024 * 1024
+        );
+        let none = ChildJob::create(None).expect("job");
+        assert_eq!(none.process_memory_limit().expect("query"), 0);
     }
 }
