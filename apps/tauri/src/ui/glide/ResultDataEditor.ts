@@ -11,6 +11,7 @@ import {
   DataEditor,
   GridCellKind,
   getMiddleCenterBias,
+  type BooleanCell,
   type DataEditorRef,
   type EditableGridCell,
   type GridCell,
@@ -24,7 +25,7 @@ import {
   sizeGlideColumns,
 } from "./columnWidths";
 import { damagedCells } from "./gridDamage";
-import { booleanCellFor } from "./booleanCells";
+import { booleanCellFor, pasteBooleanValue } from "./booleanCells";
 import { cellText, selectionValues } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
@@ -47,7 +48,8 @@ export type ResultDataEditorProps = {
   editable?: boolean;
   cellStatus?: (row: number, col: number) => StagedCellStatus;
   rowStatus?: (row: number) => StagedRowStatus;
-  onCellEdited?: (row: number, col: number, value: string) => void;
+  /** `null` value = set the cell NULL (BooleanEmpty checkbox cleared). */
+  onCellEdited?: (row: number, col: number, value: string | null) => void;
   /** Fired when the user activates a row (click). */
   onRowActivated?: (row: number) => void;
   /** #2086: the cell inspector opens on cell activation (Space / Enter /
@@ -367,34 +369,41 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       const { row, col } = args;
 
       if (rowStatusRef.current?.(row) === "deleted") {
-        // Boolean cells carry no displayData — the copyData raw text
-        // ("1"/"0") stands in so the strikethrough channel survives (#2599).
-        const displayData = (args.cell as {
-          displayData?: unknown;
-          copyData?: unknown;
-        }).displayData ?? (args.cell as { copyData?: unknown }).copyData;
-        if (typeof displayData === "string" && displayData.length > 0) {
-          const padX = cellTheme.cellHorizontalPadding;
-          const textW = Math.min(
-            ctx.measureText(displayData).width,
-            rect.width - padX * 2,
+        const padX = cellTheme.cellHorizontalPadding;
+        let startX = rect.x + padX;
+        let strikeW = 0;
+        if (args.cell.kind === GridCellKind.Boolean) {
+          // BooleanCell has no displayData — strike the checkbox square
+          // itself instead (glide's getSquareWidth math, centre-aligned;
+          // the cell never sets maxSize/contentAlign, #2599).
+          const boxW = Math.min(
+            20,
+            rect.height - cellTheme.cellVerticalPadding * 2,
           );
-          if (textW > 0) {
-            const bias = getMiddleCenterBias(
-              ctx,
-              cellTheme as RealizedTheme,
+          startX = Math.floor(rect.x + rect.width / 2) - boxW / 2;
+          strikeW = boxW;
+        } else {
+          const displayData = (args.cell as { displayData?: unknown })
+            .displayData;
+          if (typeof displayData === "string") {
+            strikeW = Math.min(
+              ctx.measureText(displayData).width,
+              rect.width - padX * 2,
             );
-            const y = rect.y + rect.height / 2 + bias;
-            ctx.save();
-            // The merged cell theme already carries destructive@0.7.
-            ctx.strokeStyle = cellTheme.textDark;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(rect.x + padX + 0.5, y);
-            ctx.lineTo(rect.x + padX + 0.5 + textW, y);
-            ctx.stroke();
-            ctx.restore();
           }
+        }
+        if (strikeW > 0) {
+          const bias = getMiddleCenterBias(ctx, cellTheme as RealizedTheme);
+          const y = rect.y + rect.height / 2 + bias;
+          ctx.save();
+          // The merged cell theme already carries destructive@0.7.
+          ctx.strokeStyle = cellTheme.textDark;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(startX + 0.5, y);
+          ctx.lineTo(startX + 0.5 + strikeW, y);
+          ctx.stroke();
+          ctx.restore();
         }
       }
 
@@ -501,16 +510,32 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     [sortColumn, sortOrder],
   );
 
+  /**
+   * #2599: paste vocabulary normaliser — the grid copies boolean cells in
+   * their raw "1"/"0" form (copyData), while Glide's boolean onPaste only
+   * knows "true"/"false"; without this, copy→paste between boolean cells
+   * would land on BooleanEmpty.
+   */
+  const coercePasteValue = useCallback(
+    (val: string, cell: GridCell): GridCell | undefined => {
+      if (cell.kind !== GridCellKind.Boolean) return undefined;
+      const data = pasteBooleanValue(val);
+      return data === undefined ? undefined : { ...(cell as BooleanCell), data };
+    },
+    [],
+  );
+
   const handleCellEdited = useCallback(
     (cell: Item, newValue: EditableGridCell) => {
       if (!onCellEdited || !editable) return;
       const [col, row] = cell;
       if (newValue.kind === GridCellKind.Boolean) {
         // #2599: a toggled boolean stores back as its SQLite raw 0/1 form;
-        // indeterminate (null/undefined) is a no-op.
+        // BooleanEmpty (null) clears the cell to NULL; indeterminate
+        // (undefined — paste-only vocabulary) is a no-op.
         const data = newValue.data;
-        if (data === null || data === undefined) return;
-        onCellEdited(row, col, data ? "1" : "0");
+        if (data === undefined) return;
+        onCellEdited(row, col, data === null ? null : data ? "1" : "0");
         return;
       }
       if (newValue.kind !== GridCellKind.Text) return;
@@ -555,6 +580,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     drawCell: drawCellDeco,
     drawHeader: drawHeaderDeco,
     onCellEdited: editable ? handleCellEdited : undefined,
+    coercePasteValue,
     onCellClicked: handleCellClicked,
     onCellActivated: (cell: Item) => {
       const [col, row] = cell;
