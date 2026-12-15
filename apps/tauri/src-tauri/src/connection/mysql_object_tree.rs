@@ -608,6 +608,18 @@ mod tests {
         assert_eq!(note.default_value.as_deref(), Some("n"));
         assert_eq!(described.primary_keys, vec!["id".to_string()]);
 
+        // #2100: the switcher's count batch decodes information_schema
+        // like the tree — the probe table shows under its schema with a
+        // table kind (TABLE_ROWS is an estimate, so its value is not
+        // asserted; the flat mysql id carries no database segment).
+        let counts = crate::connection::row_counts::mysql_counts(&session).expect("counts");
+        let probe_count = counts
+            .iter()
+            .find(|c| c.name == "querya_tree_probe" && c.schema == probe_schema.name)
+            .expect("probe table in the count batch");
+        assert_eq!(probe_count.kind, SqlObjectKind::Table);
+        assert_eq!(probe_count.database, None);
+
         // #2109: the routine detail resolves the SHOW CREATE definition.
         let detail =
             crate::connection::mysql_object_detail::fetch_detail(&session, &routine_proc.id)
