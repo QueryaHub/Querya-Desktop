@@ -7,7 +7,6 @@
  * inside each list.
  */
 import { computed, ref, watch } from "vue";
-import { formatConnectionError } from "../api/connection";
 import { redisKeyspace, type RedisDbKeyspace } from "../api/redis";
 import {
   connTargetText,
@@ -55,7 +54,11 @@ async function loadRedisKeyspaces() {
   try {
     redisKeyspaces.value = await redisKeyspace(props.conn.id);
   } catch (err) {
-    redisKeyspacesError.value = formatConnectionError(err);
+    // #2587: a dead tunnel un-marks the row and replaces the driver error.
+    redisKeyspacesError.value = await connections.surfaceDriverError(
+      err,
+      props.conn.id,
+    );
   } finally {
     redisKeyspacesLoading.value = false;
   }
