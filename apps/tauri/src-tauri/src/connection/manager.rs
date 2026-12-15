@@ -875,7 +875,7 @@ impl ConnectionRegistry {
             .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
         match driver {
             DriverKind::Sqlite => self.with_sqlite(id, |s| {
-                s.with_connection(super::row_counts::sqlite_counts)
+                s.with_connection(|c| super::row_counts::sqlite_counts(c))
             }),
             DriverKind::Postgres => {
                 self.with_postgres(id, super::row_counts::postgres_counts)
