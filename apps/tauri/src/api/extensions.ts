@@ -40,12 +40,25 @@ export async function extHostConsentSettle(approved: boolean): Promise<void> {
   await invoke("ext_host_consent_settle", { approved });
 }
 
+/// #2581: request the consent dialog for an executable's launch shape —
+/// the command layer parses the manifest and parks the gate at `Pending`
+/// for a DIRECT launch of a `network: none` manifest. MUST run before
+/// `extHostAwaitConsent`: the pending-check alone reads a `Fresh` gate on
+/// the FIRST launch (the pre-#2581 race — the dialog never showed).
+/// Returns whether a dialog was requested.
+export async function extHostRequestConsent(
+  executable: string,
+): Promise<boolean> {
+  return invoke<boolean>("ext_host_request_consent", { executable });
+}
+
 /// #2563: the mount path's consent handshake — the dialog lives in the
 /// TS layer (the ConfirmDialog family): when the gate is pending (or
 /// becomes pending while `onRequest` awaits the user), settle it and
-/// resolve. The Rust `start` parks on the gate, so the await here is
-/// what releases it. `onRequest` returns the user's decision; a missing
-/// hook (no UI to ask) settles as denied — the noted fallback.
+/// resolve. `extHostRequestConsent` moved the gate to `Pending` first
+/// (#2581); the Rust `start` parks on the gate until this settles.
+/// `onRequest` returns the user's decision; a missing hook (no UI to
+/// ask) settles as denied — the noted fallback.
 export async function extHostAwaitConsent(
   onRequest: () => Promise<boolean>,
 ): Promise<void> {
@@ -366,9 +379,12 @@ export async function mountExtensionPanel(
   // the session an in-flight boot just created.
   const executable = await extExtensionExecutable(extensionId);
   await extHostStop(sessionId).catch(() => undefined);
-  // #2563: a DIRECT launch of a `network: none` manifest parks on the
-  // Rust consent gate — the dialog is asked BEFORE the start blocks on
-  // it (an enforced sandbox / a settled gate never parks at all).
+  // #2563/#2581: a DIRECT launch of a `network: none` manifest parks on
+  // the Rust consent gate — the command layer requests the dialog FIRST
+  // (the pending-check alone saw a `Fresh` gate on the first launch),
+  // then the dialog is asked BEFORE the start blocks on it (an enforced
+  // sandbox / a settled gate never parks at all).
+  await extHostRequestConsent(executable);
   await extHostAwaitConsent(async () => (await onConsent?.()) ?? false);
   await extHostStart({
     sessionId,
