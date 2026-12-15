@@ -40,6 +40,7 @@ const noopHandlers: CommandHandlers = {
   copyResult: noop,
   saveResultExport: noop,
   applyStagedEdits: noop,
+  toggleFilter: noop,
   openExtensions: noop,
   toggleTheme: noop,
 };
@@ -93,6 +94,9 @@ describe("command registry", () => {
       "querya.grid.copyMarkdown",
       "querya.grid.saveExport",
       "querya.grid.applyStaged",
+      // #2084: the #2099 palette's deferred "Toggle Quick Filter" — the id
+      // matches the Flutter `querya.grid.toggleFilter` command.
+      "querya.grid.toggleFilter",
       "querya.app.extensions",
       "querya.theme.toggle",
     ];
@@ -123,6 +127,14 @@ describe("command registry", () => {
     const byId = new Map(patched.map((c) => [c.id, c]));
     byId.get("querya.sql.format")?.run();
     expect(formatSql).toHaveBeenCalledOnce();
+  });
+
+  it("dispatches Toggle Quick Filter (#2084)", () => {
+    const toggleFilter = vi.fn();
+    const patched = buildCoreCommands({ ...noopHandlers, toggleFilter });
+    const byId = new Map(patched.map((c) => [c.id, c]));
+    byId.get("querya.grid.toggleFilter")?.run();
+    expect(toggleFilter).toHaveBeenCalledOnce();
   });
 
   it("dispatches the grid copy formats", () => {

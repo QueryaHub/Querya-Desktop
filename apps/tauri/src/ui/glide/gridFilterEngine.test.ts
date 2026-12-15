@@ -1,0 +1,162 @@
+//! #2084: the quick-filter grammar engine — Flutter grid_filter_engine parity.
+//! Covers the predicate grammar (AND/OR/NOT/BETWEEN/IN/LIKE + comparisons),
+//! the free-text fallback and the worker-offload threshold behaviour.
+import { describe, expect, it, vi } from "vitest";
+import {
+  filterRowIndices,
+  filterRowIndicesAdaptive,
+  kFilterWorkerThreshold,
+  resetFilterWorker,
+} from "./gridFilterEngine";
+
+const COLUMNS = ["id", "name", "status"];
+const ROWS: string[][] = [
+  ["1", "ada", "ACTIVE"],
+  ["2", "bob", "INACTIVE"],
+  ["3", "cara", "ACTIVE"],
+  ["4", "dan", "PENDING"],
+  ["5", "eve", "ACTIVE"],
+];
+
+const match = (text: string) =>
+  filterRowIndices(text, COLUMNS, ROWS);
+
+describe("gridFilterEngine — predicate grammar (#2084)", () => {
+  it("returns every row for empty text / empty inputs", () => {
+    expect(match("   ")).toEqual([0, 1, 2, 3, 4]);
+    expect(filterRowIndices("x = 1", [], ROWS)).toEqual([0, 1, 2, 3, 4]);
+    expect(filterRowIndices("x = 1", COLUMNS, [])).toEqual([]);
+  });
+
+  it("equality, inequality and comparison operators", () => {
+    expect(match("status = ACTIVE")).toEqual([0, 2, 4]);
+    expect(match("status != ACTIVE")).toEqual([1, 3]);
+    expect(match("status = active")).toEqual([0, 2, 4]); // case-insensitive text
+  });
+
+  it("numeric comparison parses cells as numbers", () => {
+    const rows = [["1"], ["5"], ["10"]];
+    expect(filterRowIndices("id > 4", ["id"], rows)).toEqual([1, 2]);
+    expect(filterRowIndices("id <= 5", ["id"], rows)).toEqual([0, 1]);
+  });
+
+  it("AND / OR / NOT and parentheses", () => {
+    expect(match("status = ACTIVE AND name = ada")).toEqual([0]);
+    expect(match("status = INACTIVE OR name = dan")).toEqual([1, 3]);
+    expect(match("NOT status = ACTIVE")).toEqual([1, 3]);
+    expect(match("(status = INACTIVE OR name = dan) AND id != 99")).toEqual([
+      1, 3,
+    ]);
+  });
+
+  it("implicit AND between juxtaposed clauses", () => {
+    expect(match("status = ACTIVE name = ada")).toEqual([0]);
+  });
+
+  it("IN / NOT IN lists (quoted and bare)", () => {
+    expect(match("status IN ('ACTIVE', 'PENDING')")).toEqual([0, 2, 3, 4]);
+    expect(match("status IN (ACTIVE)")).toEqual([0, 2, 4]);
+    expect(match("status NOT IN ('ACTIVE')")).toEqual([1, 3]);
+  });
+
+  it("BETWEEN x AND y", () => {
+    const rows = [["10"], ["20"], ["30"], ["40"]];
+    expect(filterRowIndices("id BETWEEN 15 AND 35", ["id"], rows)).toEqual([
+      1, 2,
+    ]);
+    expect(filterRowIndices("name BETWEEN 'b' AND 'd'", ["name"], [["a"], ["b"], ["c"], ["e"]])).toEqual([1, 2]);
+  });
+
+  it("LIKE / ILIKE wildcards (% and _), NOT LIKE", () => {
+    expect(match("name LIKE 'a%'")).toEqual([0]);
+    expect(match("name LIKE '_a%'")).toEqual([2, 3]); // '_a%' — cara/dan
+    expect(match("status LIKE 'active'")).toEqual([]); // LIKE is case-sensitive
+    expect(match("status ILIKE 'active'")).toEqual([0, 2, 4]);
+    expect(match("name NOT LIKE 'a%'")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("IS NULL / IS NOT NULL", () => {
+    const rows = [["1"], ["NULL"], [""], ["2"]];
+    expect(filterRowIndices("id IS NULL", ["id"], rows)).toEqual([1, 2]);
+    expect(filterRowIndices("id IS NOT NULL", ["id"], rows)).toEqual([0, 3]);
+  });
+
+  it("quoted column names", () => {
+    expect(match('"status" = "ACTIVE"')).toEqual([0, 2, 4]);
+  });
+
+  it("free-text substring search across all cells", () => {
+    expect(match("da")).toEqual([0, 3]); // 'ada' and 'dan'
+    // Two bare terms are an implicit AND — one row must hold both.
+    expect(match("ACTIVE inactive")).toEqual([1]);
+  });
+
+  it("falls back to multi-term substring on a parse error (no crash)", () => {
+    // A dangling operator: the catch-all fallback matches the terms.
+    expect(match("status && =")).toEqual([]); // 'status'/'=' match no cell
+    // An unterminated quote falls back the same way.
+    expect(match("name = 'ada")).toEqual([0]);
+    // A predicate whose column is unknown tokenises as free text.
+    expect(match("nosuchcol = 1")).toEqual([]);
+  });
+
+  it("parse-error surface keeps the grid alive (no throw)", () => {
+    expect(() => match("((")).not.toThrow();
+    expect(() => match("status IN (")).not.toThrow();
+    expect(() => match("name BETWEEN 5")).not.toThrow();
+  });
+});
+
+describe("worker offload (#2084)", () => {
+  it("stays synchronous below the 3000-row threshold", async () => {
+    const rows = Array.from({ length: kFilterWorkerThreshold - 1 }, (_, i) => [
+      String(i),
+    ]);
+    const indices = await filterRowIndicesAdaptive("id = 5", ["id"], rows);
+    expect(indices).toEqual([5]);
+  });
+
+  it("offloads to the worker at or above the threshold", async () => {
+    const rows = Array.from({ length: kFilterWorkerThreshold + 10 }, (_, i) => [
+      String(i),
+    ]);
+    const post = vi.fn();
+    const onMessage = vi.fn();
+    const worker = {
+      postMessage: post,
+      addEventListener: onMessage,
+      terminate: vi.fn(),
+    } as unknown as Worker;
+    const Ctor = vi.fn(() => worker);
+    vi.stubGlobal("Worker", Ctor);
+    resetFilterWorker();
+
+    const pending = filterRowIndicesAdaptive("id = 7", ["id"], rows);
+    expect(Ctor).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledOnce();
+    // Resolve through the worker's message listener.
+    const handler = onMessage.mock
+      .calls[0]![1] as (ev: { data: { id: number; indices: number[] } }) => void;
+    handler({ data: { id: 1, indices: [7] } });
+    expect(await pending).toEqual([7]);
+
+    vi.unstubAllGlobals();
+    resetFilterWorker();
+  });
+
+  it("returns the identity index list for empty text (no worker)", async () => {
+    const rows = [["a"], ["b"]];
+    const post = vi.fn();
+    const worker = {
+      postMessage: post,
+      addEventListener: vi.fn(),
+      terminate: vi.fn(),
+    } as unknown as Worker;
+    vi.stubGlobal("Worker", vi.fn(() => worker));
+    resetFilterWorker();
+    expect(await filterRowIndicesAdaptive("  ", ["c"], rows)).toEqual([0, 1]);
+    expect(post).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    resetFilterWorker();
+  });
+});

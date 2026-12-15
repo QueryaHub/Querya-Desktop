@@ -46,6 +46,7 @@ export type CommandHandlers = {
   copyResult: (format: ResultExportFormat) => void;
   saveResultExport: () => void;
   applyStagedEdits: () => void;
+  toggleFilter: () => void;
   openExtensions: () => void;
   toggleTheme: () => void;
 };
@@ -318,6 +319,17 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       icon: "save",
       keywords: ["commit", "save changes", "dml"],
       run: h.applyStagedEdits,
+    },
+    {
+      // #2084: the Flutter `querya.grid.toggleFilter` command — the #2099
+      // palette's deferred "Toggle Quick Filter" now has its backing feature.
+      id: "querya.grid.toggleFilter",
+      title: "Toggle Quick Filter",
+      subtitle: "Ctrl/Cmd+F",
+      category: "Data Grid",
+      icon: "filterAlt",
+      keywords: ["search rows", "filter"],
+      run: h.toggleFilter,
     },
 
     // Application
