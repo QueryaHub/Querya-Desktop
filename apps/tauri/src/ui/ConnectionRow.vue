@@ -486,8 +486,13 @@ function treeState(connId: string) {
   color: var(--q-destructive);
 }
 
+/* #2598: same lost-reset family as ConnectionsPanel .list — without
+ * list-style/padding here the redis-db and mongo li rows carry UA discs and
+ * the whole object tree sits 40px in. */
 .nodes {
+  list-style: none;
   margin: 4px 0 0;
+  padding: 0;
 }
 
 /* #2270: the redis db rows — tree-row chrome with the count badge
