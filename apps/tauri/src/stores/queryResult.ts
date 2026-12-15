@@ -496,8 +496,49 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       affectedRows: number | null;
       sql: string;
     } | null = null;
+    /* Security review (round 3): the success tail AND both cancel branches
+       keep the shown result — a mid-script cancel still shows the completed
+       statements' result alongside «Cancelled» — and they go through ONE
+       finish step, so staging wiring and the re-runnable text cannot drift
+       apart again. Returns the elapsed ms (null when nothing was shown). */
+    const finishShown = async (gen0: number): Promise<number | null> => {
+      if (shown == null) return null;
+      const elapsed = Date.now() - startedAt;
+      acc = emptyAccumulatedQuery();
+      acc.columns = shown.columns;
+      acc.rows = shown.rows;
+      acc.rowCount = shown.rows.length;
+      acc.elapsedMs = elapsed;
+      acc.affectedRows = shown.affectedRows;
+      bindBuffers();
+      syncScalars();
+      syncStagingBaseline();
+      bump();
+      // Flutter `lastExecutedSql` parity: the staged-apply re-run (#2087)
+      // replays the SHOWN statement — a multi-statement text cannot be
+      // prepared by the PG driver.
+      lastRunSql = shown.sql;
+      // #2087: stage the shown result — the target rides ITS statement.
+      if (shown.columns.length > 0) {
+        await wireStagingTarget(id, shown.sql, gen0);
+      }
+      return elapsed;
+    };
     try {
       for (let i = 0; i < statements.length; i++) {
+        // #2036 security review: a cancel that landed on a catch-up
+        // statement (#2535 — the DML ran to completion) must still end the
+        // script HERE: the flag would otherwise relabel a later statement's
+        // genuine error as "Cancelled".
+        if (cancelRequested.value) {
+          await finishShown(gen);
+          // #2033: finishShown awaits (staging describe) — a run superseded
+          // during that await must not paint its «Cancelled».
+          if (!isCurrent(gen)) return;
+          error.value = "Cancelled";
+          status.setDone(error.value);
+          return;
+        }
         const stmt = statements[i];
         const text = stmt.sql.trim();
         let confirmed = !prefs.state.confirmDestructive;
@@ -541,6 +582,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // #2036: the cancel arrives as the driver's interruption error —
         // report Cancelled, not a k-of-n failure.
         if (failure != null && cancelRequested.value) {
+          await finishShown(gen);
+          // #2033: finishShown awaits (staging describe) — a run superseded
+          // during that await must not paint its «Cancelled».
+          if (!isCurrent(gen)) return;
           error.value = "Cancelled";
           status.setDone(error.value);
           return;
@@ -582,19 +627,15 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         if (i < statements.length - 1) clearAcc();
       }
       if (!isCurrent(gen)) return;
-      if (shown != null) {
-        // Flutter: a multi-statement run's elapsed time is the WHOLE loop.
-        const elapsed = Date.now() - startedAt;
-        acc = emptyAccumulatedQuery();
-        acc.columns = shown.columns;
-        acc.rows = shown.rows;
-        acc.rowCount = shown.rows.length;
-        acc.elapsedMs = elapsed;
-        acc.affectedRows = shown.affectedRows;
-        bindBuffers();
-        syncScalars();
-        syncStagingBaseline();
-        bump();
+      // Flutter: a multi-statement run's elapsed time is the WHOLE loop;
+      // the apply of the shown result (lastRunSql + staging wiring) lives
+      // in finishShown, shared with the cancel branches.
+      const elapsed = await finishShown(gen);
+      // #2033: the staging-await inside finishShown can be superseded —
+      // the history/status tail paints only while this run still owns the
+      // store.
+      if (!isCurrent(gen)) return;
+      if (elapsed != null) {
         // #2081: one history entry per run, with the text that ran.
         historyRecord(id, scriptSql.trim(), prefs.state.historyMax).catch(
           (err) => console.warn("querya.history: record failed", err),
@@ -607,11 +648,6 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           cols: columns.value.length,
           durationMs: elapsed,
         });
-        // #2087: stage the shown result — the target rides ITS statement,
-        // not the last one.
-        if (shown.columns.length > 0) {
-          await wireStagingTarget(id, shown.sql, gen);
-        }
       }
     } finally {
       if (isCurrent(gen)) running.value = false;
