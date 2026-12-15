@@ -1108,7 +1108,7 @@ mod tests {
     #[test]
     fn erd_layout_round_trip_and_cascade() {
         let (store, path) = temp_store();
-        let mut p = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        let p = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
         store.upsert(&p).unwrap();
 
         // Unset reads as None, never an error.
