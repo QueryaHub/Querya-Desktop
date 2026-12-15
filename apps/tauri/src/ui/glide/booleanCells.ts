@@ -10,6 +10,10 @@ import { GridCellKind, type BooleanCell } from "@glideapps/glide-data-grid";
  */
 const BOOLEAN_NAME = /^(is|has|can)[_]/i;
 
+/** Checkbox square size — glide's `defaultCellMaxSize`; the cell sets it
+ * explicitly so the deleted-row strikethrough tracks the drawn box. */
+export const BOOLEAN_MAX_SIZE = 20;
+
 /** True when the column name marks a boolean under the name heuristic. */
 export function isBooleanColumn(name: string): boolean {
   return BOOLEAN_NAME.test(name);
@@ -36,6 +40,13 @@ function normalizeToken(token: string): boolean | undefined {
  * text). `editable` gates `readonly` so a staging grid can toggle booleans
  * like any other editable cell, and lets an empty (unset) value become a
  * clickable BooleanEmpty checkbox instead of a blank text cell (#2599).
+ *
+ * The BooleanEmpty state (`data: null`) fires for raw `""` — the inserted-
+ * row padding, i.e. the genuinely unset case; the query path maps null →
+ * "NULL" (italic text) long before this function, so a stored NULL never
+ * becomes a checkbox. Clicking an empty checkbox sets true (glide's
+ * `toggleBoolean(null) === true`); the NULL sentinel itself is only written
+ * by pasting empty text (handleCellEdited's null branch).
  */
 export function booleanCellFor(
   colName: string,
@@ -54,7 +65,13 @@ export function booleanCellFor(
       // `drawBoolean` gate); any other non-boolean string falls back to
       // the text cell.
       return raw.trim() === "" && editable
-        ? { kind: GridCellKind.Boolean, data: null, readonly: false, allowOverlay: false }
+        ? {
+            kind: GridCellKind.Boolean,
+            data: null,
+            readonly: false,
+            allowOverlay: false,
+            maxSize: BOOLEAN_MAX_SIZE,
+          }
         : null;
     }
     data = token;
@@ -70,6 +87,7 @@ export function booleanCellFor(
     data,
     readonly: !editable,
     allowOverlay: false,
+    maxSize: BOOLEAN_MAX_SIZE,
   };
 }
 
