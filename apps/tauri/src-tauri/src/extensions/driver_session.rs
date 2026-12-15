@@ -151,7 +151,23 @@ pub struct DriverStatus {
 
 pub struct DriverSessionManager {
     host: Arc<ExtensionHost>,
-    sessions: Mutex<HashMap<String, DriverSession>>,
+    sessions: Mutex<HashMap<String, LiveEntry>>,
+}
+
+/// One registered session plus the recipe needed to RE-inject it (#2536):
+/// the watchdog respawns a crashed child under the same session_id and
+/// swaps the rpc in place, so the fresh child holds no injected
+/// credentials and answers the old connectionId with a plain Rpc error —
+/// an error shape the dead-window eviction (#2457) never sees. The
+/// recorded `connected_respawns` counter (vs the host's live one) is how
+/// `dispatch` notices the window and re-runs `inject_and_connect`.
+#[derive(Clone)]
+struct LiveEntry {
+    session: DriverSession,
+    profile: ConnectionProfile,
+    password: Option<String>,
+    default_port: Option<i64>,
+    connected_respawns: u64,
 }
 
 impl DriverSessionManager {
@@ -162,7 +178,7 @@ impl DriverSessionManager {
         }
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, DriverSession>>, String> {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, LiveEntry>>, String> {
         self.sessions
             .lock()
             .map_err(|_| "driver session lock poisoned".to_owned())
@@ -170,13 +186,13 @@ impl DriverSessionManager {
 
     /// The live session of a connection, if any.
     pub fn session(&self, connection_id: &str) -> Option<DriverSession> {
-        self.lock().ok()?.get(connection_id).cloned()
+        self.lock().ok()?.get(connection_id).map(|e| e.session.clone())
     }
 
     /// Every live session — the status UI's list.
     pub fn sessions(&self) -> Vec<DriverSession> {
         self.lock()
-            .map(|m| m.values().cloned().collect())
+            .map(|m| m.values().map(|e| e.session.clone()).collect())
             .unwrap_or_default()
     }
 
@@ -195,7 +211,7 @@ impl DriverSessionManager {
         self.lock()
             .ok()?
             .get(connection_id)
-            .map(|s| s.driver_id.clone())
+            .map(|e| e.session.driver_id.clone())
     }
 
     pub fn status(&self, connection_id: &str) -> DriverStatus {
@@ -290,8 +306,17 @@ impl DriverSessionManager {
             driver_id,
             server_version,
         };
-        self.lock()?
-            .insert(session.connection_id.clone(), session.clone());
+        let connected_respawns = self.host.respawn_count(&session.session_id).await.unwrap_or(0);
+        self.lock()?.insert(
+            session.connection_id.clone(),
+            LiveEntry {
+                session: session.clone(),
+                profile: profile.clone(),
+                password: password.map(str::to_owned),
+                default_port: contribution.default_port,
+                connected_respawns,
+            },
+        );
         Ok(session)
     }
 
@@ -342,12 +367,37 @@ impl DriverSessionManager {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        let session = self
-            .session(connection_id)
+        let entry = self
+            .lock()?
+            .get(connection_id)
+            .cloned()
             .ok_or_else(|| format!("no live driver session for connection {connection_id:?}"))?;
+        // #2536: the post-respawn window — the watchdog respawned the
+        // child under the SAME session_id and swapped the rpc, so the
+        // live child never received injectCredentials/db.connect and the
+        // driver answers the old connectionId with a plain Rpc error
+        // (neither Crashed nor UnknownSession — the eviction below never
+        // sees it, and ensure_connected kept returning the stale
+        // session). Heal BEFORE the call: re-run inject+connect against
+        // the respawned child, once.
+        if let Some(respawns) = self.host.respawn_count(&entry.session.session_id).await {
+            if respawns != entry.connected_respawns {
+                self.inject_and_connect(
+                    &entry.session.session_id,
+                    entry.session.wire_id,
+                    &entry.profile,
+                    entry.password.as_deref(),
+                    entry.default_port,
+                )
+                .await?;
+                if let Some(live) = self.lock()?.get_mut(connection_id) {
+                    live.connected_respawns = respawns;
+                }
+            }
+        }
         match self
             .host
-            .call(&session.session_id, method, Some(params))
+            .call(&entry.session.session_id, method, Some(params))
             .await
         {
             Ok(value) => Ok(value),
@@ -357,7 +407,7 @@ impl DriverSessionManager {
                 // respawned the child under the SAME session_id, and a live
                 // host entry would make the next ensure_connected collide
                 // with AlreadyRunning instead of reconnecting.
-                let _ = self.host.stop(&session.session_id).await;
+                let _ = self.host.stop(&entry.session.session_id).await;
                 Err(format!("the driver session died: {err}"))
             }
             Err(err) => Err(err.to_string()),
@@ -525,10 +575,11 @@ impl DriverSessionManager {
     /// `disconnect` — the Flutter teardown: `db.disconnect` errors are
     /// logged, never thrown, and the child shuts down either way.
     pub async fn disconnect(&self, connection_id: &str) -> Result<(), String> {
-        let session = self.lock()?.remove(connection_id);
-        let Some(session) = session else {
+        let entry = self.lock()?.remove(connection_id);
+        let Some(entry) = entry else {
             return Ok(()); // nothing live — nothing to do (Flutter parity).
         };
+        let session = entry.session;
         let _ = self
             .host
             .call(
