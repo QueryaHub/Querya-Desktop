@@ -947,8 +947,17 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
 }
 
+/* #2598: the tree lists are not bullet lists — the reset the #2265
+ * ConnectionRow split dropped (the selectors lost their body to .folder
+ * below) put back the UA disc markers AND the UA 40px padding-inline-start
+ * on .list, which is what truncated names to 4–5 chars at the default
+ * width. */
 .list,
-.folder-kids,
+.folder-kids {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
 
 /* Flutter tile spacers — every connection tile carries Padding(bottom: 2)
  * (connections_panel_sidebar.dart:135-137;
