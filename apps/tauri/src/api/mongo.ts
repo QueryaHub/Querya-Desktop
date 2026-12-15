@@ -175,3 +175,105 @@ export async function mongoExecuteMql(
     statementJson: JSON.stringify(statement),
   });
 }
+
+/// #2092: one index row — `keys` are `field: direction` pairs in index
+/// order (numbers as text, `text`/`2dsphere` verbatim); `sizeBytes` is null
+/// when collStats is unavailable.
+export type MongoIndexInfo = {
+  name: string;
+  keys: Array<[string, string]>;
+  isPrimary: boolean;
+  unique: boolean;
+  sparse: boolean;
+  expireAfterSeconds: number | null;
+  sizeBytes: number | null;
+};
+
+/// #2092: one tree row's stats — nulls when collStats failed for it.
+export type MongoCollectionStat = {
+  name: string;
+  count: number | null;
+  size: number | null;
+};
+
+/// #2092: the selected collection's indexes.
+export async function mongoListIndexes(
+  id: string,
+  database: string,
+  collection: string,
+): Promise<MongoIndexInfo[]> {
+  return invoke<MongoIndexInfo[]>("mongo_list_indexes", {
+    id,
+    database,
+    collection,
+  });
+}
+
+/// #2092: create an index — `keysJson` keeps the dialog's field order;
+/// resolves to the created index name.
+export async function mongoCreateIndex(
+  id: string,
+  database: string,
+  collection: string,
+  keysJson: string,
+  opts: {
+    name?: string | null;
+    unique?: boolean;
+    sparse?: boolean;
+    expireAfterSeconds?: number | null;
+  } = {},
+): Promise<string> {
+  return invoke<string>("mongo_create_index", {
+    id,
+    database,
+    collection,
+    keysJson,
+    name: opts.name ?? null,
+    unique: opts.unique ?? false,
+    sparse: opts.sparse ?? false,
+    expireAfterSeconds: opts.expireAfterSeconds ?? null,
+  });
+}
+
+/// #2092: drop an index (not `_id_` — the server refuses it too).
+export async function mongoDropIndex(
+  id: string,
+  database: string,
+  collection: string,
+  name: string,
+): Promise<void> {
+  return invoke<void>("mongo_drop_index", { id, database, collection, name });
+}
+
+/// #2092: per-collection doc counts and sizes — the tree's counts column.
+export async function mongoCollectionStats(
+  id: string,
+  database: string,
+): Promise<MongoCollectionStat[]> {
+  return invoke<MongoCollectionStat[]>("mongo_collection_stats", {
+    id,
+    database,
+  });
+}
+
+/// #2092: create a collection from the tree's input row.
+export async function mongoCreateCollection(
+  id: string,
+  database: string,
+  collection: string,
+): Promise<void> {
+  return invoke<void>("mongo_create_collection", {
+    id,
+    database,
+    collection,
+  });
+}
+
+/// #2092: drop a collection — behind the shared confirm in the UI.
+export async function mongoDropCollection(
+  id: string,
+  database: string,
+  collection: string,
+): Promise<void> {
+  return invoke<void>("mongo_drop_collection", { id, database, collection });
+}
