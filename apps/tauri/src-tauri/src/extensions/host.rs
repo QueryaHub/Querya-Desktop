@@ -33,6 +33,14 @@ use tokio::sync::{mpsc, Mutex, Notify};
 use windows::Win32::System::Threading::CREATE_SUSPENDED;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// #2581 security review: bound of the consent park INSIDE `start`. The
+/// mount path settles the gate before `start` runs, so the park is
+/// normally instant; the bound is the safety net for a gate nobody will
+/// ever settle (a manifest that drifts between the command layer's
+/// `request_consent` parse and `start`'s own, or a future driver
+/// manifest declaring `network: none` with no dialog on its path) — on
+/// expiry the launch proceeds with the denied noted fallback.
+const CONSENT_PARK_TIMEOUT: Duration = Duration::from_secs(60);
 /// The JSON-RPC protocol this host speaks (#2300): a child declaring
 /// another version is a startup error, not a silent mismatch.
 const SUPPORTED_PROTOCOL_VERSION: i64 = 1;
@@ -929,9 +937,12 @@ impl ExtensionHost {
             if let Some(consent) = &self.consent {
                 // Request the dialog (idempotent: racing starts see the
                 // move to Pending and wait on the same notify) and park
-                // until the UI settles it.
+                // until the UI settles it — bounded (CONSENT_PARK_
+                // TIMEOUT): a gate nobody settles falls through to the
+                // denied noted fallback instead of hanging the spawn.
                 consent.request_dialog();
-                consent.wait().await;
+                let _ =
+                    tokio::time::timeout(CONSENT_PARK_TIMEOUT, consent.wait()).await;
             }
         }
         // The manifest declares intent, not a blank cheque: a declared
