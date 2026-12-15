@@ -954,6 +954,41 @@ mod tests {
         );
     }
 
+    /// #2546: COLUMN_TYPE keeps the length, so `tinyint(1)` reaches the
+    /// bool branch (TRUE/FALSE literals) while `tinyint(4)` stays numeric.
+    #[test]
+    fn mysql_tinyint_length_selects_bool_vs_numeric_branch() {
+        let mut types = BTreeMap::new();
+        types.insert("flag".into(), "tinyint(1)".into());
+        types.insert("count".into(), "tinyint(4)".into());
+        let cols = vec!["id".into(), "flag".into(), "count".into()];
+        let rows = vec![vec!["1".into(), "1".into(), "3".into()]];
+        let mut mods = BTreeMap::new();
+        let mut row0 = BTreeMap::new();
+        row0.insert(1, "0".into());
+        row0.insert(2, "0".into());
+        mods.insert(0, row0);
+        let deleted = BTreeSet::new();
+        let pks = vec!["id".into()];
+        let plan = generate_plan(GeneratePlanInput {
+            dialect: SqlDialect::Mysql,
+            table_name: "t",
+            schema: None,
+            columns: &cols,
+            primary_keys: &pks,
+            original_rows: &rows,
+            modified_cells: &mods,
+            inserted_rows: &[],
+            deleted_row_indices: &deleted,
+            column_data_types: Some(&types),
+            column_meta: None,
+        });
+        assert_eq!(
+            plan.statements[0].sql,
+            r#"UPDATE `t` SET `flag` = FALSE, `count` = 0 WHERE `id` = 1"#
+        );
+    }
+
     /// #2025: `point` / `interval` contain "int" yet are not numeric —
     /// their values are quoted; a real numeric column keeps bare inlining.
     #[test]
