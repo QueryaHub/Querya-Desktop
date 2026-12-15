@@ -8,8 +8,8 @@
 //! parity). Destructive statements (update / delete / drop) confirm
 //! through the shared #2104 store — no second modal here.
 import { computed, ref } from "vue";
-import { formatConnectionError } from "../../api/connection";
 import { mongoExecuteMql } from "../../api/mongo";
+import { useConnectionsStore } from "../../stores/connections";
 import { useConfirmStore } from "../../stores/confirm";
 import QueryaButtonGroup from "../QueryaButtonGroup.vue";
 import SqlEditor from "../SqlEditor.vue";
@@ -29,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const confirmStore = useConfirmStore();
+const connections = useConnectionsStore();
 const editorRef = ref<InstanceType<typeof SqlEditor> | null>(null);
 
 /** Flutter `initState`'s starter text: the selected collection's find, or
@@ -271,8 +272,13 @@ async function onRun() {
     recordHistory(raw);
   } catch (err) {
     result.value = null;
+    // #2577: a parse error is local; the host error goes through the
+    // tunnel-death path — a dead tunnel un-marks the row and replaces the
+    // opaque driver message.
     runError.value =
-      err instanceof MqlParseError ? err.message : formatConnectionError(err);
+      err instanceof MqlParseError
+        ? err.message
+        : await connections.surfaceDriverError(err, props.connectionId);
   } finally {
     executing.value = false;
   }
