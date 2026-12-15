@@ -457,6 +457,10 @@ impl MongoSession {
                             .map_err(|e| {
                                 ConnectionError::driver(DriverKind::Mongo, e.to_string())
                             })?;
+                        // Uncapped on purpose: Flutter's aggregate is
+                        // `aggregateToStream(pipe).toList()` — a pipeline's
+                        // $limit/$group stages are the user's bound, and a
+                        // console cap here would diverge from the Dart side.
                         let docs = cursor.try_collect::<Vec<Document>>().await.map_err(|e| {
                             ConnectionError::driver(DriverKind::Mongo, e.to_string())
                         })?;
@@ -686,6 +690,7 @@ impl MongoSession {
                     // Flutter: `command.commandMap ?? {}`.
                     None => Document::new(),
                 };
+                refuse_command_js(&command)?;
                 // Flutter times the command itself — the summary carries
                 // its own milliseconds.
                 let started = Instant::now();
@@ -913,6 +918,25 @@ pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), Connecti
         Ok(())
     }
     walk(value, 0, &mut 0, what)
+}
+
+/// Commands whose NAME is the JavaScript — [`mongo_guard`] refuses the
+/// `$`-prefixed operators inside documents, but a command document like
+/// `{mapReduce: "coll", map: "function…", reduce: "function…"}` carries
+/// its JS under plain keys. The console's runCommand arm refuses these
+/// before the driver does (#2448 security review).
+const MONGO_JS_COMMANDS: [&str; 4] = ["mapReduce", "eval", "group", "where"];
+
+fn refuse_command_js(command: &Document) -> ConnectionResult<()> {
+    for name in MONGO_JS_COMMANDS {
+        if command.contains_key(name) {
+            return Err(ConnectionError::invalid_config(format!(
+                "{name} runs JavaScript on the server and is not allowed. \
+                 Use plain commands (find, aggregate, count, ...)."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// #2097: a JSON document argument → BSON; `None`/blank → the empty document.
@@ -1251,6 +1275,31 @@ mod tests {
             id: None,
             ssl_mode: None,
         }
+    }
+
+    /// #2448 security review: the runCommand JS gate — a command whose
+    /// NAME is JavaScript (mapReduce and friends) is refused even though
+    /// the guard's banned list only knows `$`-prefixed operators. Pure.
+    #[test]
+    fn run_command_refuses_js_command_names() {
+        let refusal = refuse_command_js(&doc! {
+            "mapReduce": "probe",
+            "map": "function () { emit(this.k, 1); }",
+            "reduce": "function (k, vals) { return vals.length; }"
+        })
+        .expect_err("mapReduce is refused")
+        .to_string();
+        assert!(refusal.contains("JavaScript"), "{refusal}");
+
+        for js in ["eval", "group", "where"] {
+            let mut command = Document::new();
+            command.insert(js, Bson::String("x".to_owned()));
+            assert!(refuse_command_js(&command).is_err(), "{js} is refused");
+        }
+        // Plain commands pass.
+        let find = doc! { "find": "probe", "filter": doc! {} };
+        assert!(refuse_command_js(&find).is_ok());
+        assert!(refuse_command_js(&doc! { "count": "probe" }).is_ok());
     }
 
     /// #2097: the Mongo guard refusals — server-side JavaScript, a filter
