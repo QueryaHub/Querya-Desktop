@@ -267,6 +267,13 @@ export async function sshTunnelClose(id: string): Promise<boolean> {
   return invoke<boolean>("ssh_tunnel_close", { id });
 }
 
+/** #2540: the registry's live view — `list` merges the liveness flags, so
+ * a zombie row reports `dead` + its first error (Rust
+ * `SshTunnelRegistry::list` parity). */
+export async function sshTunnelList(): Promise<SshTunnelInfo[]> {
+  return invoke<SshTunnelInfo[]>("ssh_tunnel_list");
+}
+
 /** Open then close — verifies bastion auth + forward path. */
 export async function sshTunnelTest(
   form: SshTunnelForm,

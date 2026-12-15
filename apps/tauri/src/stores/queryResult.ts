@@ -391,7 +391,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         return;
       }
       const msg = formatConnectionError(err);
-      error.value = error.value ?? msg;
+      // #2540: a tunnel that died mid-session un-marks the row and its
+      // relay/session error replaces the opaque driver failure.
+      const death = await connections.surfaceTunnelDeath(id);
+      error.value = error.value ?? (death ?? msg);
       status.setError(error.value);
     } finally {
       if (isCurrent(gen)) running.value = false;
