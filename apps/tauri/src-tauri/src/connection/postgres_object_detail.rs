@@ -300,8 +300,12 @@ fn fetch_sequence(
         let cache_size: String = row.get(6);
         let sc: String = row.get(7);
         let seq: String = row.get(8);
+        // #2472: the DDL re-executes — quote the identifiers through the
+        // shared DDL-header form (a `MySeq` or a special-char name must
+        // not render bare).
+        let ident = super::object_ddl::pg_ident(&sc, &seq);
         let ddl = format!(
-            "CREATE SEQUENCE {sc}.{seq}\n    INCREMENT BY {increment_by}\n    MINVALUE {min_value}\n    MAXVALUE {max_value}\n    START {start_value}\n    CACHE {cache_size}{}",
+            "CREATE SEQUENCE {ident}\n    INCREMENT BY {increment_by}\n    MINVALUE {min_value}\n    MAXVALUE {max_value}\n    START {start_value}\n    CACHE {cache_size}{}",
             if cycle { "\n    CYCLE" } else { "" }
         );
         Ok(PostgresObjectDetail::Sequence {

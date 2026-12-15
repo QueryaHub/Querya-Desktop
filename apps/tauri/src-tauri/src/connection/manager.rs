@@ -138,7 +138,9 @@ pub struct ConnectionRegistry {
     /// stream — `db_cancel_query` sets it, the driver streamers observe it
     /// (pg cancel key / mysql KILL QUERY / sqlite interrupt).
     cancels: Mutex<HashMap<ConnectionId, Arc<AtomicBool>>>,
-    opener: Option<Arc<dyn Fn(ConnectionConfig) -> ConnectionResult<SessionArc> + Send + Sync>>,
+    /// #2472: always present — `with_opener` is the ONLY constructor, so
+    /// the old `Option` carried a dead `None` branch in `connect()`.
+    opener: Arc<dyn Fn(ConnectionConfig) -> ConnectionResult<SessionArc> + Send + Sync>,
 }
 
 impl Default for ConnectionRegistry {
@@ -263,7 +265,7 @@ impl ConnectionRegistry {
             object_trees: Mutex::new(HashMap::new()),
             driver_runtime: Mutex::new(None),
             cancels: Mutex::new(HashMap::new()),
-            opener: Some(Arc::new(opener)),
+            opener: Arc::new(opener),
         }
     }
 
@@ -614,13 +616,13 @@ impl ConnectionRegistry {
                     s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
                 })
             }
-            DriverKind::Redis | DriverKind::Mongo => {
+            // Exhaustiveness floor, not live paths: Redis/Mongo returned
+            // above (before the SQL guard), and an extension id dies on the
+            // NotFound above — driver_of reads the registry session map,
+            // extension sessions live in the driver runtime (#2375).
+            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
-            // Extension drivers ride the driver-session runtime (#2375),
-            // not the built-in ConnectionManager — the streaming path has
-            // no session to run on yet.
-            DriverKind::Extension(_) => Err(ConnectionError::UnsupportedDriver { driver }),
         }
     }
 
@@ -850,15 +852,13 @@ impl ConnectionRegistry {
                 );
                 self.describe_object(id, &oid)
             }
-            DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Redis,
-            }),
-            DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Mongo,
-            }),
-            DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Extension(eid),
-            }),
+            // Exhaustiveness floor: Redis/Mongo carry no SQL schema, and
+            // an extension id never gets here — driver_of reads the
+            // registry session map; extension sessions live in the driver
+            // runtime (#2375).
+            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+                Err(ConnectionError::UnsupportedDriver { driver })
+            }
         }
     }
 
@@ -901,6 +901,9 @@ impl ConnectionRegistry {
             DriverKind::Mysql => {
                 self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
             }
+            // Floor for the non-SQL drivers: Redis/Mongo have registry
+            // sessions and land here; an extension id dies on the
+            // NotFound above (driver_of reads the session map, #2375).
             other => Err(ConnectionError::UnsupportedDriver { driver: other }),
         }
     }
@@ -923,10 +926,10 @@ impl ConnectionRegistry {
         database: Option<&str>,
     ) -> ConnectionResult<super::erd::ErdSchema> {
         let depth = depth.unwrap_or(1) as usize;
-        match self
+        let driver = self
             .driver_of(id)
-            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?
-        {
+            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+        match driver {
             DriverKind::Sqlite => self.with_sqlite(id, |s| {
                 s.with_connection(|c| super::sqlite_erd::load_schema(c, focus, depth))
             }),
@@ -971,29 +974,20 @@ impl ConnectionRegistry {
                     })
                 })
             }),
-            DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Redis,
-            }),
-            DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Mongo,
-            }),
-            DriverKind::Extension(id) => Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Extension(id),
-            }),
+            // Exhaustiveness floor: no SQL catalog for Redis/Mongo, and
+            // an extension id never gets here — driver_of reads the
+            // registry session map (#2375).
+            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+                Err(ConnectionError::UnsupportedDriver { driver })
+            }
         }
     }
 }
 
 impl ConnectionManager for ConnectionRegistry {
     fn connect(&self, config: ConnectionConfig) -> ConnectionResult<ConnectionId> {
-        let opener = self
-            .opener
-            .as_ref()
-            .ok_or(ConnectionError::UnsupportedDriver {
-                driver: config.driver_kind(),
-            })?;
         // Open outside the map lock (disk I/O).
-        let session = opener(config)?;
+        let session = (self.opener)(config)?;
         let id = session.id().clone();
         let mut map = self.lock()?;
         if map.contains_key(&id) {

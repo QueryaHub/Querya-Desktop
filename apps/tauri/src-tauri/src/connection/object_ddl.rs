@@ -29,11 +29,14 @@ fn no_definition(name: &str) -> String {
 }
 
 /// `"schema"."name"` — the display form every DDL header carries.
-fn pg_ident(schema: &str, name: &str) -> String {
+/// #2472: pub(crate) — the sequence viewer's CREATE header shares it.
+pub(crate) fn pg_ident(schema: &str, name: &str) -> String {
     format!("{}.{}", pg_quoted(schema), pg_quoted(name))
 }
 
-fn pg_quoted(ident: &str) -> String {
+/// #2472: shared with the object-detail viewer — every DDL header
+/// (CREATE SEQUENCE included) quotes its identifiers.
+pub(crate) fn pg_quoted(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
