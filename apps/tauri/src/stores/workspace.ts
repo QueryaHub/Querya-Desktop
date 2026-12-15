@@ -1,9 +1,27 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { sqlBackslashEscapes } from "../extensions/driverCatalog";
 import { formatSqlScript } from "../ui/sqlScriptFormat";
 import { useConfirmStore } from "./confirm";
 import type { LiveConnection } from "./connections";
+import type { QuerySurfaceSnapshot } from "./queryResult";
+import type { StagingSurfaceSnapshot } from "./gridStaging";
+import type { ShellStatus } from "./shellStatus";
+
+/**
+ * #2550: a tab's frozen result surface (queryResult + gridStaging +
+ * shellStatus) — the per-tab lifetime counterpart to #2470's bleed fix.
+ * Shallow-held store objects live inside, so the registry is a shallowRef
+ * and every write replaces the record.
+ */
+export type SurfaceSnapshot = {
+  /** #2550 review: the connection the surface was produced on — a snapshot
+   * from another connection is stale (#2247's latch axis) and resets. */
+  connectionId: string | null;
+  query: QuerySurfaceSnapshot;
+  staging: StagingSurfaceSnapshot;
+  status: ShellStatus;
+};
 
 export type WorkspaceTabKind = "welcome" | "sql" | "result";
 
@@ -35,6 +53,12 @@ export const useWorkspaceStore = defineStore("workspace", () => {
    * Save-.sql action calls `markSaved` (guard registry parity, #2076).
    */
   const savedSql = ref<Record<string, string>>({});
+  /**
+   * #2550: preserved result surfaces keyed by tab id — switch away keeps
+   * the tab's grid/staging/status, switch back restores them. Shallow: the
+   * snapshots hold live store objects (an `acc`, a `StagingBuffer`).
+   */
+  const surfaces = shallowRef<Record<string, SurfaceSnapshot>>({});
 
   const activeTab = computed(
     () => tabs.value.find((t) => t.id === activeId.value) ?? null,
@@ -73,6 +97,23 @@ export const useWorkspaceStore = defineStore("workspace", () => {
 
   function markSaved(id: string) {
     if (id in sqlBuffers.value) savedSql.value[id] = sqlBuffers.value[id];
+  }
+
+  /* #2550: the preservation registry — replace-on-write keeps the
+     shallowRef's record immutable for readers. */
+  function preserveSurface(id: string, snap: SurfaceSnapshot) {
+    surfaces.value = { ...surfaces.value, [id]: snap };
+  }
+
+  function surfaceFor(id: string): SurfaceSnapshot | undefined {
+    return surfaces.value[id];
+  }
+
+  function dropSurface(id: string) {
+    if (!(id in surfaces.value)) return;
+    const next = { ...surfaces.value };
+    delete next[id];
+    surfaces.value = next;
   }
 
   /** Close through the unsaved-changes guard (#2076). Resolves with the id
@@ -146,6 +187,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     if (idx < 0) return null;
     delete sqlBuffers.value[id];
     delete savedSql.value[id];
+    dropSurface(id); // #2550: tab close → the preserved surface is dropped
     if (tabs.value.length === 1) {
       const welcome = { id: nextId(), title: "Welcome", kind: "welcome" as const };
       tabs.value = [welcome];
@@ -177,5 +219,9 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     isDirty,
     markSaved,
     formatActiveSql,
+    surfaces,
+    preserveSurface,
+    surfaceFor,
+    dropSurface,
   };
 });
