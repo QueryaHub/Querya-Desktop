@@ -38,7 +38,7 @@ pub use staging::{
 
 use commands::{
     db_apply_staging, db_connect_mongo, db_connect_mysql, db_connect_postgres, db_connect_redis,
-    db_connect_sqlite, db_describe_object, db_disconnect, db_erd_schema, db_execute_query,
+    db_cancel_query, db_connect_sqlite, db_describe_object, db_disconnect, db_erd_schema, db_execute_query,
     db_grid_schema, db_is_connected, db_list_children, db_list_columns, db_list_schemas,
     db_list_tables, db_mysql_object_detail, db_mysql_overview, db_object_ddl,
     db_postgres_object_detail, db_postgres_overview, db_preview_staging, db_sqlite_overview,
@@ -226,6 +226,7 @@ pub fn run() {
             erd_layout_read,
             erd_layout_write,
             db_execute_query,
+            db_cancel_query,
             db_apply_staging,
             db_preview_staging,
             db_grid_schema,
