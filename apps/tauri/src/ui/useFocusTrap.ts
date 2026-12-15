@@ -1,4 +1,4 @@
-import { nextTick, onUnmounted, watch, type Ref } from "vue";
+import { nextTick, onUnmounted, ref, watch, type Ref } from "vue";
 
 const FOCUSABLE = [
   "a[href]",
@@ -13,6 +13,18 @@ function focusablesIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => el.getClientRects().length > 0,
   );
+}
+
+/** #2543: how many traps are open right now — every overlay/palette/
+ * switcher registers through useFocusTrap, so window-level hotkeys gate on
+ * this single registry instead of re-enumerating the dialog stack (the
+ * keyboard-ownership rule of App.vue's #2466 gate, which reads the same
+ * counter and can never disagree). A `ref` so consumers' computeds stay
+ * reactive. */
+const openTraps = ref(0);
+
+export function anyTrapOpen() {
+  return openTraps.value > 0;
 }
 
 /**
@@ -37,9 +49,13 @@ export function useFocusTrap(
   isSuspended?: () => boolean,
 ) {
   let previous: HTMLElement | null = null;
+  let trapped = false;
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !isOpen()) return;
+    // #2543: Ctrl/Cmd+Tab belongs to the workspace tab cycling, not the
+    // trap — a dialog must not yank focus on the tab-switch chord.
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey) return;
+    if (!isOpen()) return;
     if (isSuspended?.() === true) return;
     const root = overlayRef.value;
     if (!root) return;
@@ -71,6 +87,8 @@ export function useFocusTrap(
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
+        trapped = true;
+        openTraps.value += 1;
         window.addEventListener("keydown", onKeydown);
         void nextTick(() => {
           const root = overlayRef.value;
@@ -80,6 +98,10 @@ export function useFocusTrap(
           (target ?? root).focus();
         });
       } else {
+        if (trapped) {
+          trapped = false;
+          openTraps.value -= 1;
+        }
         window.removeEventListener("keydown", onKeydown);
         const target = previous;
         previous = null;
@@ -91,5 +113,11 @@ export function useFocusTrap(
 
   // C126: a trap whose host dialog unmounts must not keep its Tab
   // handler alive on the window.
-  onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+  onUnmounted(() => {
+    if (trapped) {
+      trapped = false;
+      openTraps.value -= 1;
+    }
+    window.removeEventListener("keydown", onKeydown);
+  });
 }

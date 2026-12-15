@@ -36,6 +36,7 @@ const MongoBrowserView = defineAsyncComponent(
   () => import("./MongoBrowserView.vue"),
 );
 import { QueryaIcon } from "./icons";
+import { anyTrapOpen } from "./useFocusTrap";
 // vue-flow + dagre load only when the ERD tab opens (#2273 — the #2048
 // pattern; TableObjectView.vue already asyncs the same component).
 const ErdView = defineAsyncComponent(() => import("./erd/ErdView.vue"));
@@ -299,6 +300,10 @@ function openRelation(o: { id: string; name: string; kind: string; schema?: stri
 // reverses) cycles. Only while the SQL workspace is on screen.
 function onWorkspaceKeydown(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || homeTab.value !== "sql") return;
+  // #2543: an open dialog owns the keyboard (App.vue's #2466 rule) —
+  // Ctrl+T must not stack a tab behind the scrim and Ctrl+W must not drag
+  // the dirty guard from under the open overlay.
+  if (anyTrapOpen()) return;
   const key = e.key.toLowerCase();
   if (key === "t") {
     e.preventDefault();
