@@ -8,12 +8,14 @@ on:
     paths:
       - apps/tauri/**
       - test/fixtures/themes/**
+      - .github/actions/test-extension/**
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
     paths:
       - apps/tauri/**
       - test/fixtures/themes/**
+      - .github/actions/test-extension/**
       - .github/workflows/tauri-ci.yml
   workflow_dispatch:
 
@@ -30,7 +32,7 @@ defaults:
 
 jobs:
   fixtures-drift:
-    name: Theme fixtures drift (flutter ↔ tauri)
+    name: Drift checks (theme fixtures + published action)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -50,6 +52,34 @@ jobs:
             echo ""
             echo "Theme fixture drift: apps/tauri/fixtures/themes/ ≠ test/fixtures/themes/ (source of truth)."
             echo "Re-copy the files listed above (or update both sides on purpose)."
+            exit 1
+          fi
+
+      - name: Diff the published action copy
+        # .github/actions/test-extension/ is published as the PRIVATE
+        # QueryaHub/action-test-extension@v1, which external extension
+        # repos pin (the published README names this repo the source of
+        # truth). Re-publishing is manual, so the copies only ever match
+        # "by process luck" — fetch the published v1 copy and diff (#2382).
+        # The token is the fine-grained PAT of docs/extension-registry.md
+        # (needs Contents: Read on the action repo); missing/unreadable
+        # fails loud instead of going dark (#2307 E10 pattern).
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ secrets.QUERYA_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::QUERYA_DISPATCH_TOKEN is not set — the published action copy cannot be fetched; grant the PAT Contents: Read on QueryaHub/action-test-extension (docs/extension-registry.md)"
+            exit 1
+          fi
+          published=$(mktemp)
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/QueryaHub/action-test-extension/contents/action.yml?ref=v1" > "$published"
+          if ! diff -u "$published" .github/actions/test-extension/action.yml; then
+            echo ""
+            echo "Action drift: .github/actions/test-extension/action.yml ≠ QueryaHub/action-test-extension@v1."
+            echo "Re-publish: copy the file to the action repo and move the v1 tag there."
             exit 1
           fi
 
@@ -253,6 +283,46 @@ jobs:
         # looks for the plain-named binaries.
         working-directory: apps/tauri/src-tauri
         run: cargo build --locked --bins
+
+      - name: Drift-check the tracked hello-panel binary
+        # The registry's dev-catalog scan (extensions/registry.rs) trusts
+        # the COMMITTED ELF in extensions/hello-panel/ as the sample
+        # package's entry point, and the binary is only refreshed by hand —
+        # a .rs edit without a rebuild would ship a stale sample (#2382).
+        # The sidecar build above already produced the fresh binary: run
+        # BOTH through the full RPC surface (including the #2309 flag
+        # variants) and diff the NDJSON. Behavioural, not byte-level —
+        # rustc/profile differences pass; a changed descriptor, method or
+        # id fails until the binary is rebuilt and committed.
+        working-directory: apps/tauri
+        run: |
+          set -euo pipefail
+          reqs=$(mktemp)
+          tracked_out=$(mktemp)
+          fresh_out=$(mktemp)
+          cat > "$reqs" <<'EOF'
+          {"jsonrpc":"2.0","id":1,"method":"system.handshake","params":{"pluginId":"querya.hello-panel"}}
+          {"jsonrpc":"2.0","id":2,"method":"system.ping"}
+          {"jsonrpc":"2.0","id":3,"method":"panel.get"}
+          {"jsonrpc":"2.0","id":4,"method":"no.such.method"}
+          {"jsonrpc":"2.0","id":5,"method":"system.shutdown"}
+          EOF
+          run_pair() {
+            local label=$1; shift
+            extensions/hello-panel/querya-ext-hello-panel "$@" < "$reqs" > "$tracked_out"
+            src-tauri/target/debug/querya-ext-hello-panel "$@" < "$reqs" > "$fresh_out"
+            if ! diff -u "$tracked_out" "$fresh_out"; then
+              echo ""
+              echo "hello-panel drift ($label): the tracked binary disagrees with a build from source."
+              echo "Rebuild and commit in the same PR:"
+              echo "  cd apps/tauri/src-tauri && cargo build --release --bin querya-ext-hello-panel"
+              echo "  cp target/release/querya-ext-hello-panel ../extensions/hello-panel/"
+              exit 1
+            fi
+          }
+          run_pair default
+          run_pair broken-line-before --broken-line-before
+          run_pair panel-error --panel-error
 
       - name: cargo test
         working-directory: apps/tauri/src-tauri
