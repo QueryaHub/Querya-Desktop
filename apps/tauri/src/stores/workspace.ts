@@ -1,6 +1,9 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { sqlBackslashEscapes } from "../extensions/driverCatalog";
+import { formatSqlScript } from "../ui/sqlScriptFormat";
 import { useConfirmStore } from "./confirm";
+import type { LiveConnection } from "./connections";
 
 export type WorkspaceTabKind = "welcome" | "sql" | "result";
 
@@ -86,6 +89,24 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     closeTab(id);
   }
 
+  /**
+   * Format the active SQL tab's script in place — the Flutter
+   * `session.formatSql()` parity (#2080). `conn` is the workspace's
+   * connection, feeding the formatter's dialect axis; null keeps the
+   * unknown-dialect behaviour (backslash escapes on, like Flutter's
+   * null dialect). The formatter keeps the length, so the caret does not
+   * move.
+   */
+  async function formatActiveSql(conn: LiveConnection | null) {
+    const tab = activeTab.value;
+    if (!tab || tab.kind !== "sql") return;
+    const escapes = await sqlBackslashEscapes(conn);
+    setSql(
+      tab.id,
+      formatSqlScript(sqlFor(tab.id), { backslashEscapes: escapes }),
+    );
+  }
+
   function addTab(partial?: Partial<Pick<WorkspaceTab, "title" | "kind">>) {
     const tab: WorkspaceTab = {
       id: nextId(),
@@ -131,5 +152,6 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     setSql,
     isDirty,
     markSaved,
+    formatActiveSql,
   };
 });

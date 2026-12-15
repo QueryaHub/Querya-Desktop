@@ -3,7 +3,8 @@
 /// scan the runtime's `resolve_driver` uses (install shadows catalog —
 /// the scan's own rule), so a driver the runtime can serve is a driver
 /// the user can create.
-import type { InstalledExtension } from "../api/extensions";
+import { extRegistryScan, type InstalledExtension } from "../api/extensions";
+import type { LiveConnection } from "../stores/connections";
 
 export type DriverCatalogEntry = {
   extensionId: string;
@@ -68,4 +69,26 @@ export function dialectFamily(
     ?.family?.trim()
     .toLowerCase();
   return family || driverId.trim().toLowerCase();
+}
+
+/// The Flutter `formatSqlScript` dialect axis (#2080): `'...'` literals
+/// honour backslash escapes in MySQL and when the dialect is UNKNOWN, not
+/// in PostgreSQL or SQLite (there a literal ending in `\` must not swallow
+/// the next one). The family resolves through the same catalog boundary as
+/// #2485; a failed scan degrades to the driver-id axis — the format still
+/// lands, as before.
+export async function sqlBackslashEscapes(
+  conn: LiveConnection | null | undefined,
+): Promise<boolean> {
+  if (!conn) return true;
+  const family =
+    "extensionId" in conn
+      ? dialectFamily(
+          conn.driver,
+          await extRegistryScan()
+            .then(driverCatalog)
+            .catch(() => [] as DriverCatalogEntry[]),
+        )
+      : conn.driver;
+  return family !== "postgres" && family !== "sqlite";
 }
