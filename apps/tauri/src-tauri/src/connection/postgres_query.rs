@@ -14,7 +14,9 @@ use sqlx::postgres::types::{
 };
 use sqlx::postgres::PgRow;
 use sqlx::postgres::{PgTypeInfo, PgValueFormat, PgValueRef};
-use sqlx::{Column, Decode, Executor, Row, Statement, TypeInfo, ValueRef};
+use sqlx::{
+    AssertSqlSafe, Column, Decode, Executor, Row, SqlSafeStr, Statement, TypeInfo, ValueRef,
+};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -84,13 +86,13 @@ pub fn execute_streaming(
         // identical query text keeps the cached metadata until the
         // connection recycles — same behaviour as before, minus the probe.
         let stmt = conn
-            .prepare(&sql)
+            .prepare(AssertSqlSafe(sql.as_str()).into_sql_str())
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
 
         let columns = stmt.columns();
         if columns.is_empty() {
-            let result = sqlx::query(&sql)
+            let result = sqlx::query(AssertSqlSafe(sql.as_str()))
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
@@ -124,7 +126,7 @@ pub fn execute_streaming(
             None => None,
         };
 
-        let mut stream = sqlx::query(&sql).fetch(&mut *conn);
+        let mut stream = sqlx::query(AssertSqlSafe(sql.as_str())).fetch(&mut *conn);
         // Cells are written straight into one JSON buffer per batch — no
         // intermediate Value tree, no per-row Vec (#2043).
         let mut buf = String::with_capacity(batch_size * 64);
