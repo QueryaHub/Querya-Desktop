@@ -18,13 +18,13 @@ import {
   extDriverCapabilities,
   extDriverObjectMetadata,
   extDriverServerStats,
+  extRegistryScan,
 } from "../api/extensions";
 import ResultViewPane from "./ResultViewPane.vue";
 import DdlDialog from "./DdlDialog.vue";
 import QueryaButton from "./QueryaButton.vue";
 import { sqlIdent } from "./sqlIdent";
 import {
-  catalogScan,
   dialectFamily,
   driverCatalog,
   type DriverCatalogEntry,
@@ -304,14 +304,16 @@ async function loadTableData() {
     // #2485: the dialect family now rides from the catalog — the
     // manifest's `family` field for extension drivers, else the driver
     // id itself (built-ins are their own family, so "mysql" stays the
-    // literal axis for them). A failed scan degrades to the driver-id
-    // axis — the table still loads, as before.
+    // literal axis for them). The scan re-runs per load (no cache: an
+    // install/uninstall mid-session must not strand a stale family); a
+    // failed scan degrades to the driver-id axis — the table still
+    // loads, as before.
     const driverId = c?.driver ?? "";
     // `"extensionId" in c` ⇔ the extension variant (#2448) — the union's
     // narrowing marker; built-ins need no catalog lookup.
     const catalog =
       c && "extensionId" in c
-        ? await catalogScan()
+        ? await extRegistryScan()
             .then(driverCatalog)
             .catch(() => [] as DriverCatalogEntry[])
         : [];
