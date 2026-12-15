@@ -116,6 +116,24 @@ describe("driverCatalog (#2395)", () => {
     expect(dialectFamily("postgres", entries)).toBe("postgres");
   });
 
+  it("normalizes the family at the resolution boundary (#2485 review)", () => {
+    const entries = driverCatalog({
+      installed: [
+        ext({
+          id: "q.norm",
+          drivers: [
+            { driverId: "sloppy", family: " MySQL " },
+            { driverId: "blank", family: "   " },
+          ],
+        }),
+      ],
+    });
+    // Trimmed + lowercased — the consumers' exact-match axis sees one vocabulary.
+    expect(dialectFamily("sloppy", entries)).toBe("mysql");
+    // Blank-after-trim counts as absent → the driver id stays its own family.
+    expect(dialectFamily("blank", entries)).toBe("blank");
+  });
+
   it("keeps the scan's order — install shadows catalog upstream", () => {
     const entries = driverCatalog({
       installed: [
