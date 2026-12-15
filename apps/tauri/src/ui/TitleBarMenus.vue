@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import QueryaMenuSurface from "./QueryaMenuSurface.vue";
+import { QueryaIcon } from "./icons";
 import { modKey } from "../preferences/shortcutsCatalog";
+import { useConnectionsStore } from "../stores/connections";
+import { useShellNavStore } from "../stores/shellNav";
+import {
+  ENVIRONMENT_OPTIONS,
+  type ConnectionEnvironment,
+} from "../api/environment";
 
 /** Shortcut hints, mirroring the Flutter menus' trailing
  * `Text(…).xSmall().muted()` hints (querya_window_title_bar.dart:159-189). */
@@ -21,11 +28,37 @@ const emit = defineEmits<{
   openTour: [];
   openAbout: [];
   checkUpdates: [];
+  /** #2105: the Connection menu — the dialog opens and the environment
+   * tag write ride the app's handlers (the menu is the tag's write
+   * path; the badge/tint surfaces read it back). */
+  newConnection: [];
+  newConnectionFromUrl: [];
+  setEnvironment: [environment: ConnectionEnvironment | null];
+  disconnect: [];
 }>();
 
-type MenuId = "file" | "edit" | "view" | "help" | null;
+type MenuId = "file" | "edit" | "view" | "connection" | "help" | null;
 
-const TOP_IDS: Exclude<MenuId, null>[] = ["file", "edit", "view", "help"];
+const TOP_IDS: Exclude<MenuId, null>[] = [
+  "file",
+  "edit",
+  "view",
+  "connection",
+  "help",
+];
+
+const nav = useShellNavStore();
+const connections = useConnectionsStore();
+
+/** #2105: the selected connection — the environment items tag IT, and the
+ * check marks its current tag. */
+const activeConn = computed(() => {
+  const id = nav.selectedConnectionId;
+  return id ? (connections.byId.get(id) ?? null) : null;
+});
+const activeEnvironment = computed(
+  () => activeConn.value?.environment ?? null,
+);
 
 const openMenu = ref<MenuId>(null);
 
@@ -229,6 +262,91 @@ onUnmounted(() => {
         type="button"
         class="top"
         aria-haspopup="menu"
+        :aria-expanded="openMenu === 'connection'"
+        @click="toggle('connection')"
+      >
+        Connection
+      </button>
+      <QueryaMenuSurface v-if="openMenu === 'connection'" class="drop">
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          @click="act(() => emit('newConnection'))"
+        >
+          <span class="q-menu-item__label">New Database Connection</span>
+        </button>
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          @click="act(() => emit('newConnectionFromUrl'))"
+        >
+          <span class="q-menu-item__label">New Connection from URL</span>
+        </button>
+        <div class="q-menu-divider" role="separator" />
+        <!-- #2105: the environment tag list — a pick tags the selected
+             connection (the store persists it); the trailing check marks
+             its current tag (the Flutter Read-only check shape,
+             querya_window_title_bar.dart:378-390 — trailing, so the
+             labels stay aligned with the other menus' items). "None"
+             untagged. -->
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          data-testid="menu-env-none"
+          :disabled="!activeConn"
+          @click="act(() => emit('setEnvironment', null))"
+        >
+          <span class="q-menu-item__label">None</span>
+          <QueryaIcon
+            v-if="activeConn && activeEnvironment == null"
+            class="q-menu-check"
+            name="checkCircle"
+            :size="16"
+          />
+        </button>
+        <button
+          v-for="option in ENVIRONMENT_OPTIONS"
+          :key="option.value"
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          :data-testid="`menu-env-${option.value}`"
+          :disabled="!activeConn"
+          @click="act(() => emit('setEnvironment', option.value))"
+        >
+          <span class="q-menu-item__label">{{ option.label }}</span>
+          <QueryaIcon
+            v-if="activeEnvironment === option.value"
+            class="q-menu-check"
+            name="checkCircle"
+            :size="16"
+          />
+        </button>
+        <div class="q-menu-divider" role="separator" />
+        <!-- #2105 review round: the mock-row guard lives in the STORE —
+             `disconnect` marks a demo row disconnected instead of
+             removing it, so this item needs no special case and every
+             surface shares the semantics. -->
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          :disabled="!activeConn"
+          @click="act(() => emit('disconnect'))"
+        >
+          <span class="q-menu-item__label">Disconnect</span>
+        </button>
+      </QueryaMenuSurface>
+    </div>
+
+    <div class="slot">
+      <button
+        type="button"
+        class="top"
+        aria-haspopup="menu"
         :aria-expanded="openMenu === 'help'"
         @click="toggle('help')"
       >
@@ -308,5 +426,12 @@ onUnmounted(() => {
   left: 0;
   z-index: 50;
   min-width: 220px;
+}
+
+/* #2105: the environment check rides the trailing hint slot — the
+   label's flex:1 already pushes it right; the rule pins its size. */
+.q-menu-check {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 </style>
