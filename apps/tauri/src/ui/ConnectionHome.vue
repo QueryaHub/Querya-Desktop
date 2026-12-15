@@ -677,6 +677,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
       <ErdView
         :connection-id="conn.id"
         :mock="!!conn.mock"
+        :file-stem="`${conn.name}-erd`"
       />
     </div>
   </div>
