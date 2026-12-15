@@ -6,6 +6,7 @@ use super::manager::ConnectionSession;
 use super::url_sanitize::{strip_userinfo, with_password};
 use redis::{Client, Commands, Connection, RedisResult, Value};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 pub struct RedisSession {
@@ -269,6 +270,149 @@ impl RedisSession {
             Ok(build_view(key, &key_type, ttl, content))
         })
     }
+
+    /// #2089 CLI console (Flutter `RedisCliWorkspace.sendCommand` parity):
+    /// run an arbitrary command — the client parses and quotes the line,
+    /// the host only forwards the args — and format the reply the way
+    /// redis-cli renders it. A server error lands as an `(error)` output
+    /// entry (`is_error`), not an IPC failure: a WRONGTYPE is terminal
+    /// console output, not a broken pane.
+    pub fn exec(&self, db: Option<u16>, args: &[String]) -> ConnectionResult<RedisExecOutput> {
+        let Some((name, rest)) = args.split_first() else {
+            return Err(ConnectionError::invalid_config("redis exec: empty command"));
+        };
+        self.with_connection(|c| {
+            Self::select_db(c, db)?;
+            let mut cmd = redis::cmd(name);
+            for arg in rest {
+                cmd.arg(arg.as_str());
+            }
+            let started = std::time::Instant::now();
+            let (output, is_error) = match cmd.query::<Value>(c) {
+                Ok(value) => (format_reply(&value), false),
+                Err(e) => (format!("(error) {e}"), true),
+            };
+            Ok(RedisExecOutput {
+                output,
+                is_error,
+                latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            })
+        })
+    }
+}
+
+/// One CLI execution's rendered output (#2089) — `is_error` colors the
+/// entry destructively, `latency_ms` is the command's round-trip time.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisExecOutput {
+    pub output: String,
+    pub is_error: bool,
+    pub latency_ms: u64,
+}
+
+/// Flutter `formatRespReply` parity (redis_cli_workspace.dart:174-217):
+/// a reply renders the way redis-cli prints it — `(integer)`, quoted
+/// bulk, numbered nested arrays.
+fn format_reply(v: &Value) -> String {
+    match v {
+        Value::Nil => "(nil)".to_owned(),
+        Value::Int(n) => format!("(integer) {n}"),
+        Value::Boolean(b) => format!("(integer) {}", if *b { 1 } else { 0 }),
+        Value::BulkString(b) => bulk_label(b),
+        Value::SimpleString(s) => s.clone(),
+        Value::Okay => "OK".to_owned(),
+        Value::Double(d) => d.to_string(),
+        Value::BigNumber(n) => n.to_string(),
+        Value::VerbatimString { text, .. } => text.clone(),
+        // The client gives the data instead of the whole attribute reply.
+        Value::Attribute { data, .. } => format_reply(data),
+        Value::ServerError(e) => match e.details() {
+            Some(detail) => format!("(error) {}: {}", e.code(), detail),
+            None => format!("(error) {}", e.code()),
+        },
+        Value::Array(items) | Value::Set(items) | Value::Push { data: items, .. } => {
+            format_array(items)
+        }
+        Value::Map(pairs) => {
+            // Flutter renders any List as a numbered array; a map's pairs
+            // become `key => value` entries in the same shape.
+            let rendered: Vec<Value> = pairs
+                .iter()
+                .map(|(k, val)| Value::Array(vec![k.clone(), val.clone()]))
+                .collect();
+            format_array(&rendered)
+        }
+    }
+}
+
+/// Cap on the CLI reply's rendered array width (#2089 review): an
+/// unbounded `LRANGE 0 -1` on a huge list used to build a megabyte
+/// string and ship it over IPC whole — the reply keeps the first cap
+/// items plus a truncated tail (the read_key page-cap discipline).
+const REDIS_CLI_REPLY_CAP: usize = 256;
+
+fn format_array(items: &[Value]) -> String {
+    if items.is_empty() {
+        return "(empty array)".to_owned();
+    }
+    let mut buf = String::new();
+    write_array_items(items, "", &mut buf);
+    buf.trim_end().to_owned()
+}
+
+fn write_array_items(items: &[Value], indent: &str, buf: &mut String) {
+    // The cap threads through the recursion (#2089 review r2): every
+    // nesting level bounds its own width and prints its own truncated
+    // tail — a nested-array bomb is cut at each level, not only at the
+    // root, and the root's slice lives here instead of the caller.
+    let rendered = items.len().min(REDIS_CLI_REPLY_CAP);
+    for (i, item) in items.iter().enumerate().take(rendered) {
+        let num_prefix = format!("{indent}{}) ", i + 1);
+        // Nested arrays print their own header line, then indent deeper
+        // (Flutter _formatRespArray's writeln(numPrefix) + '   ' indent).
+        match item {
+            // Flutter _formatRespArray: an empty nested array stays on
+            // its own line; a non-empty one gets the header + indent.
+            Value::Array(inner) if inner.is_empty() => {
+                let _ = writeln!(buf, "{num_prefix}(empty array)");
+            }
+            Value::Array(inner) => {
+                let _ = writeln!(buf, "{num_prefix}");
+                write_array_items(inner, &format!("   {indent}"), buf);
+            }
+            other => {
+                let _ = writeln!(buf, "{num_prefix}{}", format_reply(other));
+            }
+        }
+    }
+    if items.len() > rendered {
+        let _ = writeln!(
+            buf,
+            "{indent}… {} more (truncated)",
+            items.len() - rendered
+        );
+    }
+}
+
+/// Flutter `RedisBulkValue.label` for non-UTF-8 payloads (redis_bulk.dart:
+/// 50-57): hex, capped with a size tail past 48 hex chars. The cap is
+/// checked BEFORE the hex loop (#2089 review): a megabyte binary never
+/// encodes more than the 24 bytes it renders.
+fn bulk_label(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return format!("\"{s}\"");
+    }
+    if bytes.len() <= 24 {
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        return format!("0x{hex}");
+    }
+    let head: String = bytes
+        .iter()
+        .take(24)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("0x{head}… ({} B)", bytes.len())
 }
 
 /// The content command for a key type — shared by the fast and resolved
@@ -869,6 +1013,71 @@ mod tests {
         assert_eq!(databases_from_config(&junk), DEFAULT_REDIS_DATABASES);
     }
 
+    /// #2089: the CLI console's reply rendering — redis-cli shape parity
+    /// with Flutter `formatRespReply`. Pure: no live server.
+    #[test]
+    fn format_reply_renders_the_cli_shapes() {
+        assert_eq!(format_reply(&Value::Nil), "(nil)");
+        assert_eq!(format_reply(&Value::Int(42)), "(integer) 42");
+        assert_eq!(format_reply(&Value::Int(-2)), "(integer) -2");
+        assert_eq!(format_reply(&Value::Okay), "OK");
+        assert_eq!(format_reply(&Value::SimpleString("PONG".into())), "PONG");
+        // Bulk strings quote; non-UTF-8 falls back to the hex label.
+        assert_eq!(format_reply(&Value::BulkString(b"hello".to_vec())), "\"hello\"");
+        assert_eq!(format_reply(&Value::BulkString(vec![])), "\"\"");
+        // 0xff is never valid UTF-8 — the hex-label branch.
+        assert_eq!(format_reply(&Value::BulkString(vec![0xff, 0xfe])), "0xfffe");
+        assert_eq!(format_reply(&Value::Array(vec![])), "(empty array)");
+        assert_eq!(
+            format_reply(&Value::Array(vec![
+                Value::Int(1),
+                Value::BulkString(b"two".to_vec()),
+            ])),
+            "1) (integer) 1\n2) \"two\""
+        );
+        // Nested arrays: the header line, then a deeper indent.
+        let nested = Value::Array(vec![Value::Array(vec![
+            Value::BulkString(b"a".to_vec()),
+            Value::Array(vec![]),
+        ])]);
+        assert_eq!(
+            format_reply(&nested),
+            "1) \n   1) \"a\"\n   2) (empty array)"
+        );
+        // The rendered array width is capped (review): a 300-item list
+        // keeps the first REDIS_CLI_REPLY_CAP items plus a truncated
+        // tail instead of building the whole reply.
+        let big: Vec<Value> = (0..300i64).map(Value::Int).collect();
+        let rendered = format_reply(&Value::Array(big));
+        assert!(
+            rendered.contains("256) (integer) 255"),
+            "{}",
+            &rendered[..60]
+        );
+        assert!(rendered.ends_with("… 44 more (truncated)"));
+        // Review r2: the cap threads through the recursion — a nested
+        // array bomb is cut at its own level with its own indented tail.
+        let nested_big =
+            Value::Array(vec![Value::Array((0..300i64).map(Value::Int).collect())]);
+        let nested_rendered = format_reply(&nested_big);
+        assert!(nested_rendered.starts_with("1) \n   1) (integer) 0"));
+        assert!(nested_rendered.contains("   256) (integer) 255"));
+        assert!(nested_rendered.ends_with("   … 44 more (truncated)"));
+    }
+
+    /// #2089: the hex label's size tail past the 48-char cap — Flutter
+    /// `RedisBulkValue.label` parity.
+    #[test]
+    fn bulk_label_caps_long_hex() {
+        let bytes: Vec<u8> = std::iter::repeat_n(0xffu8, 40).collect();
+        assert_eq!(
+            bulk_label(&bytes),
+            format!("0x{}… (40 B)", "ff".repeat(24))
+        );
+        let short: Vec<u8> = std::iter::repeat_n(0xf0u8, 20).collect();
+        assert_eq!(bulk_label(&short), format!("0x{}", "f0".repeat(20)));
+    }
+
     /// #2270: the keyspace rows and the db-targeted scan — the sidebar's
     /// db list and the browser's db pick, against a real server.
     #[test]
@@ -1148,5 +1357,44 @@ mod tests {
                 .map_err(|e| ConnectionError::driver(DriverKind::Redis, e.to_string()))?;
             Ok(())
         });
+    }
+
+    /// #2089: the CLI console's exec path against a real server — the
+    /// command round-trips, the reply renders, and a WRONGTYPE lands as
+    /// an `(error)` entry instead of an IPC failure.
+    #[test]
+    fn live_exec_runs_commands_and_formats_replies() {
+        if skip_live() {
+            return;
+        }
+        let session = live_session();
+        let key = format!("querya:2089:{}", uuid::Uuid::new_v4());
+
+        let set = session.exec(None, &["SET".into(), key.clone(), "hello".into()]).unwrap();
+        assert_eq!(set.output, "OK");
+        assert!(!set.is_error);
+        assert!(set.latency_ms < 5_000, "latency {} ms", set.latency_ms);
+
+        let get = session.exec(None, &["GET".into(), key.clone()]).unwrap();
+        assert_eq!(get.output, "\"hello\"");
+
+        let ttl = session.exec(None, &["TTL".into(), format!("{key}:absent")]).unwrap();
+        assert_eq!(ttl.output, "(integer) -2");
+
+        // A WRONGTYPE renders as a terminal `(error)` entry, not Err.
+        let wrong = session
+            .exec(None, &["LPUSH".into(), key.clone(), "x".into()])
+            .unwrap();
+        assert!(wrong.is_error);
+        assert!(wrong.output.starts_with("(error)"), "{}", wrong.output);
+
+        let del = session.exec(None, &["DEL".into(), key.clone()]).unwrap();
+        assert_eq!(del.output, "(integer) 1");
+
+        // An empty command line never reaches the socket.
+        assert!(matches!(
+            session.exec(None, &[]),
+            Err(ConnectionError::InvalidConfig { .. })
+        ));
     }
 }

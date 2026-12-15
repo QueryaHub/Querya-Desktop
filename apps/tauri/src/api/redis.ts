@@ -206,3 +206,27 @@ export async function redisReadKey(
     keyType,
   });
 }
+
+/** One CLI execution's rendered output (#2089) — `isError` colors the
+ * entry destructively, `latencyMs` is the command's round-trip time. */
+export type RedisExecOutput = {
+  output: string;
+  isError: boolean;
+  latencyMs: number;
+};
+
+/** #2089 CLI console: run one parsed command line (the client tokenizes
+ * the input — Flutter `parseRedisCliCommand` parity); the host forwards
+ * the args and renders the reply redis-cli style. */
+export async function redisExec(
+  id: string,
+  args: string[],
+  /** The db the console targets; null keeps the session's own. */
+  db?: number | null,
+): Promise<RedisExecOutput> {
+  return invoke<RedisExecOutput>("redis_exec", {
+    id,
+    db: db ?? null,
+    args,
+  });
+}
