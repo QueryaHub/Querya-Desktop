@@ -116,6 +116,39 @@ describe("GridGroupingsView (#2085)", () => {
     expect(subgrid.text()).toContain("alice");
   });
 
+  it("keeps a key containing / distinct from a nested path", async () => {
+    // A joined-string expand key made the top-level "x/y" and the nested
+    // "x" > "y" the same identity — expanding one expanded both.
+    const wrapper = mount(GridGroupingsView, {
+      props: {
+        columns: COLUMNS,
+        rows: [
+          ["x/y", "a1", "1"],
+          ["x", "y", "2"],
+          ["x", "y", "3"],
+        ],
+      },
+    });
+    await wrapper.get('[data-testid="groupings-add-level"]').trigger("click");
+    // Level 0: "x" (2 rows) then "x/y" (1 row).
+    const headers = wrapper.findAll('[data-testid="groupings-group-header"]');
+    expect(headerKeys(wrapper)).toEqual(["x", "x/y"]);
+    await headers[0]!.trigger("click");
+    const byKey = (key: string) =>
+      wrapper
+        .findAll('[data-testid="groupings-group-header"]')
+        .find((h) => h.find(".group-key").text() === key)!;
+    await byKey("x/y").trigger("click");
+    // The joined-string identity made the nested "x" > "y" match the
+    // top-level "x/y" — it auto-expanded into a subtable here. Now the
+    // nested "y" stays collapsed until clicked.
+    expect(headerKeys(wrapper)).toEqual(["x", "y", "x/y", "a1"]);
+    expect(wrapper.findAll('[data-testid="groupings-subgrid"]')).toHaveLength(0);
+    await byKey("a1").trigger("click");
+    const subgrid = wrapper.get('[data-testid="groupings-subgrid"]');
+    expect(subgrid.text()).toContain("a1");
+  });
+
   it("copies the pivot summary to the clipboard", async () => {
     const wrapper = view();
     await wrapper.get('[data-testid="groupings-copy-csv"]').trigger("click");
