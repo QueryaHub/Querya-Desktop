@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 /// Persisted connection profile — mirrors Flutter `ConnectionRow` non-secret fields.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -508,6 +508,55 @@ impl ProfileStore {
         Ok(n > 0)
     }
 
+    /// The stored ER diagram layout JSON for one connection + scope
+    /// (database / schema) — Flutter `readErdLayout` parity (#2093). A
+    /// database without the `erd_layouts` table (a fresh profile DB that
+    /// has not migrated yet) reads as unset instead of erroring, like
+    /// `app_setting`.
+    pub fn read_erd_layout(
+        &self,
+        connection_id: &str,
+        scope: &str,
+    ) -> Result<Option<String>, ProfileStoreError> {
+        let conn = self.lock()?;
+        let has_table: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master
+             WHERE type = 'table' AND name = 'erd_layouts'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_table {
+            return Ok(None);
+        }
+        conn.query_row(
+            "SELECT payload FROM erd_layouts
+             WHERE connection_id = ?1 AND scope = ?2",
+            params![connection_id, scope],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    /// Insert or replace one layout payload (the `v1` document the TS side
+    /// encodes). `updated_at` is write time — a debug stamp, like
+    /// `ConnectionProfile`'s.
+    pub fn write_erd_layout(
+        &self,
+        connection_id: &str,
+        scope: &str,
+        payload: &str,
+    ) -> Result<(), ProfileStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO erd_layouts
+                (connection_id, scope, payload, updated_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![connection_id, scope, payload, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ProfileStoreError> {
         self.conn.lock().map_err(|_| ProfileStoreError::Io {
             message: "profile store lock poisoned".into(),
@@ -568,7 +617,18 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
                 driver_options TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_connections_sort
-             ON connections (sort_order ASC, name ASC);",
+             ON connections (sort_order ASC, name ASC);
+             -- #2093: the ER diagram layouts (the same DDL as the v7 gate
+             -- below — v1 carries every column of a fresh database, the
+             -- gates re-create for the pre-v7 ones).
+             CREATE TABLE IF NOT EXISTS erd_layouts (
+                connection_id TEXT NOT NULL
+                  REFERENCES connections(id) ON DELETE CASCADE,
+                scope TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (connection_id, scope)
+             );",
         )?;
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
@@ -688,6 +748,26 @@ fn migrate(conn: &Connection) -> Result<(), ProfileStoreError> {
         conn.execute(
             "INSERT INTO schema_migrations (version) VALUES (?1)",
             params![6],
+        )?;
+    }
+
+    if current < 7 {
+        // #2093: the ER diagram layouts the user arranged — one JSON payload
+        // per connection + scope (database / schema), removed with its
+        // connection (Flutter `erd_layouts`, local_db_schema.dart:263).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS erd_layouts (
+                connection_id TEXT NOT NULL
+                  REFERENCES connections(id) ON DELETE CASCADE,
+                scope TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (connection_id, scope)
+             );",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            params![7],
         )?;
     }
     Ok(())
@@ -1018,6 +1098,38 @@ mod tests {
         // a saved connection stays one word (parity: ConnectionRow).
         let json = serde_json::to_value(got).unwrap();
         assert_eq!(json["driver"], serde_json::json!("clickhouse"));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2093: the ER diagram layout round-trips per connection + scope —
+    /// one payload per key, an overwrite replaces, and a deleted connection
+    /// takes its layouts with it (the cascade).
+    #[test]
+    fn erd_layout_round_trip_and_cascade() {
+        let (store, path) = temp_store();
+        let p = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        store.upsert(&p).unwrap();
+
+        // Unset reads as None, never an error.
+        assert_eq!(store.read_erd_layout(&p.id, "shop").unwrap(), None);
+
+        let payload = r#"{"v":1,"positions":{"users":[10.0,20.0]}}"#;
+        store.write_erd_layout(&p.id, "shop", payload).unwrap();
+        assert_eq!(
+            store.read_erd_layout(&p.id, "shop").unwrap().as_deref(),
+            Some(payload)
+        );
+        // Another scope of the same connection is untouched.
+        assert_eq!(store.read_erd_layout(&p.id, "analytics").unwrap(), None);
+
+        // Overwrite replaces the row.
+        store.write_erd_layout(&p.id, "shop", "{}").unwrap();
+        assert_eq!(store.read_erd_layout(&p.id, "shop").unwrap().as_deref(), Some("{}"));
+
+        // The layouts ride the connection's delete.
+        store.delete(&p.id).unwrap();
+        assert_eq!(store.read_erd_layout(&p.id, "shop").unwrap(), None);
 
         let _ = std::fs::remove_file(&path);
     }

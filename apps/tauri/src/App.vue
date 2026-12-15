@@ -552,6 +552,15 @@ function onOpenTour() {
   tourOpen.value = true;
 }
 
+/** #2100: every close path (Done, ✕, scrim, Launch Demo — the dialog
+ * emits `close` for all of them) marks the tour seen, so the first-run
+ * auto-open below fires once per install (Flutter
+ * `setHasCompletedWelcomeTour` parity). */
+function onTourClose() {
+  tourOpen.value = false;
+  preferences.state.hasCompletedWelcomeTour = true;
+}
+
 function onOpenPreferences() {
   prefsInitialCategory.value = undefined;
   prefsOpen.value = true;
@@ -845,6 +854,15 @@ onMounted(async () => {
       `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
     );
     await connections.hydrate();
+    // #2100: first launch — nothing saved and the tour never seen
+    // (Flutter main_screen's post-frame auto-open, minus the file-launch
+    // gate this app does not have).
+    if (
+      !preferences.state.hasCompletedWelcomeTour &&
+      connections.items.length === 0
+    ) {
+      tourOpen.value = true;
+    }
     void loadExtensionCommands();
     // #2439: the persisted theme selection re-loads against the current
     // scan — non-blocking; the preset pair paints until it lands (or names
@@ -955,7 +973,7 @@ onUnmounted(() => {
     />
     <WelcomeTourDialog
       :open="tourOpen"
-      @close="tourOpen = false"
+      @close="onTourClose"
       @launch-demo="onLaunchDemo"
       @open-preferences="onOpenPreferences"
     />

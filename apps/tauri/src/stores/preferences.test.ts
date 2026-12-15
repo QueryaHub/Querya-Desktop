@@ -43,6 +43,22 @@ describe("usePreferencesStore reset (#2131)", () => {
     expect(prefs.state.confirmDestructive).toBe(false);
     expect(prefs.state.checkUpdatesOnStartup).toBe(true);
   });
+
+  // #2100: the Welcome Tour's seen flag rides the preference store —
+  // a fresh install defaults to unseen, a close persists it, and the
+  // next store instance reads it back (the first-run auto-open gate).
+  it("persists the welcome-tour seen flag", async () => {
+    const prefs = usePreferencesStore();
+    expect(prefs.state.hasCompletedWelcomeTour).toBe(false);
+    prefs.state.hasCompletedWelcomeTour = true;
+    // The debounced persist write (150ms) — wait it out.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(mem.get("querya.preferences.v1") ?? "").toContain(
+      '"hasCompletedWelcomeTour":true',
+    );
+    setActivePinia(createPinia());
+    expect(usePreferencesStore().state.hasCompletedWelcomeTour).toBe(true);
+  });
 });
 
 // The debounce flake: the deferred write fired after the test environment

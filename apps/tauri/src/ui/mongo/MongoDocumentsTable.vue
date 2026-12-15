@@ -10,7 +10,15 @@ import {
   mongoColumns,
 } from "./mongoValueDisplay";
 
-const props = defineProps<{ documents: Record<string, unknown>[] }>();
+const props = withDefaults(
+  defineProps<{
+    documents: Record<string, unknown>[];
+    /** #2091: the MQL console's read-only grid hides the Edit/Delete row
+     * actions — the explorer (#2090) keeps them. */
+    actions?: boolean;
+  }>(),
+  { actions: true },
+);
 
 /** Own-key test: a parsed document carries Object.prototype in its chain. */
 const has = (doc: Record<string, unknown>, key: string) =>
@@ -78,7 +86,7 @@ function selectRow(index: number) {
             ({{ mongoCellText(selectedDoc._id) }})
           </span>
         </span>
-        <template v-if="keyed">
+        <template v-if="actions && keyed">
           <button
             type="button"
             class="act"
@@ -96,7 +104,9 @@ function selectRow(index: number) {
             Delete
           </button>
         </template>
-        <span v-else class="muted">No `_id` — the document has no key</span>
+        <span v-else-if="actions" class="muted">
+          No `_id` — the document has no key
+        </span>
       </template>
       <span v-else class="muted">
         {{ documents.length }} row{{ documents.length === 1 ? "" : "s" }} ·
