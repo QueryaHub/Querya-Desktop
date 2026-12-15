@@ -116,6 +116,12 @@ type FallbackData = {
 const schemaError = ref<string | null>(null);
 const fallback = ref<FallbackData | null>(null);
 
+/** #2040: the data preview's row cap. The fetch asks for `+1` row so a
+ * capped result is known, the extra row is trimmed back, and the meta
+ * line shows the explicit LIMIT badge. */
+const PREVIEW_LIMIT = 200;
+const limitTruncated = ref(false);
+
 /** #2403: the driver's payload bounds the render — the wire shape is
  * driver-defined, so peak DOM/string allocation rides these constants
  * instead of the response size (security review). */
@@ -249,6 +255,7 @@ async function loadTableData() {
   staging.setTarget(null);
   schemaError.value = null;
   fallback.value = null;
+  limitTruncated.value = false; // #2040 — this load decides the badge
 
   if (c?.mock) {
     const demo = findDemoObject(obj.name);
@@ -320,10 +327,14 @@ async function loadTableData() {
     if (query.generation !== gen) return; // the scan await let a newer selection in
     const family = dialectFamily(driverId, catalog);
     const ident = (s: string) => sqlIdent(driverId, s, family);
+    // #2040: limit + 1 — the extra row is the "capped" signal, trimmed
+    // back below before the meta line and the grid render.
     const sql =
       (family === "postgres" || family === "mysql") && obj.schema
-        ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT 200`
-        : `SELECT * FROM ${ident(obj.name)} LIMIT 200`;
+        ? `SELECT * FROM ${ident(obj.schema)}.${ident(obj.name)} LIMIT ${
+            PREVIEW_LIMIT + 1
+          }`
+        : `SELECT * FROM ${ident(obj.name)} LIMIT ${PREVIEW_LIMIT + 1}`;
     // #2109: the object id routes the preview to the selected database's
     // pool — without it a sibling-database table would query the
     // connection's own database and fail.
@@ -331,6 +342,12 @@ async function loadTableData() {
       objectId: obj.objectId ?? null,
     });
     if (query.generation !== gen) return; // stale stream finished late (#2033)
+    // #2040: the +1 row means the table holds more — badge the meta line
+    // and trim the buffer back to the documented cap.
+    if (query.rows.length > PREVIEW_LIMIT) {
+      limitTruncated.value = true;
+      query.trimRows(PREVIEW_LIMIT);
+    }
     status.setDone(
       `${query.rowCount} rows · ${query.columns.length} cols`,
       { rows: query.rowCount, cols: query.columns.length, durationMs: query.elapsedMs },
@@ -422,6 +439,16 @@ watch(
         <template v-else>
           {{ rowCount }} rows
           <template v-if="columns.length"> · {{ columns.length }} cols</template>
+          <!-- #2040: the fetch is capped — say so instead of letting the
+               count read as the table's total. -->
+          <template v-if="limitTruncated">
+            ·
+            <span
+              data-testid="limit-badge"
+              :title="`Preview capped at ${PREVIEW_LIMIT} rows — the table may hold more`"
+              >LIMIT {{ PREVIEW_LIMIT }}</span
+            >
+          </template>
         </template>
       </div>
       <div
