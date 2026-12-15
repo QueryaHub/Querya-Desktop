@@ -552,7 +552,7 @@ impl ConnectionRegistry {
     /// Driver-aware query stream (SQLite + Postgres + MySQL).
     ///
     /// `confirmed` must be true for DROP / TRUNCATE / unconditional DELETE|UPDATE
-    /// (see `sql_guard::assert_query_allowed`); otherwise returns
+    /// (see `sql_guard::assert_statements_allowed`, #2077); otherwise returns
     /// [`ConnectionError::NeedsConfirmation`]. `read_only` opens the SQLite
     /// stream handle without write access — MCP passes true (#2026).
     ///
@@ -592,10 +592,11 @@ impl ConnectionRegistry {
         if matches!(driver, DriverKind::Redis | DriverKind::Mongo) {
             return Err(ConnectionError::UnsupportedDriver { driver });
         }
-        // The clone feeds the SQL-guard parse cache; the match below owns
-        // `driver` from here on (DriverKind lost Copy with the
-        // Extension(String) variant, #2375).
-        super::sql_guard::assert_query_allowed(sql, driver.clone(), confirmed)?;
+        // The clone feeds the match below (DriverKind lost Copy with the
+        // Extension(String) variant, #2375). #2077: the relaxed
+        // statements gate — the editor's script mode may hand a whole
+        // scope; single-statement text behaves exactly as before.
+        super::sql_guard::assert_statements_allowed(sql, driver.clone(), confirmed)?;
         match driver {
             DriverKind::Sqlite => {
                 self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, cancel, emit)
@@ -1167,8 +1168,13 @@ mod tests {
         assert!(matches!(err, ConnectionError::InvalidConfig { .. }));
     }
 
+    /// #2077: the editor's script mode may hand `execute_query` a whole
+    /// scope — the relaxed gate parses it instead of rejecting with the
+    /// strict `single_statement` rule (the UI splits scripts itself and
+    /// runs statement at a time; the gate only refuses empties and asks
+    /// for the destructive confirmations).
     #[test]
-    fn execute_query_rejects_multi_statement() {
+    fn execute_query_allows_multi_statement() {
         let path = std::env::temp_dir().join(format!(
             "querya_reg_guard_{}.db",
             std::time::SystemTime::now()
@@ -1185,17 +1191,18 @@ mod tests {
                 read_only: false,
             })
             .unwrap();
-        let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, None, false, false, None, None, |_| {
-                Ok(())
-            })
-            .unwrap_err();
-        match err {
-            ConnectionError::SqlGuard { rule, .. } => {
-                assert_eq!(rule.as_str(), "single_statement");
-            }
-            other => panic!("expected SqlGuard, got {other:?}"),
-        }
+        reg.execute_query(
+            &id,
+            "SELECT 1; SELECT 2",
+            None,
+            None,
+            false,
+            false,
+            None,
+            None,
+            |_| Ok(()),
+        )
+        .unwrap();
         let _ = std::fs::remove_file(&path);
     }
 
