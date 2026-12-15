@@ -99,6 +99,23 @@ export const QUERYA_ICONS = {
   erdKey: "key",
   /** ERD foreign-key marker — `link_rounded` (erd_table_card.dart:221). */
   erdLink: "link",
+  /* ERD editor (#2093) — Flutter toolbar/menu glyphs. */
+  /** Flutter `Icons.sticky_note_2_outlined` (the Note button). */
+  erdNote: "sticky_note_2",
+  /** Flutter `Icons.notes_rounded` (a group's note tooltip). */
+  erdGroupNote: "notes",
+  /** Flutter `Icons.schema_outlined` (a schema group's title). */
+  erdSchemaGlyph: "schema",
+  /** Flutter `Icons.bookmarks_outlined` (the views menu). */
+  erdViews: "bookmarks",
+  /** Flutter `Icons.bookmark_add_outlined` (Save as new view…). */
+  erdViewAdd: "bookmark_add",
+  /** Flutter `Icons.edit_outlined` (Rename view…). */
+  erdViewEdit: "edit",
+  /** Flutter `Icons.delete_outline_rounded` (Delete view). */
+  erdViewDelete: "delete",
+  /** Flutter `Icons.visibility_outlined` (Show N hidden). */
+  erdVisibility: "visibility",
   /** Flutter `viewLeaf` */
   view: "view_week",
   /** Flutter `viewGroup` */
