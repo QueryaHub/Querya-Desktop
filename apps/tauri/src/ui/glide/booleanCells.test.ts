@@ -3,7 +3,11 @@
 import { GridCellKind, type BooleanCell } from "@glideapps/glide-data-grid";
 import { describe, expect, it } from "vitest";
 
-import { booleanCellFor, isBooleanColumn } from "./booleanCells";
+import {
+  booleanCellFor,
+  isBooleanColumn,
+  pasteBooleanValue,
+} from "./booleanCells";
 
 describe("isBooleanColumn", () => {
   it("matches the is_/has_/can_ prefixes, case-insensitively", () => {
@@ -60,6 +64,20 @@ describe("booleanCellFor", () => {
     });
   });
 
+  it("renders an unset empty value as a clickable BooleanEmpty (editable only)", () => {
+    // editable → BooleanEmpty checkbox; readonly would draw nothing, so it
+    // stays a text cell instead.
+    expect(
+      booleanCellFor("is_active", "", true),
+    ).toEqual({
+      kind: GridCellKind.Boolean,
+      data: null,
+      readonly: false,
+      allowOverlay: false,
+    });
+    expect(booleanCellFor("is_active", "", false)).toBeNull();
+  });
+
   it("returns null so non-boolean columns keep the raw text cell", () => {
     expect(booleanCellFor("users_count", 1)).toBeNull();
     expect(booleanCellFor("quantity", 0)).toBeNull();
@@ -70,5 +88,21 @@ describe("booleanCellFor", () => {
     expect(booleanCellFor("is_active", undefined)).toBeNull();
     expect(booleanCellFor("is_active", 2)).toBeNull();
     expect(booleanCellFor("is_active", "yes")).toBeNull();
+  });
+});
+
+describe("pasteBooleanValue", () => {
+  it("accepts both vocabularies (raw 0/1 and true/false)", () => {
+    expect(pasteBooleanValue("1")).toBe(true);
+    expect(pasteBooleanValue("0")).toBe(false);
+    expect(pasteBooleanValue("true")).toBe(true);
+    expect(pasteBooleanValue("FALSE")).toBe(false);
+    expect(pasteBooleanValue(" true ")).toBe(true);
+  });
+
+  it("maps empty to BooleanEmpty (null) and junk to undefined", () => {
+    expect(pasteBooleanValue("")).toBeNull();
+    expect(pasteBooleanValue("   ")).toBeNull();
+    expect(pasteBooleanValue("yes")).toBeUndefined();
   });
 });
