@@ -22,6 +22,7 @@ set -u
 BIN="${1:-/home/zhuchka/orca/workspaces/Querya-Desktop/hermit/apps/tauri/src-tauri/target/release/querya_desktop_tauri}"
 TAG="${TAG:-xwayland}"
 SHOTS="${SHOTS:-}"
+SHOT_PREFIX="${SHOT_PREFIX:-perf-2639}"
 LOG="$(mktemp /tmp/perf-start-XXXX.log)"
 GDK_BACKEND="${GDK_BACKEND-x11}"
 
@@ -54,8 +55,10 @@ try:
 except Exception:
     cs = []
 for c in cs:
-    t = (c.get('title') or '') + ' ' + (c.get('class') or '')
-    if 'querya' in t.lower():
+    # The app class, not a querya substring: the user Chromium keeps a
+    # Querya-tab open and lists before us.
+    # XWayland reports the WM_CLASS capitalised (Querya_desktop_tauri).
+    if (c.get('class') or '').lower() == 'querya_desktop_tauri':
         x, y = c['at']
         print(x, y, c['size'][0], c['size'][1])
         break
@@ -69,7 +72,10 @@ read -r WX WY WW WH <<<"$GEO"
 echo "[$TAG] window at $WX,$WY size ${WW}x${WH}"
 # The frontend's own 5 s frame recorder (QUERYA_PERF=1) needs the page up.
 sleep 4
-if [ "${GDK_BACKEND:-}" = "x11" ]; then
+# SKIP_CLICKS=1 shoots the boot state before the chart overlay (~5 s) and
+# without the x11 click sequence — the #2640 pixel-diff pair needs the two
+# backends in the same, undecorated frame.
+if [ "${GDK_BACKEND:-}" = "x11" ] && [ "${SKIP_CLICKS:-0}" = "0" ]; then
   # Click-to-focus: the webview swallows the first click that focuses it, so
   # a title-bar click lands first and the real clicks below act.
   xdotool mousemove $((WX + 500)) $((WY + 20)) click 1 2>/dev/null
@@ -81,15 +87,16 @@ if [ "${GDK_BACKEND:-}" = "x11" ]; then
   xdotool mousemove $((WX + 19)) $((WY + 154)) click 1 2>/dev/null
   sleep 3
 fi
-# Let the recorder's chart land in the page before the screenshot.
-sleep 2
+# Let the recorder's chart land in the page before the screenshot —
+# unless SKIP_CLICKS wants the pre-chart boot frame for the pixel diff.
+[ "${SKIP_CLICKS:-0}" = "1" ] || sleep 2
 if [ -n "$SHOTS" ]; then
   mkdir -p "$SHOTS"
   # A margin around the window: the frame-chart overlay hugs the page's top
   # edge and a zero-margin crop clips its stats line.
   grim -g "$((WX * 4 / 3 - 12)),$((WY * 4 / 3 - 12)) $((WW * 4 / 3 + 24))x$((WH * 4 / 3 + 24))" \
-    "$SHOTS/perf-2639-${TAG}.png" 2>/dev/null \
-    || grim "$SHOTS/perf-2639-${TAG}.png" 2>/dev/null
+    "$SHOTS/${SHOT_PREFIX}-${TAG}.png" 2>/dev/null \
+    || grim "$SHOTS/${SHOT_PREFIX}-${TAG}.png" 2>/dev/null
 fi
 kill $PID 2>/dev/null
 wait $PID 2>/dev/null
