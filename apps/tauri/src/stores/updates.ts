@@ -14,19 +14,29 @@ export const useUpdatesStore = defineStore("updates", () => {
   const checking = ref(false);
   const lastCheck = ref<UpdateCheck | null>(null);
 
+  /** #2463: overlapping checks share one in-flight promise — a dedupe
+   * branch that returned early left `lastCheck === null`, and callers
+   * reading it (status bar, onCheckUpdates) reported a false failure. */
+  let inflight: Promise<UpdateCheck> | null = null;
+
   /** Runs a check with the stored channel; `fallbackVersion` labels "up to date". */
-  async function runCheck(fallbackVersion = "") {
-    if (checking.value) return;
+  function runCheck(fallbackVersion = ""): Promise<UpdateCheck> {
+    if (inflight) return inflight;
     const preferences = usePreferencesStore();
     checking.value = true;
-    try {
-      lastCheck.value = await checkForUpdates(
-        preferences.state.updateChannel,
-        fallbackVersion,
-      );
-    } finally {
-      checking.value = false;
-    }
+    inflight = checkForUpdates(
+      preferences.state.updateChannel,
+      fallbackVersion,
+    )
+      .then((check) => {
+        lastCheck.value = check;
+        return check;
+      })
+      .finally(() => {
+        checking.value = false;
+        inflight = null;
+      });
+    return inflight;
   }
 
   return { checking, lastCheck, runCheck };
