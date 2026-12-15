@@ -1353,4 +1353,44 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     expect(extDriverStop).toHaveBeenCalledWith("ch1");
     expect(store.byId.has("ch1")).toBe(false);
   });
+
+  it("a failed EDIT re-materializes the row under the new config", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockRejectedValueOnce(new Error("start boom"));
+    await expect(
+      store.connectExtensionDriver({
+        ...connectOpts,
+        host: "new.example.com",
+        id: "ch1",
+      }),
+    ).rejects.toThrow("start boom");
+    // The persisted profile carries the new config — the store row must
+    // agree (disconnected), or it would show a host the next reconnect
+    // does not dial.
+    expect(store.byId.get("ch1")).toMatchObject({
+      host: "new.example.com",
+      connected: false,
+    });
+  });
+
+  it("a deletion before the upsert leaves no orphaned profile", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(profilesUpsert).mockImplementationOnce(async (p) => {
+      // The remove lands between the entry capture and the profile
+      // write — the gate's "closed" verdict compensates the profile.
+      await store.removeConnection("ch1");
+      return { ...p };
+    });
+    await store.connectExtensionDriver({ ...connectOpts, id: "ch1" });
+    expect(store.items.some((c) => c.id === "ch1")).toBe(false);
+    const deletes = vi
+      .mocked(profilesDelete)
+      .mock.calls.filter(([id]) => id === "ch1");
+    // removeConnection's delete + the gate's compensation.
+    expect(deletes.length).toBe(2);
+  });
 });
