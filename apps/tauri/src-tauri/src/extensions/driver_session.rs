@@ -353,6 +353,11 @@ impl DriverSessionManager {
             Ok(value) => Ok(value),
             Err(err @ (ExtHostError::Crashed { .. } | ExtHostError::UnknownSession { .. })) => {
                 self.lock()?.remove(connection_id);
+                // #2457: keep the host in lockstep — the watchdog may have
+                // respawned the child under the SAME session_id, and a live
+                // host entry would make the next ensure_connected collide
+                // with AlreadyRunning instead of reconnecting.
+                let _ = self.host.stop(&session.session_id).await;
                 Err(format!("the driver session died: {err}"))
             }
             Err(err) => Err(err.to_string()),
