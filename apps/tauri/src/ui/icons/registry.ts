@@ -153,6 +153,12 @@ export const QUERYA_ICONS = {
   column: "view_column",
   extension: "extension",
   binary: "data_object",
+  /** #2624 — the Mongo collection leaf: `data_object` (the documents'
+   * container), the NoSQL counterpart of the table glyph. */
+  collection: "data_object",
+  /** #2624 — the Redis key leaf: `key` (the same ligature the ERD's
+   * primary-key marker uses). */
+  key: "key",
   code: "code",
   boxes: "inventory_2",
   grid: "grid_on",

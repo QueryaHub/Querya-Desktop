@@ -15,6 +15,7 @@ import {
 import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
+import { useRedisDbStore } from "../stores/redisDb";
 import { useShellNavStore } from "../stores/shellNav";
 import RedisBrowserView from "./RedisBrowserView.vue";
 
@@ -92,12 +93,15 @@ async function mountView(readView?: RedisKeyView) {
   return wrapper;
 }
 
-/** Selects a key row in flat mode and waits for the value pane. */
-async function clickKeyRow(wrapper: VueWrapper, key: string) {
-  const row = wrapper
-    .findAll(".key-row")
-    .find((r) => r.text().includes(key))!;
-  await row.trigger("click");
+/* #2624 — the key LIST moved to the sidebar tree: the test selects the
+   key through the nav store the way a tree click would. */
+async function clickKeyRow(_wrapper: VueWrapper, key: string) {
+  useShellNavStore().selectObject({
+    connectionId: "redis1",
+    name: key,
+    kind: "key",
+    schema: "0",
+  });
   await flushPromises();
 }
 
@@ -111,56 +115,35 @@ describe("RedisBrowserView tree + breadcrumbs (#2089)", () => {
     vi.restoreAllMocks();
   });
 
-  it("flat mode lists the full keys; the crumb starts at db0", async () => {
+  it("the pane is content, not a list: the crumb starts at db0", async () => {
     const wrapper = await mountView();
-    const names = wrapper.findAll(".k-name").map((n) => n.text());
-    expect(names).toContain("user:100:profile");
+    // #2624 — the key list lives in the sidebar tree; this pane renders
+    // the toolbar + the value pane only.
+    expect(wrapper.findAll(".k-name")).toHaveLength(0);
     expect(wrapper.get("[data-testid='redis-crumbs']").text()).toContain(
       "db0",
     );
-    expect(wrapper.findAll("[data-testid='tree-folder-row']")).toHaveLength(0);
+    expect(wrapper.get("[data-testid='redis-pattern']")).toBeTruthy();
   });
 
-  it("tree mode splits on ':' with counts and expands everything", async () => {
+  it("the Flat/Tree segments write the redisDb store the tree shapes from", async () => {
     const wrapper = await mountView();
+    const ui = useRedisDbStore().uiFor("redis1");
+    expect(ui.mode).toBe("flat");
     await wrapper.get("[data-testid='redis-mode-tree']").trigger("click");
-    await flushPromises();
-
-    // Everything expanded on entry (parity) — the nested folders render
-    // as rows too, in tree order.
-    const folderNames = wrapper
-      .findAll(".folder-name")
-      .map((n) => n.text());
-    expect(folderNames).toEqual(["session", "user", "100", "200"]);
-    // Row order: session:, user:, user:100:, user:200: — the count is
-    // the subtree total (user: has 3 keys under it).
-    const counts = wrapper
-      .findAll("[data-testid='folder-count']")
-      .map((c) => c.text().replace(/\s+/g, " ").trim());
-    expect(counts).toEqual(["1 key", "3 keys", "2 keys", "1 key"]);
-    // Enter-to-tree expands every folder (parity) — the leaves show their
-    // segments indented under the folders, and the root leaf stays full.
-    const leaves = wrapper.findAll(".tree-leaf .k-name").map((n) => n.text());
-    expect(leaves).toContain("profile");
-    expect(leaves).toContain("email");
-    expect(leaves).toContain("abc");
-    // jsdom measures no height, so the G11 windowing only paints the
-    // first rows — the 9th (root 'plain') stays outside the window.
+    expect(useRedisDbStore().uiFor("redis1").mode).toBe("tree");
+    // Tree mode reveals the delimiter field the engine groups by.
+    expect(wrapper.get("[data-testid='redis-tree-toolbar']")).toBeTruthy();
   });
 
-  it("a leaf click selects the key and extends the breadcrumb", async () => {
+  it("a selection reads the key and extends the breadcrumb", async () => {
     const wrapper = await mountView();
-    await wrapper.get("[data-testid='redis-mode-tree']").trigger("click");
-    await flushPromises();
-    const leaf = wrapper
-      .findAll(".tree-leaf")
-      .find((row) => row.text().includes("profile"))!;
-    await leaf.trigger("click");
-    await flushPromises();
+    await clickKeyRow(wrapper, "user:100:profile");
+    // #2624 — the type resolves server-side: the pane never carries it.
     expect(redisReadKey).toHaveBeenCalledWith(
       "redis1",
       "user:100:profile",
-      "string",
+      null,
       0,
     );
     const crumbs = wrapper.get("[data-testid='redis-crumbs']").text();
@@ -170,10 +153,7 @@ describe("RedisBrowserView tree + breadcrumbs (#2089)", () => {
 
   it("the root crumb clears the selection", async () => {
     const wrapper = await mountView();
-    const flat = wrapper.findAll(".key-row");
-    const target = flat.find((row) => row.text().includes("user:100:profile"))!;
-    await target.trigger("click");
-    await flushPromises();
+    await clickKeyRow(wrapper, "user:100:profile");
     expect(
       wrapper.get("[data-testid='redis-crumbs']").text(),
     ).toContain(SAMPLE[0]!.key);
@@ -298,9 +278,6 @@ describe("RedisBrowserView delete + TTL + member edits (#2088)", () => {
     confirm.settle(true);
     await flushPromises();
     expect(redisDel).toHaveBeenCalledWith("redis1", ["plain"], 0);
-    expect(
-      wrapper.findAll(".k-name").map((n) => n.text()),
-    ).not.toContain("plain");
     // The deleted selection drops back to the root crumb.
     expect(wrapper.get("[data-testid='redis-crumbs']").text()).not.toContain(
       "plain",
@@ -315,52 +292,9 @@ describe("RedisBrowserView delete + TTL + member edits (#2088)", () => {
     useConfirmStore().settle(false);
     await flushPromises();
     expect(redisDel).not.toHaveBeenCalled();
-    expect(wrapper.findAll(".k-name").map((n) => n.text())).toContain("plain");
-  });
-
-  it("the key row ✕ deletes that flat key after confirm", async () => {
-    const wrapper = await mountView();
-    vi.mocked(redisDel).mockResolvedValue(1);
-    // Flat rows render sorted (the upsert keeps `metas` ordered); the ✕
-    // buttons parallel the key rows one-to-one.
-    const idx = wrapper
-      .findAll(".key-row")
-      .findIndex((r) => r.text().includes("session:abc"));
-    const dels = wrapper.findAll("[data-testid='row-delete']");
-    await dels[idx]!.trigger("click");
-    await flushPromises();
-    expect(useConfirmStore().request?.preview).toBe("DEL session:abc");
-    useConfirmStore().settle(true);
-    await flushPromises();
-    expect(redisDel).toHaveBeenCalledWith("redis1", ["session:abc"], 0);
-    expect(
-      wrapper.findAll(".k-name").map((n) => n.text()),
-    ).not.toContain("session:abc");
-  });
-
-  it("the folder ✕ deletes every scanned key under the prefix (multi)", async () => {
-    const wrapper = await mountView();
-    await wrapper.get("[data-testid='redis-mode-tree']").trigger("click");
-    await flushPromises();
-    vi.mocked(redisDel).mockResolvedValue(3);
-    // The 'user' folder's ✕ — its aria-label carries the subtree count.
-    await wrapper
-      .get("[aria-label='Delete folder user and its 3 keys']")
-      .trigger("click");
-    await flushPromises();
-    const confirm = useConfirmStore();
-    expect(confirm.request?.preview).toContain("DEL user:100:email");
-    confirm.settle(true);
-    await flushPromises();
-    expect(redisDel).toHaveBeenCalledWith("redis1", [
-      "user:100:email",
-      "user:100:profile",
-      "user:200:profile",
-    ], 0);
-    // Only the 'session' folder survives the multi-delete.
-    expect(
-      wrapper.findAll(".folder-name").map((n) => n.text()),
-    ).toEqual(["session"]);
+    expect(wrapper.get("[data-testid='redis-crumbs']").text()).toContain(
+      "plain",
+    );
   });
 
   it("hash field add runs HSET, reloads the key and clears the bar", async () => {
