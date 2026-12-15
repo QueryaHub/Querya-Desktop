@@ -9,6 +9,7 @@ import {
 /** #2301: a mount failure may carry the child's stderr tail. */
 type MountFailure = Error & { stderrTail?: string[] };
 import { formatConnectionError } from "../../api/connection";
+import { useConfirmStore } from "../../stores/confirm";
 import { useShellStatusStore } from "../../stores/shellStatus";
 import {
   type SduiActionEvent,
@@ -110,6 +111,22 @@ async function boot() {
     const mounted = await mountExtensionPanel(
       props.extensionId,
       `${props.extensionId}-g${generation}`,
+      // #2563: the sandbox consent dialog — mountExtensionPanel calls
+      // this ONLY when the Rust gate is pending (a DIRECT launch of a
+      // `network: none` manifest). The shared confirm dialog carries
+      // it; cancelling falls back to the R1-R3 sandbox_note (the tail
+      // renders under the error, and the session keeps its note).
+      () =>
+        useConfirmStore().confirm({
+          title: "Run without OS sandbox?",
+          message:
+            "This extension declares network: none, but this launch path " +
+            "(Windows, or a Linux probe failure) does not enforce it — the " +
+            "extension may access your user session beyond the manifest " +
+            "policy. Only continue if you trust this extension package.",
+          confirmLabel: "Run without OS sandbox",
+          holdSeconds: 0,
+        }),
     );
     if (unmounted || generation !== bootGeneration) {
       // Replaced mid-mount or the component unmounted: the new boot (or
