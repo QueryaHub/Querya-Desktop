@@ -604,6 +604,65 @@ describe("connection switch race (#2461)", () => {
     expect(wrapper.find("[data-testid='mongo-error']").exists()).toBe(false);
   });
 
+  it("a switch to a non-mongo connection drops the in-flight mongo list", async () => {
+    const { wrapper, nav, gates } = await mountTwoConnections();
+    expect(gates.has("slowA")).toBe(true);
+
+    // The postgres row hits loadDatabases' early return — it still
+    // supersedes the run in flight (the token bumps BEFORE the guard).
+    const conns = useConnectionsStore();
+    conns.byId.set("pgX", {
+      id: "pgX",
+      name: "pg",
+      driver: "postgres",
+      host: "p",
+      port: 5432,
+      database: "postgres",
+      user: "u",
+    });
+    nav.selectedConnectionId = "pgX";
+    await flushPromises();
+
+    gates.get("slowA")!.resolve(["dbA"]);
+    await flushPromises();
+    // The straggler is dropped: pgX's early return bumped dbGen, so the
+    // in-flight slowA list never paints dbA (and never calls loadCollections).
+    const dbSelect = wrapper.get<HTMLSelectElement>(
+      "[data-testid='mongo-db-select']",
+    );
+    expect(dbSelect.element.options.length).toBe(0);
+    expect(wrapper.get("[data-testid='mongo-collection-list']").text()).toBe("");
+    // The busy flag the dropped run left behind is cleared, not stuck:
+    // loadingDbs=false means the select's only disabled reason is the
+    // empty list, which the pgX early return guarantees.
+    expect(dbSelect.attributes("disabled")).toBeDefined();
+  });
+
+  it("a collections list in flight when the connection switches never paints", async () => {
+    const { wrapper, nav, gates } = await mountTwoConnections();
+    // slowA's databases resolve first — its collections list goes in
+    // flight under slowA.
+    const collResolvers: Array<(names: string[]) => void> = [];
+    vi.mocked(mongoListCollections).mockImplementation(
+      () =>
+        new Promise<string[]>((resolve) => {
+          collResolvers.push(resolve);
+        }),
+    );
+    gates.get("slowA")!.resolve(["dbA"]);
+    await flushPromises();
+    expect(mongoListCollections).toHaveBeenCalledWith("slowA", "dbA");
+
+    // Switch while the list is pending; fastB's own databases stay in
+    // flight, so collGen is NOT bumped — only the id check can drop the
+    // straggler.
+    nav.selectedConnectionId = "fastB";
+    await flushPromises();
+    collResolvers[0]!(["collA"]);
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-collection-list']").text()).toBe("");
+  });
+
   it("a stale collection list never paints over the newer database", async () => {
     const { wrapper, nav, gates } = await mountTwoConnections();
     nav.selectedConnectionId = "fastB";

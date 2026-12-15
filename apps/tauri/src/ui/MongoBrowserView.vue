@@ -162,14 +162,23 @@ let dbGen = 0;
 let collGen = 0;
 
 async function loadDatabases() {
+  /* The token goes FIRST (PgObjectView's load) — an early-returning
+     switch (a non-mongo connection) still supersedes the run in flight,
+     and that run's gated finally must not leave the busy flag stuck. */
+  const gen = ++dbGen;
   const id = selectedConnectionId.value;
-  if (!id) return;
+  if (!id) {
+    loadingDbs.value = false;
+    return;
+  }
   const conn = connections.byId.get(id);
   // The extension variant's open driver id defeats literal narrowing —
   // the `in` exclusion restores it (#2448).
-  if (!conn || "extensionId" in conn || conn.driver !== "mongo") return;
+  if (!conn || "extensionId" in conn || conn.driver !== "mongo") {
+    loadingDbs.value = false;
+    return;
+  }
 
-  const gen = ++dbGen;
   /* The db switch supersedes any find in flight (#2249 review). */
   findGen++;
   loadingDbs.value = true;
@@ -195,13 +204,14 @@ async function loadDatabases() {
 }
 
 async function loadCollections() {
+  const gen = ++collGen;
   const id = selectedConnectionId.value;
   if (!id || !selectedDb.value) {
     collections.value = [];
     collStats.value = {};
+    loadingCols.value = false;
     return;
   }
-  const gen = ++collGen;
   /* Same for the collection reset — a stale find must not paint the
      new collection's header (#2249 review). */
   findGen++;
@@ -213,14 +223,17 @@ async function loadCollections() {
   skip.value = 0;
   try {
     const names = await mongoListCollections(id, selectedDb.value);
-    if (gen !== collGen) return;
+    // The gen AND the connection identity: a switch to a connection whose
+    // loadDatabases early-returns never bumps collGen, so the id check is
+    // what drops the old connection's straggler (#2461 review).
+    if (gen !== collGen || id !== selectedConnectionId.value) return;
     collections.value = names.sort();
     // #2092: the counts ride a second, non-blocking call — the tree lists
     // names first and fills the count column when collStats lands.
     statsGen++;
     void loadCollStats(id, statsGen);
   } catch (err) {
-    if (gen !== collGen) return;
+    if (gen !== collGen || id !== selectedConnectionId.value) return;
     error.value = formatConnectionError(err);
     collections.value = [];
     collStats.value = {};
