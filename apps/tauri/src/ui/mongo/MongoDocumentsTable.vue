@@ -154,7 +154,7 @@ function selectRow(index: number) {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -183,7 +183,7 @@ function selectRow(index: number) {
   font-size: 0.78rem;
   padding: 0.2rem 0.6rem;
   border-radius: 6px;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
   cursor: pointer;
@@ -206,7 +206,8 @@ function selectRow(index: number) {
 .grid td {
   text-align: left;
   padding: 0.3rem 0.6rem;
-  border-bottom: 1px solid var(--q-border);
+  /* Table rules ride the hairline step (#2635); zebra stays a fill. */
+  border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
   max-width: 32rem;
   overflow: hidden;
@@ -230,7 +231,7 @@ function selectRow(index: number) {
 }
 
 .grid tbody tr:focus-visible {
-  outline: 2px solid var(--q-primary);
+  outline: var(--q-focus-ring);
   outline-offset: -2px;
 }
 

@@ -220,8 +220,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   width: 100%;
   height: 44px;
   border: 0;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--q-border) 70%, transparent);
+  border-bottom: 1px solid var(--q-border-strong);
   background: transparent;
   color: var(--q-foreground);
   padding: 0 16px;

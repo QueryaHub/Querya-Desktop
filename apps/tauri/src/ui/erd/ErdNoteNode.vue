@@ -93,12 +93,7 @@ function onMenu(e: MouseEvent) {
   position: relative;
   width: 100%;
   height: 100%;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100% + 30%),
-      transparent
-    );
+  border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-md);
   box-shadow: var(--q-shadow-sm);
   color: var(--q-card-foreground);
@@ -139,11 +134,7 @@ function onMenu(e: MouseEvent) {
   background: linear-gradient(
     135deg,
     transparent 50%,
-    color-mix(
-      in srgb,
-      var(--q-muted-foreground) calc(var(--q-hairline-alpha) * 100% + 30%),
-      transparent
-    ) 50%
+    color-mix(in srgb, var(--q-muted-foreground) 52%, transparent) 50%
   );
 }
 </style>

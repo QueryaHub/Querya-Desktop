@@ -355,7 +355,7 @@ h2 {
   box-sizing: border-box;
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 60%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: var(--q-canvas);
   color: var(--q-foreground);
   font-family: var(--q-font-mono);
@@ -365,7 +365,7 @@ h2 {
 }
 
 .script:focus-visible {
-  outline: 2px solid var(--q-primary);
+  outline: var(--q-focus-ring);
   outline-offset: -1px;
 }
 

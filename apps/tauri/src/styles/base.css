@@ -98,3 +98,11 @@ body {
   white-space: nowrap;
   border: 0;
 }
+
+/* Form-control focus ring (#2635): the kit's 2px ring token replaces the
+   UA default outline on inputs/selects/textareas. Component rules that
+   set their own outline (search fields, kit buttons) outrank :where(). */
+:where(input, select, textarea):focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: 2px;
+}

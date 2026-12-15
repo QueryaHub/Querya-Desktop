@@ -234,7 +234,7 @@ h2 {
   gap: 10px;
   padding: 4px 12px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--q-border) 40%, transparent);
+  border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
 }
 
@@ -306,6 +306,6 @@ footer {
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 24px;
-  border-top: 1px solid color-mix(in srgb, var(--q-border) 30%, transparent);
+  border-top: 1px solid var(--q-border-hairline);
 }
 </style>

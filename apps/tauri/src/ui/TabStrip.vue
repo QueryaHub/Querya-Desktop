@@ -257,7 +257,7 @@ function onTabKey(e: KeyboardEvent, id: string) {
 }
 
 .close:focus-visible {
-  outline: 2px solid var(--q-ring);
+  outline: var(--q-focus-ring);
   outline-offset: 1px;
   opacity: 1;
 }

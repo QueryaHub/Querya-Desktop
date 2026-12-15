@@ -414,12 +414,7 @@ async function onRun() {
   padding: 0 12px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
 }
 
 .head-ico {
@@ -470,12 +465,7 @@ async function onRun() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
 
@@ -505,12 +495,7 @@ async function onRun() {
   gap: 8px;
   padding: 8px 12px;
   flex-shrink: 0;
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-hairline);
 }
 
 .run {
@@ -555,12 +540,7 @@ async function onRun() {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-top: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
-      transparent
-    );
+  border-top: 1px solid var(--q-border-hairline);
 }
 
 .meta {

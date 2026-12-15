@@ -332,12 +332,7 @@ async function copyPivotCsv() {
   min-height: 40px;
   padding: 4px 10px;
   background: var(--q-card, var(--q-surface));
-  border-bottom: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 0.35),
-      transparent
-    );
+  border-bottom: 1px solid var(--q-border-guide);
 }
 
 .toolbar-icon {
@@ -356,12 +351,7 @@ async function copyPivotCsv() {
   max-width: 160px;
   padding: 3px 6px;
   border-radius: 4px;
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 100%),
-      transparent
-    );
+  border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
 }
@@ -387,7 +377,7 @@ async function copyPivotCsv() {
   width: 1px;
   align-self: stretch;
   margin: 4px 4px;
-  background: color-mix(in srgb, var(--q-border) 60%, transparent);
+  background: var(--q-border-strong);
 }
 
 /* -- group list -------------------------------------------------------- */
@@ -404,8 +394,7 @@ async function copyPivotCsv() {
   width: 100%;
   padding: 8px 14px;
   border: 0;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--q-border) 30%, transparent);
+  border-bottom: 1px solid var(--q-border-hairline);
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
@@ -459,8 +448,7 @@ async function copyPivotCsv() {
   max-height: 220px;
   overflow: auto;
   margin: 8px 12px 8px 28px;
-  border: 1px solid
-    color-mix(in srgb, var(--q-border) 40%, transparent);
+  border: 1px solid var(--q-border-strong);
   border-radius: 4px;
 }
 
@@ -474,8 +462,7 @@ async function copyPivotCsv() {
 .subgrid td {
   padding: 3px 8px;
   text-align: left;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--q-border) 25%, transparent);
+  border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
 }
 
