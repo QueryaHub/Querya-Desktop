@@ -8,7 +8,7 @@ import type { SqlObjectNode } from "../api/connection";
 import { dbListChildren } from "../api/connection";
 import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "./connections";
-import { useObjectTreeStore } from "./objectTree";
+import { globToRegExp, useObjectTreeStore } from "./objectTree";
 import { useRedisDbStore } from "./redisDb";
 
 vi.mock("../api/connection", async (importOriginal) => ({
@@ -180,5 +180,37 @@ describe("mongo collections ride the universal tree (#2624)", () => {
     const items = db.children.s === "loaded" ? db.children.items : [];
     expect(items[0]!.kind).toBe("collection");
     expect(items[0]!.badge).toBe("100");
+  });
+});
+describe("globToRegExp — redis MATCH semantics", () => {
+  const matches = (pattern: string, key: string) =>
+    globToRegExp(pattern).test(key);
+
+  it("star and question mark are the wildcards", () => {
+    expect(matches("*", "anything")).toBe(true);
+    expect(matches("user:*", "user:3")).toBe(true);
+    expect(matches("user:*", "server:3")).toBe(false);
+    expect(matches("a?c", "abc")).toBe(true);
+    expect(matches("a?c", "abbc")).toBe(false);
+  });
+
+  it("character classes, negation and ranges behave like SCAN MATCH", () => {
+    expect(matches("[ab]:*", "a:1")).toBe(true);
+    expect(matches("[ab]:*", "c:1")).toBe(false);
+    expect(matches("[^a]:*", "c:1")).toBe(true);
+    expect(matches("[^a]:*", "a:1")).toBe(false);
+    expect(matches("q[a-z]:*", "qu:1")).toBe(true);
+    expect(matches("q[a-z]:*", "qU:1")).toBe(false);
+  });
+
+  it("backslash escapes a literal metacharacter", () => {
+    expect(matches("\\*log", "*log")).toBe(true);
+    expect(matches("\\*log", "a log")).toBe(false);
+    expect(matches("a\\[b\\]", "a[b]")).toBe(true);
+  });
+
+  it("an unterminated bracket stays a literal", () => {
+    expect(matches("[abc", "[abc")).toBe(true);
+    expect(matches("[abc", "a")).toBe(false);
   });
 });

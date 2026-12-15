@@ -159,6 +159,10 @@ const deletePreview = computed(
 let findGen = 0;
 
 watch([selectedDb, selectedColl], () => {
+  // #2624 security review: bump FIRST — a find in flight from the old
+  // collection must fail its gen check even when this tick only clears
+  // (runFind's own ++ would never run on a cleared selection).
+  findGen++;
   skip.value = 0;
   result.value = null;
   total.value = null;

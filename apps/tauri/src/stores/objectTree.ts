@@ -53,14 +53,54 @@ function toUi(nodes: SqlObjectNode[]): TreeUiNode[] {
   }));
 }
 
-/** #2624 — redis MATCH glob (`*` / `?`) as a whole-name regex. */
-function globToRegExp(pattern: string): RegExp {
-  const body = pattern
-    .split("")
-    .map((ch) =>
-      ch === "*" ? ".*" : ch === "?" ? "." : /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch,
-    )
-    .join("");
+/* #2624 — redis MATCH glob as a whole-name regex, faithful to the
+ * server's SCAN MATCH semantics: `*`, `?`, `[...]` classes (with `^`
+ * negation and ranges) and `\x` escapes. Security review: escaping the
+ * class brackets as literals made `q[a-z]:*` match nothing the server
+ * would have matched. */
+const GLOB_META = /[.*+?^${}()|[\]\\]/;
+
+function globEscape(ch: string): string {
+  return GLOB_META.test(ch) ? `\\${ch}` : ch;
+}
+
+export function globToRegExp(pattern: string): RegExp {
+  let body = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      body += ".*";
+    } else if (ch === "?") {
+      body += ".";
+    } else if (ch === "\\" && i + 1 < pattern.length) {
+      body += globEscape(pattern[++i]);
+    } else if (ch === "[") {
+      // A class runs to its `]`; an unterminated `[` is a literal.
+      let j = i + 1;
+      const neg = pattern[j] === "^" ? "^" : "";
+      if (neg) j++;
+      let cls = "";
+      let closed = false;
+      for (; j < pattern.length; j++) {
+        if (pattern[j] === "\\" && j + 1 < pattern.length) {
+          cls += globEscape(pattern[++j]);
+        } else if (pattern[j] === "]") {
+          closed = true;
+          break;
+        } else {
+          cls += pattern[j];
+        }
+      }
+      if (closed) {
+        body += `[${neg}${cls}]`;
+        i = j;
+      } else {
+        body += "\\[";
+      }
+    } else {
+      body += globEscape(ch);
+    }
+  }
   return new RegExp(`^${body}$`);
 }
 
