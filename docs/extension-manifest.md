@@ -7,7 +7,9 @@ check, and how the format itself is versioned.
 Start from a working one: the [extension template](https://github.com/QueryaHub/extension-template)
 has a complete manifest of a database driver. How an extension gets from there
 to the Marketplace is in [extension-registry.md](extension-registry.md); how to
-test it is in [extension-testing.md](extension-testing.md).
+test it is in [extension-testing.md](extension-testing.md); what the Tauri host
+consumes and enforces per field is in
+[extension-tauri-authoring.md](extension-tauri-authoring.md).
 
 ## A database driver
 
