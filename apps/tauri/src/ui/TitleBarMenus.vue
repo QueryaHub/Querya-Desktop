@@ -326,11 +326,15 @@ onUnmounted(() => {
           />
         </button>
         <div class="q-menu-divider" role="separator" />
+        <!-- #2105 security review: the demo (mock) row has no live
+             session — the store's `disconnect` REMOVES it instead of
+             closing one, so the item stays disabled on mock rows rather
+             than promising a session close it cannot do. -->
         <button
           type="button"
           class="q-menu-item"
           role="menuitem"
-          :disabled="!activeConn"
+          :disabled="!activeConn || activeConn.mock"
           @click="act(() => emit('disconnect'))"
         >
           <span class="q-menu-item__label">Disconnect</span>
