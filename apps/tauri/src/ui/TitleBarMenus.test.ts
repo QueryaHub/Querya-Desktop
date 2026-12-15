@@ -127,6 +127,37 @@ describe("TitleBarMenus — Connection menu (#2105)", () => {
     }
   });
 
+  /* #2105 security review: the demo (mock) row has no live session —
+     the store's disconnect REMOVES it, so the menu item stays disabled
+     on mock rows instead of promising a session close. */
+  it("Disconnect stays disabled on the demo (mock) row", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const connections = useConnectionsStore();
+    const demo: LiveConnection = {
+      id: "demo",
+      driver: "sqlite",
+      name: "Demo (offline)",
+      path: "/demo.db",
+      mock: true,
+    };
+    connections.items.push(demo);
+    connections.byId.set(demo.id, demo);
+    useShellNavStore().selectConnection(demo.id);
+    const wrapper = mount(TitleBarMenus, {
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    await wrapper
+      .findAll("button.top")
+      .find((b) => b.text() === "Connection")!
+      .trigger("click");
+    const disconnect = wrapper
+      .findAll(".drop .q-menu-item")
+      .find((b) => b.text().trim() === "Disconnect");
+    expect(disconnect!.attributes("disabled")).toBeDefined();
+  });
+
   it("New Database Connection / from URL re-emit the dialog opens", async () => {
     const wrapper = await openConnectionMenu();
     const byLabel = (label: string) =>
