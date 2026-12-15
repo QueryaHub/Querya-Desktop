@@ -20,6 +20,8 @@ export type CommandHandlers = {
   toggleSidebar: () => void;
   openTour: () => void;
   openAbout: () => void;
+  /** #2629: the terms-of-service dialog (dev shows its blank placeholder). */
+  openToS: () => void;
   openSduiSample: () => void;
   openGlassSpike: () => void;
   openHelloPanel: () => void;
@@ -134,6 +136,14 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
       icon: "sparkles",
       keywords: ["onboarding", "help"],
       run: h.openTour,
+    },
+    {
+      id: "tos",
+      title: "Terms of Service",
+      category: "Application",
+      icon: "taskAlt",
+      keywords: ["terms", "tos", "legal"],
+      run: h.openToS,
     },
     {
       id: "about",

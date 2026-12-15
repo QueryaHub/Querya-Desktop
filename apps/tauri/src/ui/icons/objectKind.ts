@@ -75,6 +75,12 @@ function resolveIcon(kind: SqlObjectKind, name?: string): QueryaIconName {
       return "type";
     case "column":
       return "column";
+    /* #2624 — the NoSQL leaves: the collection is the documents'
+     * container, the key the value pane's subject. */
+    case "collection":
+      return "collection";
+    case "key":
+      return "key";
     default:
       return "table";
   }

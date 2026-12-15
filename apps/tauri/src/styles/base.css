@@ -63,6 +63,11 @@ body,
   height: 100%;
 }
 
+/* #2624 dogfood A/B (ui scale × font smoothing/hinting): the matrix
+ * showed no visible delta on WebKitGTK — the variant frames came out
+ * byte-identical — so the defaults below ARE the winners. Re-run the
+ * matrix if the webview switches renderer or the default scale moves
+ * off 100%. */
 body {
   font-family: var(--q-font-sans);
   font-size: var(--q-text-md);

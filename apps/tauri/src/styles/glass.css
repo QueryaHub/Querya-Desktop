@@ -36,12 +36,26 @@
   --q-glass-saturate: 1.15;
 }
 
+/**
+ * Vibrancy levels (#2626 token part, pulled forward via #2629): the dialog
+ * card fill. The 82% strong tint painted a FLAT sheet on light — the scrim
+ * blur never showed through. A lighter translucent fill lets the frost read
+ * on both themes; the highlight inset gives the card its frosted top edge.
+ * Declared BEFORE the motion block so Reduced/Off can flatten it.
+ */
+:root {
+  --q-vibrancy-card: color-mix(in srgb, var(--q-card) 68%, transparent);
+  --q-vibrancy-edge: inset 0 1px 0 var(--q-glass-highlight);
+}
+
 /* Motion Off / Reduced: drop expensive blur (Flutter Fluid F1–F3 lesson). */
 :root[data-motion="off"],
 :root[data-motion="reduced"] {
   --q-glass-blur: 0px;
   --q-glass-saturate: 1;
   --q-glass-bg: var(--q-glass-bg-strong);
+  /* No blur to show through — the card fill goes solid like --q-glass-bg. */
+  --q-vibrancy-card: var(--q-glass-bg-strong);
 }
 
 .q-glass {
