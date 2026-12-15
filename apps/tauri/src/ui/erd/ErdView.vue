@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, shallowRef } from "vue";
+import { ref, watch, shallowRef, computed } from "vue";
 import {
   dbErdSchema,
   formatConnectionError,
@@ -30,6 +30,16 @@ const props = defineProps<{
 const catalog = shallowRef<ErdSchema | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
+
+/** Where the diagram's layout persists (#2093): one `erd_layouts` row per
+ * connection + scope. The demo connection has no store, and a neighbourhood
+ * view is the table's own diagram — Flutter `_persists` parity. The scope
+ * names the database and the schema the diagram is limited to. */
+const layoutKey = computed(() => {
+  if (props.mock || props.focus != null) return null;
+  const scope = [props.schema ?? "", props.objectId ?? ""].join("|");
+  return { connectionId: props.connectionId, scope };
+});
 
 /* C44 pattern (#2249 review), shared with PgObjectView/ConnectionHome:
  * the catalog load races when the selection moves fast — #2109 added the
@@ -94,6 +104,7 @@ defineExpose({ reload: load });
       :loading="loading"
       :error="error"
       :file-stem="props.fileStem ?? undefined"
+      :layout-key="layoutKey"
     />
   </div>
 </template>
