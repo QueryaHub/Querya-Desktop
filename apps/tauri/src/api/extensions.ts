@@ -214,6 +214,13 @@ export async function extDriverStart(
   return invoke("ext_driver_start", { connectionId });
 }
 
+/// #2448 teardown: stop the connection's driver session (db.disconnect,
+/// then shutdown) and evict its tree cache. A driver row has NO
+/// ConnectionRegistry session, so db_disconnect would miss NotFound.
+export async function extDriverStop(connectionId: string): Promise<void> {
+  return invoke("ext_driver_stop", { connectionId });
+}
+
 /// #2403: the RECOMMENDED-methods bridge — `db.getCapabilities` for the
 /// detail panel's driver fallback. The shape is driver-defined (a JSON
 /// object); a driver that does not serve the method rejects.

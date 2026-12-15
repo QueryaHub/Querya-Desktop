@@ -56,14 +56,14 @@ const TestHost = defineComponent({
   },
 });
 
-async function panelWithRow() {
+async function panelWithRow(conn: LiveConnection = { ...PG }) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const wrapper = mount(TestHost, {
     global: { plugins: [pinia] },
     attachTo: document.body,
   });
-  useConnectionsStore().items.push({ ...PG });
+  useConnectionsStore().items.push({ ...conn });
   await flushPromises();
   return wrapper;
 }
@@ -120,5 +120,47 @@ describe("ConnectionsPanel — context-menu Edit (#2103)", () => {
     await flushPromises();
     expect(ctxButton("edit")).toBeNull();
     expect(ctxButton("create") ?? true).toBeTruthy();
+  });
+});
+
+describe("ConnectionsPanel — extension-driver row (#2448)", () => {
+  const DRIVER: LiveConnection = {
+    id: "ch1",
+    driver: "clickhouse",
+    extensionId: "queryahub.clickhouse-driver",
+    name: "analytics",
+    host: "click.example.com",
+    port: 8443,
+    database: "default",
+    user: "analytics",
+  };
+
+  beforeEach(() => {
+    mem.clear();
+    editEvents.length = 0;
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("mounts the driver row with its target meta text", async () => {
+    const wrapper = await panelWithRow(DRIVER);
+    const row = wrapper.get(".conn-row");
+    expect(row.text()).toContain("analytics");
+    // connTargetText/endpointLabel must not fall over on the variant.
+    expect(row.text()).toContain("click.example.com:8443/default");
+  });
+
+  it("the driver row's context menu carries Edit with the row id", async () => {
+    const wrapper = await panelWithRow(DRIVER);
+    await wrapper.find(".conn-row").trigger("contextmenu", {
+      clientX: 100,
+      clientY: 100,
+    });
+    await flushPromises();
+    ctxButton("edit")?.click();
+    await flushPromises();
+    expect(editEvents).toEqual(["ch1"]);
   });
 });
