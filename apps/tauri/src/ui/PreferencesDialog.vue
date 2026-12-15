@@ -772,8 +772,9 @@ onUnmounted(() => {
       </header>
 
       <div class="body">
-        <!-- Rail: icon + label only -->
-        <aside class="rail">
+        <!-- Rail: icon + label only. Glass bar inside the dialog card
+             (#2612 wave 2a) — `.q-glass-bar` rides the same tokens. -->
+        <aside class="rail q-glass-bar">
           <button
             v-for="c in categories"
             :key="c.id"
