@@ -1,10 +1,11 @@
 /**
  * The ERD export writers (#2094) — TS ports of the Flutter side:
  * `ErdExport.toMermaid` / `toDbml` / `toSvg` (erd_export.dart) and the
- * one-page PDF of `image_pdf.dart`. Pure text/bytes: the Mermaid and DBML
- * writers take the catalog only, the SVG writer takes the LIVE canvas
- * positions (like the screen, drags included), and the PDF places a
- * rasterized canvas on an A4/A3 page.
+ * one-page PDF of `image_pdf.dart`. Pure text/bytes: the Mermaid writer
+ * takes the catalog only, the DBML writer takes the catalog plus the
+ * document's groups/notes, the SVG writer takes the LIVE canvas positions
+ * (like the screen, drags included) and draws the group frames and sticky
+ * notes, and the PDF places a rasterized canvas on an A4/A3 page.
  */
 import type { ErdRelation, ErdSchema, ErdTable } from "../../api/connection";
 import { chartPalette } from "../../charts/toEchartsOption";
@@ -17,12 +18,20 @@ import {
   type Pt,
 } from "./erdGeometry";
 import {
+  HEADER_SLOTS,
+  parseErdNote,
+  type ErdGroupDoc,
+  type ErdNoteDoc,
+} from "./erdModel";
+import {
   COLS_PAD_TOP,
   COL_ROW_H,
   HEADER_H,
   columnBadges,
   estimateTableHeight,
+  frameOf,
   headerSlotFor,
+  tableSizes,
   widthOf,
 } from "./layout";
 
@@ -103,12 +112,27 @@ function dbmlDefault(value: string): string {
 export type DbmlOptions = {
   /** `#rrggbb` header color per table name (the on-screen tint). */
   headerColors?: Record<string, string>;
+  /** The user's table groups — `TableGroup` blocks (#2093 parity). */
+  groups?: ErdGroupDoc[];
+  /** The sticky notes — `Note` blocks (#2093 parity). */
+  notes?: ErdNoteDoc[];
 };
 
+/** A DBML string literal; one with a line break is a `'''` block. */
+function dbmlString(s: string): string {
+  const text = s.replace(/\\/g, "\\\\");
+  if (text.includes("\n")) {
+    return `'''\n${text.replace(/'''/g, "\\'''")}\n'''`;
+  }
+  return `'${text.replace(/'/g, "\\'")}'`;
+}
+
 /** The DBML of the shown tables for dbdiagram/dbdocs (ErdExport.toDbml,
- * minus the enums/notes/groups the Tauri catalog and #2093 do not carry):
+ * minus the enums the Tauri catalog does not carry; the notes/groups the
+ * #2093 document carries arrive as `opts.groups`/`opts.notes`):
  * tables with `pk`, `increment`, `not null`, `unique`, `default`,
- * `headercolor`, composite primary keys in an `indexes` block and `Ref`s.
+ * `headercolor`, composite primary keys in an `indexes` block, `Ref`s,
+ * `TableGroup` blocks and sticky `Note`s.
  * A foreign key on its own unique column is `-` (one-to-one), else `>`. */
 export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
   const names = new Set(schema.tables.map((t) => t.name));
@@ -156,6 +180,23 @@ export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
     b.push(
       `Ref: ${dbmlTable(r.fromTable)}.${q(r.fromColumn)} ${r.oneToOne ? "-" : ">"} ${dbmlTable(r.toTable)}.${q(r.toColumn)}`,
     );
+  }
+
+  // The #2093 document's groups and notes, after the Refs.
+  for (const g of opts.groups ?? []) {
+    const members = g.tables.filter((t) => names.has(t));
+    if (members.length === 0) continue;
+    const settings: string[] = [];
+    if (g.note != null) settings.push(`note: ${dbmlString(g.note)}`);
+    b.push(
+      "",
+      `TableGroup ${q(g.name)}${settings.length === 0 ? "" : ` [${settings.join(", ")}]`} {`,
+      ...members.map((t) => `  ${dbmlTable(t)}`),
+      "}",
+    );
+  }
+  for (const n of opts.notes ?? []) {
+    b.push("", `Note ${q(`note_${n.id}`)} {`, `  ${dbmlString(n.text)}`, "}");
   }
   return `${b.join("\n")}\n`;
 }
@@ -282,6 +323,10 @@ const CARD_RADIUS = 8;
 const PILL_STEP = 21;
 const NAME_CHAR_PX = 7.5;
 const TYPE_CHAR_PX = 6.0;
+/** Glyph width of a note's 11 px text (ErdExport._noteCharPx). */
+const NOTE_CHAR_PX = 6.2;
+/** Neutral note tint over the background (erd_view.dart _noteTint). */
+const NOTE_TINT = 0.07;
 
 function esc(s: string): string {
   return s
@@ -307,7 +352,19 @@ export type SvgOptions = {
   colors?: ErdSvgColors;
   /** Pre-resolved header tints; defaults to the current-theme blend. */
   headerFills?: Record<string, string>;
+  /** The document's group frames (ErdSvgGroup parity, #1282). */
+  groups?: ErdGroupDoc[];
+  /** The document's sticky notes (ErdSvgNote parity, #1283). */
+  notes?: ErdNoteDoc[];
 };
+
+/** The palette colour of a slot name; palette[0] for an unknown one
+ * (ErdGroupFrame.vue's slotColor fallback). */
+function slotColor(name: string): string {
+  const palette = chartPalette();
+  const idx = (HEADER_SLOTS as readonly string[]).indexOf(name);
+  return (idx >= 0 ? palette[idx] : palette[0]) ?? "#2662d9";
+}
 
 /** The y of a column row's handle center — the row ErdTableNode's
  * in-/out-handle sits on (grid rows of COL_ROW_H under the header). */
@@ -357,9 +414,72 @@ function handlePoints(
   };
 }
 
+/** A sticky note's SVG (ErdSvgNote parity, #1283): a tinted rectangle and
+ * its text wrapped to the note's width — the neutral note over muted, a
+ * tinted one over its palette slot (ErdExportData.notes). */
+function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
+  const r = note;
+  const avail = r.width - 16;
+  const tinted = r.color != null;
+  const stroke = tinted ? slotColor(r.color!) : colors.border;
+  const fill = mixColor(
+    tinted ? slotColor(r.color!) : colors.muted,
+    colors.background,
+    tinted ? 0.18 : NOTE_TINT,
+  );
+  const out: string[] = [
+    `<clipPath id="note-${i}"><rect x="${n1(r.x)}" y="${n1(r.y)}" width="${n1(r.width)}" height="${n1(r.height)}"/></clipPath>`,
+    `<rect class="erd-note" x="${n1(r.x)}" y="${n1(r.y)}" width="${n1(r.width)}" height="${n1(r.height)}" rx="6" fill="${fill}" stroke="${stroke}"/>`,
+    `<g clip-path="url(#note-${i})" font-size="11">`,
+  ];
+  let y = r.y + 8 + 11;
+  for (const line of parseErdNote(r.text)) {
+    const prefix = line.bullet ? "•  " : "";
+    const body = line.runs.map((run) => run.text).join("");
+    if (`${prefix}${body}`.length * NOTE_CHAR_PX <= avail) {
+      const runs = line.runs
+        .map((run) =>
+          run.bold
+            ? `<tspan font-weight="bold">${esc(run.text)}</tspan>`
+            : esc(run.text),
+        )
+        .join("");
+      out.push(
+        `<text class="erd-note-line" x="${n1(r.x + 8)}" y="${n1(y)}" xml:space="preserve">${esc(prefix)}${runs}</text>`,
+      );
+      y += 15;
+      continue;
+    }
+    // Too long for one line: wrapped by words, without the bold.
+    let current = prefix;
+    const flush = () => {
+      out.push(
+        `<text class="erd-note-line" x="${n1(r.x + 8)}" y="${n1(y)}" xml:space="preserve">${esc(current)}</text>`,
+      );
+      y += 15;
+    };
+    for (const word of body.split(" ")) {
+      const next =
+        current.length === 0 || current === prefix
+          ? `${current}${word}`
+          : `${current} ${word}`;
+      if (next.length * NOTE_CHAR_PX > avail && current.trim().length > 0) {
+        flush();
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current.length > 0) flush();
+  }
+  out.push("</g>");
+  return out;
+}
+
 /** A standalone SVG of the diagram at the given positions: cards with a
- * tinted header, PK/FK pills, monospace types and the column count, and
- * every relation as a routed edge with its markers and cardinality labels
+ * tinted header, PK/FK pills, monospace types and the column count, every
+ * relation as a routed edge with its markers and cardinality labels, the
+ * group frames under the cards and the sticky notes above them
  * — the screen's drawing, as text (ErdExport.toSvg parity). */
 export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
   const colors = opts.colors ?? svgExportColors();
@@ -381,6 +501,12 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
     maxX = Math.max(maxX, p.x + w);
     maxY = Math.max(maxY, p.y + h);
   }
+  for (const n of opts.notes ?? []) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + n.width);
+    maxY = Math.max(maxY, n.y + n.height);
+  }
   if (minX === Infinity) {
     minX = minY = 0;
     maxX = maxY = 1;
@@ -394,6 +520,22 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${n1(w)}" height="${n1(h)}" viewBox="${n1(x0)} ${n1(y0)} ${n1(w)} ${n1(h)}" font-family="sans-serif" font-size="12" fill="${colors.text}">`,
     `<rect x="${n1(x0)}" y="${n1(y0)}" width="${n1(w)}" height="${n1(h)}" fill="${colors.background}"/>`,
   ];
+
+  // Group frames under the edges and cards, as on screen (#1282 parity).
+  const groups = opts.groups ?? [];
+  if (groups.length > 0) {
+    const sizes = tableSizes(schema.tables);
+    const posRec: Record<string, Pt> = Object.fromEntries(opts.positions);
+    for (const g of groups) {
+      const frame = frameOf(g.tables, posRec, sizes);
+      if (frame == null) continue;
+      const stroke = slotColor(g.color);
+      b.push(
+        `<rect class="erd-group" x="${n1(frame.x)}" y="${n1(frame.y)}" width="${n1(frame.width)}" height="${n1(frame.height)}" rx="12" fill="${mixColor(stroke, colors.background, 0.06)}" stroke="${stroke}" stroke-width="1.2"/>`,
+        `<text class="erd-group-title" x="${n1(frame.x + 12)}" y="${n1(frame.y + 16)}" font-size="12" font-weight="bold" fill="${stroke}">${esc(fit(g.name, frame.width - 24, NAME_CHAR_PX))}</text>`,
+      );
+    }
+  }
 
   // Edges first — cards paint over their ends, as on screen.
   for (const rel of schema.relations) {
@@ -488,6 +630,10 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
     }
     b.push("</g>");
   }
+
+  // Sticky notes above the cards, text wrapped to the note's width.
+  (opts.notes ?? []).forEach((note, i) => b.push(...noteSvg(note, i, colors)));
+
   b.push("</svg>");
   return b.join("\n");
 }
