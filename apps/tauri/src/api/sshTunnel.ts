@@ -148,7 +148,9 @@ export type SshTunnelInfo = {
   /** #2034: the session died — the row stays in the registry (flagged)
    * until the next open purges it. */
   dead: boolean;
-  /** #2034: the first relay/accept error that killed the tunnel. */
+  /** #2034: the first relay/accept/session error the tunnel saw. An error
+   * does NOT imply death — a per-connection relay failure leaves the
+   * tunnel alive; key liveness off `dead` (Rust `SshTunnelInfo` parity). */
   error?: string | null;
 };
 
