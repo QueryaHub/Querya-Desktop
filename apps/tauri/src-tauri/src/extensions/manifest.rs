@@ -311,9 +311,11 @@ pub struct ManifestDriverContribution {
 #[serde(rename_all = "camelCase")]
 pub struct ManifestCommand {
     pub id: String,
-    #[serde(default)]
+    // #2472: `null` leaks into the `string | undefined` TS shape without
+    // these — the wire must omit absent optionals, not serialise them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     /// Palette aliases — the Flutter `CommandContribution.aliases`
     /// fan-out parity (#2304 review).
@@ -732,6 +734,21 @@ mod tests {
             KNOWN_CAPABILITIES,
             ["databaseDriver", "sduiForms", "sduiPanels"]
         );
+    }
+
+    /// #2472: absent command optionals must not leak `null` into the
+    /// wire — the TS side types them `string | undefined`.
+    #[test]
+    fn command_optionals_omit_rather_than_serialize_null() {
+        let cmd = ManifestCommand {
+            id: "ext.demo".to_owned(),
+            title: None,
+            category: None,
+            aliases: vec![],
+        };
+        let value = serde_json::to_value(&cmd).expect("serializes");
+        assert!(value.get("title").is_none());
+        assert!(value.get("category").is_none());
     }
 
     #[test]
