@@ -1,0 +1,133 @@
+<script setup lang="ts">
+/**
+ * Selection stats footer (#2083) — Flutter `data_grid_calc_bar.dart`
+ * parity: Count/Distinct/NULLs + Sum/Avg/Median/Min/Max/StdDev badges
+ * over the numeric selection, click-to-copy per badge, plus the copy-all
+ * summary. Hidden for an empty selection and for a single non-numeric
+ * cell (Flutter `visible` rule). The maths lives in glide/gridCalc.
+ */
+import { computed } from "vue";
+import {
+  type GridCalcStats,
+  formatNum,
+  hasNumericStats,
+  toSummaryString,
+} from "./glide/gridCalc";
+
+const props = defineProps<{ stats: GridCalcStats }>();
+
+const visible = computed(
+  () => props.stats.totalCount > 1 || hasNumericStats(props.stats),
+);
+
+function badges(): { label: string; value: string }[] {
+  const s = props.stats;
+  const out: { label: string; value: string }[] = [
+    { label: "Count", value: String(s.totalCount) },
+    { label: "Distinct", value: String(s.distinctCount) },
+  ];
+  if (s.nullCount > 0) out.push({ label: "NULLs", value: String(s.nullCount) });
+  if (hasNumericStats(s)) {
+    out.push({ label: "Sum", value: formatNum(s.sum) });
+    out.push({ label: "Avg", value: formatNum(s.average) });
+    if (s.median !== null) out.push({ label: "Median", value: formatNum(s.median) });
+    out.push({ label: "Min", value: formatNum(s.min) });
+    out.push({ label: "Max", value: formatNum(s.max) });
+    if (s.stdDev !== null) out.push({ label: "StdDev", value: formatNum(s.stdDev) });
+  }
+  return out;
+}
+
+function copy(text: string) {
+  void navigator.clipboard?.writeText(text);
+}
+</script>
+
+<template>
+  <div v-if="visible" class="calc-bar" data-testid="grid-calc-bar">
+    <div class="badges">
+      <button
+        v-for="b in badges()"
+        :key="b.label"
+        type="button"
+        class="badge"
+        :data-testid="`calc-badge-${b.label.toLowerCase()}`"
+        :title="`Click to copy ${b.label}: ${b.value}`"
+        @click="copy(b.value)"
+      >
+        <span class="badge-label">{{ b.label }}: </span>
+        <span class="badge-value">{{ b.value }}</span>
+      </button>
+    </div>
+    <button
+      type="button"
+      class="copy-stats"
+      data-testid="calc-copy-stats"
+      title="Copy all stats summary"
+      @click="copy(toSummaryString(stats))"
+    >
+      Copy Stats
+    </button>
+  </div>
+</template>
+
+<style scoped>
+/* Flutter DataGridCalcBar: 26px status-bar footer, card surface, hairline
+   top border, muted 11px badges. */
+.calc-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--q-card, var(--q-surface));
+  border-top: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha, 100%) * 0.35),
+      transparent
+    );
+}
+
+.badges {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.badge,
+.copy-stats {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.badge:hover,
+.copy-stats:hover {
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+}
+
+.badge-label {
+  color: var(--q-muted-foreground);
+}
+
+.badge-value {
+  color: var(--q-foreground);
+}
+
+.copy-stats {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--q-muted-foreground);
+}
+</style>
