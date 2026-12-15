@@ -523,10 +523,16 @@ export const useConnectionsStore = defineStore("connections", () => {
         // mirror disconnect()'s finally — the status bar must stop
         // claiming a live session. #2462: the row is DISCONNECTED now,
         // so the name must not stay painted as live either.
-        if (useShellNavStore().selectedConnectionId === conn.id) {
+        const nav = useShellNavStore();
+        if (nav.selectedConnectionId === conn.id) {
+          /* #2462: mirror disconnect()'s finally in full — the dead
+             session's object (staging Apply could only fail) and the
+             query result go with the un-painted status name. */
+          if (nav.selectedObject?.connectionId === conn.id) nav.clearObject();
           const status = useShellStatusStore();
           status.setConnection(null, null);
           status.setDone(`Disconnected · ${conn.name}`);
+          useQueryResultStore().reset();
         }
       }
       return "closed";
