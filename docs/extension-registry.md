@@ -199,9 +199,13 @@ Still Flutter-only: the compat.json «Tested on X» badge (#2306, PR #2353) and
 the embedded `wasm`/`quickjs` sandbox engines (the Tauri policy reserves them
 for future embedded scripts). Windows group-kill parity (the job object) is
 #2380, in flight. The install path on every platform, Windows included, is
-`~/.querya/extensions/<id>/`; the Tauri host resolves it as
-`QUERYA_EXTENSIONS_DIR` → the home directory (the Flutter client's
-portable-root branch is Flutter-only for now).
+`~/.querya/extensions/<id>/` — or `{QueryaData}/extensions` under portable
+mode, which the Tauri host now honours with the same contract as Flutter
+(#2106, PR #2497: `QUERYA_PORTABLE` truthy, a `.portable` / `portable.txt`
+marker next to the binary, or an existing `QueryaData/` folder — the resolver
+is `src-tauri/src/portable.rs`; see the «Tauri client parity» section in
+[packaging.md](packaging.md)). The `QUERYA_EXTENSIONS_DIR` env override keeps
+priority for tests and sandboxes.
 
 ## Following Querya's releases
 
