@@ -97,6 +97,13 @@ export type TableSchema = {
   primary_keys: string[];
 };
 
+/** The `created_at` / `updated_at` columns hold UTC epoch seconds as a
+ * decimal string — the shared `querya.db` format Rust's `now_epoch_secs`
+ * and Flutter's `LocalDb` write (#2038). */
+export function nowEpochSeconds(): string {
+  return String(Math.floor(Date.now() / 1000));
+}
+
 /** Flutter LocalDb connection row (non-secret fields only). */
 export type ConnectionProfile = {
   id: string;
@@ -141,7 +148,9 @@ export type ConnectionProfile = {
   /// it with `asEnvironment` — an unknown value reads as untagged.
   environment?: string | null;
   sort_order: number;
+  /** UTC epoch seconds as a string — see [`nowEpochSeconds`]. */
   created_at: string;
+  /** UTC epoch seconds as a string — see [`nowEpochSeconds`]. */
   updated_at: string;
   /** SQLite opened read-only (audit C1). */
   read_only: boolean;
