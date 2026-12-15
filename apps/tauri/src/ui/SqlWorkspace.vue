@@ -100,13 +100,21 @@ async function onRun(mode: SqlRunMode = "script") {
     const at = from + s.start;
     let line = 1;
     for (let i = 0; i < at; i++) if (text.charCodeAt(i) === 0x0a) line++;
-    return { sql: scopeText.slice(s.start, s.end), line };
+    return { sql: scopeText.slice(s.start, s.end), line, offset: at };
   });
   if (statements.length === 1) {
     await query.run(statements[0].sql);
     return;
   }
-  await query.runScript(statements, text);
+  // #2078: the failed statement's offset comes back from the store — the
+  // Flutter workspace collapses the caret onto it (generic_sql_workspace's
+  // `selection = collapsed(offset: at)`).
+  const failedAt = await query.runScript(statements, text);
+  // #2078: the offset indexes the RUN-START document — a tab swapped or
+  // edited mid-run would misplace the caret, so reveal only on a match.
+  if (failedAt != null && editorRef.value?.getRunScope().text === text) {
+    editorRef.value.reveal(failedAt);
+  }
 }
 
 /* #2036: the cancel control — the store sets the backend cancel flag and
