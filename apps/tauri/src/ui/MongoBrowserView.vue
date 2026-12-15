@@ -7,20 +7,17 @@
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import {
-  mongoCollectionStats,
   mongoCountDocuments,
   mongoCreateCollection,
   mongoDeleteDocument,
   mongoDropCollection,
   mongoFind,
   mongoInsertDocument,
-  mongoListCollections,
-  mongoListDatabases,
   mongoReplaceDocument,
-  type MongoCollectionStat,
   type MongoFindResult,
 } from "../api/mongo";
 import { useShellNavStore } from "../stores/shellNav";
+import { useObjectTreeStore } from "../stores/objectTree";
 import { useConnectionsStore } from "../stores/connections";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import QueryaButton from "./QueryaButton.vue";
@@ -67,24 +64,27 @@ const VIEW_MODES: { label: string; mode: ViewMode }[] = [
  * `kDefaultDraftMongoDocument` parity). */
 const EMPTY_DOCUMENT = "{\n  \n}";
 
-const databases = ref<string[]>([]);
-const collections = ref<string[]>([]);
-/** #2092: per-collection doc counts and sizes — keyed by name, a missing
- * entry (or null count) renders as "—" like Flutter's collStats fallback. */
-const collStats = ref<Record<string, MongoCollectionStat>>({});
-/** #2092: the tree's create-row draft and the drop confirm's target. */
+/** #2092: the create-row draft and the drop confirm's target. */
 const newCollection = ref("");
+const showNewColl = ref(false);
 const collToDelete = ref<string | null>(null);
-const selectedDb = ref<string>("");
-const selectedColl = ref<string | null>(null);
+/* #2624 — the picker lives in the sidebar tree now: the collection
+ * node's `schema` IS its database and its name the collection, so this
+ * pane owns documents and never the list. */
+const selectedDb = computed(() => {
+  const obj = nav.selectedObject;
+  return obj && obj.kind === "collection" ? (obj.schema ?? "") : "";
+});
+const selectedColl = computed(() => {
+  const obj = nav.selectedObject;
+  return obj && obj.kind === "collection" ? obj.name : null;
+});
 const filterJson = ref("{}");
 const limit = ref(50);
 const skip = ref(0);
 const total = ref<number | null>(null);
 const result = ref<MongoFindResult | null>(null);
 const viewMode = ref<ViewMode>("table");
-const loadingDbs = ref(false);
-const loadingCols = ref(false);
 const loadingDocs = ref(false);
 const error = ref<string | null>(null);
 
@@ -152,112 +152,19 @@ const deletePreview = computed(
     `db.${selectedColl.value ?? ""}.deleteOne({ _id: ${deleteTarget.value?.label ?? ""} })`,
 );
 
-/* C45/#2461: the db and collection loads race when the connection
-   switches fast — a slow `mongoListDatabases` for A resolving after a
-   fast run for B painted A's list under B's connect. Each load keeps a
-   generation token and drops the stragglers (PgObjectView's loadGen
-   pattern). */
-let dbGen = 0;
-let collGen = 0;
+/* C45/#2461 + #2624: the sidebar tree owns the db/collection loads;
+   a find in flight when the selection moves must not paint the OLD
+   collection's documents over the new one — the generation token below
+   drops the straggler. */
+let findGen = 0;
 
-async function loadDatabases() {
-  /* The token goes FIRST (PgObjectView's load) — an early-returning
-     switch (a non-mongo connection) still supersedes the run in flight,
-     and that run's gated finally must not leave the busy flag stuck. */
-  const gen = ++dbGen;
-  const id = selectedConnectionId.value;
-  if (!id) {
-    loadingDbs.value = false;
-    return;
-  }
-  const conn = connections.byId.get(id);
-  // The extension variant's open driver id defeats literal narrowing —
-  // the `in` exclusion restores it (#2448).
-  if (!conn || "extensionId" in conn || conn.driver !== "mongo") {
-    loadingDbs.value = false;
-    return;
-  }
-
-  /* The db switch supersedes any find in flight (#2249 review). */
-  findGen++;
-  loadingDbs.value = true;
-  error.value = null;
-  try {
-    const names = await mongoListDatabases(id);
-    if (gen !== dbGen) return;
-    databases.value = names.filter((n) => !n.startsWith("system.")).sort();
-    const preferred = conn.database?.trim();
-    selectedDb.value =
-      preferred && databases.value.includes(preferred)
-        ? preferred
-        : (databases.value[0] ?? preferred ?? "");
-    await loadCollections();
-  } catch (err) {
-    // #2577: a dead tunnel un-marks the row and its error replaces the
-    // opaque driver message; the liveness await can be superseded by a
-    // switch, so the generation re-checks before painting.
-    const msg = await connections.surfaceDriverError(err, id);
-    if (gen !== dbGen) return;
-    error.value = msg;
-    databases.value = [];
-    collections.value = [];
-  } finally {
-    if (gen === dbGen) loadingDbs.value = false;
-  }
-}
-
-async function loadCollections() {
-  const gen = ++collGen;
-  const id = selectedConnectionId.value;
-  if (!id || !selectedDb.value) {
-    collections.value = [];
-    collStats.value = {};
-    loadingCols.value = false;
-    return;
-  }
-  /* Same for the collection reset — a stale find must not paint the
-     new collection's header (#2249 review). */
-  findGen++;
-  loadingCols.value = true;
-  error.value = null;
-  selectedColl.value = null;
+watch([selectedDb, selectedColl], () => {
+  skip.value = 0;
   result.value = null;
   total.value = null;
-  skip.value = 0;
-  try {
-    const names = await mongoListCollections(id, selectedDb.value);
-    // The gen AND the connection identity: a switch to a connection whose
-    // loadDatabases early-returns never bumps collGen, so the id check is
-    // what drops the old connection's straggler (#2461 review).
-    if (gen !== collGen || id !== selectedConnectionId.value) return;
-    collections.value = names.sort();
-    // #2092: the counts ride a second, non-blocking call — the tree lists
-    // names first and fills the count column when collStats lands.
-    statsGen++;
-    void loadCollStats(id, statsGen);
-  } catch (err) {
-    const msg = await connections.surfaceDriverError(err, id);
-    if (gen !== collGen || id !== selectedConnectionId.value) return;
-    error.value = msg;
-    collections.value = [];
-    collStats.value = {};
-  } finally {
-    if (gen === collGen) loadingCols.value = false;
-  }
-}
-
-async function loadCollStats(id: string, gen: number) {
-  // C45 pattern: the db switch supersedes stats in flight — a stale
-  // answer must not paint the new database's counts.
-  try {
-    const stats = await mongoCollectionStats(id, selectedDb.value);
-    if (gen !== statsGen) return;
-    collStats.value = Object.fromEntries(stats.map((s) => [s.name, s]));
-  } catch {
-    // A failed stats call only blanks the count column — the list stays.
-    if (gen === statsGen) collStats.value = {};
-  }
-}
+  error.value = null;
+  if (selectedColl.value) void runFind();
+});
 
 /* ── Tree create / drop / refresh (#2092) ────────────────────────── */
 
@@ -273,7 +180,9 @@ async function createCollection() {
     return;
   }
   newCollection.value = "";
-  await loadCollections();
+  showNewColl.value = false;
+  // #2624 — the tree's collection list is the source of truth now.
+  void useObjectTreeStore().refresh(id);
 }
 
 function requestDropCollection(name: string) {
@@ -295,27 +204,8 @@ async function confirmDropCollection() {
     error.value = await connections.surfaceDriverError(err, id);
     return;
   }
-  await loadCollections();
+  void useObjectTreeStore().refresh(id);
 }
-
-/** The count cell — "—" until (or unless) collStats lands for the row. */
-function collCount(name: string): string {
-  const stat = collStats.value[name];
-  return stat?.count === null || stat?.count === undefined ? "—" : String(stat.count);
-}
-
-async function selectCollection(name: string) {
-  selectedColl.value = name;
-  skip.value = 0;
-  await runFind();
-}
-
-/* C45: a find in flight when the collection changes must not paint the
-   new collection's name with the old collection's documents. */
-let findGen = 0;
-/* #2092: the same guard for collStats — a db switch supersedes stats
-   in flight (loadCollections bumps the generation). */
-let statsGen = 0;
 
 /** #2090: the filter actually sent — a blank `{}` means "no filter". */
 function activeFilter(): string | null {
@@ -497,90 +387,10 @@ async function confirmDelete() {
   await runFind();
 }
 
-watch(
-  selectedConnectionId,
-  () => {
-    void loadDatabases();
-  },
-  { immediate: true },
-);
 </script>
 
 <template>
   <div class="mongo-browser" data-testid="mongo-browser">
-    <aside class="side">
-      <label class="field">
-        <span>Database</span>
-        <select
-          v-model="selectedDb"
-          data-testid="mongo-db-select"
-          :disabled="loadingDbs || databases.length === 0"
-          @change="loadCollections"
-        >
-          <option v-for="db in databases" :key="db" :value="db">
-            {{ db }}
-          </option>
-        </select>
-      </label>
-      <div class="cols-head">
-        <button
-          type="button"
-          class="refresh"
-          data-testid="mongo-refresh-collections"
-          title="Refresh collections"
-          @click="loadCollections"
-        >
-          ⟳
-        </button>
-      </div>
-      <p v-if="loadingCols" class="muted">Loading collections…</p>
-      <ul class="cols" data-testid="mongo-collection-list">
-        <li v-for="c in collections" :key="c" class="coll-row">
-          <button
-            type="button"
-            class="col"
-            :class="{ active: selectedColl === c }"
-            :data-testid="`mongo-coll-${c}`"
-            @click="selectCollection(c)"
-          >
-            <span class="coll-name">{{ c }}</span>
-            <span class="coll-count" :data-testid="`mongo-coll-count-${c}`">
-              {{ collCount(c) }}
-            </span>
-          </button>
-          <button
-            type="button"
-            class="coll-drop"
-            :data-testid="`mongo-coll-drop-${c}`"
-            title="Drop collection"
-            @click="requestDropCollection(c)"
-          >
-            ×
-          </button>
-        </li>
-      </ul>
-      <p v-if="!loadingCols && collections.length === 0" class="muted">
-        No collections
-      </p>
-      <form class="new-coll" data-testid="mongo-new-collection-form" @submit.prevent="createCollection">
-        <input
-          v-model="newCollection"
-          type="text"
-          spellcheck="false"
-          placeholder="New collection…"
-          data-testid="mongo-new-collection"
-        />
-        <button
-          type="submit"
-          class="create-coll"
-          data-testid="mongo-create-collection"
-          :disabled="!newCollection.trim()"
-        >
-          Create
-        </button>
-      </form>
-    </aside>
-
     <section class="main">
       <!-- #2091: the console body swap — the sidebar keeps working, so
            the collection picker retargets a remounted console. -->
@@ -656,6 +466,50 @@ watch(
           data-testid="mongo-view-modes"
           @click="viewMode = VIEW_MODES[$event].mode"
         />
+        <!-- #2624 — create/drop moved out of the removed aside: the
+             tree lists collections, the toolbar acts on the pick. -->
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          :active="showNewColl"
+          data-testid="mongo-new-collection-toggle"
+          @click="showNewColl = !showNewColl"
+        >
+          New collection
+        </QueryaButton>
+        <form
+          v-if="showNewColl"
+          class="new-coll-inline"
+          data-testid="mongo-new-collection-form"
+          @submit.prevent="createCollection"
+        >
+          <input
+            v-model="newCollection"
+            type="text"
+            spellcheck="false"
+            placeholder="collection name"
+            data-testid="mongo-new-collection"
+            aria-label="New collection name"
+          />
+          <QueryaButton
+            variant="ghost"
+            size="sm"
+            type="submit"
+            :disabled="!newCollection.trim()"
+            data-testid="mongo-create-collection"
+          >
+            Create
+          </QueryaButton>
+        </form>
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          :disabled="!selectedColl"
+          data-testid="mongo-drop-collection"
+          @click="requestDropCollection(selectedColl ?? '')"
+        >
+          Drop
+        </QueryaButton>
         <QueryaButton
           variant="primary"
           size="sm"
@@ -778,8 +632,10 @@ watch(
 
 <style scoped>
 .mongo-browser {
+  /* #2624 — single content column: the collection picker moved to the
+   * sidebar tree, this pane IS the content area. */
   display: grid;
-  grid-template-columns: minmax(180px, 240px) 1fr;
+  grid-template-columns: 1fr;
   gap: 0;
   min-height: 0;
   height: 100%;
@@ -787,17 +643,6 @@ watch(
   border-radius: 10px;
   overflow: hidden;
   background: var(--q-surface);
-}
-
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border-right: 1px solid var(--q-border);
-  min-height: 0;
-  overflow: auto;
-  background: color-mix(in srgb, var(--q-surface) 92%, var(--q-foreground) 8%);
 }
 
 .main {
@@ -864,108 +709,22 @@ watch(
   font-family: var(--q-font-mono);
 }
 
-.cols-head {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.refresh {
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  border-radius: 6px;
-  font-size: 0.85rem;
-  line-height: 1;
-  padding: 0.25rem 0.45rem;
-  cursor: pointer;
-}
-
-.cols {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-/* #2092: the row is name + count cell + a drop affordance — the drop sits
-   OUTSIDE the select button so it never double-fires the select. */
-.coll-row {
+/* #2624 — the inline create form that replaced the aside's new-collection
+   row: same chrome language as the filter field, inline in the toolbar. */
+.new-coll-inline {
   display: flex;
   align-items: center;
-  gap: 0.2rem;
-}
-
-.coll-row .col {
-  display: flex;
-  align-items: baseline;
   gap: 0.4rem;
-  min-width: 0;
-  flex: 1;
 }
 
-.coll-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.coll-count {
-  margin-left: auto;
-  font-family: var(--q-font-mono);
-  font-size: 0.7rem;
-  color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
-}
-
-.coll-drop {
-  border: none;
-  background: transparent;
-  color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
-  font-size: 0.9rem;
-  line-height: 1;
-  padding: 0.2rem 0.3rem;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.coll-drop:hover {
-  color: var(--q-destructive);
-  background: var(--q-tree-row-hover);
-}
-
-.new-coll {
-  display: flex;
-  gap: 0.3rem;
-  margin-top: 0.25rem;
-}
-
-.new-coll input {
-  flex: 1;
-  min-width: 0;
+.new-coll-inline input {
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border);
   border-radius: 6px;
-  padding: 0.3rem 0.45rem;
-}
-
-.create-coll {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.3rem 0.55rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-primary);
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  cursor: pointer;
-}
-
-.create-coll:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  padding: 0.35rem 0.5rem;
 }
 
 /* Row chrome reuses the connection-tree tokens (#2063 / audit C48):

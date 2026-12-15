@@ -38,7 +38,7 @@ export type PgDetailKind =
 export type SelectedObject = {
   connectionId: string;
   name: string;
-  kind: RelationKind | PgDetailKind;
+  kind: RelationKind | PgDetailKind | "collection" | "key";
   /** Stable object id when known (`postgres:function:shop:fn`). */
   objectId?: string;
   schema?: string | null;
@@ -80,6 +80,10 @@ const SELECTABLE_DETAIL_KINDS = new Set<string>([
   "foreign_data",
 ]);
 
+/* #2624 — the NoSQL leaves select through the SAME predicate: a
+ * collection opens the documents pane, a key the value pane. */
+const SELECTABLE_NOSQL_KINDS = new Set<string>(["collection", "key"]);
+
 /** The single selectable predicate: relations, the detail kinds above and
  * the schema tool folders. */
 export function isSelectableTreeNode(node: {
@@ -88,7 +92,15 @@ export function isSelectableTreeNode(node: {
 }): boolean {
   if (RELATION_KINDS.has(node.kind)) return true;
   if (SELECTABLE_DETAIL_KINDS.has(node.kind)) return true;
+  if (SELECTABLE_NOSQL_KINDS.has(node.kind)) return true;
   return isPgSchemaToolFolder(node);
+}
+
+/* #2624 — the NoSQL leaves keep the workspace on ConnectionHome: the
+ * browser view (documents / value editor) swaps its body, the surface
+ * route never changes under it. */
+export function isNosqlObjectKind(kind: string): boolean {
+  return SELECTABLE_NOSQL_KINDS.has(kind);
 }
 
 /** Folders that open a schema listing pane (Flutter schema tool rows). */
@@ -112,6 +124,7 @@ export const useShellNavStore = defineStore("shellNav", () => {
     if (!obj) {
       return selectedConnectionId.value ? "connectionHome" : "empty";
     }
+    if (isNosqlObjectKind(obj.kind)) return "connectionHome";
     return isPgDetailObjectKind(obj.kind) ? "pgObject" : "tableObject";
   });
 
