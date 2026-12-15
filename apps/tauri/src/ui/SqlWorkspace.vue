@@ -7,6 +7,7 @@ import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
 import SqlEditor from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
+import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
 
 const workspace = useWorkspaceStore();
 const query = useQueryResultStore();
@@ -61,6 +62,17 @@ async function onFormat() {
 }
 
 const hasGrid = computed(() => columns.value.length > 0);
+
+/* #2081: Ctrl/Cmd+H opens the query history dialog; choosing a row inserts
+   its SQL into the active editor (the Flutter dialog's primary action). */
+const historyOpen = ref(false);
+function onHistory() {
+  if (hasLiveConnection.value) historyOpen.value = true;
+}
+function onHistorySelect(text: string) {
+  sql.value = text;
+  historyOpen.value = false;
+}
 
 /* C63: the result pane unmounted on every re-run (columns clear while the
    query runs), resetting the Grid/Charts choice and flashing the empty
@@ -126,6 +138,13 @@ const resultSummary = computed(() =>
         :disabled="running"
         @run="onRun"
         @format="onFormat"
+        @history="onHistory"
+      />
+      <SqlQueryHistoryDialog
+        :open="historyOpen"
+        :connection-id="nav.selectedConnectionId"
+        @select="onHistorySelect"
+        @close="historyOpen = false"
       />
     </div>
     <div class="result-pane" data-testid="sql-result-preview">
