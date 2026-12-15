@@ -4,6 +4,7 @@ import {
   dbDisconnect,
   formatConnectionError,
   isAuthError,
+  nowEpochSeconds,
   profilesConnectMysql,
   profilesConnectPostgres,
   profilesConnectSqlite,
@@ -325,7 +326,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
 /** Exhaustive per-variant mapping (#2118) — port defaults live in the
  * union's required `port`, so the round-trip cannot silently re-default. */
 export function toProfile(conn: LiveConnection): ConnectionProfile {
-  const now = String(Math.floor(Date.now() / 1000));
+  const now = nowEpochSeconds();
   const base = {
     id: conn.id,
     name: conn.name,
@@ -1194,7 +1195,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     id?: string | null;
   }) {
     const status = useShellStatusStore();
-    const now = String(Math.floor(Date.now() / 1000));
+    const now = nowEpochSeconds();
     const profile: ConnectionProfile = {
       id: opts.id ?? `conn-${crypto.randomUUID()}`,
       driver: opts.driverId,
