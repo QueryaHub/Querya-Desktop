@@ -61,7 +61,14 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   function isDirty(id: string): boolean {
-    return id in sqlBuffers.value && sqlBuffers.value[id] !== savedSql.value[id];
+    if (!(id in sqlBuffers.value)) return false;
+    // #2471 review: a buffer WITHOUT a snapshot (welcome tabs — ensureSql
+    // seeds sql tabs only) is measured against the fallback text the
+    // editor shows it, not against `undefined`: a run echo of the
+    // untouched DEFAULT_SQL must not read as dirty.
+    const base =
+      id in savedSql.value ? savedSql.value[id] : DEFAULT_SQL;
+    return sqlBuffers.value[id] !== base;
   }
 
   function markSaved(id: string) {
