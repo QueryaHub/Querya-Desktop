@@ -2562,6 +2562,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
     Ok(root.display().to_string())
 }
 
+/// #2079: the read twin — plugin-dialog hands the picked .sql path, this
+/// is the file read behind «Open SQL File…».
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
 /// #2099: the palette's Save Export File — plugin-dialog hands the path,
 /// this is the file write.
 #[tauri::command]
