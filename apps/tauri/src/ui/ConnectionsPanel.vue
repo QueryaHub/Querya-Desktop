@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useShellStore } from "../stores/shell";
 import { connTargetText, useConnectionsStore } from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
+import { useShellStatusStore } from "../stores/shellStatus";
 import {
   useShellNavStore,
 } from "../stores/shellNav";
@@ -48,6 +49,132 @@ const filterInput = ref<HTMLInputElement | null>(null);
 const panelEl = ref<HTMLElement | null>(null);
 let filterDebounce: ReturnType<typeof setTimeout> | null = null;
 const dragging = ref(false);
+
+/* #2075 drag & drop — the panel is the DragTarget owner (Flutter
+ * _buildConnectionTile Draggable + _FolderTile DragTarget,
+ * connections_panel.dart:904-945, connections_panel_sidebar.dart:257-277):
+ * ConnectionRow emits dragstart/dragend, the folder rows and the labelled
+ * drop-out slot accept the drop. */
+const draggedId = ref<string | null>(null);
+const dragOverFolder = ref<string | null>(null);
+const dragOverOut = ref(false);
+
+/** #2075 folder rename — inline edit in the folder row, wired from the
+ * folder context menu (folders.rename(), connections_panel parity). */
+const renamingId = ref<string | null>(null);
+const renameDraft = ref("");
+
+const status = useShellStatusStore();
+
+/** Flutter _acceptsDrop (connections_panel.dart:954-960): dropping only
+ * highlights/fires when the move changes something — a foldered row does
+ * not accept its own folder, a root row does not accept "no folder". */
+function acceptsDrop(folderId: string | null): boolean {
+  const id = draggedId.value;
+  if (id === null) return false;
+  const conn = connections.byId.get(id);
+  if (!conn) return false;
+  return conn.folderId !== folderId;
+}
+
+/** dragenter/leave flicker guard — a leave whose relatedTarget is still
+ * inside the row must not clear the highlight. */
+function stillInside(e: DragEvent, el: EventTarget | null): boolean {
+  return (
+    el instanceof Node &&
+    e.relatedTarget instanceof Node &&
+    el.contains(e.relatedTarget)
+  );
+}
+
+function onRowDragStart(id: string) {
+  draggedId.value = id;
+}
+
+function clearDrag() {
+  draggedId.value = null;
+  dragOverFolder.value = null;
+  dragOverOut.value = false;
+}
+
+function onFolderDragOver(folderId: string) {
+  if (acceptsDrop(folderId)) dragOverFolder.value = folderId;
+}
+
+function onFolderDragLeave(folderId: string, e: DragEvent) {
+  if (stillInside(e, e.currentTarget)) return;
+  if (dragOverFolder.value === folderId) dragOverFolder.value = null;
+}
+
+function onFolderDrop(folderId: string) {
+  if (acceptsDrop(folderId)) {
+    connections.moveToFolder(draggedId.value as string, folderId);
+    // Flutter _dropConnection expands the folder so the drop is visible
+    // (connections_panel.dart:962-972).
+    foldersStore.setExpanded(folderId, true);
+  }
+  clearDrag();
+}
+
+function onOutDragOver() {
+  if (acceptsDrop(null)) dragOverOut.value = true;
+}
+
+function onOutDragLeave(e: DragEvent) {
+  if (stillInside(e, e.currentTarget)) return;
+  dragOverOut.value = false;
+}
+
+function onOutDrop() {
+  if (acceptsDrop(null)) connections.moveToFolder(draggedId.value as string, null);
+  clearDrag();
+}
+
+/** The list itself is a drop target for "no folder" (Flutter's scroll-view
+ * DragTarget, connections_panel.dart:1305-1307) — the slot is the labelled
+ * affordance for the same action. */
+function onListDrop() {
+  if (acceptsDrop(null)) connections.moveToFolder(draggedId.value as string, null);
+  clearDrag();
+}
+
+const dropOutVisible = computed(
+  () => draggedId.value !== null && acceptsDrop(null),
+);
+
+function startRename(folderId: string) {
+  const f = folders.value.find((x) => x.id === folderId);
+  if (!f) return;
+  renamingId.value = folderId;
+  renameDraft.value = f.name;
+  void nextTick(() => {
+    const input = panelEl.value?.querySelector<HTMLInputElement>(
+      ".folder-rename-input",
+    );
+    input?.focus();
+    input?.select();
+  });
+}
+
+/** #2075: rename() throws on a duplicate name — the status bar carries
+ * the same error path the store's persist failures use; an empty draft
+ * is the store's silent no-op, the row just closes. */
+function commitRename() {
+  const id = renamingId.value;
+  if (id === null) return;
+  renamingId.value = null;
+  try {
+    foldersStore.rename(id, renameDraft.value);
+  } catch (err) {
+    status.setError(
+      err instanceof Error ? err.message : `Rename failed — ${String(err)}`,
+    );
+  }
+}
+
+function cancelRename() {
+  renamingId.value = null;
+}
 
 /** Search icon goes primary while the raw input is non-empty
  * (connections_panel.dart:1213-1217) (#2063). */
@@ -142,6 +269,8 @@ const ctxItems = computed<CtxItem[]>(() => {
     return [
       { id: "new-connection", label: "New Connection" },
       { id: "new-connection-url", label: "New Connection from URL" },
+      // #2075: folders.rename() existed without a UI caller — this is it.
+      { id: "rename-folder", label: "Rename folder" },
       { id: "remove-folder", label: "Remove folder" },
     ];
   }
@@ -332,6 +461,8 @@ function onCtxSelect(id: string) {
   else if (id === "new-connection-url")
     emit("newConnectionFromUrl", t.type === "folder" ? t.folderId : undefined);
   else if (id === "new-folder") emit("newFolder");
+  else if (id === "rename-folder" && t.type === "folder")
+    startRename(t.folderId);
   else if (id === "remove-folder" && t.type === "folder") {
     connections.detachFolder(t.folderId);
     foldersStore.remove(t.folderId);
@@ -468,7 +599,23 @@ onUnmounted(() => {
        * colors.border@0.22 under the filter row (#2063). -->
       <div class="panel-divider" aria-hidden="true" />
 
-      <div class="body">
+      <!-- #2075 Flutter drop slot (connections_panel.dart:1268-1303): a
+       * labelled target while a foldered connection is dragged — the
+       * fixed slot survives the drop because inserting a child into the
+       * list would rebuild the very tile being dragged. -->
+      <div
+        v-if="dropOutVisible"
+        class="drop-out"
+        :class="{ over: dragOverOut }"
+        data-testid="drop-out-slot"
+        @dragover.prevent="onOutDragOver"
+        @dragleave="onOutDragLeave"
+        @drop.stop.prevent="onOutDrop"
+      >
+        Drop here to take it out of the folder
+      </div>
+
+      <div class="body" @drop="onListDrop">
         <!-- Flutter _EmptyState (connections_panel_sidebar.dart:32-67) — card:
          * Padding(h12,v14), muted@0.25 fill, radius 8, 1px border@0.20; Row of
          * 16px info_outline_rounded (mutedForeground) + Gap(10) + message at
@@ -494,7 +641,14 @@ onUnmounted(() => {
             v-for="row in folderRows"
             :key="row.folder.id"
             class="folder"
-            :class="{ expanded: row.folder.expanded || row.forceOpen }"
+            :class="{
+              expanded: row.folder.expanded || row.forceOpen,
+              'drop-target': dragOverFolder === row.folder.id,
+            }"
+            data-testid="folder-tile"
+            @dragover.prevent="onFolderDragOver(row.folder.id)"
+            @dragleave="onFolderDragLeave(row.folder.id, $event)"
+            @drop.stop.prevent="onFolderDrop(row.folder.id)"
           >
             <!-- Flutter _FolderTile (connections_panel_sidebar.dart:299-341) —
              * the WHOLE row is the InkWell tap target (MouseRegion click
@@ -526,7 +680,22 @@ onUnmounted(() => {
                 name="folder"
                 :size="SIDEBAR_ICON_CONNECTION"
               />
-              <span class="folder-name">{{ row.folder.name }}</span>
+              <!-- #2075: inline rename — the context menu's Rename item
+               * swaps the name for a draft input (Enter/blur commits,
+               * Escape cancels); folders.rename() does the write. -->
+              <input
+                v-if="renamingId === row.folder.id"
+                v-model="renameDraft"
+                class="folder-rename-input"
+                data-testid="folder-rename-input"
+                aria-label="Folder name"
+                maxlength="64"
+                @keydown.enter.prevent="commitRename"
+                @keydown.esc.prevent="cancelRename"
+                @blur="commitRename"
+                @click.stop
+              />
+              <span v-else class="folder-name">{{ row.folder.name }}</span>
             </div>
 
             <ul
@@ -537,6 +706,9 @@ onUnmounted(() => {
                   v-for="c in row.children"
                   :key="c.id"
                   :conn="c"
+                  :dragging="draggedId === c.id"
+                  @dragstart="onRowDragStart"
+                  @dragend="clearDrag"
                   @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
                 />
             </ul>
@@ -547,6 +719,9 @@ onUnmounted(() => {
               v-for="c in rootConnections"
               :key="c.id"
               :conn="c"
+              :dragging="draggedId === c.id"
+              @dragstart="onRowDragStart"
+              @dragend="clearDrag"
               @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
             />
         </ul>
@@ -790,6 +965,50 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
 
+
+/* #2075 folder drop target — Flutter _FolderTile DragTarget: 1.5px primary
+ * border on radius 6 around the tile while a candidate hovers
+ * (connections_panel_sidebar.dart:257-277). An inset shadow so the border
+ * never shifts the rows. */
+.folder.drop-target {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--q-primary);
+}
+
+/* #2075 inline rename draft — the row's own chrome, primary underline as
+ * the edit affordance. */
+.folder-rename-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--q-foreground);
+  background: var(--q-background);
+  border: 0;
+  border-bottom: 1px solid var(--q-primary);
+  border-radius: 0;
+  outline: none;
+  padding: 0;
+}
+
+/* #2075 drop slot — Flutter connections_panel.dart:1274-1303: primary@0.06
+ * fill + 1.5px primary@0.4 border idle, @0.18 fill + solid primary border
+ * while the candidate is over it; centered 12px primary label. */
+.drop-out {
+  margin: 8px 12px 0;
+  padding: 10px 0;
+  border-radius: 8px;
+  border: 1.5px solid color-mix(in srgb, var(--q-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--q-primary) 6%, transparent);
+  color: var(--q-primary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.drop-out.over {
+  border-color: var(--q-primary);
+  background: color-mix(in srgb, var(--q-primary) 18%, transparent);
+}
 
 /* Flutter folder glyph: sidebarConnectionIcon in primary, then Gap(8) before
  * the name (connections_panel_sidebar.dart:325-329) — the shared 2px flex

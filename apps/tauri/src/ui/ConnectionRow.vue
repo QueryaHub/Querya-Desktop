@@ -24,11 +24,20 @@ import TreeSearchInput from "./TreeSearchInput.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
 
-const props = defineProps<{ conn: LiveConnection }>();
+const props = defineProps<{
+  conn: LiveConnection;
+  /** #2075: this row is the drag source — the panel dims it while the
+   * pointer carries it (Flutter childWhenDragging opacity 0.4). */
+  dragging?: boolean;
+}>();
 
 const emit = defineEmits<{
   /** The panel owns the context menu; it supplies the target itself. */
   contextmenu: [e: MouseEvent];
+  /** #2075: drag & drop — the panel tracks the dragged id and answers
+   * the folder drop targets (Flutter Draggable.onDragStarted). */
+  dragstart: [id: string];
+  dragend: [];
 }>();
 
 const connections = useConnectionsStore();
@@ -103,6 +112,14 @@ function onConnClick() {
   connections.select(props.conn.id);
 }
 
+/** #2075: HTML5 drag — the panel's folder rows and the drop-out slot are
+ * the DragTargets (connections_panel.dart:904-945 parity). */
+function onRowDragStart(e: DragEvent) {
+  e.dataTransfer?.setData("text/plain", props.conn.id);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  emit("dragstart", props.conn.id);
+}
+
 function onConnExpand(e: MouseEvent) {
   e.stopPropagation();
   // #2293 S13: no direct ensureLoaded — the store's expanded-ids watcher
@@ -160,10 +177,16 @@ function treeState(connId: string) {
 <template>
   <li
     class="conn"
-    :class="{ active, expanded: expanded }"
+    :class="{ active, expanded: expanded, 'drag-src': dragging }"
     data-testid="connection-row"
   >
-    <div class="conn-row" @contextmenu="emit('contextmenu', $event)">
+    <div
+      class="conn-row"
+      draggable="true"
+      @dragstart="onRowDragStart"
+      @dragend="emit('dragend')"
+      @contextmenu="emit('contextmenu', $event)"
+    >
       <button
         type="button"
         class="chev"
@@ -295,6 +318,12 @@ function treeState(connId: string) {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+/* #2075: the dragged tile dims in place — Flutter childWhenDragging
+ * Opacity(0.4) (connections_panel.dart:938). */
+.conn.drag-src > .conn-row {
+  opacity: 0.4;
 }
 
 .chev {
