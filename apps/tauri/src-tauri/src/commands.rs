@@ -3241,7 +3241,11 @@ mod tests {
     /// clean stop.
     #[tokio::test]
     async fn catalog_gates_a_live_installed_extension() {
-        let echo = crate::extensions::paths::sidecar_executable("querya-ext-echo")
+        // The sidecar name carries the platform suffix — the bins are
+        // `querya-ext-echo.exe` on windows, and the copy must keep it
+        // (the registry's is_file check and CreateProcess both want it).
+        let echo_name = format!("querya-ext-echo{}", std::env::consts::EXE_SUFFIX);
+        let echo = crate::extensions::paths::sidecar_executable(&echo_name)
             .expect("echo sidecar — tauri-ci builds the package's bins before cargo test");
         let dir = unique_temp_dir("querya-catalog-live");
         let ext = dir.join("echo");
@@ -3249,13 +3253,13 @@ mod tests {
         // The containment rule (#2374 review) rejects an absolute `main`,
         // so the sidecar COPIES into the extension tree — the way an
         // install does — and the manifest points at the relative name.
-        std::fs::copy(&echo, ext.join("querya-ext-echo")).unwrap();
+        std::fs::copy(&echo, ext.join(&echo_name)).unwrap();
         let manifest = serde_json::json!({
             "manifestVersion": 1,
             "id": "querya.ext-echo",
             "name": "Echo",
             "version": "1.0.0",
-            "main": "querya-ext-echo",
+            "main": echo_name.clone(),
             "engines": { "querya_desktop": ">=0.1.0" },
         });
         std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
@@ -3263,7 +3267,7 @@ mod tests {
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
         let catalog = extension_catalog().expect("catalog");
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
-        let spawned = ext.join("querya-ext-echo");
+        let spawned = ext.join(&echo_name);
         assert!(executable_in_catalog(&spawned, &catalog));
 
         let host = std::sync::Arc::new(crate::extensions::ExtensionHost::new());
