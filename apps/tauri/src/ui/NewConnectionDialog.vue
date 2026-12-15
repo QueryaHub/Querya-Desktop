@@ -1825,7 +1825,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 .dialog.pick {
   width: min(860px, 100%);
-  height: min(680px, 85vh);
+  /* #2585: height by content — the fixed height left a ~200px dead zone
+     under a single card row. max-height caps tall grids; .grid-wrap
+     (min-height:0, overflow:auto) scrolls inside the cap. */
+  max-height: min(680px, 85vh);
   min-height: min(320px, 85vh);
 }
 
