@@ -24,6 +24,7 @@ export type CommandHandlers = {
   openToS: () => void;
   openSduiSample: () => void;
   openGlassSpike: () => void;
+  openGlassShowcase: () => void;
   openHelloPanel: () => void;
   openPalette: () => void;
   openQuickSwitcher: () => void;
@@ -174,6 +175,15 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
             icon: "sparkles",
             keywords: ["glass", "liquid", "bitoflab", "spike"],
             run: h.openGlassSpike,
+          },
+          {
+            id: "glass.showcase",
+            title: "Open Glass Controls",
+            subtitle: "#2612 wave 2b — 13 kit controls on glass",
+            category: "Application",
+            icon: "sparkles",
+            keywords: ["glass", "controls", "kit", "showcase", "wave"],
+            run: h.openGlassShowcase,
           },
         ] as AppCommand[])
       : []),
