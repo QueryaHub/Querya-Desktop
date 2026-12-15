@@ -1,8 +1,10 @@
 //! #2086: the cell inspector dialog — formatted JSON/XML per cell type, the
 //! binary byte preview, the copy button wiring and the minify toggle.
+import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CellInspectorDialog from "./CellInspectorDialog.vue";
+import { useShellStatusStore } from "../stores/shellStatus";
 
 function mountDialog(overrides: Record<string, unknown> = {}) {
   return mount(CellInspectorDialog, {
@@ -91,6 +93,26 @@ describe("CellInspectorDialog (#2086)", () => {
     vi.advanceTimersByTime(2000);
     await flushPromises();
     expect(copy.text()).toBe("Copy");
+  });
+
+  /// #2573: a denied clipboard permission is a named voice, not an
+  /// unhandled rejection — and the reject must not light "Copied".
+  it("a clipboard rejection names the voice, no Copied indicator", async () => {
+    setActivePinia(createPinia());
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const wrapper = mountDialog({ value: "plain" });
+
+    const copy = wrapper.get("[data-testid='inspector-copy']");
+    await copy.trigger("click");
+    await flushPromises();
+    expect(copy.text()).toBe("Copy");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 
   it("shows the lines/chars/bytes stats footer", () => {

@@ -27,9 +27,14 @@ const props = withDefaults(
   },
 );
 
+/** #2077: Ctrl/Cmd+Enter runs the statement at the caret; F5 /
+ * Ctrl+Shift+Enter runs the whole script statement by statement (the
+ * Flutter workspace's two execute modes). */
+export type SqlRunMode = "statement" | "script";
+
 const emit = defineEmits<{
   "update:modelValue": [string];
-  run: [];
+  run: [mode: SqlRunMode];
   /** #2080: Shift+Alt+F landed on the editor — the host decides what
    * "Format" means (the Flutter workspace-level binding, ported). */
   format: [];
@@ -110,9 +115,32 @@ function emitDocText(text: string) {
   emit("update:modelValue", text);
 }
 
-function run() {
+function run(mode: SqlRunMode = "statement") {
   emitDocText(view?.state.doc.toString() ?? props.modelValue);
-  emit("run");
+  emit("run", mode);
+}
+
+/** #2077: the run scope — the whole text plus the selection, so the host can
+ * split it into statements (statement-at-cursor vs whole-script modes). */
+function getRunScope(): {
+  text: string;
+  selected: boolean;
+  from: number;
+  to: number;
+  caret: number;
+} {
+  if (!view) {
+    const text = props.modelValue;
+    return { text, selected: false, from: 0, to: text.length, caret: text.length };
+  }
+  const sel = view.state.selection.main;
+  return {
+    text: view.state.doc.toString(),
+    selected: !sel.empty,
+    from: sel.from,
+    to: sel.to,
+    caret: sel.head,
+  };
 }
 
 onMounted(() => {
@@ -137,7 +165,23 @@ onMounted(() => {
           {
             key: "Mod-Enter",
             run: () => {
-              run();
+              run("statement");
+              return true;
+            },
+          },
+          // #2077: the Flutter whole-script bindings — F5 and
+          // Ctrl/Cmd+Shift+Enter run the script statement by statement.
+          {
+            key: "F5",
+            run: () => {
+              run("script");
+              return true;
+            },
+          },
+          {
+            key: "Shift-Mod-Enter",
+            run: () => {
+              run("script");
               return true;
             },
           },
@@ -213,7 +257,7 @@ onBeforeUnmount(() => {
   view = null;
 });
 
-defineExpose({ getRunnableSql, run });
+defineExpose({ getRunnableSql, getRunScope, run });
 </script>
 
 <template>
