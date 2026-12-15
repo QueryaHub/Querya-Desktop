@@ -226,6 +226,21 @@ describe("SqlWorkspace per-tab result handoff (#2470)", () => {
     expect(query.columns).toEqual([]);
   });
 
+  it("closing the OWNER tab does not re-preserve its surface (#2550 review)", async () => {
+    const query = useQueryResultStore();
+    const ws = useWorkspaceStore();
+    await wrapper.get("[data-testid='sql-run']").trigger("click");
+    await flushPromises();
+    const owner = ws.tabs[0]!.id;
+    // Close the owner while it is ACTIVE: closeTab replaces it with a
+    // fresh welcome tab and the handoff watch fires. The departing id is
+    // already closed — the preservation guard must skip re-freezing it.
+    ws.closeTab(owner);
+    await flushPromises();
+    expect(ws.surfaceFor(owner)).toBeUndefined();
+    expect(query.columns).toEqual([]);
+  });
+
   /// #2470 review: a tab change that happened WHILE the workspace was
   /// unmounted (the palette's tab commands run from any home tab) must
   /// still hand the singleton over on remount.
