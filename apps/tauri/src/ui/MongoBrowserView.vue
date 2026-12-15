@@ -123,7 +123,9 @@ async function loadDatabases() {
   const id = selectedConnectionId.value;
   if (!id) return;
   const conn = connections.byId.get(id);
-  if (!conn || conn.driver !== "mongo") return;
+  // The extension variant's open driver id defeats literal narrowing —
+  // the `in` exclusion restores it (#2448).
+  if (!conn || "extensionId" in conn || conn.driver !== "mongo") return;
 
   /* The db switch supersedes any find in flight (#2249 review). */
   findGen++;

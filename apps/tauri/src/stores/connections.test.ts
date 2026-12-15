@@ -14,7 +14,22 @@ vi.mock("../api/connection", async (importOriginal) => {
     profilesBastionForm: vi.fn(async () => null),
     profilesDelete: vi.fn(async () => true),
     profilesList: vi.fn(async () => []),
+    profilesSetPassword: vi.fn(async () => {}),
     profilesUpsert: vi.fn(async () => {}),
+  };
+});
+vi.mock("../api/extensions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/extensions")>();
+  return {
+    ...actual,
+    extDriverStart: vi.fn(async () => ({
+      connectionId: "ch1",
+      sessionId: "s1",
+      wireId: 1,
+      extensionId: "queryahub.clickhouse-driver",
+      driverId: "clickhouse",
+    })),
+    extDriverStop: vi.fn(async () => {}),
   };
 });
 vi.mock("../api/mongo", () => ({ profilesConnectMongo: vi.fn() }));
@@ -44,6 +59,7 @@ import {
   profilesList,
   profilesUpsert,
 } from "../api/connection";
+import { extDriverStart, extDriverStop } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
 import { useShellNavStore } from "./shellNav";
@@ -1105,5 +1121,131 @@ describe("connections store — session-layer TLS re-carried (#2415)", () => {
     expect(profilesConnectMongo).toHaveBeenLastCalledWith(
       expect.objectContaining({ sslMode: "require" }),
     );
+  });
+});
+
+describe("connections store — extension-driver materialization (#2448)", () => {
+  const driverProfile: ConnectionProfile = {
+    id: "ch1",
+    driver: "clickhouse",
+    name: "analytics",
+    host: "click.example.com",
+    port: 8443,
+    username: "analytics",
+    database_name: "default",
+    extension_id: "queryahub.clickhouse-driver",
+    driver_options: '{"safeMode":true}',
+    folder_id: null,
+    sort_order: 0,
+    created_at: "0",
+    updated_at: "0",
+    read_only: false,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+  });
+
+  it("fromProfile materializes a saved driver connection", () => {
+    const conn = fromProfile(driverProfile);
+    expect(conn).toMatchObject({
+      id: "ch1",
+      driver: "clickhouse",
+      extensionId: "queryahub.clickhouse-driver",
+      name: "analytics",
+      host: "click.example.com",
+      port: 8443,
+      database: "default",
+      user: "analytics",
+      driverOptions: '{"safeMode":true}',
+      connected: false,
+    });
+  });
+
+  it("round-trips a driver profile through toProfile", () => {
+    const conn = fromProfile(driverProfile);
+    const back = toProfile(conn!);
+    expect(back).toMatchObject({
+      id: "ch1",
+      driver: "clickhouse",
+      extension_id: "queryahub.clickhouse-driver",
+      host: "click.example.com",
+      port: 8443,
+      username: "analytics",
+      database_name: "default",
+      // The options bag rides the round trip like connection_string
+      // (#2101) — a folder move must not drop safeMode.
+      driver_options: '{"safeMode":true}',
+      ssh_enabled: false,
+    });
+    // …and re-materializes into the same variant.
+    expect(fromProfile(back)).toMatchObject({
+      driver: "clickhouse",
+      extensionId: "queryahub.clickhouse-driver",
+      driverOptions: '{"safeMode":true}',
+    });
+  });
+
+  it("hydrate materializes the driver row into the sidebar", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    expect(store.items.map((c) => c.id)).toEqual(["ch1"]);
+    expect(store.byId.get("ch1")).toMatchObject({
+      driver: "clickhouse",
+      extensionId: "queryahub.clickhouse-driver",
+      host: "click.example.com",
+    });
+  });
+
+  it("ensureConnected reconnects a driver row through ext_driver_start", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.ensureConnected("ch1");
+    expect(extDriverStart).toHaveBeenCalledWith("ch1");
+    expect(store.byId.get("ch1")?.connected).toBe(true);
+    // A driver row has no ConnectionRegistry session — db_disconnect
+    // would miss NotFound on it.
+    expect(dbDisconnect).not.toHaveBeenCalled();
+  });
+
+  it("disconnect tears a driver row down through ext_driver_stop", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.ensureConnected("ch1");
+    await store.disconnect("ch1");
+    expect(extDriverStop).toHaveBeenCalledWith("ch1");
+    expect(dbDisconnect).not.toHaveBeenCalled();
+    expect(store.byId.get("ch1")?.connected).toBe(false);
+  });
+
+  it("connectExtensionDriver materializes the row for the sidebar", async () => {
+    vi.mocked(profilesUpsert).mockImplementation(async (p) => ({ ...p }));
+    const store = useConnectionsStore();
+    await store.connectExtensionDriver({
+      driverId: "clickhouse",
+      extensionId: "queryahub.clickhouse-driver",
+      name: "analytics",
+      host: "click.example.com",
+      port: 8443,
+      database: "default",
+      user: "analytics",
+      password: "secret",
+      safeMode: true,
+    });
+    const conn = store.items.find((c) => c.driver === "clickhouse");
+    expect(conn).toMatchObject({
+      extensionId: "queryahub.clickhouse-driver",
+      host: "click.example.com",
+      port: 8443,
+      database: "default",
+      user: "analytics",
+      driverOptions: '{"safeMode":true}',
+      connected: true,
+    });
+    expect(extDriverStart).toHaveBeenCalled();
   });
 });
