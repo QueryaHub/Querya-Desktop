@@ -250,7 +250,15 @@ fn spawn_extension(
     let _ = group;
     #[cfg(unix)]
     unsafe {
-        cmd.pre_exec(|| {
+        // #2537: the manifest's resource policy, ENFORCED — RLIMIT_NOFILE
+        // carries the declared fd budget (the parity default when the
+        // manifest declares none), RLIMIT_AS the declared memory ceiling.
+        // rlimits survive the fork, so under bwrap/sandbox-exec they bound
+        // the WRAPPED child too; on the direct path they bound the child
+        // itself. (Windows has no pre_exec — the env hint is its floor.)
+        let nofile = sandbox::fd_budget(spec);
+        let memory_bytes = spec.memory_mb.map(|mb| mb.saturating_mul(1024 * 1024));
+        cmd.pre_exec(move || {
             // Own group: kill(-pgid) reaches the grandchildren.
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
@@ -265,6 +273,22 @@ fn spawn_extension(
             #[cfg(target_os = "linux")]
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
                 return Err(std::io::Error::last_os_error());
+            }
+            let nofile_lim = libc::rlimit {
+                rlim_cur: nofile as libc::rlim_t,
+                rlim_max: nofile as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &nofile_lim) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if let Some(bytes) = memory_bytes {
+                let as_lim = libc::rlimit {
+                    rlim_cur: bytes as libc::rlim_t,
+                    rlim_max: bytes as libc::rlim_t,
+                };
+                if libc::setrlimit(libc::RLIMIT_AS, &as_lim) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -693,6 +717,16 @@ impl ExtensionHost {
             .filter(|secs| *secs > 0)
             .map(|secs| Duration::from_secs(secs.min(MAX_CALL_TIMEOUT_SECS) as u64))
             .unwrap_or(super::rpc::DEFAULT_TIMEOUT);
+        // #2537: the manifest's resource block — `memory_mb` /
+        // `max_open_files` are validated at install/scan; here they are
+        // ENFORCED (RLIMIT_AS / RLIMIT_NOFILE in the spawn's pre_exec, the
+        // declared fd budget in the env hint). Non-positive values are
+        // treated as undeclared, like the #2376 timeout clamp.
+        let resources = manifest
+            .as_ref()
+            .and_then(|(m, _)| m.sandbox.as_ref())
+            .and_then(|s| s.permissions.as_ref())
+            .and_then(|p| p.resources.as_ref());
         let spec = SandboxSpec {
             scratch,
             extension_root: manifest.as_ref().map(|(_, root)| root.clone()),
@@ -701,6 +735,19 @@ impl ExtensionHost {
                 .map(|(m, _)| m.id.clone())
                 .unwrap_or_else(|| session_id.clone()),
             network,
+            // #2537 review: clamp at the host exactly like the #2376
+            // timeout clamp — the manifest caps are enforced at
+            // install/scan, but a dev-catalog manifest never passes
+            // through them, and a hostile `memory_mb: 999999` must not
+            // hand the child an RLIMIT_AS of a year.
+            memory_mb: resources
+                .and_then(|r| r.memory_mb)
+                .filter(|mb| *mb > 0)
+                .map(|mb| mb.min(super::manifest::MAX_SANDBOX_MEMORY_MB)),
+            max_open_files: resources
+                .and_then(|r| r.max_open_files)
+                .filter(|f| *f > 0)
+                .map(|f| f.min(super::manifest::MAX_SANDBOX_MAX_OPEN_FILES)),
         };
 
         let mut child = match spawn_extension(&executable, &args, &spec, &group) {
@@ -735,9 +782,23 @@ impl ExtensionHost {
         // ext_host_stderr_tail), NOT the bounded ring: a chatty
         // extension evicts the ring, and the honesty signal must
         // survive the eviction.
-        let sandbox_note = (!network && !sandbox::wraps_launch()).then(|| {
-            String::from("querya: sandbox — network policy 'none' is not enforced (direct launch)")
-        });
+        let mut sandbox_notes: Vec<String> = Vec::new();
+        if !network && !sandbox::wraps_launch() {
+            sandbox_notes.push(String::from(
+                "querya: sandbox — network policy 'none' is not enforced (direct launch)",
+            ));
+        }
+        // #2537 review: windows has no pre_exec — EVERY child there gets
+        // no rlimit at all, so the note is unconditional on the platform
+        // (the env fd-hint is the floor whether or not the manifest
+        // declares anything). Unix applies the rlimits on BOTH the
+        // wrapped and the direct path — pre_exec runs in the spawn either
+        // way, and the note stays off.
+        #[cfg(windows)]
+        sandbox_notes.push(String::from(
+            "querya: sandbox — resource limits (memory_mb/max_open_files) are advisory on windows (env fd-hint only, no setrlimit)",
+        ));
+        let sandbox_note = (!sandbox_notes.is_empty()).then(|| sandbox_notes.join(" "));
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
 
