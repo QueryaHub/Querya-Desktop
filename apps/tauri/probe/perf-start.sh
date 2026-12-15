@@ -1,22 +1,46 @@
 #!/usr/bin/env bash
-# #2628 cold start — the release tauri binary, headful on the 120 Hz
-# display; stderr is the clock (src-tauri/src/perf.rs). The two clicks are
-# the dogfood first-run: select a saved row (first connect), then open its
-# tree (first tree load).
+# #2628 cold start + #2639 refresh-path matrix — the release tauri binary,
+# headful on the 120 Hz display; stderr is the clock (src-tauri/src/perf.rs)
+# and the page draws its own frame-time chart under QUERYA_PERF=1.
+#
+# Env knobs (the #2639 matrix):
+#   TAG                            — run label; names the shot + echoed line
+#   GDK_BACKEND                    — default x11 (XWayland). Empty/native =
+#                                    the webview's native Wayland path.
+#   WEBKIT_DISABLE_DMABUF_RENDERER — optional; unset lets main.rs's Hyprland
+#                                    workaround set it to 1.
+#   SHOTS                          — directory for the frame-time chart shot.
 #
 # GDK_BACKEND=x11 matters twice over: the native-Wayland window is invisible
 # to xdotool (XTEST clicks land on whatever X surface is under the pointer),
 # and the WebKitGTK Wayland path pins the webview at 60 Hz while the XWayland
-# path vsyncs at the panel's 120. Geometry from hyprctl is logical; the X
-# coordinate space is logical too, so the clicks use it directly. grim crops
-# in physical pixels (×4/3 on this 1.3333-scaled panel).
+# path vsyncs at the panel's 120 — which is why the clicks (first connect,
+# first tree) only run on the x11 backend. Geometry from hyprctl is logical;
+# the X coordinate space is logical too, so the clicks use it directly. grim
+# crops in physical pixels (×4/3 on this 1.3333-scaled panel).
 set -u
 BIN="${1:-/home/zhuchka/orca/workspaces/Querya-Desktop/hermit/apps/tauri/src-tauri/target/release/querya_desktop_tauri}"
+TAG="${TAG:-xwayland}"
 SHOTS="${SHOTS:-}"
 LOG="$(mktemp /tmp/perf-start-XXXX.log)"
+GDK_BACKEND="${GDK_BACKEND-x11}"
 
-pkill -x querya_desktop_tauri 2>/dev/null; sleep 0.5
-QUERYA_PERF=1 GDK_BACKEND=x11 "$BIN" >"$LOG" 2>&1 &
+# pkill matches comm, which the kernel truncates to 15 chars; and a new GTK
+# launch right behind a dying one aborts in gtk::rt::init, so wait the
+# teardown out before the next run (the #2639 matrix hits this every cell).
+pkill -x querya_desktop_ 2>/dev/null
+for _ in $(seq 1 20); do
+  ps -eo comm | grep -q '^querya_desktop' || break
+  sleep 0.5
+done
+# An exported-but-empty GDK_BACKEND= inherits into the binary and gtk
+# rejects the empty backend name — drop it so "native Wayland" really means
+# "no GDK_BACKEND at all".
+[ -n "$GDK_BACKEND" ] || unset GDK_BACKEND
+env QUERYA_PERF=1 \
+  ${GDK_BACKEND:+GDK_BACKEND="$GDK_BACKEND"} \
+  ${WEBKIT_DISABLE_DMABUF_RENDERER:+WEBKIT_DISABLE_DMABUF_RENDERER="$WEBKIT_DISABLE_DMABUF_RENDERER"} \
+  "$BIN" >"$LOG" 2>&1 &
 PID=$!
 
 # Wait for the window, then read its (logical) geometry.
@@ -42,26 +66,32 @@ if [ -z "$GEO" ]; then
   echo "no window"; kill $PID 2>/dev/null; tail -5 "$LOG"; exit 1
 fi
 read -r WX WY WW WH <<<"$GEO"
-echo "window at $WX,$WY size ${WW}x${WH}"
+echo "[$TAG] window at $WX,$WY size ${WW}x${WH}"
 # The frontend's own 5 s frame recorder (QUERYA_PERF=1) needs the page up.
 sleep 4
-# Click-to-focus: the webview swallows the first click that focuses it, so
-# a title-bar click lands first and the real clicks below act.
-xdotool mousemove $((WX + 500)) $((WY + 20)) click 1 2>/dev/null
-sleep 0.8
-# First saved row (postgres) — the select/connect click; then its chevron
-# (tree expand = first tree load). Row band ≈ y+154 logical in the sidebar.
-xdotool mousemove $((WX + 150)) $((WY + 154)) click 1 2>/dev/null
-sleep 2.5
-xdotool mousemove $((WX + 19)) $((WY + 154)) click 1 2>/dev/null
-sleep 3
+if [ "${GDK_BACKEND:-}" = "x11" ]; then
+  # Click-to-focus: the webview swallows the first click that focuses it, so
+  # a title-bar click lands first and the real clicks below act.
+  xdotool mousemove $((WX + 500)) $((WY + 20)) click 1 2>/dev/null
+  sleep 0.8
+  # First saved row (postgres) — the select/connect click; then its chevron
+  # (tree expand = first tree load). Row band ≈ y+154 logical in the sidebar.
+  xdotool mousemove $((WX + 150)) $((WY + 154)) click 1 2>/dev/null
+  sleep 2.5
+  xdotool mousemove $((WX + 19)) $((WY + 154)) click 1 2>/dev/null
+  sleep 3
+fi
+# Let the recorder's chart land in the page before the screenshot.
+sleep 2
 if [ -n "$SHOTS" ]; then
   mkdir -p "$SHOTS"
-  grim -g "$((WX * 4 / 3)),$((WY * 4 / 3)) $((WW * 4 / 3))x$((WH * 4 / 3))" \
-    "$SHOTS/11-webkitgtk-dogfood-tree.png" 2>/dev/null \
-    || grim "$SHOTS/11-webkitgtk-dogfood-tree.png" 2>/dev/null
+  # A margin around the window: the frame-chart overlay hugs the page's top
+  # edge and a zero-margin crop clips its stats line.
+  grim -g "$((WX * 4 / 3 - 12)),$((WY * 4 / 3 - 12)) $((WW * 4 / 3 + 24))x$((WH * 4 / 3 + 24))" \
+    "$SHOTS/perf-2639-${TAG}.png" 2>/dev/null \
+    || grim "$SHOTS/perf-2639-${TAG}.png" 2>/dev/null
 fi
 kill $PID 2>/dev/null
 wait $PID 2>/dev/null
-grep '^\[perf\]' "$LOG" | tee /tmp/perf-start-marks.txt
-echo "log: $LOG"
+grep '^\[perf\]' "$LOG" | sed "s/^/[$TAG] /" | tee -a /tmp/perf-2639-marks.txt
+echo "[$TAG] log: $LOG"
