@@ -156,6 +156,20 @@ function startRename(folderId: string) {
   });
 }
 
+/** The rename draft's Enter/Escape — an IME confirming or cancelling
+ * composition fires keydown too; `isComposing` keeps those out of the
+ * commit/cancel decision. */
+function onRenameKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    commitRename();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    cancelRename();
+  }
+}
+
 /** #2075: rename() throws on a duplicate name — the status bar carries
  * the same error path the store's persist failures use; an empty draft
  * is the store's silent no-op, the row just closes. */
@@ -615,7 +629,9 @@ onUnmounted(() => {
         Drop here to take it out of the folder
       </div>
 
-      <div class="body" @drop="onListDrop">
+      <!-- HTML5 drops only fire where the dragover was canceled — the
+       * prevent on .body is what makes the list itself a drop target. -->
+      <div class="body" @dragover.prevent @drop.prevent="onListDrop">
         <!-- Flutter _EmptyState (connections_panel_sidebar.dart:32-67) — card:
          * Padding(h12,v14), muted@0.25 fill, radius 8, 1px border@0.20; Row of
          * 16px info_outline_rounded (mutedForeground) + Gap(10) + message at
@@ -690,8 +706,7 @@ onUnmounted(() => {
                 data-testid="folder-rename-input"
                 aria-label="Folder name"
                 maxlength="64"
-                @keydown.enter.prevent="commitRename"
-                @keydown.esc.prevent="cancelRename"
+                @keydown="onRenameKey"
                 @blur="commitRename"
                 @click.stop
               />

@@ -222,6 +222,16 @@ describe("ConnectionsPanel — drag & drop into folders (#2075)", () => {
       document.body.querySelector('[data-testid="drop-out-slot"]'),
     ).toBeNull();
   });
+
+  it("dropping on the empty list background takes it out (review: .body needs a canceled dragover)", async () => {
+    const { wrapper, connections } = await panelWithFolder("f1");
+    await wrapper.get(".conn-row").trigger("dragstart");
+    const body = wrapper.get(".body");
+    await body.trigger("dragover");
+    await body.trigger("drop");
+    await flushPromises();
+    expect(connections.items[0].folderId).toBeNull();
+  });
 });
 
 describe("ConnectionsPanel — folder rename (#2075)", () => {
@@ -268,6 +278,22 @@ describe("ConnectionsPanel — folder rename (#2075)", () => {
     await input.trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(foldersStore.folders[0].name).toBe("Prod");
+  });
+
+  it("an IME composition's Enter/Escape neither commits nor cancels", async () => {
+    const { wrapper, foldersStore } = await panelWithFolder();
+    await openFolderMenu(wrapper);
+    ctxButton("rename-folder")?.click();
+    await flushPromises();
+    const input = wrapper.get('[data-testid="folder-rename-input"]');
+    await input.setValue("Журнал");
+    // The composing IME confirms with Enter — the draft must survive it.
+    await input.trigger("keydown", { key: "Enter", isComposing: true });
+    await flushPromises();
+    expect(foldersStore.folders[0].name).toBe("Prod");
+    expect(
+      document.body.querySelector('[data-testid="folder-rename-input"]'),
+    ).toBeTruthy();
   });
 
   it("Escape cancels without writing", async () => {
