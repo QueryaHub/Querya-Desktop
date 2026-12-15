@@ -24,6 +24,9 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
   const text = ref("");
   const showBar = ref(false);
   const filteredRows = shallowRef<string[][]>([]);
+  /** The matched indices into `displayRows` when a filter is active — the
+   * grid composes sort index → filter index → buffer row through it. */
+  const filteredIndices = shallowRef<number[] | null>(null);
 
   const query = useQueryResultStore();
   const staging = useGridStagingStore();
@@ -66,12 +69,14 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     filteredRows.value = isFilteredResult
       ? indices.map((i) => rowsNow[i]!)
       : rowsNow;
+    filteredIndices.value = isFilteredResult ? indices : null;
   }
 
   function recomputeSync() {
     const rowsNow = displayRows.value;
     if (text.value.trim() === "") {
       filteredRows.value = rowsNow;
+      filteredIndices.value = null;
       return;
     }
     applyIndices(
@@ -90,6 +95,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     const rowsNow = displayRows.value;
     if (text.value.trim() === "") {
       filteredRows.value = rowsNow;
+      filteredIndices.value = null;
       return;
     }
     if (rowsNow.length < kFilterWorkerThreshold) {
@@ -115,6 +121,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     const rowsNow = displayRows.value;
     if (text.value.trim() === "") {
       filteredRows.value = rowsNow;
+      filteredIndices.value = null;
       return;
     }
     const mySeq = ++seq;
@@ -136,6 +143,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     seq++;
     text.value = "";
     filteredRows.value = displayRows.value;
+    filteredIndices.value = null;
   }
 
   function closeBar() {
@@ -147,6 +155,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     text,
     showBar,
     filteredRows,
+    filteredIndices,
     displayRows,
     totalRowCount,
     isFiltered,
