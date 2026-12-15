@@ -402,6 +402,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       // #2540: a tunnel that died mid-session un-marks the row and its
       // relay/session error replaces the opaque driver failure.
       const death = await connections.surfaceTunnelDeath(id);
+      // The liveness await can be superseded — a newer run owns the
+      // store now (the #2033 generation rule; the finally's isCurrent
+      // guard tolerates this early return).
+      if (!isCurrent(gen)) return;
       error.value = error.value ?? (death ?? msg);
       status.setError(error.value);
     } finally {
