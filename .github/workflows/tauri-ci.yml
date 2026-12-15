@@ -83,6 +83,43 @@ jobs:
             exit 1
           fi
 
+  tauri-version-parity:
+    name: Tauri Rust↔npm version parity (#2569)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare tauri crates (Cargo.lock) with @tauri-apps/* (pnpm-lock.yaml)
+        # The Tauri CLI compares major.minor of Rust crates against the npm
+        # packages only at `tauri build` — the most expensive, last CI stage
+        # (the #2557 lock-only cargo update failed both packaging jobs there;
+        # #2561 fixed the mismatch, not the gate). Fail early in the check
+        # stage instead: every pair below must agree on major.minor.
+        working-directory: ${{ github.workspace }}
+        run: |
+          fail=0
+          check_pair() {
+            crate="$1"; pkg="$2"
+            rust_ver="$(awk -v n="$crate" '$1 == "name" && $3 == "\"" n "\"" { f=1; next } f && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' apps/tauri/src-tauri/Cargo.lock)"
+            npm_ver="$(grep -m1 -A2 -F "'$pkg':" apps/tauri/pnpm-lock.yaml | grep -m1 'version:' | awk '{ print $2 }')"
+            if [ -z "$rust_ver" ] || [ -z "$npm_ver" ]; then
+              echo "::error::Tauri parity: could not extract versions — $crate='$rust_ver', $pkg='$npm_ver'."
+              fail=1
+              return
+            fi
+            if [ "${rust_ver%.*}" != "${npm_ver%.*}" ]; then
+              echo "::error::Tauri version mismatch: $crate (Cargo.lock $rust_ver) ≠ $pkg (pnpm-lock $npm_ver). The Tauri CLI compares major.minor at \`tauri build\` — bump the npm side (pnpm update $pkg) alongside the Rust bump, or pin the crate back."
+              fail=1
+            else
+              echo "OK: $crate $rust_ver ↔ $pkg $npm_ver"
+            fi
+          }
+          check_pair tauri '@tauri-apps/api'
+          check_pair tauri-plugin-dialog '@tauri-apps/plugin-dialog'
+          check_pair tauri-plugin-opener '@tauri-apps/plugin-opener'
+          exit $fail
+
   frontend:
     name: Frontend (typecheck + build)
     runs-on: ubuntu-latest
