@@ -24,12 +24,13 @@ const PLAN: StagingPreview = {
 const applyRequests: Partial<StagingApplyRequest>[] = [];
 let applyFails = false;
 let previewFails = false;
+let applyRows = 1;
 
 vi.mock("../api/staging", () => ({
   dbApplyStaging: vi.fn(async (req: StagingApplyRequest) => {
     applyRequests.push(req);
     if (applyFails) throw new Error("apply exploded");
-    return { statementsApplied: 1 };
+    return { statementsApplied: 1, rowsAffected: applyRows };
   }),
   dbPreviewStaging: vi.fn(async () => {
     if (previewFails) throw new Error("preview exploded");
@@ -118,6 +119,7 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     applyRequests.length = 0;
     applyFails = false;
     previewFails = false;
+    applyRows = 1;
   });
 
   function dirtyStore() {
@@ -192,6 +194,19 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     await dlg.confirm(`UPDATE "users" SET "name" = 'B' WHERE "id" = 1`);
     expect(await p).toBe(1);
     expect(store.appliedCount).toBe(1); // success — the reload signal fires
+  });
+
+  it("a 0-row match keeps the buffer and reports (#2545)", async () => {
+    applyRows = 0;
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    await dlg.confirm(`UPDATE "users" SET "name" = 'B' WHERE "id" = 1`);
+    expect(dlg.request?.error).toContain("No rows matched");
+    expect(store.isDirty).toBe(true); // the edits survive, buffer NOT wiped
+    dlg.settle(false);
+    expect(await p).toBeNull();
   });
 
   it("an emptied script reports without applying", async () => {

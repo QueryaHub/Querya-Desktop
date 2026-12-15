@@ -24,6 +24,8 @@ export type StagingApplyRequest = {
 
 export type ApplyResult = {
   statementsApplied: number;
+  /** Summed rowcounts (#2545) — 0 means every WHERE matched nothing. */
+  rowsAffected: number;
 };
 
 /** One generated statement of a preview plan (#2087). */
