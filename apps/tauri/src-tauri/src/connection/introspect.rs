@@ -1,5 +1,6 @@
 //! Schema introspection DTOs shared across drivers (SQLite first).
 
+use super::object_tree::SqlObjectKind;
 use serde::{Deserialize, Serialize};
 
 /// Catalog object shown in the object tree.
@@ -32,6 +33,25 @@ pub struct ColumnMeta {
     pub primary_key_position: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
+}
+
+/// #2100 — one relation's row count in the QuickSwitcher's batch.
+/// `database`/`schema`/`name`/`kind` mirror the tree node's identity
+/// segments, so the switcher keys a count to its row without parsing the
+/// node id. `row_count: None` = the server carries no estimate (an
+/// unanalyzed PG relation, a MySQL view); SQLite counts exactly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct RelationRowCount {
+    /// The PG database a db-scoped tree's relation lives in; `None` for
+    /// the flat sqlite/mysql trees (mysql's `schema` already IS the
+    /// database).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    pub schema: String,
+    pub name: String,
+    pub kind: SqlObjectKind,
+    pub row_count: Option<i64>,
 }
 
 /// Full table/view describe payload.

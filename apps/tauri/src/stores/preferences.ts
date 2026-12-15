@@ -21,6 +21,11 @@ export type PrefsState = {
   /** Percent — default 100. Presets or 1% fine values (75–200). */
   uiScale: number;
   animateThemeChanges: boolean;
+  /** #2100: the welcome tour's seen flag — the first-run auto-open
+   * (App.vue) fires until the tour closes once. Flutter
+   * `has_completed_welcome_tour` parity (LocalDb app setting → the
+   * localStorage preference store, like every other Tauri preference). */
+  hasCompletedWelcomeTour: boolean;
 };
 
 const defaults: PrefsState = {
@@ -37,6 +42,7 @@ const defaults: PrefsState = {
   mcpSharedIds: [],
   uiScale: 100,
   animateThemeChanges: true,
+  hasCompletedWelcomeTour: false,
 };
 
 const SCALE_PRESETS = [75, 85, 90, 100, 110, 125, 150, 175, 200] as const;
