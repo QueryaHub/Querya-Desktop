@@ -253,10 +253,10 @@ function refreshTheme() {
 
 /* #2084: Ctrl/Cmd+F toggles the quick filter bar (Flutter results_tab's
    SingleActivator parity). Only while the grid is on screen — the
-   ConnectionsPanel / tree-search Ctrl+F owners run their own listeners.
-   defaultPrevented + text-target gates mirror TreeSearchInput/ConnectionsPanel
+   ConnectionsPanel's Ctrl+F owner runs its own listener.
+   defaultPrevented + text-target gates mirror ConnectionsPanel
    (#2063 review): on TableObjectView one Ctrl+F must not fire both the grid
-   and the tree search, and a focused text input keeps its own find. */
+   and the sidebar filter, and a focused text input keeps its own find. */
 function onKeydown(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
   if (!showToolbar.value) return;

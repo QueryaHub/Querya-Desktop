@@ -500,11 +500,8 @@ function onCtxSelect(id: string) {
 }
 
 /** Ctrl/Cmd+F — Flutter binds it to the connection filter via CallbackShortcuts
- * (connections_panel.dart:1128-1135). Complementary with TreeSearchInput's
- * Ctrl+F (audit C52): an object-tree search wins while one of its inputs is
- * on screen (its own window listener then takes the key); otherwise the panel
- * filter takes it. Capture phase runs before TreeSearchInput's bubble-phase
- * listener regardless of mount order (#2063). */
+ * (connections_panel.dart:1128-1135). The object-tree search was removed
+ * (#2619 re-scope) — this panel filter is the only Ctrl+F owner left. */
 function onFindHotkey(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
   if (e.defaultPrevented) return;
@@ -520,17 +517,6 @@ function onFindHotkey(e: KeyboardEvent) {
   ) {
     return;
   }
-  const treeSearches = panelEl.value
-    ? Array.from(
-        panelEl.value.querySelectorAll<HTMLElement>(
-          '[data-testid="tree-search"]',
-        ),
-      )
-    : [];
-  const treeTakes =
-    shell.sidebarOpen &&
-    treeSearches.some((el) => el.getClientRects().length > 0);
-  if (treeTakes) return; // TreeSearchInput's window listener focuses its input.
   e.preventDefault();
   e.stopPropagation();
   filterInput.value?.focus();

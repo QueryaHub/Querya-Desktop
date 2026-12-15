@@ -1,5 +1,5 @@
 //! #2541: the grid's window-level Ctrl/Cmd+F honours the defaultPrevented
-//! and text-target gates that TreeSearchInput / ConnectionsPanel carry
+//! and text-target gates that ConnectionsPanel carries
 //! (#2063 review) — on TableObjectView one Ctrl+F must not fire both the
 //! quick filter and the tree search.
 import { createPinia, setActivePinia } from "pinia";
@@ -85,9 +85,9 @@ describe("ResultGrid Ctrl+F hotkey gates (#2541)", () => {
     expect(filter.showBar).toBe(true);
   });
 
-  it("an earlier listener (tree search) claiming the key stops the grid", () => {
+  it("an earlier listener (sidebar filter) claiming the key stops the grid", () => {
     const filter = mountGrid();
-    // Simulate the tree-search listener that ran first: it preventDefaults
+    // Simulate the sidebar's listener that ran first: it preventDefaults
     // the key in capture phase, so the grid's bubble listener sees it
     // already prevented (dispatch from a child so capture precedes bubble).
     const host = document.createElement("div");
