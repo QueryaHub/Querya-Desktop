@@ -49,6 +49,9 @@ export type ResultDataEditorProps = {
   onCellEdited?: (row: number, col: number, value: string) => void;
   /** Fired when the user activates a row (click). */
   onRowActivated?: (row: number) => void;
+  /** #2086: the cell inspector opens on cell activation (Space / Enter /
+   * double click) — Flutter `grid_view_builder` Space/Ctrl+I parity. */
+  onCellInspect?: (row: number, col: number) => void;
   /** #2083: the selected rect's cell texts (row-major), feeding the
    * calc-bar footer — Flutter `onSelectionValuesChanged` parity. */
   onSelectionValuesChanged?: (values: string[]) => void;
@@ -124,6 +127,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     rowStatus,
     onCellEdited,
     onRowActivated,
+    onCellInspect,
     onSelectionValuesChanged,
     sortColumn = null,
     sortOrder = null,
@@ -174,6 +178,9 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   );
   const selectionRef = useRef(gridSelection);
   selectionRef.current = gridSelection;
+
+  const cellInspectRef = useRef(onCellInspect);
+  cellInspectRef.current = onCellInspect;
 
   // #2083: selection-value extraction reads the live row buffer and the
   // parent callback through refs, so `handleGridSelectionChange` stays
@@ -523,6 +530,10 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     drawHeader: drawHeaderDeco,
     onCellEdited: editable ? handleCellEdited : undefined,
     onCellClicked: handleCellClicked,
+    onCellActivated: (cell: Item) => {
+      const [col, row] = cell;
+      cellInspectRef.current?.(row, col);
+    },
     onGridSelectionChange: handleGridSelectionChange,
     gridSelection,
     onColumnResize: handleColumnResize,
