@@ -215,6 +215,44 @@ describe("connections store — SSH reconnect (#2029)", () => {
     expect(store.byId.get("pg1")?.connected).toBe(false);
   });
 
+  /* #2462: a disconnect must clear the dead session's surfaces — the
+     status bar stops claiming a live name (the dot goes dark) and the
+     object selection + query result go with it. */
+  it("disconnect clears the status name, object selection and result (#2462)", async () => {
+    const store = useConnectionsStore();
+    const status = useShellStatusStore();
+    const nav = useShellNavStore();
+    const query = useQueryResultStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    // A result and an open table object belong to the live session.
+    await query.run("SELECT 1");
+    nav.selectObject({
+      connectionId: "pg1",
+      name: "customers",
+      kind: "table",
+      objectId: "customers",
+    });
+    expect(status.connectionName).toBe("prod");
+
+    await store.disconnect("pg1");
+
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(status.connectionName).toBeNull();
+    expect(status.statusMessage).toContain("Disconnected");
+    // The row stays SELECTED — the reconnect-on-click paths need it.
+    expect(nav.selectedConnectionId).toBe("pg1");
+    expect(nav.selectedObject).toBeNull();
+    expect(query.columns).toEqual([]);
+    expect(query.rows).toEqual([]);
+  });
+
   it("keeps the disconnect error visible (#2129)", async () => {
     const store = useConnectionsStore();
     await store.connectPostgres({
