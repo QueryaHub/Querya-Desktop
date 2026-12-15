@@ -1,7 +1,9 @@
 //! sqlparser-rs query guards (Flutter MCP / table-browser parity).
 //!
 //! Product rules for `db_execute_query`:
-//! 1. Exactly one statement per call (trailing `;` / comments OK).
+//! 1. Exactly one statement per call (trailing `;` / comments OK) — the
+//!    editor's script path uses the relaxed [`assert_statements_allowed`]
+//!    instead (#2077).
 //! 2. Dangerous DML/DDL (DROP / TRUNCATE / unconditional DELETE|UPDATE)
 //!    requires an explicit `confirmed` flag from the UI (#1885).
 
@@ -135,6 +137,41 @@ pub fn assert_query_allowed(
     }
     if let Some((kind, message)) = classify_dangerous(&stmt) {
         return Err(ConnectionError::needs_confirmation(kind, message));
+    }
+    Ok(())
+}
+
+/// Relaxed gate for the editor's execute path (#2077): a script mode sends
+/// whatever the editor's splitter produced, so n ≥ 1 statements parse here
+/// and EVERY statement gets the destructive check — the `MultiStatement`
+/// rejection stays with the strict [`assert_query_allowed`] (MCP's
+/// single-statement contract is untouched).
+pub fn assert_statements_allowed(
+    sql: &str,
+    driver: DriverKind,
+    confirmed: bool,
+) -> ConnectionResult<()> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err(empty_err());
+    }
+    let statements = parse_statements(trimmed, driver.clone())?;
+    if statements.is_empty() {
+        // Comments-only text parses to nothing — the empty-query rule.
+        return Err(empty_err());
+    }
+    // The hot path — one statement — rides the cached strict gate, so the
+    // editor's common execute pays no extra parse.
+    if statements.len() == 1 {
+        return assert_query_allowed(sql, driver.clone(), confirmed);
+    }
+    if confirmed {
+        return Ok(());
+    }
+    for stmt in &statements {
+        if let Some((kind, message)) = classify_dangerous(stmt) {
+            return Err(ConnectionError::needs_confirmation(kind, message));
+        }
     }
     Ok(())
 }
@@ -696,6 +733,73 @@ mod tests {
         );
         block_rule(
             "SELECT 'a\\'; DELETE FROM users; --'",
+            DriverKind::Sqlite,
+            SqlGuardRule::MultiStatement,
+        );
+    }
+
+    /* #2077: the relaxed editor gate — scripts parse, every statement gets
+    the destructive check, and the strict single-statement contract
+    (assert_query_allowed) is untouched. */
+    #[test]
+    fn statements_gate_allows_scripts() {
+        assert_statements_allowed("SELECT 1; SELECT 2", DriverKind::Postgres, false).unwrap();
+        assert_statements_allowed(
+            "SELECT 1;\nINSERT INTO t VALUES (1);\nSELECT 2;",
+            DriverKind::Sqlite,
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn statements_gate_checks_every_statement() {
+        // The dangerous statement is the SECOND one — the gate must not
+        // stop at the first.
+        let err = assert_statements_allowed("SELECT 1; DROP TABLE t", DriverKind::Postgres, false)
+            .expect_err("expected confirm");
+        match err {
+            ConnectionError::NeedsConfirmation { kind, .. } => {
+                assert_eq!(kind, DangerousSqlKind::Drop)
+            }
+            other => panic!("expected NeedsConfirmation, got {other:?}"),
+        }
+        assert_statements_allowed("SELECT 1; DROP TABLE t", DriverKind::Postgres, true).unwrap();
+    }
+
+    #[test]
+    fn statements_gate_rejects_empty_and_comment_only() {
+        for sql in ["", "   ", "-- only a comment", "/* block */"] {
+            let err = assert_statements_allowed(sql, DriverKind::Sqlite, false)
+                .expect_err("expected empty");
+            match err {
+                ConnectionError::SqlGuard {
+                    rule: SqlGuardRule::Empty,
+                    ..
+                } => {}
+                other => panic!("expected Empty guard, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn statements_gate_single_statement_matches_strict() {
+        // Single-statement behaviour is unchanged (done-when 3).
+        assert_statements_allowed("SELECT 1", DriverKind::Sqlite, false).unwrap();
+        assert_statements_allowed("SELECT * FROM t; -- done", DriverKind::Postgres, false).unwrap();
+        let err = assert_statements_allowed("DELETE FROM t", DriverKind::Sqlite, false)
+            .expect_err("expected confirm");
+        assert!(matches!(
+            err,
+            ConnectionError::NeedsConfirmation {
+                kind: DangerousSqlKind::UnconditionalDelete,
+                ..
+            }
+        ));
+        // The strict gate still rejects the multi text — its callers
+        // (MCP) keep the single-statement contract.
+        block_rule(
+            "SELECT 1; SELECT 2",
             DriverKind::Sqlite,
             SqlGuardRule::MultiStatement,
         );
