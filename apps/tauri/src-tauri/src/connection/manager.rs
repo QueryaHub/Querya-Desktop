@@ -718,12 +718,28 @@ impl ConnectionRegistry {
                         mysql.clone_handle(),
                     )))
                 }
-                DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-                    driver: DriverKind::Redis,
-                }),
-                DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-                    driver: DriverKind::Mongo,
-                }),
+                DriverKind::Redis => {
+                    let redis = session
+                        .as_any()
+                        .downcast_ref::<RedisSession>()
+                        .ok_or(ConnectionError::UnsupportedDriver {
+                            driver: DriverKind::Redis,
+                        })?;
+                    Ok(Arc::new(super::redis_object_tree::RedisObjectTree::new(
+                        redis.clone_handle(),
+                    )))
+                }
+                DriverKind::Mongo => {
+                    let mongo = session
+                        .as_any()
+                        .downcast_ref::<MongoSession>()
+                        .ok_or(ConnectionError::UnsupportedDriver {
+                            driver: DriverKind::Mongo,
+                        })?;
+                    Ok(Arc::new(super::mongo_object_tree::MongoObjectTree::new(
+                        mongo.clone_handle(),
+                    )))
+                }
                 // Extension drivers have no object-tree provider yet — the
                 // tree wiring for driver connections is a filed follow-up
                 // (#2375 surface tail).

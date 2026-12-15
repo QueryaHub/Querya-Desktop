@@ -63,6 +63,9 @@
   --q-space-2: 0.5rem;
   --q-space-3: 0.75rem;
   --q-space-4: 1rem;
+  /* 24px closes the 4/8/12/16/24 scale (#2626 token part, pulled forward
+     via #2629 — dialog/overlay padding had no in-scale value). */
+  --q-space-6: 1.5rem;
   --q-space-8: 2rem;
   /* Chart palette — QueryaColors.chart1..5 (querya_theme.dart:75-79); the
      same five hexes in both themes, so one definition covers light + dark

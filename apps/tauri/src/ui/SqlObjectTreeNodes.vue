@@ -35,7 +35,45 @@ const tree = useObjectTreeStore();
 const conns = useConnectionsStore();
 
 const showAll = ref(false);
-const capped = computed(() => capNodes(props.nodes, showAll.value));
+
+/* #2624 (Жучка): a beautiful tree shows ONLY non-empty nodes — a group
+ * whose children loaded empty hides entirely (its row vanishes once the
+ * emptiness is proven), and the database/schema level is the single
+ * exception that keeps one muted hint instead. Consistent with the
+ * redis active-only wire filter: empty renders nowhere. */
+function provenEmpty(node: TreeUiNode): boolean {
+  const kids = node.children;
+  return (
+    node.expandable &&
+    kids.s === "loaded" &&
+    kids.items.length === 0 &&
+    node.kind !== "database" &&
+    node.kind !== "schema"
+  );
+}
+
+/** The kids that survive the empty-group filter — one predicate for the
+ * mount cap and for the empty-hint rule below. */
+function visibleKids(node: TreeUiNode): TreeUiNode[] {
+  return node.children.s === "loaded"
+    ? node.children.items.filter((c) => !provenEmpty(c))
+    : [];
+}
+
+function showsEmptyHint(node: TreeUiNode): boolean {
+  return (
+    (node.kind === "database" || node.kind === "schema") &&
+    node.children.s === "loaded" &&
+    visibleKids(node).length === 0
+  );
+}
+
+const capped = computed(() =>
+  capNodes(
+    props.nodes.filter((n) => !provenEmpty(n)),
+    showAll.value,
+  ),
+);
 const hiddenCount = computed(() =>
   capped.value.hidden > 0 ? capped.value.hidden : 0,
 );
@@ -328,6 +366,9 @@ function settleKids(html: HTMLElement, done: () => void) {
         <!-- Tooltip when the label is long enough to truncate
              (querya_connection_tree_row.dart:30,40 — _tooltipMinLength 28). -->
         <span class="name" :title="node.name.length >= 28 ? node.name : undefined">{{ node.name }}</span>
+        <!-- #2624 — the driver's metadata badge (key type, doc count,
+             key count): data on the node, never a per-driver row fork. -->
+        <span v-if="node.badge" class="badge">{{ node.badge }}</span>
       </button>
       <!-- #2109 — Flutter's _PgDbToolRow trails a muted expandClosed
            chevron (connections_panel_pg_tree.dart:248-253): decorative —
@@ -365,7 +406,11 @@ function settleKids(html: HTMLElement, done: () => void) {
           </QueryaButton>
         </li>
         <SqlObjectTreeNodes
-          v-else-if="node.children.s === 'loaded' && node.children.items.length"
+          v-else-if="
+            node.children.s === 'loaded' &&
+            visibleKids(node).length &&
+            !showsEmptyHint(node)
+          "
           :nodes="node.children.items"
           :connection-id="connectionId"
           :selected-object="selectedObject"
@@ -373,8 +418,15 @@ function settleKids(html: HTMLElement, done: () => void) {
           @toggle="(n, e) => emit('toggle', n, e)"
           @select-relation="(n) => emit('selectRelation', n)"
         />
-        <li v-else-if="node.children.s === 'loaded'" class="empty-db-row">
-          Database is empty
+        <!-- #2624 (Жучка): ONE muted hint, database/schema level only,
+             and only when the whole thing is empty — every other empty
+             group hid entirely above. -->
+        <li
+          v-else-if="showsEmptyHint(node)"
+          class="empty-db-row"
+          data-testid="tree-empty-hint"
+        >
+          {{ node.kind === "schema" ? "Schema is empty" : "Database is empty" }}
         </li>
       </ul>
     </Transition>
@@ -581,6 +633,16 @@ function settleKids(html: HTMLElement, done: () => void) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* #2624 — the driver metadata badge (key type, doc count): muted,
+ * tabular, never wrapping — the name keeps the ellipsis priority. */
+.badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted-foreground);
   white-space: nowrap;
 }
 

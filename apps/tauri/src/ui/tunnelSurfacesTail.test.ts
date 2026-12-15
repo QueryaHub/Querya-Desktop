@@ -15,7 +15,7 @@ import {
   dbPostgresObjectDetail,
 } from "../api/connection";
 import { dbExecuteQuery } from "../api/query";
-import { redisKeyspace } from "../api/redis";
+import { dbListChildren } from "../api/connection";
 import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
@@ -66,6 +66,7 @@ vi.mock("../api/connection", async (importOriginal) => ({
   dbObjectDdl: vi.fn(),
   dbErdSchema: vi.fn(),
   dbPostgresObjectDetail: vi.fn(),
+  dbListChildren: vi.fn(),
 }));
 vi.mock("../api/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/query")>()),
@@ -275,7 +276,9 @@ describe("ConnectionRow tunnel-death surfacing (#2587)", () => {
      * one under test (the RedisCliConsole.test.ts spyOn precedent); the
      * un-mark invariant is asserted on the row either way. */
     vi.spyOn(useConnectionsStore(), "ensureConnected").mockResolvedValue(null);
-    vi.mocked(redisKeyspace).mockRejectedValue(new Error("channel closed"));
+    // #2624 — the redis branch loads through the universal tree now:
+    // the dead-tunnel surfacing rides the tree's error lane.
+    vi.mocked(dbListChildren).mockRejectedValue(new Error("channel closed"));
     vi.mocked(sshTunnelList).mockResolvedValue([DEAD_TUNNEL as never]);
 
     const { default: ConnectionRow } = await import("./ConnectionRow.vue");

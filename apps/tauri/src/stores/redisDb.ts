@@ -1,5 +1,15 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { useObjectTreeStore } from "./objectTree";
+
+/** #2624 — the redis key-tree toolbar state (MATCH pattern, Flat/Tree
+ * mode, delimiter): the sidebar tree shapes its leaves from it and the
+ * browser toolbar edits it. */
+export type RedisTreeUi = {
+  pattern: string;
+  mode: "flat" | "tree";
+  delimiter: string;
+};
 
 /** The redis db the browser pane targets (#2270). The sidebar's db list
  * picks; RedisBrowserView reads — the same split Flutter's
@@ -11,8 +21,40 @@ import { ref } from "vue";
  * Per-connection: switching connections must not carry the previous
  * connection's db pick into the new one (the db indices are server-local,
  * like Flutter's per-connection workspace state). */
+
 export const useRedisDbStore = defineStore("redisDb", () => {
   const selected = ref(new Map<string, number>());
+
+  /* Per connection, like the db pick — a switch must not carry the
+   * previous connection's toolbar state into the new one. */
+  const ui = ref(new Map<string, RedisTreeUi>());
+
+  function uiFor(connectionId: string): RedisTreeUi {
+    let entry = ui.value.get(connectionId);
+    if (!entry) {
+      entry = { pattern: "*", mode: "flat", delimiter: ":" };
+      ui.value.set(connectionId, entry);
+    }
+    return entry;
+  }
+
+  /** A toolbar write re-shapes the sidebar tree from the cached raw
+   * rows — lazy store import keeps the redisDb↔objectTree cycle
+   * call-time (the shellNav↔queryResult pattern). */
+  function setPattern(connectionId: string, pattern: string) {
+    uiFor(connectionId).pattern = pattern;
+    useObjectTreeStore().reshapeRedis(connectionId);
+  }
+
+  function setMode(connectionId: string, mode: RedisTreeUi["mode"]) {
+    uiFor(connectionId).mode = mode;
+    useObjectTreeStore().reshapeRedis(connectionId);
+  }
+
+  function setDelimiter(connectionId: string, delimiter: string) {
+    uiFor(connectionId).delimiter = delimiter;
+    useObjectTreeStore().reshapeRedis(connectionId);
+  }
 
   function select(connectionId: string, db: number) {
     selected.value.set(connectionId, db);
@@ -26,7 +68,18 @@ export const useRedisDbStore = defineStore("redisDb", () => {
    * falls back to the profile db. */
   function clear(connectionId: string) {
     selected.value.delete(connectionId);
+    ui.value.delete(connectionId);
   }
 
-  return { selected, select, selectedDb, clear };
+  return {
+    selected,
+    ui,
+    select,
+    selectedDb,
+    clear,
+    uiFor,
+    setPattern,
+    setMode,
+    setDelimiter,
+  };
 });
