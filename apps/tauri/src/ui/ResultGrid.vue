@@ -147,8 +147,10 @@ function modelRow(gridRow: number): number {
   return filter.isFiltered && indices ? indices[display] ?? display : display;
 }
 
-function onCellEdited(row: number, col: number, value: string) {
-  staging.setCell(modelRow(row), col, value);
+function onCellEdited(row: number, col: number, value: string | null) {
+  // #2599: a null value is a cleared BooleanEmpty checkbox → NULL.
+  if (value === null) staging.setCellNull(modelRow(row), col);
+  else staging.setCell(modelRow(row), col, value);
 }
 
 function onCellClicked(row: number) {
