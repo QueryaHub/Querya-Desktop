@@ -119,13 +119,43 @@ describe("useSqlFileActions (#2079)", () => {
     expect(ws.isDirty(ws.activeId)).toBe(true);
   });
 
-  it("save is a no-op on the Welcome tab (no file identity)", async () => {
+  it("save is a no-op on an untouched Welcome tab", async () => {
     const ws = useWorkspaceStore();
-    ws.setSql(ws.activeId, "SELECT 9;\n");
     await useSqlFileActions().save();
     expect(invoke).not.toHaveBeenCalled();
     expect(pickSave).not.toHaveBeenCalled();
     expect(ws.tabs[0].title).toBe("Welcome");
+  });
+
+  it("a dirty Welcome buffer is saveable — the close guard's promise", async () => {
+    const ws = useWorkspaceStore();
+    ws.setSql(ws.activeId, "SELECT 9;\n"); // the welcome editor's buffer
+    vi.mocked(pickSave).mockResolvedValue("/tmp/note.sql");
+
+    await useSqlFileActions().save(); // no file → falls through to Save As
+
+    expect(pickSave).toHaveBeenCalled();
+    expect(ws.tabs[0].filePath).toBe("/tmp/note.sql");
+    expect(ws.isDirty(ws.activeId)).toBe(false);
+  });
+
+  it("a tab closed during the save dialog writes nothing", async () => {
+    const ws = useWorkspaceStore();
+    const tab = ws.addTab({ title: "doomed" });
+    ws.setSql(tab.id, "SELECT 6;\n");
+    let settleDialog: (p: string | null) => void = () => {};
+    vi.mocked(pickSave).mockReturnValue(
+      new Promise<string | null>((resolve) => {
+        settleDialog = resolve;
+      }),
+    );
+
+    const pending = useSqlFileActions().saveAs();
+    ws.closeTab(tab.id); // the tab dies while the dialog is open
+    settleDialog("/tmp/doomed.sql");
+    await pending;
+
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("a dirty file-backed tab goes through the shared close guard", async () => {
