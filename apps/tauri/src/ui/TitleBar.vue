@@ -10,7 +10,14 @@ import {
 } from "./platform";
 import { useQueryaMotion } from "../motion";
 import { useShellStore } from "../stores/shell";
+import { useShellNavStore } from "../stores/shellNav";
+import { useConnectionsStore } from "../stores/connections";
+import {
+  environmentChromeTint,
+  type ConnectionEnvironment,
+} from "../api/environment";
 import TitleBarMenus from "./TitleBarMenus.vue";
+import EnvironmentBadge from "./EnvironmentBadge.vue";
 import { QueryaIcon } from "./icons";
 
 const props = withDefaults(
@@ -28,12 +35,39 @@ const emit = defineEmits<{
   openTour: [];
   openAbout: [];
   checkUpdates: [];
+  /** #2105: the Connection menu rides through — the app owns the dialog
+   * opens, the environment tag write and the disconnect. */
+  newConnection: [];
+  newConnectionFromUrl: [];
+  setEnvironment: [environment: ConnectionEnvironment | null];
+  disconnect: [];
 }>();
 
 const motion = useQueryaMotion();
 const shell = useShellStore();
+const nav = useShellNavStore();
+const connections = useConnectionsStore();
 const platform = ref<QueryaPlatform>(detectPlatformFromUa());
 const maximized = ref(false);
+
+/** #2105: the selected connection's environment tag — the badge and the
+ * chrome tint read it (the Flutter `activeConnection?.environment`
+ * parity, querya_window_title_bar.dart:117). */
+const activeEnvironment = computed(() => {
+  const id = nav.selectedConnectionId;
+  return id ? (connections.byId.get(id)?.environment ?? null) : null;
+});
+
+/** #2105: the chrome tint — production blends its accent @0.2 into the
+ * glass base, staging @0.1 (the `environmentChromeColor` parity);
+ * development and untagged keep the bar as-is. */
+const tintStyle = computed(() => {
+  const tint = environmentChromeTint(
+    activeEnvironment.value,
+    "var(--q-glass-bg)",
+  );
+  return tint ? { backgroundColor: tint } : {};
+});
 
 /** macOS: left (native). Win/Linux: right caption buttons. */
 const controlsSide = computed(() => windowControlsSide(platform.value));
@@ -113,7 +147,7 @@ onUnmounted(() => {
     :data-platform="platform"
     :data-controls="controlsSide"
     :data-native-traffic="String(nativeTrafficLights)"
-    :style="barStyle"
+    :style="[barStyle, tintStyle]"
     @mousedown="onDrag"
     @dblclick="onDblClick"
   >
@@ -150,12 +184,23 @@ onUnmounted(() => {
         @open-tour="emit('openTour')"
         @open-about="emit('openAbout')"
         @check-updates="emit('checkUpdates')"
+        @new-connection="emit('newConnection')"
+        @new-connection-from-url="emit('newConnectionFromUrl')"
+        @set-environment="emit('setEnvironment', $event)"
+        @disconnect="emit('disconnect')"
       />
     </div>
 
     <div class="region region--center" data-tauri-drag-region />
 
     <div class="region region--end" data-no-drag>
+      <!-- #2105: the environment badge rides left of the window controls
+           (the Flutter titlebar layout, querya_window_title_bar.dart:445-460
+           — badge, Gap(8), then the caption buttons). -->
+      <EnvironmentBadge
+        v-if="activeEnvironment"
+        :environment="activeEnvironment"
+      />
       <div v-if="!nativeTrafficLights" class="controls controls--caption">
         <button
           type="button"
@@ -256,6 +301,8 @@ onUnmounted(() => {
 .region--end {
   justify-content: flex-end;
   padding-right: 0;
+  /* The Flutter Gap(8) between the environment badge and the controls. */
+  gap: 8px;
 }
 
 .sidebar-toggle {

@@ -115,6 +115,7 @@ import type {
   SqliteConnectPayload,
 } from "./ui/NewConnectionDialog.vue";
 import type { ParsedConnection } from "./api/connectionUrl";
+import type { ConnectionEnvironment } from "./api/environment";
 
 const shell = useShellStore();
 const status = useShellStatusStore();
@@ -320,6 +321,21 @@ function dialogFolderId(payload: { folderId?: string | null }): string | null {
 function onNewConnectionFromUrl(folderId?: string) {
   newConnectionFolderId.value = folderId ?? null;
   newConnectionUrlOpen.value = true;
+}
+
+/** #2105: the Connection menu's environment tag — it lands on the
+ * SELECTED connection (the menu's write path); the store persists it and
+ * the badge/tint surfaces read it back. */
+function onSetEnvironment(environment: ConnectionEnvironment | null) {
+  const id = nav.selectedConnectionId;
+  if (!id) return;
+  void connections.setEnvironment(id, environment);
+}
+
+/** #2105: the Connection menu's Disconnect — the selected row's session. */
+function onDisconnectActive() {
+  const id = nav.selectedConnectionId;
+  if (id) void connections.disconnect(id);
 }
 
 async function onConnectSqliteFromDialog(payload: SqliteConnectPayload) {
@@ -937,6 +953,10 @@ onUnmounted(() => {
         @open-tour="onOpenTour"
         @open-about="onOpenAbout"
         @check-updates="onCheckUpdates"
+        @new-connection="onNewConnection()"
+        @new-connection-from-url="onNewConnectionFromUrl()"
+        @set-environment="onSetEnvironment"
+        @disconnect="onDisconnectActive"
       />
       <QueryaDivider />
       <div class="body">
