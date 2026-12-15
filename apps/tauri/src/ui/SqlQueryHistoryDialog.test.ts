@@ -136,6 +136,33 @@ describe("SqlQueryHistoryDialog (#2081)", () => {
     expect(w.find("[data-testid='history-recent']").exists()).toBe(true);
   });
 
+  /// #2542: one Escape must pop only the topmost layer — while the shared
+  /// Clear confirm is open, Escape cancels the confirm and the dialog stays.
+  it("Escape with the Clear confirm open pops the confirm, not the dialog", async () => {
+    const w = mountDialog();
+    await flushPromises();
+    const store = useConfirmStore();
+    await w.get("[data-testid='history-clear']").trigger("click");
+    // The real confirm store request is open (no spy — the seam is the
+    // store's own `request` field).
+    expect(store.request).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    // The dialog did NOT consume the press — the confirm layer (App-level
+    // ConfirmDialog) owns it, so the request stays open and the dialog stays.
+    expect(store.request).not.toBeNull();
+    expect(w.emitted("close")).toBeUndefined();
+    expect(w.find("[data-testid='history-recent']").exists()).toBe(true);
+    expect(historyClear).not.toHaveBeenCalled();
+    // The confirm layer settles itself; a second Escape then closes the
+    // dialog normally.
+    store.settle(false);
+    await flushPromises();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(w.emitted("close")).toHaveLength(1);
+  });
+
   it("an empty connection shows the empty state", async () => {
     vi.mocked(historyList).mockResolvedValue([]);
     const w = mountDialog();
