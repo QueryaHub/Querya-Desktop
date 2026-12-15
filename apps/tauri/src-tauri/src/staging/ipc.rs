@@ -149,17 +149,13 @@ pub fn apply_staging_request(
                     .map_err(map_apply_error)
             })
         }),
-        DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Redis,
-        }),
-        DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Mongo,
-        }),
-        // Staging applies ride the built-in dialects; the driver-session
-        // surface (db.mutate) serves extension drivers (#2375).
-        DriverKind::Extension(id) => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Extension(id),
-        }),
+        // Exhaustiveness floor: staging applies ride the built-in
+        // dialects (the driver-session surface, db.mutate, serves
+        // extension drivers — #2375), and an extension id never gets
+        // here anyway: driver_of reads the registry session map.
+        DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            Err(ConnectionError::UnsupportedDriver { driver })
+        }
     }?;
 
     Ok(result)
@@ -246,15 +242,10 @@ pub fn preview_staging_request(
                     .map_err(map_apply_error)
             })
         }),
-        DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Redis,
-        }),
-        DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Mongo,
-        }),
-        DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Extension(eid),
-        }),
+        // Exhaustiveness floor — see apply_staging_request (#2472).
+        DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            Err(ConnectionError::UnsupportedDriver { driver })
+        }
     }?;
 
     Ok(StagingPreview::from_plan(&plan))
@@ -292,15 +283,10 @@ fn apply_script_request(
         DriverKind::Mysql => registry.with_mysql(id, |s| {
             s.with_pool(|pool| apply_script_mysql(pool, statements).map_err(map_apply_error))
         }),
-        DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Redis,
-        }),
-        DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Mongo,
-        }),
-        DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
-            driver: DriverKind::Extension(eid),
-        }),
+        // Exhaustiveness floor — see apply_staging_request (#2472).
+        DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            Err(ConnectionError::UnsupportedDriver { driver })
+        }
     }
 }
 
