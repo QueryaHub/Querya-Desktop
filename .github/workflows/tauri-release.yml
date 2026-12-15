@@ -245,6 +245,13 @@ jobs:
       # A SemVer pre-release part (`0.5.0-beta.1`) keeps a Tauri release off
       # `latest`, so stable-channel `releases/latest` users are not offered an
       # rc (parity: the Flutter release.yml "Release kind" step).
+      #
+      # Consequence (intentional until a dev/beta tag stream exists): the
+      # updater's endpoints are `releases/latest/download/…` (updates.rs), so
+      # an rc's own manifests are install-only from the Releases page — the
+      # stable and dev channels keep resolving the newest non-prerelease
+      # release. A beta channel would need a tag-pinned endpoint or a third
+      # manifest there (dual-ship doc, #2501).
       - name: Release kind
         id: kind
         shell: bash

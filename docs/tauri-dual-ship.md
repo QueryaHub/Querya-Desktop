@@ -34,6 +34,8 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 - **(a)** ✅ прикладывать `querya-tauri-latest.json` (+ `-dev`) к **каждому** релизу обоих потоков — один стабильный URL. Манифесты генерит `tauri-release.yml`; Flutter `release.yml` ре-атачит их с последнего `querya-tauri-v*` релиза (до первого Tauri-релиза — warning, endpoint 404-ит, stub это терпит: About → *Update feed unavailable*);
 - **(b)** редирект на своём домене: `https://queryahub.app/updates/tauri/stable.json` — запасной вариант, не реализован.
 
+**Каналы и rc:** endpoints апдейтера — `releases/latest/download/…`, поэтому pre-release (`querya-tauri-vX.Y.Z-beta.N`) намеренно не становится `latest` и его манифесты установлены только со страницы Releases; stable- и dev-каналы разрешают последний published non-prerelease релиз. Отдельный beta-канал потребует tag-pinned endpoint или третьего манифеста (когда dev/beta tag-поток появится).
+
 ## Подпись
 
 | | Ключ | Где |
