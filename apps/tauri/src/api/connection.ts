@@ -533,6 +533,26 @@ export async function dbGridSchema(
   return invoke<TableSchema>("db_grid_schema", { id, schema, table });
 }
 
+/** #2100 — the QuickSwitcher's row-count batch: one call per connection.
+ * Mirrors Rust `RelationRowCount`; the identity segments key a count to
+ * its tree node without parsing the node id. `row_count: null` = the
+ * server carries no estimate (an unanalyzed PG relation, a MySQL view);
+ * SQLite counts exactly. */
+export type RelationRowCount = {
+  /** Absent for the flat sqlite/mysql trees (mysql's schema IS the db). */
+  database?: string | null;
+  schema: string;
+  name: string;
+  kind: SqlObjectKind;
+  row_count: number | null;
+};
+
+export async function dbTableRowCounts(
+  id: string,
+): Promise<RelationRowCount[]> {
+  return invoke<RelationRowCount[]>("db_table_row_counts", { id });
+}
+
 /** Flutter `SqliteConnection.databaseOverview`. */
 export type SqliteOverview = {
   version: string;
