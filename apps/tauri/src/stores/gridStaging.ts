@@ -79,13 +79,26 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     revision.value = buffer.value?.getRevision() ?? 0;
   }
 
+  /* #2577 review: the store's OWN retirement token — every mutator that
+     clears applyError goes through retireApplyError(), so the apply
+     catch's paint guard compares the store's "an edit retired the
+     error" notion (#2471's voice) instead of the buffer revision's
+     proxy: attachFromQuery retires the error WITHOUT moving the
+     revision, a re-baseline mid-liveness-await must retire the paint. */
+  const retireSeq = ref(0);
+
+  function retireApplyError() {
+    applyError.value = null;
+    retireSeq.value += 1;
+  }
+
   function setTarget(next: StagingTableTarget | null) {
     target.value = next;
     if (next && buffer.value) {
       buffer.value.setPrimaryKeys(next.primaryKeys);
       // #2471: a resolved PK target retires a stale "Primary key
       // required…" apply failure.
-      applyError.value = null;
+      retireApplyError();
       bump();
     }
   }
@@ -97,14 +110,14 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       buffer.value = new StagingBuffer(columns, [], pks);
     }
     buffer.value.setLazyBaseline(columns, rows, pks);
-    applyError.value = null;
+    retireApplyError();
     bump();
   }
 
   function clear() {
     buffer.value = null;
     revision.value = 0;
-    applyError.value = null;
+    retireApplyError();
     selectedRowIndex.value = null;
   }
 
@@ -131,7 +144,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     // #2471: a fresh edit retires the previous apply failure — the stale
     // "Primary key required…" voice must not outlive the state that
     // caused it.
-    applyError.value = null;
+    retireApplyError();
     bump();
   }
 
@@ -153,7 +166,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
 
   function addRow() {
     buffer.value?.addRow();
-    applyError.value = null; // #2471: an edit retires the stale apply error
+    retireApplyError(); // #2471: an edit retires the stale apply error
     bump();
   }
 
@@ -161,13 +174,13 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     const row = selectedRowIndex.value;
     if (row == null) return;
     buffer.value?.toggleDeleteRow(row);
-    applyError.value = null; // #2471: an edit retires the stale apply error
+    retireApplyError(); // #2471: an edit retires the stale apply error
     bump();
   }
 
   function revertAll() {
     buffer.value?.revertAll();
-    applyError.value = null;
+    retireApplyError();
     bump();
   }
 
@@ -216,16 +229,17 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       return null;
     }
     saving.value = true;
-    applyError.value = null;
+    retireApplyError();
     // #2550 review: the post-await refresh re-runs the SINGLETON's
     // lastRunSql — only while the result store still belongs to this apply's
     // surface. A tab switch mid-apply bumps the generation (#2470/#2550),
     // retiring the refresh instead of resurrecting the new tab's grid.
     const gen = useQueryResultStore().generation;
-    /* #2577 review: the retirement fingerprint — the buffer revision at
-       entry, so an edit/revert made while the catch's liveness await is
-       in flight retires the stale error paint (#2471's voice). */
-    const revAtEntry = buf.getRevision();
+    /* #2577 review: the retirement token captured BEFORE the try — every
+       mutator that clears applyError bumps it (retireApplyError), so an
+       edit/re-baseline made while the catch's liveness await is in
+       flight retires this run's stale error paint (#2471's voice). */
+    const seqAtEntry = retireSeq.value;
     try {
       // `captured` — the reviewed apply's gate/action parity (#2087
       // security review): the statements the user edited were generated
@@ -259,13 +273,14 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
         t.connectionId,
       );
       // The liveness await can be retired mid-flight — an edit/clear/
-      // retarget (#2471/#2550) replaced the state this error belongs to;
-      // the stale voice must not paint over it. The identity checks cover
-      // a replaced buffer/target; the revision covers in-place edits.
+      // retarget/re-baseline (#2471/#2550) replaced the state this error
+      // belongs to; the stale voice must not paint over it. The identity
+      // checks cover a replaced buffer/target; the token covers every
+      // store-level retirement.
       if (
         buffer.value === buf &&
         target.value === t &&
-        buf.getRevision() === revAtEntry
+        retireSeq.value === seqAtEntry
       ) {
         applyError.value = msg;
       }
@@ -293,8 +308,8 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     const dlg = useDmlPreviewStore();
     if (dlg.request != null) return null;
     const request = buildApplyRequest(t, buf.toApplySnapshot());
-    // #2577 review: the same retirement fingerprint as applyChanges.
-    const revAtEntry = buf.getRevision();
+    // #2577 review: the same retirement token as applyChanges.
+    const seqAtEntry = retireSeq.value;
     let plan: StagingPreview;
     try {
       plan = await dbPreviewStaging(request);
@@ -308,7 +323,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       if (
         buffer.value === buf &&
         target.value === t &&
-        buf.getRevision() === revAtEntry
+        retireSeq.value === seqAtEntry
       ) {
         applyError.value = msg;
       }

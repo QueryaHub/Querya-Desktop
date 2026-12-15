@@ -434,9 +434,31 @@ describe("gridStaging tunnel-death surfacing (#2577)", () => {
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     // #2471's voice: an edit made while the death check is in flight
-    // retires the apply error this run would have painted — the revision
-    // guard skips the paint, the row un-marking still lands.
+    // retires the apply error this run would have painted — the
+    // retirement token skips the paint, the row un-marking still lands.
     store.setCell(0, 1, "C");
+    release!();
+    expect(await p).toBeNull();
+    expect(store.applyError).toBeNull();
+  });
+
+  it("a re-baseline during the liveness await retires the stale apply error", async () => {
+    applyFails = true;
+    const { store } = dirtyOnTunnelRow();
+    let release: (() => void) | null = null;
+    vi.mocked(sshTunnelList).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([DEAD_TUNNEL]);
+        }),
+    );
+    const p = store.applyChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // A new query re-baselines the SAME buffer — the error retires
+    // without the buffer revision moving (the review's fingerprint
+    // differential): the store-level token is the guard's reference.
+    store.attachFromQuery(["id", "name"], [["9", "Z"]]);
     release!();
     expect(await p).toBeNull();
     expect(store.applyError).toBeNull();
