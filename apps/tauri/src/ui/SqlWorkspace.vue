@@ -294,7 +294,8 @@ const resultSummary = computed(() =>
         Format
       </button>
       <span class="hint">
-        Parked under Overview · Ctrl/Cmd+Enter statement · F5 script
+        Editor session is kept while you browse tables · Ctrl/Cmd+Enter runs
+        a statement · F5 runs the script
       </span>
       <span v-if="!hasLiveConnection" class="warn">
         Live SQLite required for Run (Demo uses table Data view)

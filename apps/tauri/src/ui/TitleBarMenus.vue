@@ -216,15 +216,6 @@ onUnmounted(() => {
           type="button"
           class="q-menu-item"
           role="menuitem"
-          @click="act(() => emit('openQuickSwitcher'))"
-        >
-          <span class="q-menu-item__label">Go to Object…</span>
-          <span class="q-menu-kbd">{{ KBD.goto }}</span>
-        </button>
-        <button
-          type="button"
-          class="q-menu-item"
-          role="menuitem"
           data-testid="menu-preferences"
           @click="act(() => emit('openPreferences'))"
         >
@@ -245,6 +236,15 @@ onUnmounted(() => {
         View
       </button>
       <QueryaMenuSurface v-if="openMenu === 'view'" class="drop">
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          @click="act(() => emit('openQuickSwitcher'))"
+        >
+          <span class="q-menu-item__label">Go to Object…</span>
+          <span class="q-menu-kbd">{{ KBD.goto }}</span>
+        </button>
         <button
           type="button"
           class="q-menu-item"
