@@ -7,8 +7,8 @@ use crate::connection::{
     ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoMqlResult, MqlStatement,
     MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview, RedisDbKeyspace,
     RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
-    RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode,
-    SqliteOverview, TableSchema, Ttl,
+    RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview,
+    TableSchema, Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
