@@ -13,6 +13,7 @@ import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
 import { useShellNavStore } from "./stores/shellNav";
 import { useConfirmStore } from "./stores/confirm";
+import { useDmlPreviewStore } from "./stores/dmlPreview";
 import { usePreferencesStore } from "./stores/preferences";
 import { useThemeStore } from "./stores/theme";
 import { useUpdatesStore } from "./stores/updates";
@@ -94,6 +95,11 @@ const NewConnectionUrlDialog = defineAsyncComponent(
 const ConfirmDialog = defineAsyncComponent(
   () => import("./ui/ConfirmDialog.vue"),
 );
+// #2087: the DML preview dialog — staged grid edits are reviewed (and
+// editable) before they apply.
+const DmlPreviewDialog = defineAsyncComponent(
+  () => import("./ui/DmlPreviewDialog.vue"),
+);
 import type {
   ExtensionDriverConnectPayload,
   MongoConnectPayload,
@@ -110,6 +116,7 @@ const connections = useConnectionsStore();
 const folders = useFoldersStore();
 const nav = useShellNavStore();
 const confirmStore = useConfirmStore();
+const dmlPreview = useDmlPreviewStore();
 const preferences = usePreferencesStore(); // hydrate prefs + --q-ui-scale on boot
 const themeStore = useThemeStore(); // #2439: the applied theme selection hydrates at setup
 const updates = useUpdatesStore();
@@ -737,7 +744,9 @@ async function onSaveResultExport() {
 }
 
 function onApplyStagedEdits() {
-  void gridStaging.applyChanges();
+  // #2087: the reviewed apply — the preview dialog (editable script) gates
+  // the statements; an open dialog owns the scope and no-ops.
+  void gridStaging.applyChangesReviewed();
 }
 
 /** Flutter parity: the light↔dark toggle behind the preferences fade gate. */
@@ -811,6 +820,11 @@ function onKeydown(e: KeyboardEvent) {
   } else if (key === "k") {
     e.preventDefault();
     onOpenQuickSwitcher();
+  } else if (key === "s") {
+    // #2087: the palette's «Ctrl/Cmd+S» subtitle on Apply Staged Edits
+    // becomes true — apply the reviewed staged edits.
+    e.preventDefault();
+    onApplyStagedEdits();
   }
 }
 
@@ -975,6 +989,17 @@ onUnmounted(() => {
       :cancel-label="confirmStore.request?.cancelLabel ?? 'Cancel'"
       @confirm="confirmStore.settle(true)"
       @cancel="confirmStore.settle(false)"
+    />
+    <!-- #2087: the DML preview dialog — the staging apply is reviewed
+         (and editable) before it ships. -->
+    <DmlPreviewDialog
+      :key="dmlPreview.request?.id ?? 'idle'"
+      :open="dmlPreview.request != null"
+      :plan="dmlPreview.request?.plan ?? null"
+      :error="dmlPreview.request?.error ?? null"
+      :applying="dmlPreview.request?.applying ?? false"
+      @apply="dmlPreview.confirm"
+      @cancel="dmlPreview.settle(false)"
     />
     <NewConnectionDialog
       v-model:open="newConnectionOpen"
