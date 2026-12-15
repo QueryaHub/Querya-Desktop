@@ -56,6 +56,12 @@ async function onRun() {
   await query.run(text);
 }
 
+/* #2036: the cancel control — the store sets the backend cancel flag and
+   the run's catch maps the driver's interruption error to "Cancelled". */
+function onCancel() {
+  void query.cancel();
+}
+
 /* #2080: the Flutter toolbar's format button (disabled while running) +
    the editor's Shift+Alt+F emit, both routed through the store action. */
 async function onFormat() {
@@ -126,6 +132,16 @@ const resultSummary = computed(() =>
         @click="onRun"
       >
         {{ running ? "Running…" : "Run" }}
+      </button>
+      <!-- #2036: the cancel control while the query streams. -->
+      <button
+        v-if="running"
+        type="button"
+        class="cancel"
+        data-testid="sql-cancel"
+        @click="onCancel"
+      >
+        Cancel
       </button>
       <button
         type="button"
@@ -251,6 +267,26 @@ const resultSummary = computed(() =>
 .format:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* #2036: the secondary cancel control — the Format button's shape. */
+.cancel {
+  appearance: none;
+  height: var(--q-control-h-sm);
+  padding: 0 12px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+  border-radius: var(--q-radius-control);
+  background: var(--q-surface);
+  color: var(--q-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .hint {

@@ -2167,7 +2167,10 @@ pub async fn db_execute_query(
     // (#2026; MCP passes read_only=true from its own call site).
     // #2267: the closure is owned + Send — the hand-off future outlives
     // this frame, so the channel moves in instead of being borrowed.
-    registry.execute_query(
+    // #2036: the stream's cancel flag — `db_cancel_query` sets it while
+    // this query runs; the registry forgets it when the stream ends.
+    let cancel = registry.register_cancel(&id);
+    let outcome = registry.execute_query(
         &id,
         &sql,
         limit,
@@ -2175,12 +2178,26 @@ pub async fn db_execute_query(
         confirmed,
         false,
         database.as_deref(),
+        Some(Arc::clone(&cancel)),
         move |ev| {
             on_event
                 .send(ev)
                 .map_err(|e| ConnectionError::io(format!("query channel closed: {e}")))
         },
-    )
+    );
+    registry.clear_cancel(&id, &cancel);
+    outcome
+}
+
+/// #2036: cancels the connection's running UI query — the driver reacts
+/// (pg cancel key / mysql KILL QUERY / sqlite interrupt) and the stream
+/// ends; `false` when no stream is running for the connection.
+#[tauri::command]
+pub fn db_cancel_query(
+    id: ConnectionId,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> bool {
+    registry.request_cancel(&id)
 }
 
 /// Apply frontend staging edits in a single transaction (#1891).

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, shallowRef } from "vue";
 import {
+  dbCancelQuery,
   dbExecuteQuery,
   type QueryEvent,
   type QueryEventHandler,
@@ -54,6 +55,10 @@ export const useQueryResultStore = defineStore("queryResult", () => {
   const elapsedMs = ref<number | null>(null);
   const affectedRows = ref<number | null>(null);
   const error = ref<string | null>(null);
+  /** #2036: a cancel was requested for the running query — `run`'s catch
+   * turns the driver's interruption error into "Cancelled". Cleared by
+   * every `reset()` (a new run owns the store). */
+  const cancelRequested = ref(false);
 
   /**
    * Run token: bumped by every `reset()` / `setSnapshot()` — i.e. whenever a
@@ -109,6 +114,8 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     // table load that never sets `running`) starts from a clean idle state,
     // and the stale run's gated `finally` below no longer owns it.
     running.value = false;
+    // #2036: a new run owns the store — the previous run's cancel is gone.
+    cancelRequested.value = false;
     // #2087: a non-run source (a table load, a mock snapshot) owns the
     // store now — the workspace's post-apply re-run must not resurrect.
     lastRunSql = null;
@@ -346,11 +353,35 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       }
     } catch (err) {
       if (!isCurrent(gen)) return; // stale failure, newer run is live (#2033)
+      // #2036: the cancel arrives as the driver's interruption error
+      // (pg 57014 / mysql 1317 / sqlite Interrupted) — report it as
+      // Cancelled, not as a failure. The `finally` releases `running`.
+      if (cancelRequested.value) {
+        error.value = "Cancelled";
+        status.setDone("Cancelled");
+        return;
+      }
       const msg = formatConnectionError(err);
       error.value = error.value ?? msg;
       status.setError(error.value);
     } finally {
       if (isCurrent(gen)) running.value = false;
+    }
+  }
+
+  /**
+   * #2036: cancels the running query — sets the backend's cancel flag
+   * (the driver cancels: pg cancel key / mysql KILL QUERY / sqlite
+   * interrupt) and the stream ends. The catch in `run` maps the driver's
+   * interruption error to "Cancelled".
+   */
+  function cancel() {
+    cancelRequested.value = true;
+    const id = useShellNavStore().selectedConnectionId;
+    if (id != null) {
+      dbCancelQuery(id).catch((err) => {
+        console.warn("querya.cancel: the cancel request failed", err);
+      });
     }
   }
 
@@ -373,5 +404,6 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     trimRows,
     run,
     refreshLastRun,
+    cancel,
   };
 });

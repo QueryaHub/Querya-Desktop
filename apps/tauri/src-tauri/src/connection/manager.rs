@@ -10,6 +10,7 @@ use super::sqlite::SqliteSession;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Driver-agnostic connect parameters (tagged for IPC).
@@ -133,6 +134,10 @@ pub struct ConnectionRegistry {
     /// driver connections (they have no registry session; the runtime's
     /// `is_alive` is their liveness). Attached once at setup.
     driver_runtime: Mutex<Option<Arc<crate::extensions::DriverSessionManager>>>,
+    /// #2036: the per-connection cancel flag of the running UI query
+    /// stream — `db_cancel_query` sets it, the driver streamers observe it
+    /// (pg cancel key / mysql KILL QUERY / sqlite interrupt).
+    cancels: Mutex<HashMap<ConnectionId, Arc<AtomicBool>>>,
     opener: Option<Arc<dyn Fn(ConnectionConfig) -> ConnectionResult<SessionArc> + Send + Sync>>,
 }
 
@@ -257,6 +262,7 @@ impl ConnectionRegistry {
             sessions: Mutex::new(HashMap::new()),
             object_trees: Mutex::new(HashMap::new()),
             driver_runtime: Mutex::new(None),
+            cancels: Mutex::new(HashMap::new()),
             opener: Some(Arc::new(opener)),
         }
     }
@@ -267,6 +273,44 @@ impl ConnectionRegistry {
         self.sessions
             .lock()
             .map_err(|_| ConnectionError::io("connection registry lock poisoned"))
+    }
+
+    /// #2036: registers the running UI stream's cancel flag — the command
+    /// creates it before [`execute_query`](Self::execute_query) and clears
+    /// it after. One stream per connection: a second registration replaces
+    /// the first (the workspace and a table preview share the connection).
+    pub fn register_cancel(&self, id: &ConnectionId) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.cancels.lock() {
+            guard.insert(id.clone(), Arc::clone(&flag));
+        }
+        flag
+    }
+
+    /// #2036: `db_cancel_query` — sets the registered flag; `false` when no
+    /// stream is running for the connection.
+    pub fn request_cancel(&self, id: &ConnectionId) -> bool {
+        self.cancels
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(id).map(Arc::clone))
+            .is_some_and(|flag| {
+                flag.store(true, Ordering::SeqCst);
+                true
+            })
+    }
+
+    /// #2036: unregisters the flag when the stream finished.
+    pub fn clear_cancel(&self, id: &ConnectionId, flag: &Arc<AtomicBool>) {
+        if let Ok(mut guard) = self.cancels.lock() {
+            // Review round: only remove the map entry while it still holds
+            // THIS stream's flag — a replacement registration (a second
+            // stream on the same connection) must not be dropped by the
+            // older stream's teardown.
+            if guard.get(id).is_some_and(|held| Arc::ptr_eq(held, flag)) {
+                guard.remove(id);
+            }
+        }
     }
 
     /// #2396: attach the driver-session runtime — the tree source for
@@ -410,6 +454,7 @@ impl ConnectionRegistry {
     /// Stream a query through the SQLite session API (commands stay thin).
     /// `read_only` opens the stream handle without write access (#2026).
     /// `timeout_secs` (#2039): the preference's statement budget.
+    #[allow(clippy::too_many_arguments)] // #2036: cancel joined limit/timeout/read_only
     pub fn execute_sqlite_query(
         &self,
         id: &ConnectionId,
@@ -417,10 +462,13 @@ impl ConnectionRegistry {
         limit: Option<usize>,
         timeout_secs: Option<u64>,
         read_only: bool,
+        // #2036: the stream's cancel flag — the progress handler
+        // interrupts the VM when it is set.
+        cancel: Option<Arc<AtomicBool>>,
         emit: impl FnMut(QueryEvent) -> ConnectionResult<()>,
     ) -> ConnectionResult<()> {
         self.with_sqlite(id, |s| {
-            s.execute_streaming(sql, limit, timeout_secs, read_only, emit)
+            s.execute_streaming(sql, limit, timeout_secs, read_only, cancel, emit)
         })
     }
 
@@ -528,6 +576,9 @@ impl ConnectionRegistry {
         confirmed: bool,
         read_only: bool,
         database: Option<&str>,
+        // #2036: the running stream's cancel flag — `None` for callers
+        // without a cancel control (MCP). The driver streamers observe it.
+        cancel: Option<Arc<AtomicBool>>,
         // #2267: the pg/mysql branches hand the stream to the querya
         // runtime, whose future must be Send + 'static — the bound rides
         // through here. The sqlite branch stays plain sync.
@@ -545,7 +596,7 @@ impl ConnectionRegistry {
         super::sql_guard::assert_query_allowed(sql, driver.clone(), confirmed)?;
         match driver {
             DriverKind::Sqlite => {
-                self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, emit)
+                self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, cancel, emit)
             }
             // Server drivers: `read_only` is intentionally not plumbed —
             // pooled sessions are shared with UI writes, so the SQL-level
@@ -554,12 +605,14 @@ impl ConnectionRegistry {
                 // #2109: a db-scoped object id runs the stream on that
                 // database's pool — `pool_for` hands back the main pool
                 // when it IS the connected database.
-                Some(db) => s.execute_streaming_in(db, sql, limit, timeout_secs, emit),
-                None => s.execute_streaming(sql, limit, timeout_secs, emit),
+                Some(db) => s.execute_streaming_in(db, sql, limit, timeout_secs, cancel, emit),
+                None => s.execute_streaming(sql, limit, timeout_secs, cancel, emit),
             }),
             // MySQL ids stay flat — `database` is ignored.
             DriverKind::Mysql => {
-                self.with_mysql(id, |s| s.execute_streaming(sql, limit, timeout_secs, emit))
+                self.with_mysql(id, |s| {
+                    s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
+                })
             }
             DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
@@ -1139,7 +1192,7 @@ mod tests {
             })
             .unwrap();
         let err = reg
-            .execute_query(&id, "SELECT 1; SELECT 2", None, None, false, false, None, |_| {
+            .execute_query(&id, "SELECT 1; SELECT 2", None, None, false, false, None, None, |_| {
                 Ok(())
             })
             .unwrap_err();
@@ -1175,7 +1228,7 @@ mod tests {
             })
             .unwrap();
         let mut events = Vec::new();
-        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), None, false, |ev| {
+        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), None, false, None, |ev| {
             events.push(ev);
             Ok(())
         })
