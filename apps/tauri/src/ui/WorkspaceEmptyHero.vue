@@ -76,7 +76,11 @@ const recents = computed(() =>
       </QueryaButton>
     </div>
 
-    <section v-if="recents.length" class="recents" data-testid="hero-recents">
+    <section
+      v-if="recents.length"
+      class="recents q-glass-card"
+      data-testid="hero-recents"
+    >
       <h2>Recent</h2>
       <ul>
         <li v-for="c in recents" :key="c.id">
@@ -137,6 +141,11 @@ const recents = computed(() =>
   margin-top: var(--q-space-5);
   width: min(22rem, 100%);
   text-align: left;
+  /* Glass empty-state card (#2612 wave 2a): material rides
+     `.q-glass-card`; the card keeps its own padding/radius/border. */
+  padding: 12px 14px;
+  border-radius: var(--q-radius-surface);
+  border: 1px solid var(--q-glass-border);
 }
 
 .recents h2 {
