@@ -216,9 +216,12 @@ async function exportTheme() {
     // A save into the themes folder shows up on the next scan refresh; a
     // refresh ALREADY in flight predates the write and misses the new file
     // (refreshScan no-ops while scanning) — the voice says so instead of
-    // implying the catalog updated.
+    // implying the catalog updated. Capture `scanning` BEFORE the await:
+    // an in-flight scan can finish during it, and its result would then lie
+    // (the scan predates the write either way — #2469).
+    const wasScanning = themeStore.scanning;
     await themeStore.refreshScan();
-    savedMsg.value = themeStore.scanning
+    savedMsg.value = wasScanning
       ? `Saved ${path}. A catalog refresh is already in flight — press Refresh themes if it doesn't appear.`
       : `Saved ${path}.`;
   } catch (e) {
