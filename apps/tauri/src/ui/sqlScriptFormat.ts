@@ -76,14 +76,14 @@ const SQL_KEYWORDS = new Set([
 const SQL_WORD = /[A-Za-z_][A-Za-z0-9_]*/g;
 
 /** The Dart `SqlLexicalScanner` segment kinds. */
-type SegmentKind =
+export type SegmentKind =
   | "code"
   | "string"
   | "quotedIdentifier"
   | "comment"
   | "dollarQuoted";
 
-type Segment = { kind: SegmentKind; start: number; end: number };
+export type Segment = { kind: SegmentKind; start: number; end: number };
 
 const CH_DASH = 0x2d;
 const CH_SLASH = 0x2f;
@@ -122,7 +122,7 @@ function isEscapeStringPrefix(sql: string, quote: number): boolean {
  * segment. An unterminated literal or comment runs to the end — the Dart
  * `SqlLexicalScanner.segments` port.
  */
-function segments(sql: string, backslashEscapes: boolean): Segment[] {
+export function segments(sql: string, backslashEscapes: boolean): Segment[] {
   const out: Segment[] = [];
   const len = sql.length;
   let codeStart = 0;

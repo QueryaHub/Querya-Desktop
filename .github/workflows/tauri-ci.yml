@@ -83,6 +83,61 @@ jobs:
             exit 1
           fi
 
+  tauri-version-parity:
+    name: Tauri Rust↔npm version parity (#2569)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare tauri crates (Cargo.lock) with @tauri-apps/* (pnpm-lock.yaml)
+        # The Tauri CLI compares major.minor of Rust crates against the npm
+        # packages only at `tauri build` — the most expensive, last CI stage
+        # (the #2557 lock-only cargo update failed both packaging jobs there;
+        # #2561 fixed the mismatch, not the gate). Fail early in the check
+        # stage instead: every pair below must agree on major.minor.
+        working-directory: ${{ github.workspace }}
+        run: |
+          fail=0
+          check_pair() {
+            crate="$1"; pkg="$2"
+            # Collect ALL locked versions of the crate and sort -u: two majors
+            # coexisting would make "first match" a silent wrong-source pick,
+            # so fail closed and ask for disambiguation instead.
+            rust_vers="$(awk -v n="$crate" '$1 == "name" && $3 == "\"" n "\"" { f=1; next } f && $1 == "version" { gsub(/"/, "", $3); print $3; f=0 }' apps/tauri/src-tauri/Cargo.lock | sort -u)"
+            npm_ver="$(grep -m1 -A2 -F "'$pkg':" apps/tauri/pnpm-lock.yaml | grep -m1 'version:' | awk '{ print $2 }')"
+            if [ -z "$rust_vers" ] || [ -z "$npm_ver" ]; then
+              echo "::error::Tauri parity: could not extract versions — $crate='$rust_vers', $pkg='$npm_ver'."
+              fail=1
+              return
+            fi
+            if [ "$(printf '%s\n' "$rust_vers" | grep -c .)" -gt 1 ]; then
+              echo "::error::Tauri parity: $crate has multiple locked versions in Cargo.lock ($(printf '%s, ' "$rust_vers")) — teach the gate to disambiguate."
+              fail=1
+              return
+            fi
+            if [ "${rust_vers%.*}" != "${npm_ver%.*}" ]; then
+              echo "::error::Tauri version mismatch: $crate (Cargo.lock $rust_vers) ≠ $pkg (pnpm-lock $npm_ver). The Tauri CLI compares major.minor at \`tauri build\` — bump the npm side (pnpm update $pkg) alongside the Rust bump, or pin the crate back."
+              fail=1
+            else
+              echo "OK: $crate $rust_vers ↔ $pkg $npm_ver"
+            fi
+          }
+          # Derive the pairs from the npm manifest so a new @tauri-apps/*
+          # package is gated automatically instead of needing a gate edit.
+          for pkg in $(grep -o '"@tauri-apps/[a-z0-9-]*"' apps/tauri/package.json | tr -d '"' | sort -u); do
+            case "$pkg" in
+              # The CLI itself is not parity-checked: the Tauri CLI compares
+              # crates against the api/plugin packages; #2561 shipped with
+              # cli 2.12.4 next to api 2.13.0 and the build passed.
+              '@tauri-apps/cli') continue ;;
+              '@tauri-apps/api') crate='tauri' ;;
+              *) crate="tauri-plugin-${pkg#@tauri-apps/plugin-}" ;;
+            esac
+            check_pair "$crate" "$pkg"
+          done
+          exit $fail
+
   frontend:
     name: Frontend (typecheck + build)
     runs-on: ubuntu-latest

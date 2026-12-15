@@ -413,6 +413,211 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     }
   }
 
+  /* #2077: drop the current statement's result to make room for the next
+     one's stream events — no generation bump: the script run owns the
+     store until its last statement lands. */
+  function clearAcc() {
+    acc = emptyAccumulatedQuery();
+    bindBuffers();
+    syncScalars();
+    const staging = useGridStagingStore();
+    staging.clear();
+    staging.setTarget(null);
+    bump();
+  }
+
+  /**
+   * #2077: script execute mode — the Flutter generic_sql_workspace loop
+   * parity. Statements run one at a time (the splitter in the host splits
+   * them; each goes to the driver on its own, like Flutter's per-statement
+   * `delegate.executeQuery`), and the run stops at the first error with the
+   * Flutter-parity surface «Statement k of n failed (line L): msg». The grid
+   * shows the first statement that returned columns — else the last
+   * statement — and the status bar carries the script summary.
+   */
+  async function runScript(
+    statements: { sql: string; line: number }[],
+    scriptSql: string,
+  ) {
+    const connections = useConnectionsStore();
+    const nav = useShellNavStore();
+    const status = useShellStatusStore();
+    const id = nav.selectedConnectionId;
+    const conn = id ? connections.byId.get(id) : null;
+    if (!id || !conn) {
+      error.value = "No active connection";
+      status.setError(error.value);
+      return;
+    }
+    if (conn.mock) {
+      error.value = "Demo connection — open a table from the sidebar for Data";
+      status.setDone(error.value);
+      return;
+    }
+    if (!conn.connected) {
+      error.value = "Disconnected — reconnect to run";
+      status.setError(error.value);
+      return;
+    }
+    if (statements.length === 0) {
+      error.value = "Nothing to run";
+      status.setError(error.value);
+      return;
+    }
+
+    reset();
+    // #2087: the whole script is the re-runnable text — Flutter records
+    // `runSql` (the full scope), not the per-statement texts.
+    lastRunSql = scriptSql.trim();
+    let gen = generation.value;
+    running.value = true;
+    status.setBusy("Running…");
+    const prefs = usePreferencesStore();
+    const timeoutKey =
+      conn.driver === "postgres"
+        ? "pgTimeoutSec"
+        : conn.driver === "mysql"
+          ? "mysqlTimeoutSec"
+          : conn.driver === "sqlite"
+            ? "sqliteTimeoutSec"
+            : null;
+    const queryOpts = {
+      limit: prefs.state.maxResultRows,
+      timeoutSecs: timeoutKey ? (prefs.state[timeoutKey] ?? 0) : undefined,
+    };
+    const startedAt = Date.now();
+    let affectedTotal = 0;
+    let affectedKnown = false;
+    // Flutter's `shown` rule: the first result with columns wins; until one
+    // lands, the last column-less result stands in.
+    let shown: {
+      columns: string[];
+      rows: unknown[][];
+      affectedRows: number | null;
+      sql: string;
+    } | null = null;
+    try {
+      for (let i = 0; i < statements.length; i++) {
+        const stmt = statements[i];
+        const text = stmt.sql.trim();
+        let confirmed = !prefs.state.confirmDestructive;
+        let failure: string | null = null;
+        // #2104/#2033: needs_confirmation opens the dialog for THIS
+        // statement; a run superseded while it is open yields the loop.
+        for (;;) {
+          try {
+            await dbExecuteQuery(id, text, guardFeed(gen), {
+              ...queryOpts,
+              confirmed,
+            });
+            break;
+          } catch (err) {
+            const needs = asConnectionError(err);
+            if (needs?.kind !== "needs_confirmation" || confirmed) {
+              failure = formatConnectionError(err);
+              break;
+            }
+            if (!isCurrent(gen)) return;
+            const ok = await useConfirmStore().confirm({
+              title: "Destructive statement",
+              message: needs.message,
+              preview: text,
+              confirmLabel: "Run anyway",
+            });
+            if (!isCurrent(gen)) return;
+            if (!ok) {
+              error.value = "Cancelled";
+              status.setDone(error.value);
+              return;
+            }
+            confirmed = true;
+            reset();
+            gen = generation.value;
+            running.value = true;
+            lastRunSql = scriptSql.trim();
+          }
+        }
+        if (!isCurrent(gen)) return;
+        // #2036: the cancel arrives as the driver's interruption error —
+        // report Cancelled, not a k-of-n failure.
+        if (failure != null && cancelRequested.value) {
+          error.value = "Cancelled";
+          status.setDone(error.value);
+          return;
+        }
+        if (failure != null) {
+          error.value =
+            `Statement ${i + 1} of ${statements.length} failed` +
+            ` (line ${stmt.line}): ${failure}`;
+          // #2540: a dead tunnel replaces the opaque statement error.
+          const death = await connections.surfaceTunnelDeath(id);
+          if (isCurrent(gen) && death) error.value = death;
+          status.setError(error.value);
+          return;
+        }
+        // A mid-stream error event (#2116/#2540) resolves the promise —
+        // the script stops at the statement that produced it.
+        if (error.value != null) {
+          const death = await connections.surfaceTunnelDeath(id);
+          if (isCurrent(gen) && death) error.value = death;
+          status.setError(error.value);
+          return;
+        }
+        if (affectedRows.value != null) {
+          affectedTotal += affectedRows.value;
+          affectedKnown = true;
+        }
+        if (
+          shown == null ||
+          columns.value.length > 0 ||
+          shown.columns.length === 0
+        ) {
+          shown = {
+            columns: columns.value.slice(),
+            rows: rows.value.slice(),
+            affectedRows: affectedRows.value,
+            sql: text,
+          };
+        }
+        if (i < statements.length - 1) clearAcc();
+      }
+      if (!isCurrent(gen)) return;
+      if (shown != null) {
+        // Flutter: a multi-statement run's elapsed time is the WHOLE loop.
+        const elapsed = Date.now() - startedAt;
+        acc = emptyAccumulatedQuery();
+        acc.columns = shown.columns;
+        acc.rows = shown.rows;
+        acc.rowCount = shown.rows.length;
+        acc.elapsedMs = elapsed;
+        acc.affectedRows = shown.affectedRows;
+        bindBuffers();
+        syncScalars();
+        syncStagingBaseline();
+        bump();
+        // #2081: one history entry per run, with the text that ran.
+        historyRecord(id, scriptSql.trim(), prefs.state.historyMax).catch(
+          (err) => console.warn("querya.history: record failed", err),
+        );
+        const summary =
+          `${statements.length} statements` +
+          (affectedKnown ? ` · ${affectedTotal} rows affected` : "");
+        status.setDone(`${summary} · ${elapsed} ms`, {
+          rows: rowCount.value,
+          cols: columns.value.length,
+          durationMs: elapsed,
+        });
+        // #2087: stage the shown result — the target rides ITS statement,
+        // not the last one.
+        if (shown.columns.length > 0) {
+          await wireStagingTarget(id, shown.sql, gen);
+        }
+      }
+    } finally {
+      if (isCurrent(gen)) running.value = false;
+    }
+  }
+
   /* #2535: the leading-keyword DML test for the cancel hint.
      shortcut: a comment/CTE-led DML misses the match, upgrade to a lexical
      check if that ever matters. */
@@ -472,6 +677,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     setSnapshot,
     trimRows,
     run,
+    runScript,
     refreshLastRun,
     cancel,
   };
