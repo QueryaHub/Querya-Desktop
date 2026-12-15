@@ -521,7 +521,10 @@ fn fetch_mysql_column_types(
     let schema = schema.map(str::to_owned);
     runtime::block_on_handed_off(async move {
         let rows = sqlx::query(
-            "SELECT COLUMN_NAME AS name, DATA_TYPE AS dt \
+            // #2546: COLUMN_TYPE (not DATA_TYPE) — it keeps the length so
+            // `tinyint(1)` can match is_bool_type's tinyint(1) branch, the
+            // same convention mysql_erd / mysql_object_tree use.
+            "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS dt \
              FROM information_schema.COLUMNS \
              WHERE TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE()) \
              ORDER BY ORDINAL_POSITION",
