@@ -30,6 +30,7 @@ import { connectionTypeLabel } from "../api/connectionUrl";
 import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import { useFoldersStore } from "./folders";
+import { useQueryResultStore } from "./queryResult";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
 
@@ -520,12 +521,18 @@ export const useConnectionsStore = defineStore("connections", () => {
         row.sshTunnelId = null;
         // Resync the surface the winner wrote (round 5, finding 3):
         // mirror disconnect()'s finally — the status bar must stop
-        // claiming a live session (endpointLabel now reads a null
-        // tunnel id, so "via SSH" drops with it).
-        if (useShellNavStore().selectedConnectionId === conn.id) {
+        // claiming a live session. #2462: the row is DISCONNECTED now,
+        // so the name must not stay painted as live either.
+        const nav = useShellNavStore();
+        if (nav.selectedConnectionId === conn.id) {
+          /* #2462: mirror disconnect()'s finally in full — the dead
+             session's object (staging Apply could only fail) and the
+             query result go with the un-painted status name. */
+          if (nav.selectedObject?.connectionId === conn.id) nav.clearObject();
           const status = useShellStatusStore();
-          status.setConnection(conn.name, endpointLabel(conn));
+          status.setConnection(null, null);
           status.setDone(`Disconnected · ${conn.name}`);
+          useQueryResultStore().reset();
         }
       }
       return "closed";
@@ -1454,10 +1461,21 @@ export const useConnectionsStore = defineStore("connections", () => {
         remove(id);
       }
       if (nav.selectedConnectionId === id) {
-        status.setConnection(conn?.name ?? null, conn ? endpointLabel(conn) : null);
+        /* #2462: the workspace must not stay live over the dead session —
+           clear the object (its staging Apply could only fail) and the
+           query result, and unclaim the name/host so the status dot
+           goes dark. The row stays SELECTED for the reconnect-on-click
+           paths (select / ensureConnected). The "Disconnected" message
+           survives the clear() inside setConnection — it rides as the
+           second argument's message, not the name. */
+        if (nav.selectedObject?.connectionId === id) nav.clearObject();
         if (!failed) {
-          status.setDone(conn ? `Disconnected · ${conn.name}` : "No connection");
+          status.setConnection(null, null);
+          status.setDone(
+            conn ? `Disconnected · ${conn.name}` : "No connection",
+          );
         }
+        useQueryResultStore().reset();
       }
     }
   }
