@@ -1853,3 +1853,72 @@ describe("connections store — query result on connection switch (#2460)", () =
     expect(nav.selectedConnectionId).toBe("pg2");
   });
 });
+
+describe("connections store — removeConnection successor status (#2465)", () => {
+  const secondProfile = { ...pgProfile, id: "pg2", name: "second" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    vi.mocked(sshTunnelOpen).mockResolvedValue({
+      id: "t1",
+      localHost: "127.0.0.1",
+      localPort: 54321,
+      remoteHost: "db.example.com",
+      remotePort: 5432,
+    });
+    vi.mocked(sshTunnelClose).mockResolvedValue(true);
+  });
+
+  async function pairThenSelectFirst() {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...secondProfile });
+    await store.connectPostgres({
+      name: "second",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.select("pg1");
+    return store;
+  }
+
+  it("paints SELECTED · for a disconnected successor, never Connected ·", async () => {
+    const store = await pairThenSelectFirst();
+    await store.disconnect("pg2"); // the successor goes dark
+
+    await store.removeConnection("pg1");
+    const status = useShellStatusStore();
+    expect(status.statusMessage).toContain("Selected · second");
+    expect(status.statusMessage).not.toContain("Connected");
+  });
+
+  it("still paints Connected · when the successor is live", async () => {
+    const store = await pairThenSelectFirst();
+    await store.disconnect("pg2");
+    await store.ensureConnected("pg2"); // the successor is back
+
+    await store.removeConnection("pg1");
+    expect(useShellStatusStore().statusMessage).toContain("Connected · second");
+  });
+
+  it("paints No connection when nothing survives the removal", async () => {
+    const store = await pairThenSelectFirst();
+    await store.disconnect("pg2");
+    await store.removeConnection("pg2");
+
+    await store.removeConnection("pg1");
+    expect(useShellStatusStore().statusMessage).toContain("No connection");
+  });
+});
