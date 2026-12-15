@@ -473,6 +473,8 @@ async fn open_tunnel(
     // `list` reads — a dead session surfaces instead of a silent zombie.
     let dead = Arc::new(AtomicBool::new(false));
     let last_error = Arc::new(Mutex::new(None::<String>));
+    // The accept loop's closure moves `handle`; the watcher keeps its own.
+    let watch_handle = Arc::clone(&handle);
     let accept_task = {
         let dead = Arc::clone(&dead);
         let last_error = Arc::clone(&last_error);
@@ -490,19 +492,27 @@ async fn open_tunnel(
                             let remote_host = remote_host.clone();
                             let relay_dead = Arc::clone(&dead);
                             let relay_error = Arc::clone(&last_error);
+                            let probe = Arc::clone(&handle);
                             tokio::spawn(async move {
                                 if let Err(e) =
                                     relay_one(handle, socket, origin, &remote_host, remote_port).await
                                 {
-                                    // #2034: a relay failure means the
-                                    // session died — flag the tunnel dead
-                                    // with the error, not stderr-only.
+                                    // #2034: surface the relay error
+                                    // (first-wins), not stderr-only.
                                     eprintln!("ssh tunnel relay error: {e}");
-                                    relay_dead.store(true, Ordering::SeqCst);
                                     if let Ok(mut guard) = relay_error.lock() {
                                         if guard.is_none() {
                                             *guard = Some(e.to_string());
                                         }
+                                    }
+                                    // Review round: a per-connection failure
+                                    // (client disconnect, remote reset) is NOT
+                                    // the tunnel's death — the session watcher
+                                    // below flags a real session death, so only
+                                    // a failure on an already-closed session
+                                    // kills the tunnel here.
+                                    if probe.is_closed() {
+                                        relay_dead.store(true, Ordering::SeqCst);
                                     }
                                 }
                             });
@@ -519,6 +529,27 @@ async fn open_tunnel(
                             break;
                         }
                     },
+                }
+            }
+        })
+    };
+
+    // #2034 review: the session-death watcher — a server disconnect or the
+    // inactivity timeout closes the session, and relays only notice while
+    // pumping a connection; this flags the tunnel dead while idle too.
+    // russh's Handle exposes no awaitable close — poll `is_closed`.
+    let _session_watcher = {
+        let dead = Arc::clone(&dead);
+        let last_error = Arc::clone(&last_error);
+        let watch = watch_handle;
+        tokio::spawn(async move {
+            while !watch.is_closed() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            dead.store(true, Ordering::SeqCst);
+            if let Ok(mut guard) = last_error.lock() {
+                if guard.is_none() {
+                    *guard = Some("session closed".into());
                 }
             }
         })
@@ -897,10 +928,12 @@ mod tests {
             let mut remote = match TcpStream::connect(&target).await {
                 Ok(s) => s,
                 Err(e) => {
+                    // Reject WITHOUT failing the session: the rejection is a
+                    // per-connection outcome (#2034 review — the dead-port
+                    // relay test relies on the session staying alive).
+                    eprintln!("forward connect {target}: {e}");
                     reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
-                    return Err(russh::Error::IO(std::io::Error::other(format!(
-                        "forward connect {target}: {e}"
-                    ))));
+                    return Ok(());
                 }
             };
             reply.accept().await;
@@ -1097,7 +1130,9 @@ mod tests {
                 .expect("open tunnel");
 
             // Drive one relay: the local connect makes the accept loop
-            // spawn relay_one, which fails on the dead remote.
+            // spawn relay_one, which fails on the dead remote. Review round:
+            // a per-connection failure on a LIVE session surfaces the error
+            // but does not kill the tunnel.
             let _client = TcpStream::connect(("127.0.0.1", info.local_port))
                 .await
                 .expect("connect local forward");
@@ -1110,20 +1145,53 @@ mod tests {
                     .into_iter()
                     .find(|t| t.id == info.id)
                 {
-                    if t.dead {
+                    if t.error.is_some() {
                         first_error = t.error;
                         break;
                     }
                 }
             }
-            let err = first_error.expect("the relay failure flags the tunnel dead");
+            let err = first_error.expect("the relay error surfaces in the list");
             assert!(err.contains("direct-tcpip open failed"), "{err}");
+            assert!(
+                !registry
+                    .list()
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| t.id == info.id)
+                    .expect("row")
+                    .dead,
+                "a per-connection failure is not the tunnel's death"
+            );
 
-            // The next open purges the dead row.
+            // The session's death (the server goes away) is what flags the
+            // tunnel — the watcher polls `is_closed` within its 200 ms tick.
+            bastion_task.abort();
+            let mut dead = false;
+            for _ in 0..60 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if registry
+                    .list()
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| t.id == info.id)
+                    .is_some_and(|t| t.dead)
+                {
+                    dead = true;
+                    break;
+                }
+            }
+            assert!(dead, "the session watcher flags the dead tunnel");
+
+            // The next open purges the dead row. The fresh bastion holds a
+            // fresh random key — re-seed the TOFU file so the second open
+            // learns it instead of failing KeyChanged.
+            let (bastion2_port, bastion2_task) = spawn_ssh_bastion().await;
+            std::fs::write(&known_hosts, "").unwrap();
             let info2 = registry
                 .open_async(SshTunnelOpenRequest {
                     bastion_host: "127.0.0.1".into(),
-                    bastion_port,
+                    bastion_port: bastion2_port,
                     username: "querya".into(),
                     password: Some("tunnel".into()),
                     remote_host: "127.0.0.1".into(),
@@ -1139,7 +1207,7 @@ mod tests {
 
             registry.close(&info2.id).unwrap();
             backend_task.abort();
-            bastion_task.abort();
+            bastion2_task.abort();
             let _ = std::fs::remove_file(&known_hosts);
         });
     }
