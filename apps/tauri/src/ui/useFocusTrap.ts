@@ -15,6 +15,16 @@ function focusablesIn(root: HTMLElement): HTMLElement[] {
   );
 }
 
+/** #2543: how many traps are open right now — every overlay/palette/
+ * switcher registers through useFocusTrap, so workspace hotkeys (and
+ * anything else listening on window) gate on this instead of re-enumerating
+ * the dialog stack (the keyboard-ownership rule of App.vue's #2466 gate). */
+let openTraps = 0;
+
+export function anyTrapOpen() {
+  return openTraps > 0;
+}
+
 /**
  * Traps Tab focus inside an overlay while it is open and restores focus to
  * the element that opened it on close (#2138).
@@ -37,9 +47,13 @@ export function useFocusTrap(
   isSuspended?: () => boolean,
 ) {
   let previous: HTMLElement | null = null;
+  let trapped = false;
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !isOpen()) return;
+    // #2543: Ctrl/Cmd+Tab belongs to the workspace tab cycling, not the
+    // trap — a dialog must not yank focus on the tab-switch chord.
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey) return;
+    if (!isOpen()) return;
     if (isSuspended?.() === true) return;
     const root = overlayRef.value;
     if (!root) return;
@@ -71,6 +85,8 @@ export function useFocusTrap(
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
+        trapped = true;
+        openTraps += 1;
         window.addEventListener("keydown", onKeydown);
         void nextTick(() => {
           const root = overlayRef.value;
@@ -80,6 +96,10 @@ export function useFocusTrap(
           (target ?? root).focus();
         });
       } else {
+        if (trapped) {
+          trapped = false;
+          openTraps -= 1;
+        }
         window.removeEventListener("keydown", onKeydown);
         const target = previous;
         previous = null;
@@ -91,5 +111,11 @@ export function useFocusTrap(
 
   // C126: a trap whose host dialog unmounts must not keep its Tab
   // handler alive on the window.
-  onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+  onUnmounted(() => {
+    if (trapped) {
+      trapped = false;
+      openTraps -= 1;
+    }
+    window.removeEventListener("keydown", onKeydown);
+  });
 }
