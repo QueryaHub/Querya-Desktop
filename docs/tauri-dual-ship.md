@@ -10,7 +10,7 @@
 | Код | корень репо (`lib/`) | `apps/tauri/` |
 | Ветки | `dev` → `main` | `epic/tauri-migration` → `dev` после go/no-go SQLite-слайса |
 | Identifier / bundle id | `com.queryahub.querya_desktop` | `com.queryahub.querya-tauri` |
-| Версия | `pubspec.yaml`; автобамп patch/build при merge в `main` (`version-bump.yml`) | `apps/tauri/src-tauri/Cargo.toml` + `apps/tauri/package.json`; **вручную** — version-bump трогает только pubspec и AUR PKGBUILD |
+| Версия | `pubspec.yaml`; автобамп patch/build при merge в `main` (`version-bump.yml`) | `apps/tauri/src-tauri/Cargo.toml` + `apps/tauri/package.json` + `tauri.conf.json`; скрипт `scripts/release/prepare_tauri.sh` (version-bump трогает только pubspec и AUR PKGBUILD) |
 | CI | `ci.yml`, `release.yml`, `aur-publish.yml` | `tauri-ci.yml` — path-filtered по `apps/tauri/**`, Flutter-джобы на epic-ветки не запускает |
 
 ## Теги и GitHub Releases
@@ -23,16 +23,16 @@
   if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
   ```
 
-- Tauri-релизы создаёт отдельный workflow (`tauri-release.yml` — появится вместе с первым релизом). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
+- Tauri-релизы создаёт workflow [`tauri-release.yml`](../.github/workflows/tauri-release.yml): pnpm + `tauri build` по платформам, minisign-подпись updater-артефактов (secret `TAURI_SIGNING_PRIVATE_KEY`), GitHub Release + манифесты апдейтера (скрипт [`gen_tauri_manifest.sh`](../scripts/release/gen_tauri_manifest.sh)). Версию поднимает [`prepare_tauri.sh`](../scripts/release/prepare_tauri.sh) (триплет Cargo.toml / package.json / tauri.conf.json + `--check`). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
 
 ## Манифест апдейтера
 
 Tauri-updater читает манифест с GitHub Releases: `…/releases/latest/download/querya-tauri-latest.json`; dev-канал — `querya-tauri-latest-dev.json`. Выбор канала — preference `updateChannel` (команда `update_check`, `apps/tauri/src-tauri/src/updates.rs`).
 
-**Ограничение:** `releases/latest` — последний non-prerelease релиз **всего репозитория**. Если это Flutter-релиз без манифеста, endpoint отдаёт 404 (stub это терпит: About → *Update feed unavailable*). Два варианта, решение — на первом Tauri-релизе:
+**Ограничение:** `releases/latest` — последний non-prerelease релиз **всего репозитория**. Поэтому выбран вариант **(a)** (#2501):
 
-- **(a)** прикладывать `querya-tauri-latest.json` (+ `-dev`) к **каждому** релизу обоих потоков (пара строк в `release.yml`) — один стабильный URL, рекомендовано;
-- **(b)** редирект на своём домене: `https://queryahub.app/updates/tauri/stable.json` (как классика Tauri-доков).
+- **(a)** ✅ прикладывать `querya-tauri-latest.json` (+ `-dev`) к **каждому** релизу обоих потоков — один стабильный URL. Манифесты генерит `tauri-release.yml`; Flutter `release.yml` ре-атачит их с последнего `querya-tauri-v*` релиза (до первого Tauri-релиза — warning, endpoint 404-ит, stub это терпит: About → *Update feed unavailable*);
+- **(b)** редирект на своём домене: `https://queryahub.app/updates/tauri/stable.json` — запасной вариант, не реализован.
 
 ## Подпись
 
