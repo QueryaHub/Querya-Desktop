@@ -1,9 +1,19 @@
+<script lang="ts">
+/* Module scope on purpose: the tab that last owned the singleton result
+   surface must survive remounts (#2470 review). The store instance is
+   tracked with it — a fresh pinia cannot carry the old owner's bleed, so
+   it adopts its own surface instead of wiping it. */
+let surfaceOwnerStore: object | null = null;
+let surfaceOwnerTabId: string | null = null;
+</script>
+
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useShellNavStore } from "../stores/shellNav";
+import { useShellStatusStore } from "../stores/shellStatus";
 import { useConnectionsStore } from "../stores/connections";
 import SqlEditor from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
@@ -109,6 +119,43 @@ watch(
     everHadGrid.value = hasGrid.value;
   },
 );
+
+/* #2470: the result surface (queryResult + gridStaging + shellStatus) is a
+   singleton — a tab switch hands it to the new tab: the previous tab's grid,
+   staged edits and status leave the store and the new tab starts on a clean
+   pane. An in-flight run's events die on the generation bump inside reset()
+   (#2033's guard). Per-tab result PRESERVATION across switches stays future
+   work; this fixes the bleed, not the lifetime. */
+
+/* #2470 review: the handoff must ALSO cover a tab change that happened
+   while this component was UNMOUNTED (the palette's tab commands run from
+   any home tab) — the owner memory lives in the module-scope <script>
+   block (script-setup declarations are per-instance) so it survives the
+   remount gap. The first mount ADOPTS the active tab without resetting:
+   the store may legitimately carry a table view's snapshot. */
+function handoffSurface() {
+  surfaceOwnerStore = query;
+  surfaceOwnerTabId = activeTab.value?.id ?? null;
+  query.reset();
+  useShellStatusStore().clear();
+  everHadGrid.value = hasGrid.value;
+}
+
+watch(() => activeTab.value?.id, () => handoffSurface());
+
+onMounted(() => {
+  const id = activeTab.value?.id ?? null;
+  // A store we have never owned cannot carry a previous tab's bleed —
+  // adopt it instead of resetting a legitimately seeded surface (a fresh
+  // pinia in tests; a genuine remount of the same workspace hits the
+  // id check below).
+  if (surfaceOwnerStore !== query) {
+    surfaceOwnerStore = query;
+    surfaceOwnerTabId = id;
+    return;
+  }
+  if (surfaceOwnerTabId !== id) handoffSurface();
+});
 
 // Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
 // announces itself as "Showing first N row(s) (result capped)." — the bar
