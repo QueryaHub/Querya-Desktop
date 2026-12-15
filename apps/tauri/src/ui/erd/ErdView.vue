@@ -72,12 +72,16 @@ async function load() {
     catalog.value = res;
   } catch (err) {
     if (gen !== loadGen) return;
-    catalog.value = null;
     // #2587: a dead tunnel un-marks the row and replaces the driver error.
-    error.value = await connections.surfaceDriverError(
+    const death = await connections.surfaceDriverError(
       err,
       props.connectionId,
     );
+    // #2587 review: the liveness await can let a newer selection in —
+    // the #2577 precedent re-checks the token BEFORE the stale write.
+    if (gen !== loadGen) return;
+    catalog.value = null;
+    error.value = death;
   } finally {
     if (gen === loadGen) loading.value = false;
   }
