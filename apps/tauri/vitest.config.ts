@@ -7,6 +7,9 @@ export default defineConfig({
   plugins: [vue()],
   test: {
     environment: "jsdom",
+    // #2612: jsdom lacks IntersectionObserver/ResizeObserver — liquid-glass
+    // constructs both unconditionally; the stubs must exist for every mount.
+    setupFiles: ["src/vitest.setup.ts"],
     include: ["src/**/*.test.ts"],
     server: {
       deps: {
