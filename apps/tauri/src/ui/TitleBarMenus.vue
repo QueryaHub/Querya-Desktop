@@ -286,10 +286,11 @@ onUnmounted(() => {
         </button>
         <div class="q-menu-divider" role="separator" />
         <!-- #2105: the environment tag list — a pick tags the selected
-             connection (the store persists it); the check marks its
-             current tag (the Flutter Read-only check shape,
-             querya_window_title_bar.dart:378-390). "None" untagged. The
-             icon slot stays reserved so the labels align across rows. -->
+             connection (the store persists it); the trailing check marks
+             its current tag (the Flutter Read-only check shape,
+             querya_window_title_bar.dart:378-390 — trailing, so the
+             labels stay aligned with the other menus' items). "None"
+             untagged. -->
         <button
           type="button"
           class="q-menu-item"
@@ -298,14 +299,13 @@ onUnmounted(() => {
           :disabled="!activeConn"
           @click="act(() => emit('setEnvironment', null))"
         >
-          <span class="q-menu-item__icon">
-            <QueryaIcon
-              v-if="activeConn && activeEnvironment == null"
-              name="checkCircle"
-              :size="16"
-            />
-          </span>
           <span class="q-menu-item__label">None</span>
+          <QueryaIcon
+            v-if="activeConn && activeEnvironment == null"
+            class="q-menu-check"
+            name="checkCircle"
+            :size="16"
+          />
         </button>
         <button
           v-for="option in ENVIRONMENT_OPTIONS"
@@ -317,14 +317,13 @@ onUnmounted(() => {
           :disabled="!activeConn"
           @click="act(() => emit('setEnvironment', option.value))"
         >
-          <span class="q-menu-item__icon">
-            <QueryaIcon
-              v-if="activeEnvironment === option.value"
-              name="checkCircle"
-              :size="16"
-            />
-          </span>
           <span class="q-menu-item__label">{{ option.label }}</span>
+          <QueryaIcon
+            v-if="activeEnvironment === option.value"
+            class="q-menu-check"
+            name="checkCircle"
+            :size="16"
+          />
         </button>
         <div class="q-menu-divider" role="separator" />
         <button
@@ -423,5 +422,12 @@ onUnmounted(() => {
   left: 0;
   z-index: 50;
   min-width: 220px;
+}
+
+/* #2105: the environment check rides the trailing hint slot — the
+   label's flex:1 already pushes it right; the rule pins its size. */
+.q-menu-check {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 </style>

@@ -52,9 +52,7 @@ function envLabels(wrapper: VueWrapper): string[] {
 }
 
 function hasCheck(wrapper: VueWrapper, testId: string): boolean {
-  return wrapper
-    .find(`[data-testid='${testId}'] .q-menu-item__icon .q-icon`)
-    .exists();
+  return wrapper.find(`[data-testid='${testId}'] .q-menu-check`).exists();
 }
 
 describe("TitleBarMenus — Connection menu (#2105)", () => {
