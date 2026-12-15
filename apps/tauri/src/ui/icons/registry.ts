@@ -99,6 +99,8 @@ export const QUERYA_ICONS = {
   erdKey: "key",
   /** ERD foreign-key marker — `link_rounded` (erd_table_card.dart:221). */
   erdLink: "link",
+  /** ERD column-comment marker — `notes_rounded` (erd_table_card.dart:257). */
+  erdColumnComment: "notes",
   /* ERD editor (#2093) — Flutter toolbar/menu glyphs. */
   /** Flutter `Icons.sticky_note_2_outlined` (the Note button). */
   erdNote: "sticky_note_2",

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ErdSchema } from "../../api/connection";
 import {
+  columnBadges,
+  columnTip,
   frameCoversOthers,
   frameOf,
   gather,
@@ -229,5 +231,61 @@ describe("note nodes (#2093)", () => {
     expect(node.position).toEqual({ x: 30, y: 40 });
     expect((node.style as { width: string }).width).toBe("200px");
     expect((node.style as { zIndex: string }).zIndex).toBe("2");
+  });
+});
+
+describe("column badges and tooltip (#2488)", () => {
+  const enumCol = {
+    name: "state",
+    dataType: "order_state",
+    isPrimaryKey: false,
+    isForeignKey: false,
+    isNullable: false,
+    enumValues: ["new", "paid"],
+    comment: "order state",
+  };
+
+  it("EN badge comes first, as ErdColumn.badges (#1277)", () => {
+    expect(columnBadges(enumCol)).toEqual(["EN"]);
+    expect(
+      columnBadges({ ...enumCol, isUnique: true, isIdentity: true }),
+    ).toEqual(["EN", "UQ", "AI"]);
+    // No labels — no EN, the badge stays dead for plain columns.
+    expect(columnBadges({ ...enumCol, enumValues: [] })).toEqual([]);
+  });
+
+  it("the card tooltip carries Values / Domain over / Note lines", () => {
+    const tip = columnTip({
+      ...enumCol,
+      domainBase: "varchar(8)",
+      isPrimaryKey: true,
+      defaultValue: "'new'",
+    });
+    expect(tip).toContain("Values: new, paid");
+    expect(tip).toContain("Domain over varchar(8)");
+    expect(tip).toContain("Note: order state");
+    expect(tip).toContain("Primary key");
+    expect(tip).toContain("Default: 'new'");
+    // A plain column has no enum/domain/note lines.
+    const plain = columnTip({
+      name: "id",
+      dataType: "INTEGER",
+      isPrimaryKey: true,
+      isForeignKey: false,
+      isNullable: false,
+    });
+    expect(plain).not.toContain("Values:");
+    expect(plain).not.toContain("Domain over");
+    expect(plain).not.toContain("Note:");
+  });
+
+  it("caps the tooltip's enum labels at 12 with a (+N more) tail", () => {
+    const tip = columnTip({
+      ...enumCol,
+      enumValues: Array.from({ length: 14 }, (_, i) => `v${i}`),
+    });
+    expect(tip).toContain("Values: v0, v1");
+    expect(tip).toContain("v11 (+2 more)");
+    expect(tip).not.toContain("v12,");
   });
 });
