@@ -275,6 +275,12 @@ impl DriverSessionManager {
             )
             .await
             .map_err(|e| e.to_string())?;
+        // #2536 review: read the respawn counter HERE — before the
+        // inject+connect sequence — so a respawn that lands mid-connect
+        // still leaves the host counter strictly above the recorded one
+        // and the next dispatch heals (a late read could record the bump
+        // itself and miss the un-injected child).
+        let connected_respawns = self.host.respawn_count(&session_id).await.unwrap_or(0);
 
         let connect_result = self
             .inject_and_connect(
@@ -291,7 +297,7 @@ impl DriverSessionManager {
                 // ensureConnected parity: the child that failed to connect
                 // is torn down, never left half-alive.
                 let _ = self.host.stop(&session_id).await;
-                return Err(err);
+                return Err(err.to_string());
             }
         };
         let server_version = connect_result
@@ -306,7 +312,6 @@ impl DriverSessionManager {
             driver_id,
             server_version,
         };
-        let connected_respawns = self.host.respawn_count(&session.session_id).await.unwrap_or(0);
         self.lock()?.insert(
             session.connection_id.clone(),
             LiveEntry {
@@ -322,6 +327,9 @@ impl DriverSessionManager {
 
     /// `system.injectCredentials` + `db.connect` — the two calls
     /// `ensureConnected`'s `_injectAndConnect` makes, in that order.
+    // #2536 review: the error stays TYPED — dispatch's heal path routes a
+    // Crashed/UnknownSession answer through the same eviction gate the
+    // call path uses, and a String would have hidden the variant.
     async fn inject_and_connect(
         &self,
         session_id: &str,
@@ -329,20 +337,33 @@ impl DriverSessionManager {
         profile: &ConnectionProfile,
         password: Option<&str>,
         default_port: Option<i64>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, ExtHostError> {
         let mut credentials = json!({ "connectionId": wire_id });
         if let Some(pw) = trimmed_nonempty(password) {
             credentials["password"] = json!(pw);
         }
         self.host
             .call(session_id, "system.injectCredentials", Some(credentials))
-            .await
-            .map_err(|e| e.to_string())?;
-        let params = build_connect_params(profile, wire_id, default_port)?;
+            .await?;
+        let params = build_connect_params(profile, wire_id, default_port)
+            .map_err(|message| ExtHostError::Protocol { message })?;
         self.host
             .call(session_id, "db.connect", Some(params))
             .await
-            .map_err(|e| e.to_string())
+    }
+
+    /// #2457/#2536: the single eviction gate — a DEAD answer (the child
+    /// crashed, or the session is gone) drops the manager's entry and
+    /// stops the host in lockstep: the watchdog may have respawned the
+    /// child under the SAME session_id, and a live host entry would make
+    /// the next `ensure_connected` collide with AlreadyRunning instead of
+    /// reconnecting.
+    async fn evict(&self, connection_id: &str, session_id: &str, err: &ExtHostError) -> String {
+        if let Ok(mut guard) = self.lock() {
+            guard.remove(connection_id);
+        }
+        let _ = self.host.stop(session_id).await;
+        format!("the driver session died: {err}")
     }
 
     /// One method round-trip through the connection's session — every typed
@@ -381,15 +402,29 @@ impl DriverSessionManager {
         // session). Heal BEFORE the call: re-run inject+connect against
         // the respawned child, once.
         if let Some(respawns) = self.host.respawn_count(&entry.session.session_id).await {
-            if respawns != entry.connected_respawns {
-                self.inject_and_connect(
-                    &entry.session.session_id,
-                    entry.session.wire_id,
-                    &entry.profile,
-                    entry.password.as_deref(),
-                    entry.default_port,
-                )
-                .await?;
+            // `>` — the recorded counter is the connect-time snapshot; a
+            // live counter can only move up for this session_id.
+            if respawns > entry.connected_respawns {
+                if let Err(err) = self
+                    .inject_and_connect(
+                        &entry.session.session_id,
+                        entry.session.wire_id,
+                        &entry.profile,
+                        entry.password.as_deref(),
+                        entry.default_port,
+                    )
+                    .await
+                {
+                    // #2536 review: a DEAD heal takes the same eviction
+                    // gate as a dead call — the session is gone, not
+                    // merely un-connected.
+                    return Err(match &err {
+                        ExtHostError::Crashed { .. } | ExtHostError::UnknownSession { .. } => {
+                            self.evict(connection_id, &entry.session.session_id, &err).await
+                        }
+                        other => other.to_string(),
+                    });
+                }
                 if let Some(live) = self.lock()?.get_mut(connection_id) {
                     live.connected_respawns = respawns;
                 }
@@ -402,13 +437,7 @@ impl DriverSessionManager {
         {
             Ok(value) => Ok(value),
             Err(err @ (ExtHostError::Crashed { .. } | ExtHostError::UnknownSession { .. })) => {
-                self.lock()?.remove(connection_id);
-                // #2457: keep the host in lockstep — the watchdog may have
-                // respawned the child under the SAME session_id, and a live
-                // host entry would make the next ensure_connected collide
-                // with AlreadyRunning instead of reconnecting.
-                let _ = self.host.stop(&entry.session.session_id).await;
-                Err(format!("the driver session died: {err}"))
+                Err(self.evict(connection_id, &entry.session.session_id, &err).await)
             }
             Err(err) => Err(err.to_string()),
         }
@@ -662,7 +691,7 @@ impl DriverSessionManager {
             )
             .await;
         let _ = self.host.stop(&session_id).await;
-        outcome?;
+        outcome.map_err(|e| e.to_string())?;
         Ok(version)
     }
 }

@@ -104,7 +104,9 @@ pub enum ExtHostError {
     Spawn { message: String },
     /// `system.handshake` failed, timed out, or answered without an id.
     Handshake { message: String },
-    /// A stdio pipe was unavailable at spawn time.
+    /// A stdio pipe was unavailable at spawn time — or a wire param bag
+    /// was malformed where the wire expected one (#2536: the driver
+    /// session's connect params).
     Protocol { message: String },
     /// A JSON-RPC call round-tripped an error. `code` is the JSON-RPC
     /// error code (-32601 for "method not found", application codes for
