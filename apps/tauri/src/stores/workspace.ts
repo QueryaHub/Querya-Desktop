@@ -74,7 +74,10 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   function requestClose(id: string): Promise<string | null> {
     const tab = tabs.value.find((t) => t.id === id);
     if (!tab) return Promise.resolve(null);
-    if (tab.kind === "sql" && isDirty(id)) {
+    // #2471: any tab with a dirty buffer is guarded, not just `sql` ones —
+    // the Welcome tab's editor binds the same sqlFor buffer, so its "●"
+    // must promise the same guard the sql tabs have.
+    if (isDirty(id)) {
       // #2104: the shared confirm dialog replaces window.confirm — the
       // close lands when the dialog settles true.
       return useConfirmStore()
