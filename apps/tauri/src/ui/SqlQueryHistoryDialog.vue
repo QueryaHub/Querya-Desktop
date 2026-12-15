@@ -172,6 +172,9 @@ async function onClear() {
 
 function onKey(e: KeyboardEvent) {
   if (props.open && e.key === "Escape") {
+    // #2542: the App-level Clear confirm owns Escape while its request is
+    // open — one press must pop the confirm, not the dialog behind it.
+    if (useConfirmStore().request != null) return;
     e.preventDefault();
     // Escape pops the topmost layer: the Replace confirm first (#2510).
     if (pending.value) {
