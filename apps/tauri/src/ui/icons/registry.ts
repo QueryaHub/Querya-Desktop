@@ -97,6 +97,9 @@ export const QUERYA_ICONS = {
   tableGroup: "table_chart",
   /** ERD card header icon — `table_chart_outlined` (erd_table_card.dart:147). */
   tableChartOutlined: "table_chart_outlined",
+  /** Flutter `Icons.filter_alt_rounded` → the rounded woff2's `filter_alt`
+   * ligature (Toggle Quick Filter, #2084). */
+  filterAlt: "filter_alt",
   /** ERD primary-key marker — `key_rounded` (erd_table_card.dart:216). */
   erdKey: "key",
   /** ERD foreign-key marker — `link_rounded` (erd_table_card.dart:221). */
