@@ -51,6 +51,16 @@ if (typeof globalThis.ResizeObserver !== "function") {
     disconnect() {}
   };
 }
+/* jsdom has no layout: the #2078 reveal's codemirror measure calls
+   `Range.getClientRects()` on a stray rAF after the test — without the
+   polyfill (the useFocusTrap.test.ts precedent) that rejection is an
+   unhandled error that fails the file's run. `[]` lands on codemirror's
+   7px fallback, which the assertions never read. */
+if (typeof Range.prototype.getClientRects !== "function") {
+  Range.prototype.getClientRects = function getClientRects() {
+    return [];
+  };
+}
 
 const PG: LiveConnection = {
   id: "pg1",
