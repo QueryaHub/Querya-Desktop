@@ -16,12 +16,26 @@ export function isBooleanColumn(name: string): boolean {
 }
 
 /**
+ * Shared token normaliser — the render path (`booleanCellFor`) and the
+ * paste path (`pasteBooleanValue`) both go through this so their boolean
+ * vocabularies can never drift apart again (#2599 review). Accepts both
+ * spellings: the raw "1"/"0" the grid copies and Glide's "true"/"false"
+ * (trim + case-insensitive). `undefined` = not a boolean token.
+ */
+function normalizeToken(token: string): boolean | undefined {
+  const v = token.trim().toLowerCase();
+  if (v === "true" || v === "1") return true;
+  if (v === "false" || v === "0") return false;
+  return undefined;
+}
+
+/**
  * A boolean (checkbox) cell for boolean columns, `null` when the column is
- * not boolean or the value is not 0/1-shaped (NULL keeps the italic "NULL"
- * text cell; unexpected values like `2` fall back to text). `editable`
- * gates `readonly` so a staging grid can toggle booleans like any other
- * editable cell, and lets an empty (unset) value become a clickable
- * BooleanEmpty checkbox instead of a blank text cell (#2599).
+ * not boolean or the value is not boolean-shaped (NULL keeps the italic
+ * "NULL" text cell; unexpected values like `2` or `"yes"` fall back to
+ * text). `editable` gates `readonly` so a staging grid can toggle booleans
+ * like any other editable cell, and lets an empty (unset) value become a
+ * clickable BooleanEmpty checkbox instead of a blank text cell (#2599).
  */
 export function booleanCellFor(
   colName: string,
@@ -30,12 +44,27 @@ export function booleanCellFor(
 ): BooleanCell | null {
   if (!isBooleanColumn(colName)) return null;
   let data: boolean | null;
-  if (raw === true || raw === 1 || raw === "1") data = true;
-  else if (raw === false || raw === 0 || raw === "0") data = false;
-  // BooleanEmpty (`null`) renders the clickable empty checkbox; only when
-  // editable — readonly draws BooleanEmpty as nothing (drawBoolean gate).
-  else if (editable && raw === "") data = null;
-  else return null;
+  if (typeof raw === "boolean") {
+    data = raw;
+  } else if (typeof raw === "string") {
+    const token = normalizeToken(raw);
+    if (token === undefined) {
+      // An empty/unset string is the clickable BooleanEmpty — but only in
+      // editable grids (readonly draws BooleanEmpty as nothing, the
+      // `drawBoolean` gate); any other non-boolean string falls back to
+      // the text cell.
+      return raw.trim() === "" && editable
+        ? { kind: GridCellKind.Boolean, data: null, readonly: false, allowOverlay: false }
+        : null;
+    }
+    data = token;
+  } else if (raw === 1) {
+    data = true;
+  } else if (raw === 0) {
+    data = false;
+  } else {
+    return null; // NULL / undefined / unexpected (2, …) → text cell
+  }
   return {
     kind: GridCellKind.Boolean,
     data,
@@ -46,16 +75,13 @@ export function booleanCellFor(
 
 /**
  * Paste normaliser for boolean cells (DataEditor `coercePasteValue`):
- * accepts both vocabularies — the raw "1"/"0" the grid copies and Glide's
- * "true"/"false" — plus "" → BooleanEmpty. `undefined` = not boolean-ish
- * (leave Glide's renderer onPaste to handle it).
+ * accepts both vocabularies via the shared `normalizeToken`, plus
+ * "" → BooleanEmpty. `undefined` = not boolean-ish (leave Glide's renderer
+ * onPaste to handle it).
  */
 export function pasteBooleanValue(
   value: string,
 ): boolean | null | undefined {
-  const v = value.trim().toLowerCase();
-  if (v === "true" || v === "1") return true;
-  if (v === "false" || v === "0") return false;
-  if (v === "") return null;
-  return undefined;
+  if (value.trim() === "") return null;
+  return normalizeToken(value);
 }
