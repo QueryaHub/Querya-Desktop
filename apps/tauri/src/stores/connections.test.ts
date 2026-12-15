@@ -1136,10 +1136,10 @@ describe("connections store — environment tag (#2105)", () => {
     );
   });
 
-  /* #2105 security review: a failed write restores the previous tag —
-     the row and the DB must agree again (the folder-rename rollback
-     shape, #2108 review). */
-  it("a failed write restores the previous tag and names itself", async () => {
+  /* #2105 security review: WRITE-FIRST — a failed write never touches
+     the row, so the DB-acknowledged tag stands and the failure names
+     itself on the status bar. */
+  it("a failed write keeps the persisted tag and names itself", async () => {
     vi.mocked(profilesConnectPostgres).mockResolvedValue({
       ...pgProfile,
       environment: "staging",
@@ -1157,6 +1157,54 @@ describe("connections store — environment tag (#2105)", () => {
     await store.setEnvironment("pg1", "production");
     expect(store.byId.get("pg1")?.environment).toBe("staging");
     expect(useShellStatusStore().statusMessage).toContain("lock busy");
+  });
+
+  /* #2105 review round 2: overlapping picks — the failed write's stale
+     snapshot must not clobber the later acknowledged one (the pre-await
+     rollback race the review flagged). */
+  it("concurrent picks resolve to the last acknowledged write", async () => {
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({
+      ...pgProfile,
+      environment: "staging",
+    });
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesUpsert).mockRejectedValueOnce(new Error("boom"));
+    // Both writes overlap: the first rejects, the second lands.
+    const failing = store.setEnvironment("pg1", "production");
+    const ok = store.setEnvironment("pg1", "development");
+    await Promise.all([failing, ok]);
+    expect(store.byId.get("pg1")?.environment).toBe("development");
+    expect(profilesUpsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "pg1", environment: "development" }),
+    );
+  });
+
+  /* #2105 review round 2: the mock-row guard lives in the store —
+     disconnect shares the real-row semantics on every surface (marks
+     disconnected, never removes). */
+  it("disconnect keeps a mock row instead of removing it", async () => {
+    const store = useConnectionsStore();
+    const demo = {
+      id: "demo1",
+      driver: "sqlite" as const,
+      name: "Demo (offline)",
+      path: "/demo.db",
+      mock: true,
+      connected: true,
+    };
+    store.items.push(demo);
+    store.byId.set(demo.id, demo);
+    await store.disconnect("demo1");
+    expect(store.byId.has("demo1")).toBe(true);
+    expect(store.byId.get("demo1")?.connected).toBe(false);
   });
 
   it("a folder-style upsert keeps the tag (toProfile carries it)", async () => {

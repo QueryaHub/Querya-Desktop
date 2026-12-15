@@ -1443,7 +1443,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         await sshTunnelClose(conn.sshTunnelId).catch(() => undefined);
         conn.sshTunnelId = null;
       }
-      if (conn && !conn.mock) {
+      if (conn) {
+        // #2105 review round: mock rows share the real-row semantics —
+        // a disconnect marks the row disconnected instead of REMOVING
+        // it, so every surface (the Connection menu, the panel ctx, the
+        // palette commands) gets the same behaviour from the store.
         conn.connected = false;
         byId.set(id, conn);
       } else {
@@ -1686,25 +1690,29 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   /** #2105: the Connection menu's write path — tag the connection's
-   * environment (null untagged) and persist it; a mock row stays
-   * session-only, and a failed write surfaces on the status bar (the
-   * moveToFolder shape). */
+   * environment (null untagged) and persist it. WRITE-FIRST: the row
+   * mutates only once the DB acknowledged — a failed write cannot leave
+   * drift, and a concurrent pick cannot be clobbered by a stale rollback
+   * (the pre-await snapshot race, review round). A mock row stays
+   * session-only; a failed write surfaces on the status bar. */
   async function setEnvironment(
     id: string,
     environment: ConnectionEnvironment | null,
   ) {
     const conn = byId.get(id);
     if (!conn) return;
-    const prev = conn.environment;
-    conn.environment = environment;
-    byId.set(id, conn);
-    if (conn.mock) return;
+    if (conn.mock) {
+      conn.environment = environment;
+      byId.set(id, conn);
+      return;
+    }
     try {
-      await profilesUpsert(toProfile(conn));
+      // The payload snapshots THIS write's value — overlapping picks
+      // each carry their own tag, the last acknowledged write wins.
+      await profilesUpsert(toProfile({ ...conn, environment }));
+      conn.environment = environment;
+      byId.set(id, conn);
     } catch (err) {
-      // A failed write restores the previous tag — the row and the DB
-      // must agree again (the folder-rename rollback shape, #2108 review).
-      conn.environment = prev;
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));
     }
