@@ -370,12 +370,17 @@ struct ProgressHandlerGuard<'a> {
 }
 
 impl<'a> ProgressHandlerGuard<'a> {
-    fn new<F>(conn: &'a mut Connection, handler: F) -> Self
+    fn new<F>(conn: &'a mut Connection, handler: F) -> ConnectionResult<Self>
     where
         F: FnMut() -> bool + Send + 'static,
     {
-        let _ = conn.progress_handler(PROGRESS_OPS, Some(handler));
-        Self { conn }
+        // Fail-closed (security review, wave 3b): a registration error
+        // would silently disable the deadline/cancel interrupt — the
+        // wall-clock backstop bounds the deadline only, never the cancel
+        // flag (#2036). Propagate instead of swallowing.
+        conn.progress_handler(PROGRESS_OPS, Some(handler))
+            .map_err(ConnectionError::from)?;
+        Ok(Self { conn })
     }
 
     /// Shared access for the stream itself — a second shared reborrow of
@@ -388,6 +393,9 @@ impl<'a> ProgressHandlerGuard<'a> {
 
 impl Drop for ProgressHandlerGuard<'_> {
     fn drop(&mut self) {
+        // Drop cannot propagate — a failed clear leaves the deadline
+        // handler latched, but the next stream's registration overwrites
+        // it, and the #2279 backstop bounds a handler-less run anyway.
         let _ = self.conn
             .progress_handler(PROGRESS_OPS, None::<fn() -> bool>);
     }
@@ -452,7 +460,7 @@ fn stream_with_deadline(
     let cancelled = Arc::new(AtomicBool::new(false));
     let cancelled_watcher = Arc::clone(&cancelled);
     let cancel_probe = cancel.clone();
-    let _handler = ProgressHandlerGuard::new(c, move || {
+    let _handler = match ProgressHandlerGuard::new(c, move || {
         if Instant::now() >= deadline {
             fired_watcher.store(true, Ordering::SeqCst);
             true
@@ -462,7 +470,12 @@ fn stream_with_deadline(
         } else {
             false
         }
-    });
+    }) {
+        Ok(guard) => guard,
+        // Fail-closed registration (security review, wave 3b): the run
+        // never started, so there is nothing for the backstop to bound.
+        Err(e) => return (Err(e), false),
+    };
     // #2279 review: count emitted row batches AND completion events so
     // the backstop below can tell "the statement finished and produced
     // output of any kind" (keep the result — clobbering it would report

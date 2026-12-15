@@ -31,12 +31,32 @@ pub fn execute_streaming(
     // feature), so "SELECT 1; SELECT 2" now errors where it used to
     // prepare the first statement. Script mode splits in the UI (#2077),
     // but the driver-level tolerance is pinned by the registry test
-    // `execute_query_allows_multi_statement` — cut at the first statement
-    // boundary and prepare that, the way 0.32's tail-discarding prepare
-    // behaved.
+    // `execute_query_allows_multi_statement` — retry at each top-level
+    // boundary until one prepares, the way 0.32's tail-discarding
+    // prepare behaved. The loop (not the first cut) is the point: a
+    // trigger body hides `;` behind BEGIN...END, an early cut lands
+    // inside it, fails to prepare, and the next cut is tried.
     let mut stmt = match conn.prepare(sql) {
         Ok(stmt) => stmt,
-        Err(Error::MultipleStatement) => conn.prepare(first_statement(sql))?,
+        Err(Error::MultipleStatement) => {
+            let mut last_err = None;
+            let mut prepared = None;
+            for cut in statement_cuts(sql) {
+                match conn.prepare(&sql[..cut]) {
+                    Ok(s) => {
+                        prepared = Some(s);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err.get_or_insert(e);
+                    }
+                }
+            }
+            match prepared {
+                Some(s) => s,
+                None => return Err(last_err.unwrap_or(Error::MultipleStatement).into()),
+            }
+        }
         Err(e) => return Err(e.into()),
     };
 
@@ -61,13 +81,16 @@ pub fn execute_streaming(
     stream_rows(&mut stmt, col_count, limit, batch_size, started, &mut emit)
 }
 
-/// The text up to the first top-level `;` — the boundary SQLite's
-/// `sqlite3_prepare_v2` reports as the statement tail. Quote/comment aware:
-/// a `;` inside a string, a double-quoted identifier, a backtick/bracket
+/// The top-level `;` cut positions — the statement boundaries SQLite's
+/// `sqlite3_prepare_v2` reports as the tail. Quote/comment aware: a `;`
+/// inside a string, a double-quoted identifier, a backtick/bracket
 /// identifier, a `--` line or a `/* */` block does not count. Doubled-quote
-/// escapes (`''`, `""`) stay inside the string.
-fn first_statement(sql: &str) -> &str {
+/// escapes (`''`, `""`) stay inside the string. A trigger body's `;` DOES
+/// count — the retry loop in [`execute_streaming`] steps past it (the
+/// fragment fails to prepare, the next cut is tried).
+fn statement_cuts(sql: &str) -> Vec<usize> {
     let bytes = sql.as_bytes();
+    let mut cuts = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -104,11 +127,23 @@ fn first_statement(sql: &str) -> &str {
                 }
                 i = (i + 2).min(bytes.len());
             }
-            b';' => return &sql[..i],
+            b';' => {
+                cuts.push(i);
+                i += 1;
+            }
             _ => i += 1,
         }
     }
-    sql
+    cuts
+}
+
+/// The text up to the first top-level `;` — the first statement boundary.
+/// Test-side convenience over [`statement_cuts`] (the retry loop walks
+/// every cut itself).
+#[cfg(test)]
+fn first_statement(sql: &str) -> &str {
+    let cut = statement_cuts(sql).first().copied().unwrap_or(sql.len());
+    &sql[..cut]
 }
 
 fn stream_rows(
@@ -260,6 +295,40 @@ mod tests {
         );
         // No boundary — the whole text is the first statement.
         assert_eq!(first_statement("SELECT 1"), "SELECT 1");
+    }
+
+    /// A trigger body hides `;` behind BEGIN...END — the retry loop must
+    /// step past the body's semicolons and prepare the WHOLE CREATE
+    /// TRIGGER (security review, wave 3b: the first cut alone would
+    /// slice inside the body and fail to prepare). Pins the 0.32
+    /// tail-discarding behaviour across the rusqlite bump.
+    #[test]
+    fn streaming_prepares_a_trigger_with_a_trailing_statement() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE nums (n INTEGER);").unwrap();
+        let sql = "CREATE TRIGGER trg AFTER INSERT ON nums \
+                   BEGIN UPDATE nums SET n = n WHERE n > 100; END; \
+                   SELECT count(*) FROM nums";
+        let mut saw_done = false;
+        execute_streaming(&conn, sql, None, None, |ev| {
+            if matches!(ev, QueryEvent::Done { .. }) {
+                saw_done = true;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(saw_done, "the trailing SELECT must stream to Done");
+        let triggers: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            triggers, 1,
+            "the whole CREATE TRIGGER must prepare, not a body fragment"
+        );
     }
 
     fn seed_nums() -> Connection {
