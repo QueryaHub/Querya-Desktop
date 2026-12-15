@@ -131,10 +131,15 @@ const sortedView = computed(() => {
   return sortRowsWithIndices(base, col, sortOrder.value);
 });
 
-/** Grid row → model (staging) row under the active sort. */
+/** Grid row → model (staging) row under the active sort AND filter:
+ * grid row → sorted display row → (filter) matched row → buffer row. */
 function modelRow(gridRow: number): number {
-  if (sortColumn.value === null) return gridRow;
-  return sortedView.value.indices?.[gridRow] ?? gridRow;
+  const display =
+    sortColumn.value === null
+      ? gridRow
+      : sortedView.value.indices?.[gridRow] ?? gridRow;
+  const indices = filter.filteredIndices;
+  return filter.isFiltered && indices ? indices[display] ?? display : display;
 }
 
 function onCellEdited(row: number, col: number, value: string) {
