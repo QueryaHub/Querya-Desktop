@@ -1009,6 +1009,9 @@ fn fake_driver_catalog(prefix: &str) -> PathBuf {
 /// instead of colliding with `AlreadyRunning`.
 #[cfg(unix)]
 #[tokio::test]
+// The env-var catalog lock is held across the test's awaits ON PURPOSE —
+// it serializes the two fake-driver tests (process-global env).
+#[allow(clippy::await_holding_lock)]
 async fn crashed_driver_child_reconnects_instead_of_colliding() {
     let _guard = FAKE_DRIVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = fake_driver_catalog("driver_crash");
@@ -1034,6 +1037,10 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
         if let Some(pid) = host.child_pid(&session.session_id).await {
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
+        // Let the signal land and the watchdog's 250 ms tick run — without
+        // the pause a fast query round-trips the UNREAPED child (the kill
+        // is pending, not delivered) and every iteration "succeeds".
+        tokio::time::sleep(Duration::from_millis(120)).await;
         if manager.query("crashy", "SELECT 1", None).await.is_err() {
             evicted = true;
             break;
@@ -1074,6 +1081,9 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
 /// the call succeeds — no eviction, no manual restart.
 #[cfg(unix)]
 #[tokio::test]
+// The env-var catalog lock is held across the test's awaits ON PURPOSE —
+// it serializes the two fake-driver tests (process-global env).
+#[allow(clippy::await_holding_lock)]
 async fn respawned_driver_child_heals_instead_of_going_stale() {
     let _guard = FAKE_DRIVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = fake_driver_catalog("driver_stale");
