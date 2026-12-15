@@ -174,17 +174,22 @@ impl MongoSession {
             let db = db.to_owned();
             let coll = coll.to_owned();
             runtime::block_on_handed_off(async move {
+                // #2458: the cursor is asked for ONE MORE than the caller's
+                // limit — the (limit+1)th document is the probe that says
+                // whether the result was cut (#2031 semantics: exactly-limit
+                // stays untruncated). The probe is popped before the reply.
+                let probe = limit + 1;
                 // TypedBuilder is typestate — the projection has to ride
                 // the same chain, not a reassignment.
                 let options = match projection {
                     Some(projection) => FindOptions::builder()
-                        .limit(limit)
+                        .limit(probe)
                         .sort(sort)
                         .skip(skip as u64)
                         .projection(projection)
                         .build(),
                     None => FindOptions::builder()
-                        .limit(limit)
+                        .limit(probe)
                         .sort(sort)
                         .skip(skip as u64)
                         .build(),
@@ -197,8 +202,8 @@ impl MongoSession {
                     .await
                     .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
 
-                // Capacity hint: the cursor is bounded by `limit` (#2052).
-                let mut documents = Vec::with_capacity(limit.try_into().unwrap_or(0));
+                // Capacity hint: the cursor is bounded by `probe` (#2052).
+                let mut documents = Vec::with_capacity(probe.try_into().unwrap_or(0));
                 while let Some(doc) = cursor
                     .try_next()
                     .await
@@ -206,7 +211,12 @@ impl MongoSession {
                 {
                     documents.push(bson_to_ejson_text(Bson::Document(doc))?);
                 }
-                let truncated = documents.len() as i64 >= limit;
+                // #2458: the flag means "a (limit+1)th document EXISTS", not
+                // "we reached the limit" — the probe row is dropped again.
+                let truncated = documents.len() as i64 > limit;
+                if truncated {
+                    documents.pop();
+                }
                 Ok((documents, truncated))
             })
         })
@@ -395,10 +405,12 @@ impl MongoSession {
                     Some(n) => n.clamp(1, DEFAULT_FIND_LIMIT),
                 };
                 let skip = statement.skip.unwrap_or(0).max(0);
-                let (documents, _) =
+                let (documents, truncated) =
                     self.find_cursor(db, &coll, filter, sort, projection, limit, skip)?;
-                let capped =
-                    statement.limit == Some(0) && documents.len() as i64 >= DEFAULT_FIND_LIMIT;
+                // #2458: the cap summary reads the n+1 truncation flag, so a
+                // collection with EXACTLY DEFAULT_FIND_LIMIT documents is
+                // not told "capped; give .limit(n) for more".
+                let capped = statement.limit == Some(0) && truncated;
                 let summary = if capped {
                     format!(
                         "Fetched {} documents (capped at {DEFAULT_FIND_LIMIT}; \
@@ -1956,6 +1968,18 @@ mod tests {
             .unwrap();
         assert_eq!(tail.documents.len(), 5);
         assert!(!tail.truncated);
+        // #2458: a collection with EXACTLY `limit` documents stays
+        // untruncated (#2031 semantics); one fewer request does truncate.
+        let exact = session
+            .find("querya", "users", None, None, Some(100), None)
+            .unwrap();
+        assert_eq!(exact.documents.len(), 100);
+        assert!(!exact.truncated, "exactly-limit stays untruncated");
+        let over = session
+            .find("querya", "users", None, None, Some(99), None)
+            .unwrap();
+        assert_eq!(over.documents.len(), 99);
+        assert!(over.truncated);
         // A filter reaches the count too.
         let admins = session
             .count("querya", "users", Some(r#"{"role":"admin"}"#))
