@@ -59,7 +59,7 @@ if (typeof globalThis.ResizeObserver !== "function") {
 if (typeof Range.prototype.getClientRects !== "function") {
   Range.prototype.getClientRects = function getClientRects() {
     return [];
-  };
+  } as unknown as typeof Range.prototype.getClientRects;
 }
 
 const PG: LiveConnection = {
