@@ -180,9 +180,11 @@ downloads the newest tester when it is installed.
 
 A dispatch into another repository needs a token that can write there. Create a
 fine-grained personal access token (or a GitHub App token) with **Contents:
-Read and write** on `QueryaHub/extensions` and `QueryaHub/extension-template`
-and store it as the secret **`QUERYA_DISPATCH_TOKEN`** in this repository.
-Without it the Release hooks only log a warning, and nothing breaks.
+Read and write** on `QueryaHub/extensions` and `QueryaHub/extension-template`,
+plus **Contents: Read** on `QueryaHub/action-test-extension` (the tauri-ci
+drift check fetches the published action copy, #2382), and store it as the
+secret **`QUERYA_DISPATCH_TOKEN`** in this repository. Without it the Release
+hooks only log a warning, and nothing breaks.
 
 To let the template open its pull request itself, enable *Settings → Actions →
 General → Allow GitHub Actions to create and approve pull requests* for the

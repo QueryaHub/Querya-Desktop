@@ -223,9 +223,12 @@ in `PATH` (Linux x86_64, Debian-family images):
 ## GitHub Actions
 
 This repository contains a composite action in
-`.github/actions/test-extension`. Until it is published as
-`QueryaHub/action-test-extension`, reference it by path (pin a release tag once one
-ships the action; `dev` is shown here):
+`.github/actions/test-extension`, published as a copy of that directory in
+`QueryaHub/action-test-extension@v1`. The in-repo copy is the source of
+truth; the `fixtures-drift` job in `.github/workflows/tauri-ci.yml` diffs it
+against the published `v1` copy and fails on drift (#2382) — re-publish (copy
+the file to the action repo and move the `v1` tag) in the same PR that edits
+the action. Reference the published action from extension repositories:
 
 ```yaml
 jobs:
@@ -238,7 +241,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the driver
         run: ./build.sh
-      - uses: QueryaHub/Querya-Desktop/.github/actions/test-extension@dev
+      - uses: QueryaHub/action-test-extension@v1
         with:
           querya-version: ${{ matrix.querya-version }}
           extension-dir: ./dist/my-extension
