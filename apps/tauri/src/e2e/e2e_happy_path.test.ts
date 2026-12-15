@@ -24,6 +24,7 @@ import { useQueryResultStore } from "../stores/queryResult";
 import { useGridStagingStore } from "../stores/gridStaging";
 import { useWorkspaceStore } from "../stores/workspace";
 import { useShellNavStore } from "../stores/shellNav";
+import { useGridFilterStore } from "../stores/gridFilter";
 
 /** Click the saved sidebar row — the connect step (select → ensureConnected). */
 async function connectShop(app: E2eApp) {
@@ -400,5 +401,43 @@ describe("UI e2e — core happy path (#2111)", () => {
       "the refreshed grid",
     );
     expect(staging.isDirty).toBe(false);
+  });
+
+  /* #2084: the quick filter — the bar (opened through the store; the
+     window-level Ctrl+F belongs to the tree-search input, which mounted
+     first) filters the rows client-side and the `N / M` badge tracks the
+     match count (the Flutter DataGridFilterBar parity). */
+  it("table view — the quick filter bar filters the grid (#2084)", { timeout: 20000 }, async () => {
+    await connectShop(app);
+    await openTableChip(app, "customers");
+    await app.until(() => app.byTestId("result-view-pane"), "the result pane");
+
+    // The bar is hidden until toggled (Ctrl+F / the palette's command).
+    expect(app.byTestId("grid-filter-bar")).toBeNull();
+    const filter = useGridFilterStore(app.pinia);
+    filter.toggleBar();
+    await app.until(
+      () => app.byTestId("grid-filter-bar"),
+      "the filter bar to open",
+    );
+
+    const input = app
+      .byTestId("grid-filter-bar")!
+      .querySelector("input")! as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setValue.call(input, "name = ada");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await app.until(
+      () => app.byTestId("grid-filter-count")?.textContent === "1 / 3",
+      "the filtered count badge",
+    );
+
+    // Clearing the text restores every row.
+    app.byTestId("grid-filter-clear")!.click();
+    await app.settle();
+    expect(app.byTestId("grid-filter-count")).toBeNull();
   });
 });
