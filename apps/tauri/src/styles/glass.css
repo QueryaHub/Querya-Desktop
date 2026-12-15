@@ -67,6 +67,15 @@
     inset 0 1px 0 var(--q-glass-highlight);
 }
 
+/* Continuous (squircle) corners — the apple design pass (#2626). `corner-shape`
+ * is progressive: WebKitGTK/WebView2 that lack it keep the plain radius
+ * above, which is exactly the fallback the issue's risk note asks for. */
+.q-glass,
+.q-glass-card,
+.q-dialog-card {
+  corner-shape: squircle;
+}
+
 @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .q-glass {
     -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));

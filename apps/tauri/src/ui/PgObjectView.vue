@@ -148,7 +148,7 @@ function formatBytes(b: number): string {
         <article
           v-for="(o, i) in detail.overloads"
           :key="i"
-          class="card"
+          class="card q-glass-card"
         >
           <h3>{{ o.signature }}</h3>
           <pre class="ddl">{{ o.definition }}</pre>
@@ -197,7 +197,7 @@ function formatBytes(b: number): string {
       </div>
 
       <div v-else-if="detail.kind === 'schema_indexes'" class="list">
-        <article v-for="(r, i) in detail.rows" :key="i" class="card">
+        <article v-for="(r, i) in detail.rows" :key="i" class="card q-glass-card">
           <h3>{{ r.table_name }}.{{ r.index_name }}</h3>
           <p class="meta-line">{{ formatBytes(r.size_bytes) }}</p>
           <pre class="ddl">{{ r.definition }}</pre>
@@ -206,7 +206,7 @@ function formatBytes(b: number): string {
       </div>
 
       <div v-else-if="detail.kind === 'schema_triggers'" class="list">
-        <article v-for="(r, i) in detail.rows" :key="i" class="card">
+        <article v-for="(r, i) in detail.rows" :key="i" class="card q-glass-card">
           <h3>{{ r.table_name }}.{{ r.trigger_name }}</h3>
           <pre class="ddl">{{ r.definition }}</pre>
         </article>
@@ -214,7 +214,7 @@ function formatBytes(b: number): string {
       </div>
 
       <div v-else-if="detail.kind === 'schema_types'" class="list">
-        <article v-for="(r, i) in detail.rows" :key="i" class="card row">
+        <article v-for="(r, i) in detail.rows" :key="i" class="card row q-glass-card">
           <h3>{{ r.name }}</h3>
           <span class="pill">{{ r.type_kind }}</span>
         </article>
@@ -240,7 +240,7 @@ function formatBytes(b: number): string {
            (postgres_browser_views.dart:768-808). -->
       <div v-else-if="detail.kind === 'foreign_data'" class="list">
         <p class="section-title">Foreign-data wrappers</p>
-        <article v-for="(r, i) in detail.fdws" :key="`fdw-${i}`" class="card">
+        <article v-for="(r, i) in detail.fdws" :key="`fdw-${i}`" class="card q-glass-card">
           <p class="mono-line">
             {{ r.name }}{{ r.handler != null ? ` · ${r.handler}` : "" }}
           </p>
@@ -249,7 +249,7 @@ function formatBytes(b: number): string {
           No foreign-data wrappers.
         </p>
         <p class="section-title">Foreign servers</p>
-        <article v-for="(r, i) in detail.servers" :key="`srv-${i}`" class="card">
+        <article v-for="(r, i) in detail.servers" :key="`srv-${i}`" class="card q-glass-card">
           <p class="mono-line">{{ r.server_name }} → {{ r.fdw_name }}</p>
         </article>
         <p v-if="!detail.servers.length" class="muted">No foreign servers.</p>
@@ -278,7 +278,7 @@ function formatBytes(b: number): string {
 .titles h2 {
   margin: 0;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .sub {
@@ -315,9 +315,10 @@ function formatBytes(b: number): string {
 
 .card {
   border: 1px solid var(--q-border);
-  border-radius: 8px;
-  padding: 12px;
-  background: color-mix(in srgb, var(--q-card) 80%, transparent);
+  border-radius: var(--q-radius-md);
+  padding: var(--q-space-3);
+  /* Glass card (#2626): the material rides `.q-glass-card` — the scoped
+     fill would outrank the class, so it stays off. */
 }
 
 .card.row {
@@ -330,7 +331,7 @@ function formatBytes(b: number): string {
 .card h3 {
   margin: 0 0 8px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .card.row h3 {
@@ -365,7 +366,7 @@ function formatBytes(b: number): string {
 .meta dd {
   margin: 2px 0 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--q-weight-medium);
 }
 
 .meta-line {
@@ -400,7 +401,7 @@ function formatBytes(b: number): string {
   min-width: 0;
   font-family: var(--q-font-mono);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   color: var(--q-foreground);
 }
 
@@ -423,7 +424,7 @@ function formatBytes(b: number): string {
 .section-title {
   margin: 4px 0 0;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .state {

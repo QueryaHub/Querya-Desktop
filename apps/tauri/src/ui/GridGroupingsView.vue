@@ -127,14 +127,18 @@ async function copyPivotCsv() {
 <template>
   <div class="groupings-view" data-testid="grid-groupings-view">
     <div v-if="columns.length === 0 || rows.length === 0" class="empty">
-      <p class="empty-title">No data to group</p>
-      <p class="empty-desc">
-        Run a query that returns rows, then group them here.
-      </p>
+      <!-- Empty state as a glass card (#2626): the base-layout pass puts
+           the material on the message, not just the chrome. -->
+      <div class="empty-card q-glass-card">
+        <p class="empty-title">No data to group</p>
+        <p class="empty-desc">
+          Run a query that returns rows, then group them here.
+        </p>
+      </div>
     </div>
     <template v-else>
       <!-- Toolbar: group-by levels, aggregation, sorting, pivot CSV copy. -->
-      <div class="toolbar">
+      <div class="toolbar q-glass-bar">
         <QueryaIcon name="accountTree" :size="15" class="toolbar-icon" aria-hidden="true" />
         <span class="toolbar-label">Group:</span>
         <select
@@ -312,12 +316,25 @@ async function copyPivotCsv() {
   text-align: center;
 }
 
+.empty-card {
+  /* Glass empty-state card (#2626): material rides `.q-glass-card`; the
+     card keeps its own padding/radius/border like the hero recents card —
+     the card band runs --q-radius-lg..xl (12–16) with squircle corners
+     from glass.css. */
+  padding: var(--q-space-4) var(--q-space-6);
+  border-radius: var(--q-radius-xl);
+  border: 1px solid var(--q-glass-border);
+  max-width: 22rem;
+}
+
 .empty-title {
+  margin: 0 0 var(--q-space-1);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .empty-desc {
+  margin: 0;
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -331,7 +348,7 @@ async function copyPivotCsv() {
   gap: 8px;
   min-height: 40px;
   padding: 4px 10px;
-  background: var(--q-card, var(--q-surface));
+  /* Glass chrome (#2626): material rides `.q-glass-bar`. */
   border-bottom: 1px solid var(--q-border-guide);
 }
 
@@ -341,7 +358,7 @@ async function copyPivotCsv() {
 
 .toolbar-label {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
@@ -350,7 +367,7 @@ async function copyPivotCsv() {
   font-size: 12px;
   max-width: 160px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -362,7 +379,7 @@ async function copyPivotCsv() {
   justify-content: center;
   padding: 3px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   background: transparent;
   color: var(--q-muted-foreground);
   cursor: pointer;
@@ -418,7 +435,7 @@ async function copyPivotCsv() {
   flex: 1;
   min-width: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
   font-family: var(--q-mono-font-family, monospace);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -431,7 +448,7 @@ async function copyPivotCsv() {
   border-radius: 6px;
   background: color-mix(in srgb, var(--q-secondary) 30%, transparent);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .count-chip {
@@ -441,7 +458,7 @@ async function copyPivotCsv() {
   background: color-mix(in srgb, var(--q-primary) 15%, transparent);
   color: var(--q-primary);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 
 .subgrid {
@@ -449,7 +466,7 @@ async function copyPivotCsv() {
   overflow: auto;
   margin: 8px 12px 8px 28px;
   border: 1px solid var(--q-border-strong);
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
 }
 
 .subgrid table {
@@ -470,6 +487,6 @@ async function copyPivotCsv() {
   position: sticky;
   top: 0;
   background: var(--q-card, var(--q-surface));
-  font-weight: 600;
+  font-weight: var(--q-weight-semibold);
 }
 </style>

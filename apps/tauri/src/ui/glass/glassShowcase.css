@@ -82,3 +82,39 @@
   background: transparent;
   box-shadow: none;
 }
+
+/* The welcome-tour buttons (#2626): the kit's iOS scale (34–52px rows,
+   15–19px type, capsule radius) shrinks to the house control scale —
+   28px / 12px / --q-radius-control / weight tokens. Material, focus ring
+   and spring stay the kit's; only the metrics are house. */
+.q-glass-kit .lg-button {
+  height: var(--q-control-h-sm);
+  padding: 0 var(--q-btn-pad-sm);
+  border-radius: var(--q-btn-radius);
+  font: var(--q-weight-medium) var(--q-btn-font-sm)/1 var(--q-font-sans);
+}
+
+/* The welcome page control (#2626): the kit capsule + white current dot
+   go house — transparent capsule, border/primary dots like the old
+   `.dot`/`.dot.on` spans. Specificity mirrors the kit's four-class rule. */
+.q-glass-kit .lg-pagecontrol.lg-glass {
+  background: transparent;
+  box-shadow: none;
+}
+
+.q-glass-kit .lg-pagecontrol__dot {
+  background: var(--q-border);
+  opacity: 1;
+}
+
+.q-glass-kit .lg-pagecontrol.lg-glass .lg-pagecontrol__dot.is-current {
+  background: var(--q-primary);
+  box-shadow: none;
+}
+
+/* Motion Off flattens the kit's spring transitions like the house ones
+   (the glass.css lesson, #1845) — the kit declares its transitions on
+   every lg-* node, so the duration-zero rides a class sweep. */
+:root[data-motion="off"] .q-glass-kit :is([class^="lg-"], [class*=" lg-"]) {
+  transition-duration: 0ms;
+}
