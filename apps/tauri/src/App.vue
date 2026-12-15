@@ -21,6 +21,7 @@ import { useQueryResultStore } from "./stores/queryResult";
 import { useGridStagingStore } from "./stores/gridStaging";
 import type { ResultExportFormat } from "./commands/exportFormat";
 import { useGridExport } from "./ui/gridExport";
+import { useSqlFileActions } from "./commands/sqlFile";
 import { splitStatements } from "./ui/sqlStatementSplitter";
 import { useGridFilterStore } from "./stores/gridFilter";
 import {
@@ -781,6 +782,19 @@ function onFormatSql() {
    share one implementation (`useGridExport`) — no duplicated wire. */
 const gridExport = useGridExport();
 
+/* #2079: Open/Save .sql — the palette commands and Ctrl/Cmd+O share this
+   one implementation (dialog + read/write_text_file wire). */
+const sqlFile = useSqlFileActions();
+function onOpenSqlFile() {
+  void sqlFile.open();
+}
+function onSaveSqlFile() {
+  void sqlFile.save();
+}
+function onSaveSqlFileAs() {
+  void sqlFile.saveAs();
+}
+
 function onCopyResult(format: ResultExportFormat) {
   void gridExport.copyAs(format);
 }
@@ -842,6 +856,9 @@ const commands = computed<AppCommand[]>(() =>
     newQueryTab: onNewQueryTab,
     closeQueryTab: onCloseQueryTab,
     clearEditor: onClearEditor,
+    openSqlFile: onOpenSqlFile,
+    saveSqlFile: onSaveSqlFile,
+    saveSqlFileAs: onSaveSqlFileAs,
     formatSql: onFormatSql,
     copyResult: onCopyResult,
     saveResultExport: onSaveResultExport,
@@ -898,6 +915,10 @@ function onKeydown(e: KeyboardEvent) {
     // becomes true — apply the reviewed staged edits.
     e.preventDefault();
     onApplyStagedEdits();
+  } else if (key === "o") {
+    // #2079: Open SQL File — the palette's «Ctrl/Cmd+O» subtitle.
+    e.preventDefault();
+    onOpenSqlFile();
   }
 }
 
