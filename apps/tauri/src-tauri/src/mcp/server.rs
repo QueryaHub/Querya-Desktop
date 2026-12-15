@@ -106,10 +106,14 @@ impl QueryaMcpServer {
     /// #2098: persists one activity row and wakes the Preferences pane.
     /// A failed persist is logged, never fatal — the tool result is the
     /// client's payload, the log is the app's record. The variable-length
-    /// fields are capped HERE, the one persistence chokepoint: the client
-    /// name is client-controlled, driver errors quote context.
+    /// fields are capped HERE, the one persistence chokepoint: tool name,
+    /// connection id and client name ride the client's request, driver
+    /// errors quote context. `connection_name` is a profile-store snapshot
+    /// (user data, uncapped like Flutter's).
     fn record_activity(&self, mut entry: McpActivityEntry) {
+        entry.tool = capped(entry.tool, ACTIVITY_TOOL_CAP);
         entry.client = capped(entry.client, ACTIVITY_CLIENT_CAP);
+        entry.connection_id = entry.connection_id.map(|s| capped(s, ACTIVITY_ID_CAP));
         entry.sql_text = entry.sql_text.map(|s| capped(s, ACTIVITY_TEXT_CAP));
         entry.error = entry.error.map(|s| capped(s, ACTIVITY_TEXT_CAP));
         let Some(store) = &self.activity else {
@@ -1165,6 +1169,12 @@ fn elapsed_ms(started: Instant) -> i64 {
 const ACTIVITY_TEXT_CAP: usize = 2000;
 /// The `client` cut: `clientInfo.name` is client-controlled.
 const ACTIVITY_CLIENT_CAP: usize = 200;
+/// The `tool` cut: the router resolves known names, but an unknown
+/// request name is recorded too (as the error row) — bound the label.
+const ACTIVITY_TOOL_CAP: usize = 100;
+/// The `connection_id` cut: the client's JSON arg or `schema://` URI tail;
+/// profile ids are uuid strings, anything longer would not match anyway.
+const ACTIVITY_ID_CAP: usize = 200;
 
 /// `text` cut at `max` characters (never mid-glyph).
 fn capped(text: String, max: usize) -> String {
@@ -2221,8 +2231,8 @@ mod tests {
         server.record_activity(McpActivityEntry {
             recorded_at: now_utc_iso(),
             client: "c".repeat(500),
-            tool: "run_query".to_owned(),
-            connection_id: None,
+            tool: "t".repeat(300),
+            connection_id: Some("i".repeat(400)),
             connection_name: None,
             sql_text: Some("s".repeat(3000)),
             row_count: None,
@@ -2232,7 +2242,12 @@ mod tests {
         });
         let list = store.list_mcp_activity(5).unwrap();
         assert_eq!(list.len(), 1);
+        assert_eq!(list[0].tool.chars().count(), ACTIVITY_TOOL_CAP);
         assert_eq!(list[0].client.chars().count(), ACTIVITY_CLIENT_CAP);
+        assert_eq!(
+            list[0].connection_id.as_deref().unwrap().chars().count(),
+            ACTIVITY_ID_CAP
+        );
         assert_eq!(
             list[0].sql_text.as_deref().unwrap().chars().count(),
             ACTIVITY_TEXT_CAP
