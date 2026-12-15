@@ -145,6 +145,11 @@ export type SshTunnelInfo = {
   localPort: number;
   remoteHost: string;
   remotePort: number;
+  /** #2034: the session died — the row stays in the registry (flagged)
+   * until the next open purges it. */
+  dead: boolean;
+  /** #2034: the first relay/accept error that killed the tunnel. */
+  error?: string | null;
 };
 
 /** Typed SSH boundary failures from the Rust `SshTunnelError` (#2126). */

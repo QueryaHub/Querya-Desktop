@@ -76,6 +76,14 @@ pub struct SshTunnelInfo {
     pub local_port: u16,
     pub remote_host: String,
     pub remote_port: u16,
+    /// #2034: the session died (server disconnect / inactivity timeout /
+    /// relay failure) — the registry keeps the row flagged until the next
+    /// `open` purges it, so `list` tells the truth instead of showing a
+    /// zombie tunnel alive.
+    pub dead: bool,
+    /// #2034: the first relay/accept error that killed the tunnel — the
+    /// list output is the UI surface (was stderr-only).
+    pub error: Option<String>,
 }
 
 /// Typed SSH boundary failures — the UI can branch on `kind`, not prose
@@ -189,6 +197,31 @@ struct LiveTunnel {
     /// relay opens its forwards on it). Every handle is kept alive so an
     /// intermediate session outlives the channels it drives.
     sessions: Vec<Arc<client::Handle<ClientHandler>>>,
+    /// #2034: set when the accept loop dies or a relay fails — `list`
+    /// merges it into the info, the next `open` purges the row.
+    dead: Arc<AtomicBool>,
+    /// The first error text (#2034) — the list surface.
+    last_error: Arc<Mutex<Option<String>>>,
+}
+
+/// Stop a tunnel's tasks — `close` AND the dead purge (#2034) share it.
+fn retire(live: LiveTunnel) {
+    live.stop.store(true, Ordering::SeqCst);
+    live.stop_notify.notify_waiters();
+    live.accept_task.abort();
+    let sessions = live.sessions;
+    // Disconnect off the caller's thread so `close` is safe from inside
+    // `runtime::block_on` (nested block_on panics). The chain unwinds
+    // bastion-first — each intermediate session keeps its own channel.
+    std::thread::spawn(move || {
+        crate::connection::runtime::block_on(async move {
+            for session in sessions {
+                let _ = session
+                    .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
+                    .await;
+            }
+        });
+    });
 }
 
 /// In-memory tunnel registry managed by Tauri.
@@ -223,6 +256,18 @@ impl SshTunnelRegistry {
         validate(&request)?;
         let (info, live) = open_tunnel(request, self.known_hosts.clone()).await?;
         let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
+        // #2034: purge the dead rows first — a second open for the same
+        // remote must not leak the dead first tunnel forever.
+        let dead_ids: Vec<String> = guard
+            .iter()
+            .filter(|(_, t)| t.dead.load(Ordering::SeqCst))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in dead_ids {
+            if let Some(live) = guard.remove(&id) {
+                retire(live);
+            }
+        }
         guard.insert(info.id.clone(), live);
         Ok(info)
     }
@@ -232,28 +277,20 @@ impl SshTunnelRegistry {
         let Some(live) = guard.remove(id) else {
             return Ok(false);
         };
-        live.stop.store(true, Ordering::SeqCst);
-        live.stop_notify.notify_waiters();
-        live.accept_task.abort();
-        let sessions = live.sessions;
-        // Disconnect off the caller's thread so `close` is safe from inside
-        // `runtime::block_on` (nested block_on panics). The chain unwinds
-        // bastion-first — each intermediate session keeps its own channel.
-        std::thread::spawn(move || {
-            crate::connection::runtime::block_on(async move {
-                for session in sessions {
-                    let _ = session
-                        .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
-                        .await;
-                }
-            });
-        });
+        retire(live);
         Ok(true)
     }
 
     pub fn list(&self) -> Result<Vec<SshTunnelInfo>, SshTunnelError> {
         let guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
-        Ok(guard.values().map(|t| t.info.clone()).collect())
+        // #2034: merge the liveness flags — a stale `info.dead` would
+        // report a zombie as alive.
+        Ok(guard.values().map(|t| {
+            let mut info = t.info.clone();
+            info.dead = t.dead.load(Ordering::SeqCst);
+            info.error = t.last_error.lock().ok().and_then(|g| g.clone());
+            info
+        }).collect())
     }
 }
 
@@ -415,6 +452,9 @@ async fn open_tunnel(
         local_port: local_addr.port(),
         remote_host: request.remote_host.trim().to_owned(),
         remote_port: request.remote_port,
+        // #2034: liveness starts alive — the accept loop / relays flag it.
+        dead: false,
+        error: None,
     };
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -429,31 +469,60 @@ async fn open_tunnel(
     // the loop the moment close() runs (abort() stays as the backstop).
     let stop_notify = Arc::new(tokio::sync::Notify::new());
     let accept_notify = Arc::clone(&stop_notify);
-    let accept_task = tokio::spawn(async move {
-        loop {
-            if stop_flag.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::select! {
-                biased;
-                _ = accept_notify.notified() => break,
-                accepted = listener.accept() => match accepted {
-                    Ok((socket, origin)) => {
-                        let handle = Arc::clone(&handle);
-                        let remote_host = remote_host.clone();
-                        tokio::spawn(async move {
-                            if let Err(e) =
-                                relay_one(handle, socket, origin, &remote_host, remote_port).await
-                            {
-                                eprintln!("ssh tunnel relay error: {e}");
+    // #2034: the liveness flags the accept loop and the relays write and
+    // `list` reads — a dead session surfaces instead of a silent zombie.
+    let dead = Arc::new(AtomicBool::new(false));
+    let last_error = Arc::new(Mutex::new(None::<String>));
+    let accept_task = {
+        let dead = Arc::clone(&dead);
+        let last_error = Arc::clone(&last_error);
+        tokio::spawn(async move {
+            loop {
+                if stop_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    _ = accept_notify.notified() => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((socket, origin)) => {
+                            let handle = Arc::clone(&handle);
+                            let remote_host = remote_host.clone();
+                            let relay_dead = Arc::clone(&dead);
+                            let relay_error = Arc::clone(&last_error);
+                            tokio::spawn(async move {
+                                if let Err(e) =
+                                    relay_one(handle, socket, origin, &remote_host, remote_port).await
+                                {
+                                    // #2034: a relay failure means the
+                                    // session died — flag the tunnel dead
+                                    // with the error, not stderr-only.
+                                    eprintln!("ssh tunnel relay error: {e}");
+                                    relay_dead.store(true, Ordering::SeqCst);
+                                    if let Ok(mut guard) = relay_error.lock() {
+                                        if guard.is_none() {
+                                            *guard = Some(e.to_string());
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            // #2034: the accept loop itself died.
+                            eprintln!("ssh tunnel accept error: {e}");
+                            dead.store(true, Ordering::SeqCst);
+                            if let Ok(mut guard) = last_error.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(format!("accept: {e}"));
+                                }
                             }
-                        });
-                    }
-                    Err(_) => break,
-                },
+                            break;
+                        }
+                    },
+                }
             }
-        }
-    });
+        })
+    };
 
     let live = LiveTunnel {
         info: info.clone(),
@@ -461,6 +530,8 @@ async fn open_tunnel(
         stop_notify,
         accept_task,
         sessions,
+        dead,
+        last_error,
     };
     Ok((info, live))
 }
@@ -953,6 +1024,120 @@ mod tests {
             assert_eq!(&buf[..n], b"ping-via-ssh");
 
             assert!(registry.close(&info.id).unwrap());
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    /// #2034: `list` merges the liveness flags — a dead row reports its
+    /// state and the first error instead of pretending to be alive.
+    #[test]
+    fn dead_tunnel_surfaces_in_list() {
+        crate::connection::runtime::block_on(async {
+            let registry = SshTunnelRegistry::new();
+            let live = LiveTunnel {
+                info: SshTunnelInfo {
+                    id: "t1".into(),
+                    local_host: "127.0.0.1".into(),
+                    local_port: 4000,
+                    remote_host: "db".into(),
+                    remote_port: 5432,
+                    dead: false,
+                    error: None,
+                },
+                stop: Arc::new(AtomicBool::new(false)),
+                stop_notify: Arc::new(tokio::sync::Notify::new()),
+                accept_task: tokio::spawn(async {}),
+                sessions: Vec::new(),
+                dead: Arc::new(AtomicBool::new(true)),
+                last_error: Arc::new(Mutex::new(Some("relay died".into()))),
+            };
+            registry.inner.lock().unwrap().insert("t1".into(), live);
+
+            let listed = registry.list().unwrap();
+            assert_eq!(listed.len(), 1);
+            assert!(listed[0].dead);
+            assert_eq!(listed[0].error.as_deref(), Some("relay died"));
+            assert!(registry.close("t1").unwrap());
+        });
+    }
+
+    /// #2034: a relay failure flags the tunnel dead with the error text
+    /// (the list surface, not stderr), and the next `open` purges the
+    /// dead row instead of leaking it forever.
+    #[test]
+    fn dead_relay_tunnel_is_flagged_and_purged() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (_backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            // A port nothing listens on — the bastion rejects the forward.
+            let dead_port = {
+                let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                l.local_addr().unwrap().port()
+            };
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("dead");
+            let registry = SshTunnelRegistry::with_known_hosts(&known_hosts);
+            let info = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: dead_port,
+                    ..base_request()
+                })
+                .await
+                .expect("open tunnel");
+
+            // Drive one relay: the local connect makes the accept loop
+            // spawn relay_one, which fails on the dead remote.
+            let _client = TcpStream::connect(("127.0.0.1", info.local_port))
+                .await
+                .expect("connect local forward");
+            let mut first_error: Option<String> = None;
+            for _ in 0..60 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if let Some(t) = registry
+                    .list()
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| t.id == info.id)
+                {
+                    if t.dead {
+                        first_error = t.error;
+                        break;
+                    }
+                }
+            }
+            let err = first_error.expect("the relay failure flags the tunnel dead");
+            assert!(err.contains("direct-tcpip open failed"), "{err}");
+
+            // The next open purges the dead row.
+            let info2 = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: dead_port,
+                    ..base_request()
+                })
+                .await
+                .expect("open tunnel 2");
+            let listed = registry.list().unwrap();
+            assert_eq!(listed.len(), 1, "the dead row was purged");
+            assert_eq!(listed[0].id, info2.id);
+            assert!(!listed[0].dead);
+
+            registry.close(&info2.id).unwrap();
             backend_task.abort();
             bastion_task.abort();
             let _ = std::fs::remove_file(&known_hosts);
