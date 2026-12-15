@@ -788,17 +788,16 @@ impl ExtensionHost {
                 "querya: sandbox — network policy 'none' is not enforced (direct launch)",
             ));
         }
-        // #2537 review: windows has no pre_exec — the declared resource
-        // policy (RLIMIT_*) is ADVISORY there; the env fd-hint is the
-        // child's floor, and the honesty note says so. (Unix applies the
-        // rlimits on BOTH the wrapped and the direct path — pre_exec runs
-        // in the spawn either way.)
+        // #2537 review: windows has no pre_exec — EVERY child there gets
+        // no rlimit at all, so the note is unconditional on the platform
+        // (the env fd-hint is the floor whether or not the manifest
+        // declares anything). Unix applies the rlimits on BOTH the
+        // wrapped and the direct path — pre_exec runs in the spawn either
+        // way, and the note stays off.
         #[cfg(windows)]
-        if spec.memory_mb.is_some() || spec.max_open_files.is_some() {
-            sandbox_notes.push(String::from(
-                "querya: sandbox — resource limits (memory_mb/max_open_files) are advisory on windows (env fd-hint only, no setrlimit)",
-            ));
-        }
+        sandbox_notes.push(String::from(
+            "querya: sandbox — resource limits (memory_mb/max_open_files) are advisory on windows (env fd-hint only, no setrlimit)",
+        ));
         let sandbox_note = (!sandbox_notes.is_empty()).then(|| sandbox_notes.join(" "));
         let drain = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));
         let rpc = Arc::new(JsonRpcStdioClient::new(stdin, stdout));
