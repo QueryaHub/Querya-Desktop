@@ -404,17 +404,21 @@ mod tests {
                 .unwrap_or_default()
         };
         run("DROP TABLE IF EXISTS tinyint_probe");
-        run("CREATE TABLE tinyint_probe (n TINYINT)");
-        run("INSERT INTO tinyint_probe VALUES (42), (0), (1)");
-        let rows = run("SELECT n FROM tinyint_probe");
+        run("CREATE TABLE tinyint_probe (n TINYINT, b BOOLEAN)");
+        run("INSERT INTO tinyint_probe VALUES (42, 1), (0, 0), (1, 1)");
+        let rows = run("SELECT n, b FROM tinyint_probe");
         run("DROP TABLE tinyint_probe");
         assert!(
             rows.contains("42"),
             "plain TINYINT must render the number 42, got: {rows}"
         );
         assert!(
-            !rows.contains("true"),
-            "plain TINYINT must not render booleans, got: {rows}"
+            rows.contains("[42,true]"),
+            "BOOLEAN (TINYINT(1)) must stay true/false, got: {rows}"
+        );
+        assert!(
+            rows.contains("[0,false]"),
+            "BOOLEAN false must render false, got: {rows}"
         );
         session.disconnect().ok();
     }
