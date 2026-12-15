@@ -231,12 +231,14 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       const result = await dbApplyStaging(
         script ? { ...request, scriptStatements: script } : request,
       );
-      if (result.rowsAffected === 0) {
-        // #2545: every WHERE matched nothing — the row was edited/deleted
-        // concurrently between the grid's load and this save. Keep the
-        // user's edits and report it instead of wiping the buffer silent.
+      if (result.unmatchedStatements > 0) {
+        // #2545 (+review): gate on the PER-STATEMENT count, not the summed
+        // rowcount — one concurrent miss among several statements still
+        // totals > 0. Honest for both apply paths (generated plan and the
+        // dialog's edited script): any 0-row statement keeps the user's
+        // edits instead of wiping the buffer silently.
         applyError.value =
-          "No rows matched — the table changed since it was loaded; your edits are kept.";
+          `${result.unmatchedStatements} of ${result.statementsApplied} statement(s) matched no rows — your edits are kept.`;
         return null;
       }
       buf.revertAll();

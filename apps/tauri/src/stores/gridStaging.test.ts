@@ -25,12 +25,17 @@ const applyRequests: Partial<StagingApplyRequest>[] = [];
 let applyFails = false;
 let previewFails = false;
 let applyRows = 1;
+let applyUnmatched = 0;
 
 vi.mock("../api/staging", () => ({
   dbApplyStaging: vi.fn(async (req: StagingApplyRequest) => {
     applyRequests.push(req);
     if (applyFails) throw new Error("apply exploded");
-    return { statementsApplied: 1, rowsAffected: applyRows };
+    return {
+      statementsApplied: 1,
+      rowsAffected: applyRows,
+      unmatchedStatements: applyUnmatched,
+    };
   }),
   dbPreviewStaging: vi.fn(async () => {
     if (previewFails) throw new Error("preview exploded");
@@ -120,6 +125,7 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     applyFails = false;
     previewFails = false;
     applyRows = 1;
+    applyUnmatched = 0;
   });
 
   function dirtyStore() {
@@ -198,13 +204,28 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
 
   it("a 0-row match keeps the buffer and reports (#2545)", async () => {
     applyRows = 0;
+    applyUnmatched = 1;
     const store = dirtyStore();
     const p = store.applyChangesReviewed();
     await untilDialog();
     const dlg = useDmlPreviewStore();
     await dlg.confirm(`UPDATE "users" SET "name" = 'B' WHERE "id" = 1`);
-    expect(dlg.request?.error).toContain("No rows matched");
+    expect(dlg.request?.error).toContain("matched no rows");
     expect(store.isDirty).toBe(true); // the edits survive, buffer NOT wiped
+    dlg.settle(false);
+    expect(await p).toBeNull();
+  });
+
+  it("a partial miss — sum > 0 but a statement matched 0 — keeps the buffer (#2545 review)", async () => {
+    applyRows = 1;
+    applyUnmatched = 1; // one concurrent miss among several statements
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    await dlg.confirm(`UPDATE "users" SET "name" = 'B' WHERE "id" = 1`);
+    expect(dlg.request?.error).toContain("matched no rows");
+    expect(store.isDirty).toBe(true);
     dlg.settle(false);
     expect(await p).toBeNull();
   });
