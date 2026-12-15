@@ -6,7 +6,7 @@ import {
   type StagingApplyRequest,
   type StagingPreview,
 } from "../api/staging";
-import { StagingBuffer } from "../staging/buffer";
+import { NULL_SENTINEL, StagingBuffer } from "../staging/buffer";
 import { splitScript } from "../staging/script";
 import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
@@ -146,6 +146,11 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     // caused it.
     retireApplyError();
     bump();
+  }
+
+  /** #2599: clear a cell to the NULL sentinel (BooleanEmpty edit). */
+  function setCellNull(row: number, col: number) {
+    setCell(row, col, NULL_SENTINEL);
   }
 
   function cellStatus(row: number, col: number) {
@@ -363,6 +368,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     takeSurface,
     restoreSurface,
     setCell,
+    setCellNull,
     cellStatus,
     rowStatus,
     getCellValue,
