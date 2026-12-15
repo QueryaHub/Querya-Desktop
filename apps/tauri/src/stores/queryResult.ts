@@ -496,6 +496,24 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       affectedRows: number | null;
       sql: string;
     } | null = null;
+    /* Security review: the success tail AND the cancel branches all need the
+       shown result — a mid-script cancel must still show the completed
+       statements' result alongside "Cancelled". Returns the elapsed ms. */
+    const applyShown = (): number | null => {
+      if (shown == null) return null;
+      const elapsed = Date.now() - startedAt;
+      acc = emptyAccumulatedQuery();
+      acc.columns = shown.columns;
+      acc.rows = shown.rows;
+      acc.rowCount = shown.rows.length;
+      acc.elapsedMs = elapsed;
+      acc.affectedRows = shown.affectedRows;
+      bindBuffers();
+      syncScalars();
+      syncStagingBaseline();
+      bump();
+      return elapsed;
+    };
     try {
       for (let i = 0; i < statements.length; i++) {
         // #2036 security review: a cancel that landed on a catch-up
@@ -503,6 +521,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // script HERE: the flag would otherwise relabel a later statement's
         // genuine error as "Cancelled".
         if (cancelRequested.value) {
+          applyShown();
           error.value = "Cancelled";
           status.setDone(error.value);
           return;
@@ -550,6 +569,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         // #2036: the cancel arrives as the driver's interruption error —
         // report Cancelled, not a k-of-n failure.
         if (failure != null && cancelRequested.value) {
+          applyShown();
           error.value = "Cancelled";
           status.setDone(error.value);
           return;
@@ -591,19 +611,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         if (i < statements.length - 1) clearAcc();
       }
       if (!isCurrent(gen)) return;
-      if (shown != null) {
-        // Flutter: a multi-statement run's elapsed time is the WHOLE loop.
-        const elapsed = Date.now() - startedAt;
-        acc = emptyAccumulatedQuery();
-        acc.columns = shown.columns;
-        acc.rows = shown.rows;
-        acc.rowCount = shown.rows.length;
-        acc.elapsedMs = elapsed;
-        acc.affectedRows = shown.affectedRows;
-        bindBuffers();
-        syncScalars();
-        syncStagingBaseline();
-        bump();
+      // Flutter: a multi-statement run's elapsed time is the WHOLE loop.
+      const elapsed = applyShown();
+      if (shown != null && elapsed != null) {
         // #2081: one history entry per run, with the text that ran.
         historyRecord(id, scriptSql.trim(), prefs.state.historyMax).catch(
           (err) => console.warn("querya.history: record failed", err),
