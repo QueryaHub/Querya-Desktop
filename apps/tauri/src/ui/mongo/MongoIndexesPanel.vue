@@ -5,13 +5,13 @@
 //! `mongo_indexes_view.dart` parity; the drop confirm is the #2104
 //! ConfirmDialog, not a second modal.
 import { computed, onMounted, ref, watch } from "vue";
-import { formatConnectionError } from "../../api/connection";
 import {
   mongoCreateIndex,
   mongoDropIndex,
   mongoListIndexes,
   type MongoIndexInfo,
 } from "../../api/mongo";
+import { useConnectionsStore } from "../../stores/connections";
 import ConfirmDialog from "../ConfirmDialog.vue";
 import MongoCreateIndexDialog from "./MongoCreateIndexDialog.vue";
 
@@ -20,6 +20,8 @@ const props = defineProps<{
   database: string;
   collection: string;
 }>();
+
+const connections = useConnectionsStore();
 
 const indexes = ref<MongoIndexInfo[]>([]);
 const loading = ref(false);
@@ -44,9 +46,15 @@ async function load() {
     if (gen !== listGen) return;
     indexes.value = res;
   } catch (err) {
+    // #2577: a dead tunnel un-marks the row and its error replaces the
+    // opaque driver message; the generation re-checks after the await.
+    const msg = await connections.surfaceDriverError(
+      err,
+      props.connectionId,
+    );
     if (gen !== listGen) return;
     indexes.value = [];
-    error.value = formatConnectionError(err);
+    error.value = msg;
   } finally {
     if (gen === listGen) loading.value = false;
   }
@@ -88,7 +96,10 @@ async function submitCreate(payload: {
     );
   } catch (err) {
     // The dialog stays open: the typed rows survive a failed write.
-    dialogError.value = formatConnectionError(err);
+    dialogError.value = await connections.surfaceDriverError(
+      err,
+      props.connectionId,
+    );
     return;
   }
   dialog.value = false;
@@ -119,7 +130,10 @@ async function confirmDrop() {
       target.name,
     );
   } catch (err) {
-    error.value = formatConnectionError(err);
+    error.value = await connections.surfaceDriverError(
+      err,
+      props.connectionId,
+    );
     return;
   }
   await load();

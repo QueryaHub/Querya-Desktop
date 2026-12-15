@@ -1,8 +1,17 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sshTunnelList } from "../api/sshTunnel";
 import { useGridStagingStore } from "./gridStaging";
+import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
 import type { StagingApplyRequest, StagingPreview } from "../api/staging";
+
+/* #2577: the liveness probe — only sshTunnelList is stubbed; the rest of
+   the module stays real for the connections store. */
+vi.mock("../api/sshTunnel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/sshTunnel")>()),
+  sshTunnelList: vi.fn(),
+}));
 
 /* #2087: the preview wire — the stub plan and the apply log. Referenced
    inside the mock's call bodies only (TDZ-safe at hoisted-factory time). */
@@ -317,5 +326,97 @@ describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
     store.toggleDeleteSelected();
     expect(store.applyError).toBeNull();
     applyFails = false;
+  });
+});
+
+/* #2577: the apply family — a tunnel that died mid-apply un-marks the row
+   and its error text replaces the opaque driver failure. One
+   representative per family; the sibling call-sites share the shape. */
+describe("gridStaging tunnel-death surfacing (#2577)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    applyFails = false;
+    previewFails = false;
+  });
+
+  const DEAD_TUNNEL = {
+    id: "t1",
+    localHost: "127.0.0.1",
+    localPort: 54321,
+    remoteHost: "db.example.com",
+    remotePort: 5432,
+    dead: true,
+    error: "session closed",
+  };
+
+  /** A dirty buffer on a row whose tunnel is dead in the registry. */
+  function dirtyOnTunnelRow() {
+    const conns = useConnectionsStore();
+    conns.byId.set("c1", {
+      id: "c1",
+      name: "prod",
+      driver: "postgres",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      connected: true,
+      sshTunnelId: "t1",
+    });
+    vi.mocked(sshTunnelList).mockResolvedValue([DEAD_TUNNEL]);
+    const store = useGridStagingStore();
+    store.setTarget({
+      connectionId: "c1",
+      tableName: "users",
+      primaryKeys: ["id"],
+    });
+    store.attachFromQuery(["id", "name"], [["1", "A"]]);
+    store.setCell(0, 1, "B");
+    return { conns, store };
+  }
+
+  it("applyChanges surfaces the tunnel death and un-marks the row", async () => {
+    applyFails = true;
+    const { conns, store } = dirtyOnTunnelRow();
+    expect(await store.applyChanges()).toBeNull();
+    expect(store.applyError).toBe("session closed");
+    expect(conns.byId.get("c1")?.connected).toBe(false);
+    expect(conns.byId.get("c1")?.sshTunnelId).toBeNull();
+  });
+
+  it("applyChangesReviewed's plan failure surfaces the tunnel death too", async () => {
+    previewFails = true;
+    const { conns, store } = dirtyOnTunnelRow();
+    expect(await store.applyChangesReviewed()).toBeNull();
+    expect(store.applyError).toBe("session closed");
+    expect(conns.byId.get("c1")?.connected).toBe(false);
+    expect(conns.byId.get("c1")?.sshTunnelId).toBeNull();
+  });
+
+  it("a retarget during the liveness await retires the stale apply error", async () => {
+    applyFails = true;
+    const { conns, store } = dirtyOnTunnelRow();
+    // Freeze the liveness probe so the catch parks inside the await.
+    let release: (() => void) | null = null;
+    vi.mocked(sshTunnelList).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([DEAD_TUNNEL]);
+        }),
+    );
+    const p = store.applyChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // The user retargets the grid while the death check is in flight —
+    // the un-marking still lands, the stale error paint does not.
+    store.setTarget({
+      connectionId: "c2",
+      tableName: "users",
+      primaryKeys: ["id"],
+    });
+    release!();
+    expect(await p).toBeNull();
+    expect(store.applyError).toBeNull();
+    expect(conns.byId.get("c1")?.connected).toBe(false);
   });
 });

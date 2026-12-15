@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
-import { formatConnectionError } from "../api/connection";
 import {
   redisDel,
   redisExec,
@@ -208,7 +207,9 @@ async function applyTtl() {
     if (view.value) view.value = { ...view.value, ttl };
     ttlEditing.value = false;
   } catch (err) {
-    keyError.value = formatConnectionError(err);
+    // #2577: a dead tunnel un-marks the row and its error replaces the
+    // opaque driver message.
+    keyError.value = await connections.surfaceDriverError(err, id);
   }
 }
 
@@ -314,8 +315,9 @@ async function loadKeys(reset: boolean) {
       }
     }
   } catch (err) {
+    const msg = await connections.surfaceDriverError(err, id);
     if (gen !== loadGen) return;
-    scanError.value = formatConnectionError(err);
+    scanError.value = msg;
   } finally {
     if (gen === loadGen) loading.value = false;
   }
@@ -409,10 +411,11 @@ async function selectKey(key: string) {
     view.value = payload;
     stringEdit.value = payload.keyType === "string" ? (payload.value ?? "") : "";
   } catch (err) {
+    const msg = await connections.surfaceDriverError(err, id);
     if (gen !== keyGen) return;
     view.value = null;
     stringEdit.value = "";
-    keyError.value = formatConnectionError(err);
+    keyError.value = msg;
   } finally {
     if (gen === keyGen) loadingKey.value = false;
   }
@@ -431,7 +434,7 @@ async function saveValue() {
       view.value = { ...view.value, value: stringEdit.value };
     }
   } catch (err) {
-    keyError.value = formatConnectionError(err);
+    keyError.value = await connections.surfaceDriverError(err, id);
   } finally {
     saving.value = false;
   }
@@ -458,7 +461,7 @@ async function deleteKeys(
   try {
     await redisDel(id, [...keys], activeDb.value);
   } catch (err) {
-    return formatConnectionError(err);
+    return await connections.surfaceDriverError(err, id);
   }
   const removed = new Set(keys);
   metas.value = metas.value.filter((m) => !removed.has(m.key));
@@ -541,7 +544,7 @@ async function runWrite(args: string[]): Promise<boolean> {
   try {
     res = await redisExec(id, args, activeDb.value);
   } catch (err) {
-    keyError.value = formatConnectionError(err);
+    keyError.value = await connections.surfaceDriverError(err, id);
     return false;
   }
   if (res.isError) {
