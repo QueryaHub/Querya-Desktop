@@ -134,12 +134,18 @@ December 2026 waves, the same marketplace pipeline:
 - **Process host** — `extensions/host.rs`: spawn/handshake/ping/stop over
   NDJSON JSON-RPC (hand-rolled, `rpc.rs`, mirroring the Dart client's limits),
   a per-session **watchdog** (crash detection, bounded auto-restart, group
-  kill via `bwrap`/setsid so grandchildren die too), and the `ExitStatus`
-  read-back that makes stop outcomes honest (#2134/#2299).
+  kill so grandchildren die too — unix: the `bwrap`/setsid process group;
+  Windows: a Job Object with KILL_ON_JOB_CLOSE, `extensions/job.rs`, #2380),
+  and the `ExitStatus` read-back that makes stop outcomes honest
+  (#2134/#2299).
 - **Sandbox** — `extensions/sandbox.rs`: `bwrap` on Linux, `sandbox-exec`
-  (seatbelt) on macOS, direct launch elsewhere; the child never inherits the
-  parent environment, only a per-session scratch directory it owns. Only the
-  `process` engine runs under it — `wasm`/`quickjs` stay reserved (#2376).
+  (seatbelt) on macOS, direct launch elsewhere (Windows, or Linux without
+  user namespaces); the child never inherits the parent environment, only a
+  per-session scratch directory it owns. Only the `process` engine runs
+  under it — `wasm`/`quickjs` stay reserved (#2376). Parity audit (#2380;
+  the table lives in the `sandbox.rs` module doc): the Windows direct path
+  lacks filesystem, namespace and network isolation — it GAINS group
+  supervision (the Job Object), not containment.
 - **Manifest** — `extensions/manifest.rs`: `manifest.json` IS read and
   validated (#2300/#2304/#2376): format version, `engines.querya_desktop`
   against `CARGO_PKG_VERSION`, the `ext.`-prefix command rule, the capability
