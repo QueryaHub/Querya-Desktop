@@ -66,14 +66,14 @@ impl SqliteSession {
 
     pub fn with_connection<T>(
         &self,
-        f: impl FnOnce(&Connection) -> ConnectionResult<T>,
+        f: impl FnOnce(&mut Connection) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let guard = self
+        let mut guard = self
             .conn
             .lock()
             .map_err(|_| ConnectionError::io("sqlite connection lock poisoned"))?;
         let conn = guard
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| ConnectionError::Disconnected {
                 id: self.id.clone(),
             })?;
@@ -81,11 +81,11 @@ impl SqliteSession {
     }
 
     pub fn list_schemas(&self) -> ConnectionResult<Vec<String>> {
-        self.with_connection(super::sqlite_introspect::list_schemas)
+        self.with_connection(|c| super::sqlite_introspect::list_schemas(c))
     }
 
     pub fn list_tables(&self) -> ConnectionResult<Vec<super::introspect::SchemaObject>> {
-        self.with_connection(super::sqlite_introspect::list_tables)
+        self.with_connection(|c| super::sqlite_introspect::list_tables(c))
     }
 
     pub fn list_columns(&self, table: &str) -> ConnectionResult<super::introspect::TableSchema> {
@@ -209,7 +209,7 @@ impl SqliteSession {
             self.stream_opens.fetch_add(1, Ordering::SeqCst);
             *cached = Some((ro, conn));
         }
-        let stream_conn: &Connection = match cached.as_ref() {
+        let stream_conn: &mut Connection = match cached.as_mut() {
             Some((_, conn)) => conn,
             None => unreachable!("cache filled above"),
         };
@@ -361,24 +361,42 @@ pub fn open_sqlite_with_id(
 
 /// Clears the connection's progress handler on drop — panic-safe: a stale
 /// deadline closure would interrupt the next statement on a cached stream
-/// connection (#2279).
+/// connection (#2279). The registration is a `&mut` borrow since rusqlite
+/// 0.33+ (`progress_handler(&mut self)` — wave 3 #2451), so the guard owns
+/// the mutable borrow for the run and hands the stream a shared view of
+/// the same connection via [`ProgressHandlerGuard::connection`].
 struct ProgressHandlerGuard<'a> {
-    conn: &'a Connection,
+    conn: &'a mut Connection,
 }
 
 impl<'a> ProgressHandlerGuard<'a> {
-    fn new<F>(conn: &'a Connection, handler: F) -> Self
+    fn new<F>(conn: &'a mut Connection, handler: F) -> ConnectionResult<Self>
     where
         F: FnMut() -> bool + Send + 'static,
     {
-        conn.progress_handler(PROGRESS_OPS, Some(handler));
-        Self { conn }
+        // Fail-closed (security review, wave 3b): a registration error
+        // would silently disable the deadline/cancel interrupt — the
+        // wall-clock backstop bounds the deadline only, never the cancel
+        // flag (#2036). Propagate instead of swallowing.
+        conn.progress_handler(PROGRESS_OPS, Some(handler))
+            .map_err(ConnectionError::from)?;
+        Ok(Self { conn })
+    }
+
+    /// Shared access for the stream itself — a second shared reborrow of
+    /// the guard's `&mut` is fine; going through the raw `c` would clash
+    /// with the live mutable borrow.
+    fn connection(&self) -> &Connection {
+        self.conn
     }
 }
 
 impl Drop for ProgressHandlerGuard<'_> {
     fn drop(&mut self) {
-        self.conn
+        // Drop cannot propagate — a failed clear leaves the deadline
+        // handler latched, but the next stream's registration overwrites
+        // it, and the #2279 backstop bounds a handler-less run anyway.
+        let _ = self.conn
             .progress_handler(PROGRESS_OPS, None::<fn() -> bool>);
     }
 }
@@ -398,7 +416,7 @@ impl Drop for ProgressHandlerGuard<'_> {
 /// fires while a statement is running and is cleared on scope exit.
 #[allow(clippy::too_many_arguments)] // #2036: cancel joined the deadline plumbing
 fn stream_with_deadline(
-    c: &Connection,
+    c: &mut Connection,
     sql: &str,
     limit: Option<usize>,
     timeout_secs: Option<u64>,
@@ -442,7 +460,7 @@ fn stream_with_deadline(
     let cancelled = Arc::new(AtomicBool::new(false));
     let cancelled_watcher = Arc::clone(&cancelled);
     let cancel_probe = cancel.clone();
-    let _handler = ProgressHandlerGuard::new(c, move || {
+    let _handler = match ProgressHandlerGuard::new(c, move || {
         if Instant::now() >= deadline {
             fired_watcher.store(true, Ordering::SeqCst);
             true
@@ -452,7 +470,12 @@ fn stream_with_deadline(
         } else {
             false
         }
-    });
+    }) {
+        Ok(guard) => guard,
+        // Fail-closed registration (security review, wave 3b): the run
+        // never started, so there is nothing for the backstop to bound.
+        Err(e) => return (Err(e), false),
+    };
     // #2279 review: count emitted row batches AND completion events so
     // the backstop below can tell "the statement finished and produced
     // output of any kind" (keep the result — clobbering it would report
@@ -482,7 +505,8 @@ fn stream_with_deadline(
             emit(event)
         }
     };
-    let result = super::sqlite_query::execute_streaming(c, sql, limit, None, emit_counted);
+    let result =
+        super::sqlite_query::execute_streaming(_handler.connection(), sql, limit, None, emit_counted);
     drop(_handler);
     // #2279 review backstop: the progress handler only fires inside the
     // VDBE loop — a statement parked in prepare or busy-wait would run
