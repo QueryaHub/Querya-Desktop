@@ -202,6 +202,20 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     }
   }
 
+  /** #2040: trim the accumulated buffer to a preview cap — the table
+   * views fetch `limit + 1` to learn the result is capped, and the extra
+   * row must not render. The staging baseline re-syncs with the trimmed
+   * rows so Save Changes compares against what the grid shows. */
+  function trimRows(max: number) {
+    if (acc.rows.length <= max) return;
+    acc.rows.splice(max);
+    acc.rowCount = acc.rows.length;
+    bindBuffers();
+    syncScalars();
+    syncStagingBaseline();
+    bump();
+  }
+
   async function run(sql: string) {
     const connections = useConnectionsStore();
     const nav = useShellNavStore();
@@ -335,6 +349,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     reset,
     feedEvent,
     setSnapshot,
+    trimRows,
     run,
     refreshLastRun,
   };
