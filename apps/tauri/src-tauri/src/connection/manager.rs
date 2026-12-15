@@ -714,6 +714,89 @@ impl ConnectionRegistry {
         })
     }
 
+    /// #2087: resolve a table's schema by NAME — the SQL workspace stages
+    /// query results against their target table without a tree selection.
+    /// The tree's own describe, keyed by (schema, table): the object id is
+    /// synthesized in the tree's format.
+    pub fn grid_schema(
+        &self,
+        id: &ConnectionId,
+        schema: Option<&str>,
+        table: &str,
+    ) -> ConnectionResult<super::introspect::TableSchema> {
+        let driver = self
+            .driver_of(id)
+            .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })?;
+        match driver {
+            // SQLite introspection reads by table name alone, and the DML
+            // generator DROPS the schema for sqlite (`quote_qualified_table`)
+            // — `SELECT * FROM s.users` can only write back to `main.users`.
+            // A named non-main schema fails loudly here so Save stays
+            // disabled instead of gating on a table the apply never writes
+            // (security review: parser/validator differential).
+            DriverKind::Sqlite => match schema {
+                None | Some("main") => self.with_sqlite(id, |s| s.list_columns(table)),
+                Some(other) => Err(ConnectionError::invalid_config(format!(
+                    "sqlite grid schema {other:?} — sqlite staging writes to main only"
+                ))),
+            },
+            DriverKind::Postgres => {
+                // A bare table resolves through the session's search_path —
+                // ask the server which schema that lands on instead of
+                // assuming `public`, so the describe keys on the same schema
+                // the user's unqualified query resolves against (#2087
+                // security review: parser/validator differential).
+                let schema = match schema {
+                    Some(s) => s.to_owned(),
+                    None => self.with_postgres(id, |s| {
+                        // The hand-off future owns the session handle
+                        // (#2267 pattern).
+                        let session = s.clone_handle();
+                        runtime::block_on_handed_off(async move {
+                            let pool = session.with_pool(|pool| Ok(pool.clone()))?;
+                            sqlx::query_scalar::<_, String>("SELECT current_schema()")
+                                .fetch_one(&pool)
+                                .await
+                                .map_err(|e| ConnectionError::io(e.to_string()))
+                        })
+                    })?,
+                };
+                let oid = super::object_tree::relation_id(
+                    DriverKind::Postgres,
+                    None,
+                    super::object_tree::SqlObjectKind::Table,
+                    &schema,
+                    table,
+                );
+                self.describe_object(id, &oid)
+            }
+            DriverKind::Mysql => {
+                // MySQL schemas ARE databases — default to the session's.
+                let schema = match schema {
+                    Some(s) => s.to_owned(),
+                    None => self.with_mysql(id, |s| Ok(s.database().to_owned()))?,
+                };
+                let oid = super::object_tree::relation_id(
+                    DriverKind::Mysql,
+                    None,
+                    super::object_tree::SqlObjectKind::Table,
+                    &schema,
+                    table,
+                );
+                self.describe_object(id, &oid)
+            }
+            DriverKind::Redis => Err(ConnectionError::UnsupportedDriver {
+                driver: DriverKind::Redis,
+            }),
+            DriverKind::Mongo => Err(ConnectionError::UnsupportedDriver {
+                driver: DriverKind::Mongo,
+            }),
+            DriverKind::Extension(eid) => Err(ConnectionError::UnsupportedDriver {
+                driver: DriverKind::Extension(eid),
+            }),
+        }
+    }
+
     /// Table/view DDL text per driver (#2104): sqlite's stored
     /// `sqlite_master.sql`, mysql's `SHOW CREATE`, postgres viewdef /
     /// assembled CREATE TABLE. Extension drivers have no DDL source yet.
@@ -1032,6 +1115,49 @@ mod tests {
             events.last(),
             Some(QueryEvent::Done { row_count: 3, .. })
         ));
+        reg.disconnect(&id).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2087: `grid_schema` resolves the workspace target's PKs by name;
+    /// sqlite rejects a NAMED non-main schema before the session lookup —
+    /// sqlite staging writes to `main` only (`quote_qualified_table` drops
+    /// the schema), so describing `s.users` while the apply writes
+    /// `main.users` would gate Save on the wrong table (security review:
+    /// parser/validator differential).
+    #[test]
+    fn registry_grid_schema_by_name() {
+        let path = std::env::temp_dir().join(format!(
+            "querya_grid_schema_test_{}.db",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);")
+                .unwrap();
+        }
+        let reg = ConnectionRegistry::with_builtin_drivers();
+        let id = reg
+            .connect(ConnectionConfig::Sqlite {
+                path: path.to_string_lossy().into(),
+                id: None,
+                read_only: false,
+            })
+            .unwrap();
+
+        let schema = reg.grid_schema(&id, None, "users").expect("by name");
+        assert_eq!(schema.primary_keys, vec!["id".to_string()]);
+        assert!(reg.grid_schema(&id, Some("main"), "users").is_ok());
+        assert!(matches!(
+            reg.grid_schema(&id, Some("shop"), "users"),
+            Err(ConnectionError::InvalidConfig { .. })
+        ));
+        // An unknown table answers the describe error — Save stays disabled.
+        assert!(reg.grid_schema(&id, None, "ghosts").is_err());
+
         reg.disconnect(&id).unwrap();
         let _ = std::fs::remove_file(&path);
     }

@@ -1,6 +1,41 @@
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useGridStagingStore } from "./gridStaging";
+import { useDmlPreviewStore } from "./dmlPreview";
+import type { StagingApplyRequest, StagingPreview } from "../api/staging";
+
+/* #2087: the preview wire — the stub plan and the apply log. Referenced
+   inside the mock's call bodies only (TDZ-safe at hoisted-factory time). */
+const PLAN: StagingPreview = {
+  dialect: "sqlite",
+  tableName: "users",
+  schema: null,
+  statements: [
+    {
+      mutationType: "update",
+      sql: `UPDATE "users" SET "name" = 'B' WHERE "id" = 1`,
+      description: "Update row 1",
+    },
+  ],
+  hasPrimaryKey: true,
+  transactionSql: `BEGIN;\nUPDATE "users" SET "name" = 'B' WHERE "id" = 1;\nCOMMIT;\n`,
+};
+
+const applyRequests: Partial<StagingApplyRequest>[] = [];
+let applyFails = false;
+let previewFails = false;
+
+vi.mock("../api/staging", () => ({
+  dbApplyStaging: vi.fn(async (req: StagingApplyRequest) => {
+    applyRequests.push(req);
+    if (applyFails) throw new Error("apply exploded");
+    return { statementsApplied: 1 };
+  }),
+  dbPreviewStaging: vi.fn(async () => {
+    if (previewFails) throw new Error("preview exploded");
+    return PLAN;
+  }),
+}));
 
 describe("useGridStagingStore", () => {
   beforeEach(() => {
@@ -72,5 +107,128 @@ describe("useGridStagingStore", () => {
     store.revertAll();
     expect(store.isDirty).toBe(false);
     expect(store.getCellValue(0, 1)).toBe("A");
+  });
+});
+
+/* #2087: the reviewed apply — preview plan → dialog → the EDITED script
+   ships; a failure keeps the dialog open with the buffer intact. */
+describe("useGridStagingStore.applyChangesReviewed (#2087)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    applyRequests.length = 0;
+    applyFails = false;
+    previewFails = false;
+  });
+
+  function dirtyStore() {
+    const store = useGridStagingStore();
+    store.setTarget({
+      connectionId: "c1",
+      tableName: "users",
+      primaryKeys: ["id"],
+    });
+    store.attachFromQuery(["id", "name"], [["1", "A"]]);
+    store.setCell(0, 1, "B");
+    return store;
+  }
+
+  /** Let the flow reach the preview dialog await. */
+  async function untilDialog() {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (useDmlPreviewStore().request != null) return;
+    }
+    throw new Error("the preview dialog never opened");
+  }
+
+  it("previews, applies the EDITED script and clears the buffer", async () => {
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    // toEqual, not toBe: pinia's deep reactivity wraps the plan in a proxy.
+    expect(dlg.request?.plan).toEqual(PLAN);
+
+    const edited =
+      'BEGIN;\nUPDATE "users" SET "name" = \'BB\' WHERE "id" = 1;\nCOMMIT;\n';
+    await dlg.confirm(edited);
+
+    expect(await p).toBe(1);
+    expect(dlg.request).toBeNull();
+    const req = applyRequests[0]!;
+    expect(req.scriptStatements).toEqual([
+      `UPDATE "users" SET "name" = 'BB' WHERE "id" = 1`,
+    ]);
+    // The structured snapshot still rides along (the plan wire's fields).
+    expect(req.modifiedCells).toEqual([{ row: 0, col: 1, value: "B" }]);
+    expect(req.connectionId).toBe("c1");
+    expect(req.tableName).toBe("users");
+    expect(store.isDirty).toBe(false);
+  });
+
+  it("an apply failure keeps the dialog open with the error", async () => {
+    applyFails = true;
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    await dlg.confirm(`UPDATE "users" SET "name" = 'Z' WHERE "id" = 1`);
+    expect(dlg.request?.error).toContain("apply exploded");
+    expect(dlg.request).not.toBeNull(); // still open
+    expect(store.isDirty).toBe(true); // buffer intact
+    dlg.settle(false);
+    expect(await p).toBeNull();
+  });
+
+  it("an emptied script reports without applying", async () => {
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    const dlg = useDmlPreviewStore();
+    await dlg.confirm("BEGIN;\nCOMMIT;\n");
+    expect(dlg.request?.error).toContain("nothing to apply");
+    expect(applyRequests).toHaveLength(0);
+    expect(store.isDirty).toBe(true);
+    dlg.settle(false);
+    expect(await p).toBeNull();
+  });
+
+  it("cancel applies nothing and keeps the buffer", async () => {
+    const store = dirtyStore();
+    const p = store.applyChangesReviewed();
+    await untilDialog();
+    useDmlPreviewStore().settle(false);
+    expect(await p).toBeNull();
+    expect(store.isDirty).toBe(true);
+    expect(applyRequests).toHaveLength(0);
+  });
+
+  it("a second request while the dialog is open no-ops", async () => {
+    const store = dirtyStore();
+    const p1 = store.applyChangesReviewed();
+    await untilDialog();
+    expect(await store.applyChangesReviewed()).toBeNull();
+    useDmlPreviewStore().settle(true);
+    await p1;
+  });
+
+  it("a preview failure surfaces as the apply error, no dialog", async () => {
+    previewFails = true;
+    const store = dirtyStore();
+    expect(await store.applyChangesReviewed()).toBeNull();
+    expect(store.applyError).toContain("preview exploded");
+    expect(useDmlPreviewStore().request).toBeNull();
+  });
+
+  it("a clean buffer never opens the dialog", async () => {
+    const store = useGridStagingStore();
+    store.setTarget({
+      connectionId: "c1",
+      tableName: "users",
+      primaryKeys: ["id"],
+    });
+    store.attachFromQuery(["id"], [["1"]]);
+    expect(await store.applyChangesReviewed()).toBeNull();
+    expect(useDmlPreviewStore().request).toBeNull();
   });
 });
