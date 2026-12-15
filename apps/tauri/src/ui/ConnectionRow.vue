@@ -20,7 +20,6 @@ import {
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useRedisDbStore } from "../stores/redisDb";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
-import TreeSearchInput from "./TreeSearchInput.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
 
@@ -276,7 +275,6 @@ function treeState(connId: string) {
     <div v-else-if="expanded" class="tree" data-testid="sqlite-object-tree">
       <div class="tree-header">
         <span class="tree-label">OBJECTS</span>
-        <TreeSearchInput :connection-id="conn.id" />
         <button
           type="button"
           class="refresh"
@@ -297,7 +295,7 @@ function treeState(connId: string) {
         :aria-label="`Object tree for ${conn.name}`"
       >
         <SqlObjectTreeNodes
-          :nodes="tree.filteredRootsFor(conn.id)"
+          :nodes="tree.peek(conn.id)?.roots ?? []"
           :connection-id="conn.id"
           :selected-object="nav.selectedObject"
           :depth="0"
