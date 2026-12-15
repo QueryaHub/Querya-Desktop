@@ -172,11 +172,20 @@ function onCellInspect(gridRow: number, col: number) {
 const inspectCell = computed(() => {
   const ins = inspecting.value;
   if (ins === null) return null;
+  const rows = sortedView.value.rows;
+  // The row buffer shrank (filter/staging reset) — the coordinates dangle.
+  if (ins.gridRow >= rows.length) return null;
   return {
     columnName: columns.value[ins.col] ?? "",
     rowIndex: modelRow(ins.gridRow),
-    value: sortedView.value.rows[ins.gridRow]?.[ins.col] ?? null,
+    value: rows[ins.gridRow]?.[ins.col] ?? null,
   };
+});
+
+// A filter or sort remaps the grid rows under the open inspector — close
+// it so its coordinates never point at a remapped cell.
+watch([filter.text, sortColumn, sortOrder], () => {
+  inspecting.value = null;
 });
 
 /* #2083: the selection calc bar — aggregates recompute after a short
