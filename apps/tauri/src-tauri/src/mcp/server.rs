@@ -8,12 +8,15 @@ use crate::connection::{
     assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
     ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
 };
+use crate::profiles::{McpActivityEntry, ProfileStore};
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, ListResourceTemplatesResult,
-    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    JsonObject, ListResourceTemplatesResult, PaginatedRequestParams, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, ResourceContents, ResourceTemplate,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{MaybeSendFuture, RequestContext};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, RoleServer};
@@ -21,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::{self, Future};
 use std::sync::Arc;
+use std::time::Instant;
+use tauri::Emitter;
 
 const MCP_MAX_ROWS: usize = 1000;
 /// Per-cell byte cap (#2027): rows were already capped, but a single 50 MB
@@ -70,6 +75,10 @@ fn cap_cell_bytes(rows: &mut [Vec<Box<serde_json::value::RawValue>>]) -> bool {
 pub struct QueryaMcpServer {
     registry: Arc<ConnectionRegistry>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
+    /// #2098: the activity log backend — `None` records nothing (tests).
+    activity: Option<Arc<ProfileStore>>,
+    /// #2098: emits `mcp-activity` after every recorded call.
+    emitter: Option<tauri::AppHandle>,
 }
 
 impl QueryaMcpServer {
@@ -77,7 +86,81 @@ impl QueryaMcpServer {
         Self {
             registry,
             tool_router: Self::tool_router(),
+            activity: None,
+            emitter: None,
         }
+    }
+
+    /// #2098: the activity store for this session's tool calls.
+    pub fn with_activity(mut self, store: Option<Arc<ProfileStore>>) -> Self {
+        self.activity = store;
+        self
+    }
+
+    /// #2098: the UI emitter woken after every recorded call.
+    pub fn with_emitter(mut self, handle: Option<tauri::AppHandle>) -> Self {
+        self.emitter = handle;
+        self
+    }
+
+    /// #2098: persists one activity row and wakes the Preferences pane.
+    /// A failed persist is logged, never fatal — the tool result is the
+    /// client's payload, the log is the app's record.
+    fn record_activity(&self, entry: McpActivityEntry) {
+        let Some(store) = &self.activity else {
+            return;
+        };
+        if let Err(e) = store.record_mcp_activity(&entry) {
+            eprintln!("mcp activity persist: {e}");
+        }
+        if let Some(handle) = &self.emitter {
+            let _ = handle.emit("mcp-activity", ());
+        }
+    }
+
+    /// The client's `initialize` `clientInfo.name` — Flutter
+    /// `QueryaMcpServer._clientName` parity (`"unknown"` without it).
+    fn client_name(context: &RequestContext<RoleServer>) -> String {
+        context
+            .client_info()
+            .map(|info| info.name)
+            .unwrap_or_else(|| "unknown".to_owned())
+    }
+
+    /// #2098: one `schema://` resource read as an activity row — Flutter
+    /// `_readSchema` reports the tool `"schema"` with the table count.
+    fn record_schema_activity(
+        &self,
+        context: &RequestContext<RoleServer>,
+        connection_id: &str,
+        tables: Option<&serde_json::Value>,
+        error: Option<String>,
+        started: Instant,
+    ) {
+        let Some(store) = &self.activity else {
+            return;
+        };
+        let connection_name = store
+            .get(connection_id)
+            .ok()
+            .flatten()
+            .map(|profile| profile.name);
+        let row_count = tables
+            .and_then(serde_json::Value::as_array)
+            .map(|tables| tables.len() as i64);
+        let refusal_rule = error.as_deref().and_then(activity_refusal_rule);
+        self.record_activity(McpActivityEntry {
+            recorded_at: now_utc_iso(),
+            client: Self::client_name(context),
+            tool: "schema".to_owned(),
+            connection_id: Some(connection_id.to_owned()),
+            connection_name,
+            sql_text: None,
+            row_count,
+            duration_ms: elapsed_ms(started),
+            refusal_rule,
+            error,
+        });
     }
 
     /// Every table/view/matview node of a connection — scoped to the
@@ -872,6 +955,65 @@ impl QueryaMcpServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for QueryaMcpServer {
+    /// #2098: the one interception every tool call passes through — timing,
+    /// client, args and outcome become one persisted activity row (the
+    /// Flutter `_guarded` wrapper, written once for all tools instead of
+    /// per tool). The `tool_handler` macro skips generating `call_tool`
+    /// when the impl defines it.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let started = Instant::now();
+        let tool = request.name.to_string();
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let client = Self::client_name(&context);
+        let response = {
+            let ctx = ToolCallContext::new(self, request, context);
+            self.tool_router.call(ctx).await
+        };
+
+        if let Some(store) = &self.activity {
+            let (error, row_count) = match &response {
+                Ok(CallToolResponse::Complete(result)) => {
+                    let text = result
+                        .content
+                        .iter()
+                        .find_map(|block| block.as_text())
+                        .map(|text| text.text.clone())
+                        .unwrap_or_default();
+                    let error = (result.is_error == Some(true)).then(|| text.clone());
+                    (error, activity_row_count(&tool, &text))
+                }
+                // InputRequired / Task do not complete the call — no row yet.
+                Ok(_) => (None, None),
+                Err(e) => (Some(e.message.to_string()), None),
+            };
+            let connection_id = arguments
+                .get("connection_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let connection_name = connection_id
+                .as_deref()
+                .and_then(|id| store.get(id).ok().flatten())
+                .map(|profile| profile.name);
+            self.record_activity(McpActivityEntry {
+                recorded_at: now_utc_iso(),
+                client,
+                tool: tool.clone(),
+                connection_id,
+                connection_name,
+                sql_text: activity_sql(&tool, &arguments),
+                row_count,
+                duration_ms: elapsed_ms(started),
+                refusal_rule: error.as_deref().and_then(activity_refusal_rule),
+                error,
+            });
+        }
+        response
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -913,7 +1055,7 @@ impl ServerHandler for QueryaMcpServer {
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
         let Some(connection_id) = request.uri.strip_prefix(SCHEMA_URI_PREFIX) else {
             return Err(McpError::resource_not_found(
@@ -922,9 +1064,26 @@ impl ServerHandler for QueryaMcpServer {
             ));
         };
         let id = ConnectionId::from(connection_id);
-        let value = self
-            .schema_overview(&id)
-            .map_err(|e| McpError::internal_error(e, None))?;
+        // #2098: the resource read lands in the activity log as the
+        // `"schema"` call — Flutter `_readSchema` parity (table count as
+        // the row count, the refusal rule on a guard error).
+        let started = Instant::now();
+        let value = match self.schema_overview(&id) {
+            Ok(value) => {
+                self.record_schema_activity(&context, connection_id, Some(&value), None, started);
+                value
+            }
+            Err(e) => {
+                self.record_schema_activity(
+                    &context,
+                    connection_id,
+                    None,
+                    Some(e.clone()),
+                    started,
+                );
+                return Err(McpError::internal_error(e, None));
+            }
+        };
         let text = serde_json::to_string_pretty(&value)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(ReadResourceResult::new(vec![
@@ -976,6 +1135,82 @@ fn connection_label(
 fn ok_json<T: Serialize>(value: &T) -> Result<CallToolResult, String> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+}
+
+// #2098 — activity-log derivation helpers. Flutter builds these numbers
+// inside every tool body (`_guarded` returns `(text, rows, sql)`); the
+// single interception point recovers the same values from the tool args
+// and the serialized result instead.
+
+/// UTC ISO-8601 with microseconds — Flutter `toUtc().toIso8601String()`
+/// parity for `recorded_at`.
+fn now_utc_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+fn elapsed_ms(started: Instant) -> i64 {
+    i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// The `row_count` a tool result carries — each tool's Flutter body
+/// reports its own count (`rows.length`, `names.length`, `count`, ...).
+fn activity_row_count(tool: &str, text: &str) -> Option<i64> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    match tool {
+        "list_connections" | "list_collections" => value.as_array().map(|a| a.len() as i64),
+        "list_tables" => value.get("tables")?.as_array().map(|a| a.len() as i64),
+        "describe_table" => value.get("columns")?.as_array().map(|a| a.len() as i64),
+        // McpQueryResult carries the exact count.
+        "run_query" | "sample_rows" => value.get("row_count")?.as_i64(),
+        "find_documents" | "count_documents" => value.get("count")?.as_i64(),
+        // explain_query returns a text plan; unknown tools count nothing.
+        _ => None,
+    }
+}
+
+/// The `sql_text` of a call — Flutter parity (#2098): the statement for the
+/// SQL tools, a `find/count <collection> <filter>` digest for Mongo, cut at
+/// 2000 chars like the Flutter persist step.
+fn activity_sql(tool: &str, arguments: &JsonObject) -> Option<String> {
+    let text = match tool {
+        "run_query" | "explain_query" => arguments.get("sql")?.as_str()?.to_owned(),
+        "find_documents" | "count_documents" => {
+            let verb = if tool == "find_documents" {
+                "find"
+            } else {
+                "count"
+            };
+            let collection = arguments.get("collection")?.as_str()?;
+            let filter = arguments
+                .get("filter")
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "{}".to_owned());
+            format!("{verb} {collection} {filter}")
+        }
+        _ => return None,
+    };
+    Some(text.chars().take(2000).collect())
+}
+
+/// The stable refusal rule behind a tool error — the SQL guard's Display
+/// embeds the typed rule id; the Mongo guard's prose recovers the Flutter
+/// `McpMongoRefusal` ids. Anything else is a plain error, not a refusal.
+fn activity_refusal_rule(error: &str) -> Option<String> {
+    if let Some(rest) = error.strip_prefix("sql guard (") {
+        return rest.split_once(')').map(|(rule, _)| rule.to_owned());
+    }
+    let rule = if error.contains("must be a JSON object") {
+        "mongo_not_a_document"
+    } else if error.contains("nested more than") {
+        "mongo_too_deep"
+    } else if error.contains("has more than") {
+        "mongo_too_large"
+    } else if error.contains("runs JavaScript") {
+        "mongo_js_operator"
+    } else {
+        return None;
+    };
+    Some(rule.to_owned())
 }
 
 /// mysql quotes with backticks, everything else with double quotes
@@ -1054,6 +1289,7 @@ mod tests {
     use crate::connection::ConnectionConfig;
     use crate::mcp::endpoint::McpEndpoint;
     use crate::mcp::host::{McpController, McpStatus, MAX_INBOUND_MESSAGE_BYTES, MAX_MCP_SESSIONS};
+    use crate::profiles::ConnectionProfile;
     use serde_json::json;
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1875,6 +2111,199 @@ mod tests {
                 other => panic!("expected the refusal, got {other:?} / line {line:?}"),
             }
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2098: the derivation helpers behind the activity row — each tool's
+    /// Flutter body reports its own `(rows, sql)`; these recover the same.
+    #[test]
+    fn activity_derivation_helpers() {
+        assert_eq!(
+            activity_row_count("run_query", r#"{"row_count": 3}"#),
+            Some(3)
+        );
+        assert_eq!(
+            activity_row_count("list_tables", r#"{"tables": [{}, {}]}"#),
+            Some(2)
+        );
+        assert_eq!(
+            activity_row_count("count_documents", r#"{"count": 7}"#),
+            Some(7)
+        );
+        // explain_query returns a text plan — nothing to count.
+        assert_eq!(
+            activity_row_count("explain_query", "Seq Scan on items"),
+            None
+        );
+
+        assert_eq!(
+            activity_refusal_rule("sql guard (read_only): Only read-only queries."),
+            Some("read_only".to_owned())
+        );
+        assert_eq!(activity_refusal_rule("connection not found: x"), None);
+        assert_eq!(
+            activity_refusal_rule("invalid config: filter must be a JSON object."),
+            Some("mongo_not_a_document".to_owned())
+        );
+        assert_eq!(
+            activity_refusal_rule("invalid config: filter runs JavaScript on the server."),
+            Some("mongo_js_operator".to_owned())
+        );
+
+        let mut args = serde_json::Map::new();
+        args.insert("connection_id".into(), json!("c1"));
+        args.insert("sql".into(), json!("SELECT 1"));
+        assert_eq!(
+            activity_sql("run_query", &args).as_deref(),
+            Some("SELECT 1")
+        );
+        args.insert("collection".into(), json!("items"));
+        args.insert("filter".into(), json!({"name": "a"}));
+        assert_eq!(
+            activity_sql("find_documents", &args).as_deref(),
+            Some("find items {\"name\":\"a\"}")
+        );
+        // Without a filter the digest shows an empty document (Flutter parity).
+        args.remove("filter");
+        assert_eq!(
+            activity_sql("count_documents", &args).as_deref(),
+            Some("count items {}")
+        );
+        assert_eq!(activity_sql("list_tables", &args), None);
+
+        // The 2000-char cut, like the Flutter persist step.
+        let mut wide = serde_json::Map::new();
+        wide.insert("sql".into(), json!("x".repeat(2500)));
+        assert_eq!(
+            activity_sql("run_query", &wide).map(|s| s.chars().count()),
+            Some(2000)
+        );
+    }
+
+    /// #2098: a tool call becomes an activity row — tool, client name,
+    /// connection name, sql and row count — and a guard refusal carries its
+    /// rule. Driven over the real host so the `initialize` clientInfo path
+    /// is the one that fills `client`.
+    #[test]
+    fn activity_log_records_tool_calls_and_refusals() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = test_dir("activity");
+        let db_path = dir.join("fixture.db");
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);
+                 INSERT INTO items (name) VALUES ('alpha'), ('beta');",
+            )
+            .unwrap();
+        }
+        let registry = Arc::new(ConnectionRegistry::new());
+        registry
+            .connect(ConnectionConfig::Sqlite {
+                path: db_path.to_string_lossy().into_owned(),
+                id: Some("fixture-sqlite".into()),
+                read_only: false,
+            })
+            .unwrap();
+
+        let store = Arc::new(ProfileStore::open(dir.join("querya.db")).unwrap());
+        let mut profile =
+            ConnectionProfile::new_sqlite("fixture", db_path.to_string_lossy().into_owned());
+        profile.id = "fixture-sqlite".into();
+        store.upsert(&profile).unwrap();
+
+        crate::connection::runtime::block_on(async {
+            let ep_path = dir.join("mcp-endpoint.json");
+            let ctrl = McpController::new(Arc::clone(&registry));
+            ctrl.set_activity(Arc::clone(&store), None);
+            let status = ctrl
+                .start_async(Some(ep_path.clone()))
+                .await
+                .expect("start");
+            let McpStatus::Running { port, token, .. } = status else {
+                panic!("expected running status");
+            };
+
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(format!("{token}\n").as_bytes())
+                .await
+                .unwrap();
+            let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"querya-test","version":"0.0.1"}}}"#;
+            stream
+                .write_all(format!("{init}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+                .await
+                .unwrap();
+
+            let call = |id: u32, sql: &str| {
+                format!(
+                    "{}\n",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "run_query",
+                            "arguments": { "connection_id": "fixture-sqlite", "sql": sql },
+                        },
+                    })
+                )
+            };
+            reader
+                .get_mut()
+                .write_all(call(2, "SELECT name FROM items").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .expect("call timeout")
+                .unwrap();
+            let ok: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert!(ok["result"]["isError"].as_bool() != Some(true));
+
+            reader
+                .get_mut()
+                .write_all(call(3, "DELETE FROM items").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+                .await
+                .expect("refusal timeout")
+                .unwrap();
+            let refused: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(refused["result"]["isError"], true);
+
+            ctrl.stop_async().await.expect("stop");
+        });
+
+        let list = store.list_mcp_activity(10).unwrap();
+        assert_eq!(list.len(), 2);
+        // Newest first: the refusal was recorded last.
+        assert_eq!(list[0].tool, "run_query");
+        assert_eq!(list[0].client, "querya-test");
+        assert_eq!(list[0].connection_name.as_deref(), Some("fixture"));
+        assert_eq!(list[0].refusal_rule.as_deref(), Some("read_only"));
+        assert!(list[0]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("sql guard (read_only)")));
+        assert_eq!(list[1].row_count, Some(2));
+        assert_eq!(list[1].sql_text.as_deref(), Some("SELECT name FROM items"));
+        assert_eq!(list[1].error, None);
+        assert_eq!(list[1].refusal_rule, None);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

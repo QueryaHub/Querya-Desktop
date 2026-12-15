@@ -17,6 +17,7 @@ use crate::staging::{
     StagingPreview,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -696,7 +697,7 @@ pub async fn redis_expire(
 
 #[tauri::command]
 pub fn profiles_list(
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Vec<ConnectionProfile>, ProfileStoreError> {
     store.list()
 }
@@ -704,7 +705,7 @@ pub fn profiles_list(
 #[tauri::command]
 pub fn profiles_upsert(
     profile: ConnectionProfile,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
 ) -> Result<ConnectionProfile, ProfileStoreError> {
     let mut profile = profile;
     if profile.created_at.trim().is_empty() {
@@ -728,7 +729,7 @@ pub fn profiles_upsert(
 #[tauri::command]
 pub fn profiles_delete(
     id: String,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<bool, ProfileStoreError> {
     // Best-effort secret cleanup — profile row is source of truth for "gone".
@@ -753,7 +754,7 @@ pub fn profiles_delete(
 #[tauri::command]
 pub fn profiles_bastion_form(
     id: String,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<Option<SshBastionForm>, ConnectionError> {
     let profile = store
@@ -816,7 +817,7 @@ pub struct ConnectSqliteRequest {
 #[tauri::command]
 pub fn profiles_connect_sqlite(
     request: ConnectSqliteRequest,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectSqliteRequest {
@@ -884,7 +885,7 @@ pub fn profiles_connect_sqlite(
 #[tauri::command]
 pub fn profiles_connect_postgres(
     request: ConnectPostgresRequest,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
@@ -1045,7 +1046,7 @@ pub fn profiles_connect_postgres(
 #[tauri::command]
 pub fn profiles_connect_mysql(
     request: ConnectMysqlRequest,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
@@ -1197,7 +1198,7 @@ pub fn profiles_connect_mysql(
 #[tauri::command]
 pub fn profiles_connect_redis(
     request: ConnectRedisRequest,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
@@ -1365,7 +1366,7 @@ pub fn profiles_connect_redis(
 #[tauri::command]
 pub fn profiles_connect_mongo(
     request: ConnectMongoRequest,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
@@ -1894,7 +1895,7 @@ pub async fn db_erd_schema(
 pub fn erd_layout_read(
     id: String,
     scope: String,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Option<String>, ProfileStoreError> {
     store.read_erd_layout(&id, &scope)
 }
@@ -1906,7 +1907,7 @@ pub fn erd_layout_write(
     id: String,
     scope: String,
     payload: String,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
     store.write_erd_layout(&id, &scope, &payload)
 }
@@ -2063,6 +2064,30 @@ pub fn mcp_status(
 #[tauri::command]
 pub fn mcp_shim_executable() -> Result<String, crate::mcp::McpError> {
     crate::mcp::paths::mcp_shim_executable().map(|p| p.display().to_string())
+}
+
+/// Stop + start the host with a fresh token; clients reconnect on their
+/// next start (#2098, Flutter `regenerateToken` parity).
+#[tauri::command]
+pub fn mcp_regenerate(
+    mcp: State<'_, crate::mcp::McpController>,
+) -> Result<crate::mcp::McpStatus, crate::mcp::McpError> {
+    crate::connection::runtime::block_on(mcp.regenerate_async())
+}
+
+/// The newest MCP tool calls, newest first (#2098).
+#[tauri::command]
+pub fn mcp_list_activity(
+    limit: Option<i64>,
+    store: State<'_, Arc<ProfileStore>>,
+) -> Result<Vec<crate::profiles::McpActivityEntry>, ProfileStoreError> {
+    store.list_mcp_activity(limit.unwrap_or(50))
+}
+
+/// Drop the whole MCP activity log (#2098).
+#[tauri::command]
+pub fn mcp_clear_activity(store: State<'_, Arc<ProfileStore>>) -> Result<(), ProfileStoreError> {
+    store.clear_mcp_activity()
 }
 
 /// Spawn an extension process and run `system.handshake` (#1903).
@@ -2325,7 +2350,7 @@ fn driver_inputs(
 /// `ensureConnected` parity: spawn → injectCredentials → db.connect.
 #[tauri::command]
 pub async fn ext_driver_start(
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
     connection_id: String,
@@ -2340,7 +2365,7 @@ pub async fn ext_driver_start(
 /// `serverVersion`, tear down. The connection's own state is untouched.
 #[tauri::command]
 pub async fn ext_driver_test(
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
     secrets: State<'_, SharedSecretStore>,
     drivers: State<'_, std::sync::Arc<crate::extensions::DriverSessionManager>>,
     connection_id: String,
@@ -2453,7 +2478,7 @@ pub fn profiles_set_password(
     id: String,
     password: String,
     secrets: State<'_, SharedSecretStore>,
-    store: State<'_, ProfileStore>,
+    store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), String> {
     store
         .get(&id)
