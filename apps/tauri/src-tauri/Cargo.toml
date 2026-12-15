@@ -90,9 +90,12 @@ rust_decimal = { version = "1", features = ["serde"] }
 ipnetwork = "0.21"
 mac_address = "1.1"
 bit-vec = "0.8"
-# tokio-rustls-comp: `rediss://` session-layer TLS (#2415) — the rustls
-# backend matches sqlx (tls-rustls-ring) and mongodb's default.
-redis = { version = "0.27", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
+# Wave 3 (#2451): 0.27 → 1.8. Feature names are unchanged in 1.x; the
+# driver itself is sync-only (`Client::open` + `get_connection`), and the
+# `rediss://` session-layer TLS (#2415) rides the `tls-rustls` that
+# tokio-rustls-comp enables — the same rustls 0.23 already in the tree
+# (sqlx tls-rustls-ring / mongodb), so no second crypto backend.
+redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
 mongodb = "3.10.1"
 russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
