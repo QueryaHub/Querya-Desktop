@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
+import { usePreferencesStore } from "../stores/preferences";
 import {
   historyClear,
   historyList,
@@ -47,7 +48,12 @@ async function load() {
   if (!props.connectionId) return;
   loading.value = true;
   try {
-    entries.value = await historyList(props.connectionId);
+    // #2039: the `historyMax` preference bounds the list like the store's
+    // prune cap.
+    entries.value = await historyList(
+      props.connectionId,
+      usePreferencesStore().state.historyMax,
+    );
   } catch (err) {
     console.warn("querya.history: load failed", err);
     entries.value = [];

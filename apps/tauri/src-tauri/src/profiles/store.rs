@@ -343,6 +343,11 @@ impl From<std::io::Error> for ProfileStoreError {
 /// Rows kept in `mcp_activity` — Flutter `kMcpActivityCap` parity.
 pub const K_MCP_ACTIVITY_CAP: i64 = 200;
 
+/// The `app_settings` key holding the headless MCP's shared-connection id
+/// list — the [`ProfileStore::set_mcp_shared_ids`](Self) / headless
+/// `shared_ids` parity (#2039; Flutter `McpAccessStore.settingsKey`).
+pub const SHARED_KEY: &str = "mcp_read_connection_ids";
+
 /// Unpinned rows kept per connection in `sql_query_history` — Flutter
 /// `kDefaultSqlHistoryCap` parity (#2081).
 pub const K_SQL_HISTORY_CAP: i64 = 100;
@@ -894,14 +899,16 @@ impl ProfileStore {
     }
 
     /// Appends one executed SQL statement for the connection and keeps the
-    /// newest [K_SQL_HISTORY_CAP] unpinned rows (#2081 — Flutter
-    /// `recordSqlQueryHistory` parity; the bucket here is the connection,
-    /// Tauri SQL runs have no per-tab database). Pinned (favorite) rows
-    /// survive the prune. Blank text is skipped like Flutter's trim guard.
+    /// newest `cap` unpinned rows (#2081 — Flutter `recordSqlQueryHistory`
+    /// parity; the bucket here is the connection, Tauri SQL runs have no
+    /// per-tab database). `None` = [K_SQL_HISTORY_CAP]. Pinned (favorite)
+    /// rows survive the prune. Blank text is skipped like Flutter's trim
+    /// guard. The `historyMax` preference flows through `cap` (#2039).
     pub fn record_sql_history(
         &self,
         connection_id: &str,
         sql_text: &str,
+        cap: Option<i64>,
     ) -> Result<(), ProfileStoreError> {
         let sql = sql_text.trim();
         if sql.is_empty() {
@@ -920,9 +927,20 @@ impl ProfileStore {
                 WHERE connection_id = ?1 AND pinned = 0
                 ORDER BY id DESC LIMIT ?2
              )",
-            params![connection_id, K_SQL_HISTORY_CAP],
+            params![connection_id, cap.unwrap_or(K_SQL_HISTORY_CAP)],
         )?;
         Ok(())
+    }
+
+    /// Writes the headless MCP's shared-connection list (the
+    /// `mcp_read_connection_ids` `app_settings` key — [`SHARED_KEY`]
+    /// parity, the headless process reads it on its own startup) from the
+    /// GUI's `mcpSharedIds` preference (#2039).
+    pub fn set_mcp_shared_ids(&self, ids: &[String]) -> Result<(), ProfileStoreError> {
+        let json = serde_json::to_string(ids).map_err(|e| ProfileStoreError::Io {
+            message: e.to_string(),
+        })?;
+        self.write_app_setting(SHARED_KEY, &json)
     }
 
     /// The connection's history, pinned rows first then newest first
@@ -2026,9 +2044,9 @@ mod tests {
         store.upsert(&a).unwrap();
         store.upsert(&b).unwrap();
 
-        store.record_sql_history(&a.id, "SELECT 1").unwrap();
-        store.record_sql_history(&a.id, "  ").unwrap(); // the trim guard
-        store.record_sql_history(&b.id, "SELECT 2").unwrap();
+        store.record_sql_history(&a.id, "SELECT 1", None).unwrap();
+        store.record_sql_history(&a.id, "  ", None).unwrap(); // the trim guard
+        store.record_sql_history(&b.id, "SELECT 2", None).unwrap();
 
         // Per connection, newest first, the text trimmed as stored.
         let list_a = store.list_sql_history(&a.id, 50).unwrap();
@@ -2041,7 +2059,7 @@ mod tests {
 
         // The cap: the newest unpinned rows of the bucket survive.
         for i in 0..(K_SQL_HISTORY_CAP + 20) {
-            store.record_sql_history(&a.id, &format!("SELECT {i}")).unwrap();
+            store.record_sql_history(&a.id, &format!("SELECT {i}"), None).unwrap();
         }
         let list = store.list_sql_history(&a.id, 1000).unwrap();
         assert_eq!(list.len() as i64, K_SQL_HISTORY_CAP);
@@ -2055,8 +2073,8 @@ mod tests {
             [list.len() - 1]
             .id;
         store.set_sql_history_pinned(oldest_id, true).unwrap();
-        store.record_sql_history(&a.id, "SELECT keep").unwrap();
-        store.record_sql_history(&a.id, &"SELECT x".repeat(80)).unwrap(); // force prunes
+        store.record_sql_history(&a.id, "SELECT keep", None).unwrap();
+        store.record_sql_history(&a.id, &"SELECT x".repeat(80), None).unwrap(); // force prunes
         let list = store.list_sql_history(&a.id, 1000).unwrap();
         assert_eq!(list[0].id, oldest_id);
         assert!(list[0].pinned);
@@ -2064,7 +2082,7 @@ mod tests {
         // Unpinning returns the row to the trim path — one more overflow
         // prune evicts it (it is the oldest unpinned row).
         store.set_sql_history_pinned(oldest_id, false).unwrap();
-        store.record_sql_history(&a.id, "SELECT y").unwrap();
+        store.record_sql_history(&a.id, "SELECT y", None).unwrap();
         assert!(!store
             .list_sql_history(&a.id, 1000)
             .unwrap()
@@ -2079,6 +2097,43 @@ mod tests {
         store.delete(&a.id).unwrap();
         assert_eq!(store.list_sql_history(&b.id, 50).unwrap().len(), 1);
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2039: the `historyMax` preference flows through the record cap —
+    /// a custom `cap` prunes at its own bound, not `K_SQL_HISTORY_CAP`.
+    #[test]
+    fn sql_history_record_cap_override() {
+        let (store, path) = temp_store();
+        let a = ConnectionProfile::new_sqlite("shop", "/tmp/shop.db");
+        store.upsert(&a).unwrap();
+        for i in 0..10 {
+            store.record_sql_history(&a.id, &format!("SELECT {i}"), Some(3)).unwrap();
+        }
+        let list = store.list_sql_history(&a.id, 1000).unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].sql_text, "SELECT 9");
+        assert_eq!(list[2].sql_text, "SELECT 7");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2039: the GUI's `mcpSharedIds` preference persists under the
+    /// headless MCP's `mcp_read_connection_ids` key — the headless process
+    /// reads it on its own startup (the `shared_ids` parity).
+    #[test]
+    fn mcp_shared_ids_round_trip() {
+        let (store, path) = temp_store();
+        let ids: Vec<String> = vec!["c1".to_string(), "c2".to_string()];
+        store.set_mcp_shared_ids(&ids).unwrap();
+        let raw = store
+            .app_setting(SHARED_KEY)
+            .unwrap()
+            .expect("written");
+        let parsed: Vec<String> = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed, ids);
+        store.set_mcp_shared_ids(&[]).unwrap();
+        let raw = store.app_setting(SHARED_KEY).unwrap().expect("written");
+        assert_eq!(serde_json::from_str::<Vec<String>>(&raw).unwrap(), Vec::<String>::new());
         let _ = std::fs::remove_file(&path);
     }
 

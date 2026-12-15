@@ -32,6 +32,11 @@ pub fn execute_streaming(
     pool: &PgPool,
     sql: &str,
     limit: Option<usize>,
+    // #2039: the per-driver statement budget from the frontend preference
+    // — `Some(secs)` overrides the pool's `statement_timeout` for this
+    // query, `Some(0)` disables it ("No limit"), `None` keeps the
+    // after_connect default (#2022).
+    timeout_secs: Option<u64>,
     batch_size: Option<usize>,
     mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
 ) -> ConnectionResult<()> {
@@ -51,6 +56,18 @@ pub fn execute_streaming(
             .acquire()
             .await
             .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+
+        // #2039: apply the preference's statement budget for this query —
+        // `"0"` disables `statement_timeout` (the UI's "No limit"). The
+        // override is session-scoped and every UI query re-sends it, so a
+        // pooled connection can never keep a stale budget across runs.
+        if let Some(secs) = timeout_secs {
+            sqlx::query("SELECT set_config('statement_timeout', $1, false)")
+                .bind(format!("{}", secs.saturating_mul(1_000)))
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+        }
 
         // #2281 R8: describe() runs a per-query NOT NULL round-trip on top
         // of the cached parse (get_nullable_for_columns); prepare() returns
@@ -564,6 +581,7 @@ mod tests {
             .execute_streaming(
                 "SELECT id, name FROM shop.customers ORDER BY id LIMIT 5",
                 Some(5),
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -628,6 +646,7 @@ mod tests {
                 "analytics",
                 "SELECT count(*) AS n FROM metrics.daily_sales",
                 Some(1),
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -663,6 +682,7 @@ mod tests {
             .execute_streaming(
                 "SELECT id, total, discount FROM shop.orders ORDER BY id LIMIT 3",
                 Some(3),
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -704,6 +724,7 @@ mod tests {
             .execute_streaming(
                 "SELECT tags FROM shop.products WHERE tags IS NOT NULL LIMIT 1",
                 Some(1),
+                None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
@@ -752,7 +773,7 @@ mod tests {
             let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let sink = std::sync::Arc::clone(&events);
             if session
-                .execute_streaming(&sql, Some(1), move |ev| {
+                .execute_streaming(&sql, Some(1), None, move |ev| {
                     sink.lock().expect("events mutex").push(ev);
                     Ok(())
                 })
@@ -813,6 +834,7 @@ mod tests {
         session
             .execute_streaming(
                 "UPDATE shop.customers SET name = name WHERE id = -1",
+                None,
                 None,
                 move |ev| {
                     sink.lock().expect("events mutex").push(ev);
@@ -896,7 +918,7 @@ mod timeout_tests {
         // from racing the parallel timeout tests.
         let outcome: Option<Result<(), crate::connection::ConnectionError>> =
             crate::connection::with_query_timeout_env("1", || match open_postgres(params) {
-                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, |_| Ok(()))),
+                Ok(s) => Some(s.execute_streaming(HEAVY_CTE, None, None, |_| Ok(()))),
                 Err(e) => {
                     eprintln!("skip postgres timeout test: {e}");
                     None

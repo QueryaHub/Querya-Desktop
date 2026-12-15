@@ -339,7 +339,7 @@ impl QueryaMcpServer {
         // take raw SQL, not an object id — the connection's own database
         // (#2109).
         self.registry
-            .execute_query(id, sql, Some(limit), false, true, None, move |ev| {
+            .execute_query(id, sql, Some(limit), None, false, true, None, move |ev| {
                 let mut out = sink.lock().expect("query output mutex");
                 match ev {
                     QueryEvent::Columns { names } => out.columns = names,
@@ -1698,7 +1698,7 @@ mod tests {
             "CREATE MATERIALIZED VIEW mcp_walk_a.widget_counts AS SELECT count(*) AS total FROM mcp_walk_a.widget",
         ] {
             registry
-                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .execute_query(&id, statement, None, None, true, false, None, |_| Ok(()))
                 .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
         }
 
@@ -1768,7 +1768,7 @@ mod tests {
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
         ] {
-            let _ = registry.execute_query(&id, statement, None, true, false, None, |_| Ok(()));
+            let _ = registry.execute_query(&id, statement, None, None, true, false, None, |_| Ok(()));
         }
     }
 
@@ -1817,7 +1817,7 @@ mod tests {
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
         ] {
             registry
-                .execute_query(&id, statement, None, true, false, None, |_| Ok(()))
+                .execute_query(&id, statement, None, None, true, false, None, |_| Ok(()))
                 .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
         }
 
@@ -1871,6 +1871,7 @@ mod tests {
         let _ = registry.execute_query(
             &id,
             "DROP TABLE IF EXISTS mcp_walk_widget",
+            None,
             None,
             true,
             false,
