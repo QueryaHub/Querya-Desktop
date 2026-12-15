@@ -1695,12 +1695,16 @@ export const useConnectionsStore = defineStore("connections", () => {
   ) {
     const conn = byId.get(id);
     if (!conn) return;
+    const prev = conn.environment;
     conn.environment = environment;
     byId.set(id, conn);
     if (conn.mock) return;
     try {
       await profilesUpsert(toProfile(conn));
     } catch (err) {
+      // A failed write restores the previous tag — the row and the DB
+      // must agree again (the folder-rename rollback shape, #2108 review).
+      conn.environment = prev;
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));
     }

@@ -1136,6 +1136,29 @@ describe("connections store — environment tag (#2105)", () => {
     );
   });
 
+  /* #2105 security review: a failed write restores the previous tag —
+     the row and the DB must agree again (the folder-rename rollback
+     shape, #2108 review). */
+  it("a failed write restores the previous tag and names itself", async () => {
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({
+      ...pgProfile,
+      environment: "staging",
+    });
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    vi.mocked(profilesUpsert).mockRejectedValueOnce(new Error("lock busy"));
+    await store.setEnvironment("pg1", "production");
+    expect(store.byId.get("pg1")?.environment).toBe("staging");
+    expect(useShellStatusStore().statusMessage).toContain("lock busy");
+  });
+
   it("a folder-style upsert keeps the tag (toProfile carries it)", async () => {
     vi.mocked(profilesConnectPostgres).mockResolvedValue({
       ...pgProfile,
