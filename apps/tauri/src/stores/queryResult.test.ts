@@ -65,15 +65,18 @@ vi.mock("../api/connection", () => ({
 }));
 
 // The connections/nav stores only feed `run()` its target — stub them so the
-// test does not have to drive the whole connect flow.
+// test does not have to drive the whole connect flow. The row is module-level
+// so the #2462 case can flip `connected` mid-test.
+const TEST_ROW = {
+  id: "c1",
+  name: "test",
+  driver: "postgres",
+  mock: false,
+  connected: true,
+};
 vi.mock("./connections", () => ({
   useConnectionsStore: () => ({
-    byId: new Map([
-      [
-        "c1",
-        { id: "c1", name: "test", driver: "postgres", mock: false },
-      ],
-    ]),
+    byId: new Map([["c1", TEST_ROW]]),
   }),
 }));
 vi.mock("./shellNav", () => ({
@@ -425,5 +428,21 @@ describe("history recording (#2081)", () => {
     await p;
     await flushPromises(); // the fire-and-forget record wire
     expect(historyCalls).toEqual([["c1", "SELECT 1"]]);
+  });
+});
+
+describe("disconnected row gate (#2462)", () => {
+  it("run() refuses a dead session instead of answering not_found", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+    streams = []; // earlier describes' runs must not count here
+    TEST_ROW.connected = false;
+
+    await query.run("SELECT a");
+
+    expect(query.error).toBe("Disconnected — reconnect to run");
+    expect(status.statusMessage).toContain("Disconnected");
+    expect(streams).toHaveLength(0);
+    TEST_ROW.connected = true;
   });
 });
