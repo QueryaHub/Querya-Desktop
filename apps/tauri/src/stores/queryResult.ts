@@ -218,6 +218,14 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       status.setDone(error.value);
       return;
     }
+    // #2462: a disconnected row stays selected — every run caller (the
+    // button, Ctrl/Cmd+Enter, refreshLastRun) says so instead of the
+    // backend answering not_found over a dead session.
+    if (!conn.connected) {
+      error.value = "Disconnected — reconnect to run";
+      status.setError(error.value);
+      return;
+    }
     const trimmed = sql.trim();
     if (!trimmed) {
       error.value = "SQL is empty";
