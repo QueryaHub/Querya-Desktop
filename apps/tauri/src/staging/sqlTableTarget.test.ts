@@ -37,6 +37,15 @@ describe("extractTableTarget", () => {
     });
   });
 
+  it("re-splits a catalog-qualified three-part FROM", () => {
+    // `catalog.schema.table` (pg): the LAST identifier is the table,
+    // the one before it the schema (#2087 review).
+    expect(extractTableTarget("SELECT * FROM shopdb.public.accounts")).toEqual({
+      tableName: "accounts",
+      schema: "public",
+    });
+  });
+
   it("returns null for queries with JOINs to avoid ambiguous mutations", () => {
     expect(
       extractTableTarget(
@@ -135,6 +144,17 @@ describe("sqlResultGridSaveEnabled", () => {
         true,
       );
     }
+  });
+
+  it("matches the PK gate case-insensitively (#2087 review)", () => {
+    // The apply path lowercases identifiers; a driver-cased result
+    // column must not disable Save.
+    expect(sqlResultGridSaveEnabled("SELECT ID FROM t", ["ID"], ["id"])).toBe(
+      true,
+    );
+    expect(sqlResultGridSaveEnabled("SELECT * FROM t", ["Name"], ["id"])).toBe(
+      false,
+    );
   });
 
   it("a composite key needs every column (#1772)", () => {

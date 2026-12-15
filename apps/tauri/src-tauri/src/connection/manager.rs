@@ -741,12 +741,26 @@ impl ConnectionRegistry {
                 ))),
             },
             DriverKind::Postgres => {
-                // shortcut: a bare table resolves through the search_path —
-                // "public" is its shipped default; upgrade when connections
-                // carry a preferred schema.
-                let schema = schema
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| "public".to_owned());
+                // A bare table resolves through the session's search_path —
+                // ask the server which schema that lands on instead of
+                // assuming `public`, so the describe keys on the same schema
+                // the user's unqualified query resolves against (#2087
+                // security review: parser/validator differential).
+                let schema = match schema {
+                    Some(s) => s.to_owned(),
+                    None => self.with_postgres(id, |s| {
+                        // The hand-off future owns the session handle
+                        // (#2267 pattern).
+                        let session = s.clone_handle();
+                        runtime::block_on_handed_off(async move {
+                            let pool = session.with_pool(|pool| Ok(pool.clone()))?;
+                            sqlx::query_scalar::<_, String>("SELECT current_schema()")
+                                .fetch_one(&pool)
+                                .await
+                                .map_err(|e| ConnectionError::io(e.to_string()))
+                        })
+                    })?,
+                };
                 let oid = super::object_tree::relation_id(
                     DriverKind::Postgres,
                     None,

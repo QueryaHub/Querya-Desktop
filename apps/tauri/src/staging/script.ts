@@ -4,17 +4,23 @@
  * array and Rust executes them in one transaction.
  *
  * A quote/comment-aware state machine: `;` inside `'…'`, `"…"` or `` `…` ``
- * strings (with `''`/`""` doubling and MySQL-style backslash escapes),
- * `--` line comments and `/* … *​/` blocks never split, and neither does a
- * `;` inside parentheses. Wrapper-only statements (BEGIN / START
- * TRANSACTION / COMMIT) are dropped — the Rust apply opens its own
- * transaction, and a nested BEGIN would fail or warn per dialect.
+ * strings (with `''`/`""` doubling, and backslash escapes when the
+ * dialect's lexer has them), `--` line comments and `/* … *​/` blocks
+ * never split, and neither does a `;` inside parentheses. Wrapper-only
+ * statements (BEGIN / START TRANSACTION / COMMIT) are dropped — the Rust
+ * apply opens its own transaction, and a nested BEGIN would fail or warn
+ * per dialect.
  *
- * shortcut: backslash escapes are honoured inside `'…'` and `"…"` only
- * (what the MySQL/postgres generators emit); upgrade if a dialect gains
- * another escape rule.
+ * `backslashEscapes` matches the string lexer the plan was generated
+ * with (Rust `format_string_literal`): only MySQL escapes backslashes;
+ * postgres/sqlite keep `\` literal, and honouring an escape there would
+ * swallow the closing quote of a value ending in a backslash (#2087
+ * security review: parser differential).
  */
-export function splitScript(script: string): string[] {
+export function splitScript(
+  script: string,
+  backslashEscapes = false,
+): string[] {
   const statements: string[] = [];
   let buf = "";
   let depth = 0;
@@ -25,7 +31,7 @@ export function splitScript(script: string): string[] {
     const c = script[i]!;
     if (quote !== null) {
       buf += c;
-      if (c === "\\" && quote !== "`" && i + 1 < n) {
+      if (backslashEscapes && c === "\\" && quote !== "`" && i + 1 < n) {
         // Backslash escape: consume the escaped character verbatim.
         buf += script[i + 1]!;
         i += 2;
