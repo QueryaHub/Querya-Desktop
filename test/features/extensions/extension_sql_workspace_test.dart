@@ -115,9 +115,19 @@ void main() {
       expect(executeBtn, findsOneWidget);
 
       await tester.tap(executeBtn);
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
+
+      // The dialog opens only after the real async settings read
+      // (AppSettings -> LocalDb.getAppSetting), so pump until it shows
+      // instead of a fixed delay: a slow runner missed the 50 ms window.
+      final dialogTitle = find.text('Destructive Operation Detected');
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (dialogTitle.evaluate().isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       // Confirmation dialog must appear
