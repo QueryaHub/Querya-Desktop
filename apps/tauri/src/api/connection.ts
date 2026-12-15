@@ -652,6 +652,13 @@ export type ErdColumn = {
   isUnique?: boolean;
   defaultValue?: string | null;
   isIdentity?: boolean;
+  /** The column's database comment (#1279); absent when none. */
+  comment?: string | null;
+  /** Enum labels in declaration order (#1280): PG enums (also behind a
+   * domain) and MySQL `enum(...)` columns; empty for anything else. */
+  enumValues?: string[];
+  /** The base type when the column's type is a PG domain (#1280). */
+  domainBase?: string | null;
 };
 
 export type ErdTable = {
@@ -659,6 +666,8 @@ export type ErdTable = {
   schema?: string | null;
   columns: ErdColumn[];
   isView?: boolean;
+  /** The table's database comment (#1279); absent when none. */
+  comment?: string | null;
 };
 
 export type ErdRelation = {
