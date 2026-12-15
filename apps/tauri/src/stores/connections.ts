@@ -27,6 +27,7 @@ import {
   type SshTunnelForm,
 } from "../api/sshTunnel";
 import { connectionTypeLabel } from "../api/connectionUrl";
+import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import { useFoldersStore } from "./folders";
 import { useShellNavStore } from "./shellNav";
@@ -53,6 +54,10 @@ type LiveConnectionBase = {
    * round-tripping callers (toProfile → folder moves) do not drop the
    * persisted URI, the Flutter `connectionString` parity. */
   connectionString?: string | null;
+  /** The environment tag (#2105): null/absent = untagged. Carried so the
+   * round-tripping callers (toProfile → folder moves, the menu's tag
+   * write) do not drop the persisted tag. */
+  environment?: ConnectionEnvironment | null;
 };
 
 /**
@@ -224,6 +229,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       user: p.username?.trim() || "default",
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       driverOptions: p.driver_options ?? null,
       connected,
     };
@@ -239,6 +245,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       readOnly: p.read_only === true,
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       sshEnabled: false,
       connected,
     };
@@ -261,6 +268,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       user,
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -281,6 +289,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -301,6 +310,7 @@ export function fromProfile(p: ConnectionProfile, connected = false): LiveConnec
       user: p.username?.trim() || undefined,
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       sshEnabled: Boolean(p.ssh_enabled),
       sslMode: p.ssl_mode ?? null,
       sshRemoteHost: p.ssh_enabled ? host : null,
@@ -322,6 +332,9 @@ export function toProfile(conn: LiveConnection): ConnectionProfile {
     // The raw URI rides the round trip like ssl_mode does — a folder move
     // must not drop the persisted URI (#2101 follow-up).
     connection_string: conn.connectionString ?? null,
+    // The environment tag rides like the URI (#2105) — a folder move or a
+    // menu-driven edit must not drop the persisted tag.
+    environment: conn.environment ?? null,
     sort_order: 0,
     created_at: now,
     updated_at: now,
@@ -678,6 +691,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         readOnly: profile.read_only,
         folderId: profile.folder_id ?? opts?.folderId ?? null,
         connectionString: profile.connection_string ?? null,
+        environment: asEnvironment(profile.environment),
         connected: true,
       };
       // #2109 review (security round): the gate closes this run's
@@ -841,6 +855,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         user: profile.username ?? opts.username ?? undefined,
         folderId: profile.folder_id ?? opts.folderId ?? null,
         connectionString: profile.connection_string ?? null,
+        environment: asEnvironment(profile.environment),
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
@@ -968,6 +983,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         user: profile.username ?? opts.username ?? undefined,
         folderId: profile.folder_id ?? opts.folderId ?? null,
         connectionString: profile.connection_string ?? null,
+        environment: asEnvironment(profile.environment),
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
@@ -1116,6 +1132,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         user: profile.username ?? opts.user,
         folderId: profile.folder_id ?? opts.folderId ?? null,
         connectionString: profile.connection_string ?? null,
+        environment: asEnvironment(profile.environment),
         connected: true,
         sshTunnelId: tunnelId,
         sshRemoteHost: tunnelId ? opts.host : null,
@@ -1186,6 +1203,10 @@ export const useConnectionsStore = defineStore("connections", () => {
         opts.safeMode == null
           ? null
           : JSON.stringify({ safeMode: opts.safeMode }),
+      // The dialog has no environment field (#2105 — the Connection menu
+      // owns the tag): an EDIT preserves the persisted tag, a create
+      // starts untagged.
+      environment: (opts.id && byId.get(opts.id)?.environment) || null,
       folder_id: opts.folderId ?? null,
       sort_order: 0,
       created_at: now,
@@ -1205,6 +1226,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       user: p.username ?? opts.user,
       folderId: p.folder_id ?? null,
       connectionString: p.connection_string ?? null,
+      environment: asEnvironment(p.environment),
       driverOptions: p.driver_options ?? null,
       connected: true,
     });
@@ -1421,7 +1443,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         await sshTunnelClose(conn.sshTunnelId).catch(() => undefined);
         conn.sshTunnelId = null;
       }
-      if (conn && !conn.mock) {
+      if (conn) {
+        // #2105 review round: mock rows share the real-row semantics —
+        // a disconnect marks the row disconnected instead of REMOVING
+        // it, so every surface (the Connection menu, the panel ctx, the
+        // palette commands) gets the same behaviour from the store.
         conn.connected = false;
         byId.set(id, conn);
       } else {
@@ -1663,6 +1689,35 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
   }
 
+  /** #2105: the Connection menu's write path — tag the connection's
+   * environment (null untagged) and persist it. WRITE-FIRST: the row
+   * mutates only once the DB acknowledged — a failed write cannot leave
+   * drift, and a concurrent pick cannot be clobbered by a stale rollback
+   * (the pre-await snapshot race, review round). A mock row stays
+   * session-only; a failed write surfaces on the status bar. */
+  async function setEnvironment(
+    id: string,
+    environment: ConnectionEnvironment | null,
+  ) {
+    const conn = byId.get(id);
+    if (!conn) return;
+    if (conn.mock) {
+      conn.environment = environment;
+      byId.set(id, conn);
+      return;
+    }
+    try {
+      // The payload snapshots THIS write's value — overlapping picks
+      // each carry their own tag, the last acknowledged write wins.
+      await profilesUpsert(toProfile({ ...conn, environment }));
+      conn.environment = environment;
+      byId.set(id, conn);
+    } catch (err) {
+      const status = useShellStatusStore();
+      status.setError(formatConnectionError(err));
+    }
+  }
+
   function detachFolder(folderId: string) {
     const status = useShellStatusStore();
     for (const c of items.value) {
@@ -1700,5 +1755,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     dismissReauth,
     moveToFolder,
     detachFolder,
+    setEnvironment,
   };
 });
