@@ -24,6 +24,7 @@ import {
   sizeGlideColumns,
 } from "./columnWidths";
 import { damagedCells } from "./gridDamage";
+import { booleanCellFor } from "./booleanCells";
 import { cellText, selectionValues } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
@@ -272,6 +273,11 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
         raw === null ||
         raw === undefined ||
         (typeof raw === "string" && raw === "NULL");
+      // #2599: is_*/has_*/can_* columns with 0/1-shaped values render as
+      // read-only checkboxes instead of raw 1/0; NULL and non-0/1 values
+      // (and every other column) keep the text cell below.
+      const boolCell = isNull ? null : booleanCellFor(columns[col] ?? "", raw);
+      if (boolCell) return boolCell;
       // One stringify per cell — the old code called cellText twice, so
       // object cells were stringified twice per paint (#2050).
       const text = isNull ? "" : cellText(raw);
@@ -317,7 +323,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     // cellStatus/rowStatus arrive through refs — ResultGrid re-creates them
     // every render, and a dep on them rebuilt this callback per chunk
     // (#2050).
-    [rows, palette, baseFont, editable],
+    [rows, columns, palette, baseFont, editable],
   );
 
   const getRowThemeOverride = useCallback(
