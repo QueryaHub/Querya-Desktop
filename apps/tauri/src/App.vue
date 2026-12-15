@@ -1055,6 +1055,7 @@ onUnmounted(() => {
       :preview="confirmStore.request?.preview ?? null"
       :confirm-label="confirmStore.request?.confirmLabel ?? 'Confirm'"
       :cancel-label="confirmStore.request?.cancelLabel ?? 'Cancel'"
+      :hold-seconds="confirmStore.request?.holdSeconds ?? 3"
       @confirm="confirmStore.settle(true)"
       @cancel="confirmStore.settle(false)"
     />
