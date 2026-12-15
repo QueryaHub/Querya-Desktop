@@ -120,6 +120,9 @@ const dropPreview = computed(
 
 async function confirmDrop() {
   const target = dropTarget.value;
+  /* #2577 review: the C45 token — a collection switch during the drop
+     retires this run's error paint (load()'s own listGen supersedes). */
+  const gen = listGen;
   dropTarget.value = null;
   if (!target) return;
   try {
@@ -130,10 +133,11 @@ async function confirmDrop() {
       target.name,
     );
   } catch (err) {
-    error.value = await connections.surfaceDriverError(
+    const msg = await connections.surfaceDriverError(
       err,
       props.connectionId,
     );
+    if (gen === listGen) error.value = msg;
     return;
   }
   await load();
