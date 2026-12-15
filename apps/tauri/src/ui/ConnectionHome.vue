@@ -781,12 +781,18 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   overflow: auto;
   padding: 24px;
   background: var(--q-canvas);
+  /* #2583: the pane, not the window, owns the chip column count — a
+    narrow window with an open sidebar leaves ~300px here. */
+  container-type: inline-size;
 }
 
 .head {
   display: flex;
   align-items: center;
   gap: 16px;
+  /* #2583: narrow panes wrap the Refresh button below instead of
+    crushing the title row to zero width under it. */
+  flex-wrap: wrap;
 }
 
 .mark {
@@ -802,8 +808,11 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 }
 
 .titles {
-  flex: 1;
-  min-width: 0;
+  /* #2583: a min-width:0 basis shrinks to zero and lets the title row
+    overflow under the Refresh button on narrow panes — the basis plus
+    head's flex-wrap pushes the button to its own line instead. */
+  flex: 1 1 180px;
+  min-width: 180px;
 }
 
 .title-row {
@@ -864,9 +873,17 @@ h1 {
   gap: 12px;
 }
 
-@media (max-width: 900px) {
+/* #2583: container queries on .overview — the chips live in the content
+   pane, so a 900px window with an open sidebar is NOT a wide pane. */
+@container (max-width: 700px) {
   .chips {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 420px) {
+  .chips {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
