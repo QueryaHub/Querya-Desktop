@@ -25,7 +25,11 @@ import {
   sizeGlideColumns,
 } from "./columnWidths";
 import { damagedCells } from "./gridDamage";
-import { booleanCellFor, pasteBooleanValue } from "./booleanCells";
+import {
+  BOOLEAN_MAX_SIZE,
+  booleanCellFor,
+  pasteBooleanValue,
+} from "./booleanCells";
 import { cellText, selectionValues } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
@@ -374,10 +378,10 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
         let strikeW = 0;
         if (args.cell.kind === GridCellKind.Boolean) {
           // BooleanCell has no displayData — strike the checkbox square
-          // itself instead (glide's getSquareWidth math, centre-aligned;
-          // the cell never sets maxSize/contentAlign, #2599).
+          // itself: the same expression glide's getSquareWidth uses on the
+          // cell's own maxSize (centre-aligned, #2599).
           const boxW = Math.min(
-            20,
+            (args.cell as BooleanCell).maxSize ?? BOOLEAN_MAX_SIZE,
             rect.height - cellTheme.cellVerticalPadding * 2,
           );
           startX = Math.floor(rect.x + rect.width / 2) - boxW / 2;
@@ -520,7 +524,11 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     (val: string, cell: GridCell): GridCell | undefined => {
       if (cell.kind !== GridCellKind.Boolean) return undefined;
       const data = pasteBooleanValue(val);
-      return data === undefined ? undefined : { ...(cell as BooleanCell), data };
+      // Junk token → the unchanged cell (a no-op): glide's renderer
+      // onPaste would otherwise map junk to BooleanEmpty and the edit
+      // would clobber the value with NULL (#2599 review).
+      if (data === undefined) return { ...(cell as BooleanCell) };
+      return { ...(cell as BooleanCell), data };
     },
     [],
   );
@@ -531,8 +539,8 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
       const [col, row] = cell;
       if (newValue.kind === GridCellKind.Boolean) {
         // #2599: a toggled boolean stores back as its SQLite raw 0/1 form;
-        // BooleanEmpty (null) clears the cell to NULL; indeterminate
-        // (undefined — paste-only vocabulary) is a no-op.
+        // BooleanEmpty (null — only reachable by pasting empty text) clears
+        // the cell to NULL; indeterminate (undefined) is a no-op.
         const data = newValue.data;
         if (data === undefined) return;
         onCellEdited(row, col, data === null ? null : data ? "1" : "0");

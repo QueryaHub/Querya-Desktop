@@ -4,6 +4,7 @@ import { GridCellKind, type BooleanCell } from "@glideapps/glide-data-grid";
 import { describe, expect, it } from "vitest";
 
 import {
+  BOOLEAN_MAX_SIZE,
   booleanCellFor,
   isBooleanColumn,
   pasteBooleanValue,
@@ -37,6 +38,7 @@ describe("booleanCellFor", () => {
     data: checked,
     readonly: true,
     allowOverlay: false,
+    maxSize: BOOLEAN_MAX_SIZE,
   });
 
   it("renders 0/1 INTEGER cells as read-only checkboxes", () => {
@@ -67,6 +69,7 @@ describe("booleanCellFor", () => {
       data: true,
       readonly: false,
       allowOverlay: false,
+      maxSize: BOOLEAN_MAX_SIZE,
     });
   });
 
@@ -80,6 +83,7 @@ describe("booleanCellFor", () => {
       data: null,
       readonly: false,
       allowOverlay: false,
+      maxSize: BOOLEAN_MAX_SIZE,
     });
     expect(booleanCellFor("is_active", "", false)).toBeNull();
   });
