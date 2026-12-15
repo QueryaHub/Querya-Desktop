@@ -16,6 +16,7 @@ const noopHandlers: CommandHandlers = {
   toggleSidebar: noop,
   openTour: noop,
   openAbout: noop,
+  openToS: noop,
   openSduiSample: noop,
   openGlassSpike: noop,
   openHelloPanel: noop,
