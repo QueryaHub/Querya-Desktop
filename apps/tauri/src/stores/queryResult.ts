@@ -9,6 +9,7 @@ import {
 import {
   applyQueryEvent,
   emptyAccumulatedQuery,
+  type AccumulatedQuery,
 } from "../api/queryAccumulate";
 import {
   asConnectionError,
@@ -26,6 +27,17 @@ import { useGridStagingStore } from "./gridStaging";
 import { usePreferencesStore } from "./preferences";
 import { useShellNavStore } from "./shellNav";
 import { useShellStatusStore } from "./shellStatus";
+
+/**
+ * #2550: a tab's frozen result state. `acc` and `lastRunSql` are only ever
+ * REPLACED once a run's generation dies (reset / setSnapshot / a newer run),
+ * never mutated after the tab leaves — so the snapshot holds them by
+ * reference instead of copying the row buffer per tab.
+ */
+export type QuerySurfaceSnapshot = {
+  acc: AccumulatedQuery;
+  lastRunSql: string | null;
+};
 
 /** Last streamed / browsed result — Glide grid binds here. */
 export const useQueryResultStore = defineStore("queryResult", () => {
@@ -161,6 +173,23 @@ export const useQueryResultStore = defineStore("queryResult", () => {
       objectId: null,
       primaryKeys: pks,
     });
+  }
+
+  /* #2550: per-tab preservation pair — `takeSurface` freezes the leaving
+     tab's state, `restoreSurface` re-binds a frozen surface to the stores. */
+  function takeSurface(): QuerySurfaceSnapshot {
+    return { acc, lastRunSql };
+  }
+
+  function restoreSurface(snap: QuerySurfaceSnapshot) {
+    generation.value += 1; // retires any run still in flight from the leave
+    running.value = false;
+    cancelRequested.value = false;
+    acc = snap.acc;
+    lastRunSql = snap.lastRunSql;
+    bindBuffers();
+    syncScalars();
+    bump();
   }
 
   function feedEvent(ev: QueryEvent) {
@@ -422,6 +451,8 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     isCurrent,
     guardFeed,
     reset,
+    takeSurface,
+    restoreSurface,
     feedEvent,
     setSnapshot,
     trimRows,

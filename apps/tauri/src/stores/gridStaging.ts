@@ -23,6 +23,18 @@ export type StagingTableTarget = {
 };
 
 /**
+ * #2550: a tab's frozen staged-edits state. The buffer object is held by
+ * reference — after `clear()` nothing mutates the detached buffer (the next
+ * attach builds a fresh one), so no copy is needed.
+ */
+export type StagingSurfaceSnapshot = {
+  buffer: StagingBuffer | null;
+  target: StagingTableTarget | null;
+  selectedRowIndex: number | null;
+  applyError: string | null;
+};
+
+/**
  * Pinia façade over {@link StagingBuffer} for the result grid.
  * Dirty markers (#1890); apply / discard IPC (#1891).
  */
@@ -87,6 +99,24 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     revision.value = 0;
     applyError.value = null;
     selectedRowIndex.value = null;
+  }
+
+  /* #2550: per-tab preservation pair — see QuerySurfaceSnapshot. */
+  function takeSurface(): StagingSurfaceSnapshot {
+    return {
+      buffer: buffer.value,
+      target: target.value,
+      selectedRowIndex: selectedRowIndex.value,
+      applyError: applyError.value,
+    };
+  }
+
+  function restoreSurface(snap: StagingSurfaceSnapshot | null) {
+    buffer.value = snap?.buffer ?? null;
+    target.value = snap?.target ?? null;
+    selectedRowIndex.value = snap?.selectedRowIndex ?? null;
+    applyError.value = snap?.applyError ?? null;
+    revision.value = snap?.buffer?.getRevision() ?? 0;
   }
 
   function setCell(row: number, col: number, value: string) {
@@ -249,6 +279,8 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     setTarget,
     attachFromQuery,
     clear,
+    takeSurface,
+    restoreSurface,
     setCell,
     cellStatus,
     rowStatus,
