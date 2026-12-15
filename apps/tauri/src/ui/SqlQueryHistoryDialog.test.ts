@@ -7,6 +7,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
 import { useConfirmStore } from "../stores/confirm";
+import { useShellStatusStore } from "../stores/shellStatus";
 import {
   historyClear,
   historyList,
@@ -274,6 +275,27 @@ describe("SqlQueryHistoryDialog overwrite confirm (#2510)", () => {
     // Copy is not a selection — the list stays.
     expect(w.emitted("select")).toBeUndefined();
     expect(w.emitted("close")).toBeUndefined();
+  });
+
+  /// #2552: a denied clipboard permission is a named voice (the
+  /// ConfirmDialog/DdlDialog parity of #2471/#2533), not an unhandled
+  /// rejection over a dead Copy button.
+  it("a clipboard rejection names the voice and keeps the dialog open", async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const w = mountDialog();
+    await flushPromises();
+    await w.findAll("[data-testid='history-copy']")[1]!.trigger("click");
+    await flushPromises();
+    // No success toast; the dialog stays open with the named voice.
+    expect(w.find("[data-testid='history-toast']").exists()).toBe(false);
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
+    expect(w.find("[data-testid='history-recent']").exists()).toBe(true);
   });
 
   it("a per-row open-in-new-tab icon emits openInNewTab with the SQL", async () => {
