@@ -493,7 +493,11 @@ export function createBackend(overrides?: BackendOverrides) {
             applied += 1;
           }
           // The fixture always matches — rowsAffected mirrors the count.
-          return { statementsApplied: applied, rowsAffected: applied } satisfies ApplyResult;
+          return {
+            statementsApplied: applied,
+            rowsAffected: applied,
+            unmatchedStatements: 0,
+          } satisfies ApplyResult;
         }
         let statements = 0;
         let rows = t.rows.map((r) => [...(r as unknown[])]);
@@ -511,7 +515,11 @@ export function createBackend(overrides?: BackendOverrides) {
         }
         t.rows = rows;
         // The fixture always matches — rowsAffected mirrors the count.
-        return { statementsApplied: statements, rowsAffected: statements } satisfies ApplyResult;
+        return {
+          statementsApplied: statements,
+          rowsAffected: statements,
+          unmatchedStatements: 0,
+        } satisfies ApplyResult;
       }
 
       default:

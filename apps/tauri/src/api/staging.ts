@@ -26,6 +26,9 @@ export type ApplyResult = {
   statementsApplied: number;
   /** Summed rowcounts (#2545) — 0 means every WHERE matched nothing. */
   rowsAffected: number;
+  /** Statements whose rowcount was 0 (#2545 review) — the gate the sum
+   * hides: one concurrent miss among several statements still totals > 0. */
+  unmatchedStatements: number;
 };
 
 /** One generated statement of a preview plan (#2087). */
