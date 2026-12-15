@@ -936,6 +936,12 @@ fn refuse_command_js(command: &Document) -> ConnectionResult<()> {
             )));
         }
     }
+    // `explain` WRAPS a command — `{explain: {mapReduce: …}}` hides the JS
+    // one level down, so the wrapped document gets the same check
+    // (#2448 security review, parser/validator differential).
+    if let Some(Bson::Document(inner)) = command.get("explain") {
+        return refuse_command_js(inner);
+    }
     Ok(())
 }
 
@@ -1300,6 +1306,17 @@ mod tests {
         let find = doc! { "find": "probe", "filter": doc! {} };
         assert!(refuse_command_js(&find).is_ok());
         assert!(refuse_command_js(&doc! { "count": "probe" }).is_ok());
+
+        // `explain` wraps a command — the JS name one level down is refused
+        // too (the parser/validator differential, #2448 security review).
+        assert!(refuse_command_js(&doc! {
+            "explain": doc! { "mapReduce": "probe", "map": "function () {}" }
+        })
+        .is_err());
+        assert!(refuse_command_js(&doc! {
+            "explain": doc! { "find": "probe" }
+        })
+        .is_ok());
     }
 
     /// #2097: the Mongo guard refusals — server-side JavaScript, a filter
