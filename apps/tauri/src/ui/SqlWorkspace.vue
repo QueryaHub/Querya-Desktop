@@ -1,6 +1,9 @@
 <script lang="ts">
 /* Module scope on purpose: the tab that last owned the singleton result
-   surface must survive remounts (#2470 review). */
+   surface must survive remounts (#2470 review). The store instance is
+   tracked with it — a fresh pinia cannot carry the old owner's bleed, so
+   it adopts its own surface instead of wiping it. */
+let surfaceOwnerStore: object | null = null;
 let surfaceOwnerTabId: string | null = null;
 </script>
 
@@ -131,6 +134,7 @@ watch(
    remount gap. The first mount ADOPTS the active tab without resetting:
    the store may legitimately carry a table view's snapshot. */
 function handoffSurface() {
+  surfaceOwnerStore = query;
   surfaceOwnerTabId = activeTab.value?.id ?? null;
   query.reset();
   useShellStatusStore().clear();
@@ -141,8 +145,13 @@ watch(() => activeTab.value?.id, () => handoffSurface());
 
 onMounted(() => {
   const id = activeTab.value?.id ?? null;
-  if (surfaceOwnerTabId == null) {
-    surfaceOwnerTabId = id; // first mount: adopt, never wipe a snapshot
+  // A store we have never owned cannot carry a previous tab's bleed —
+  // adopt it instead of resetting a legitimately seeded surface (a fresh
+  // pinia in tests; a genuine remount of the same workspace hits the
+  // id check below).
+  if (surfaceOwnerStore !== query) {
+    surfaceOwnerStore = query;
+    surfaceOwnerTabId = id;
     return;
   }
   if (surfaceOwnerTabId !== id) handoffSurface();
