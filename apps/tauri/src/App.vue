@@ -733,6 +733,15 @@ function onClearEditor() {
   if (id) workspace.setSql(id, "");
 }
 
+/** #2080: the palette's Format SQL Query — the same store action the
+ * SqlWorkspace toolbar/Shift+Alt+F use, with the selected connection's
+ * dialect axis. */
+function onFormatSql() {
+  const id = nav.selectedConnectionId;
+  const conn = id ? (connections.byId.get(id) ?? null) : null;
+  void workspace.formatActiveSql(conn);
+}
+
 /** The grid's export rows — staging-aware, the Flutter `_exportRows` parity. */
 function exportGridData(): { columns: string[]; rows: unknown[][] } {
   return {
@@ -821,6 +830,7 @@ const commands = computed<AppCommand[]>(() =>
     newQueryTab: onNewQueryTab,
     closeQueryTab: onCloseQueryTab,
     clearEditor: onClearEditor,
+    formatSql: onFormatSql,
     copyResult: onCopyResult,
     saveResultExport: onSaveResultExport,
     applyStagedEdits: onApplyStagedEdits,
