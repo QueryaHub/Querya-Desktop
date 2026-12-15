@@ -23,6 +23,9 @@ export function useSqlFileActions() {
   const status = useShellStatusStore();
 
   async function write(id: string, path: string): Promise<boolean> {
+    // The tab may have closed while the dialog was open — a vanished
+    // buffer must not fall back to DEFAULT_SQL on disk (#2079 review).
+    if (!(id in workspace.sqlBuffers)) return false;
     // One capture: what goes to disk is what markSaved snapshots — an
     // edit landing during the await stays dirty (#2079 review).
     const contents = workspace.sqlFor(id);
@@ -59,13 +62,20 @@ export function useSqlFileActions() {
     status.setDone(`Opened ${path.split(/[\\/]/).pop()}`);
   }
 
+  /** Save acts on sql tabs; a DIRTY Welcome buffer also has something to
+   * save — the close guard promises that edit survives, so it must be
+   * saveable too (#2079 review). An untouched Welcome (no buffer or a
+   * DEFAULT_SQL echo) stays a no-op: its fallback text never lands on
+   * disk. */
+  function isSavable(tab: { id: string; kind: string }): boolean {
+    return tab.kind === "sql" || workspace.isDirty(tab.id);
+  }
+
   /** Save — writes back to the tab's file; a tab with no file falls
-   * through to Save As. Only sql tabs: the Welcome tab shares the buffer
-   * but has no file identity, and its untouched DEFAULT_SQL must never
-   * land on disk as a save. */
+   * through to Save As. */
   async function save(): Promise<void> {
     const tab = workspace.activeTab;
-    if (!tab || tab.kind !== "sql") return;
+    if (!tab || !isSavable(tab)) return;
     if (tab.filePath) {
       if (await write(tab.id, tab.filePath)) {
         status.setDone(`Saved ${titleForPath(tab.filePath)}`);
@@ -78,7 +88,7 @@ export function useSqlFileActions() {
   /** Save As — pick a path, write, and rebind the tab to it. */
   async function saveAs(): Promise<void> {
     const tab = workspace.activeTab;
-    if (!tab || tab.kind !== "sql") return;
+    if (!tab || !isSavable(tab)) return;
     const path = await pickSavePath({
       defaultPath: `${tab.title}.sql`,
       filters: [{ name: "SQL", extensions: ["sql"] }],
