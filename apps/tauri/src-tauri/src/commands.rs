@@ -4,11 +4,11 @@ use crate::connection::url_sanitize::{
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoMqlResult, MqlStatement,
-    MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview, RedisDbKeyspace,
-    RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage, RedisScanPageWithMetas,
-    RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind, SqlObjectNode, SqliteOverview,
-    TableSchema, Ttl,
+    ConnectionResult, DriverKind, ErdSchema, MongoCollectionStat, MongoFindResult, MongoIndexInfo,
+    MongoMqlResult, MqlStatement, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail,
+    PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
+    RedisScanPageWithMetas, RelationRowCount, SchemaObject, SchemaObjectKind, SqlObjectKind,
+    SqlObjectNode, SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{ConnectionProfile, ProfileStore, ProfileStoreError};
 use crate::secrets::{bastion_account, bastion_jumps_account, SharedSecretStore};
@@ -540,6 +540,88 @@ pub async fn mongo_mql_execute(
     registry.with_mongo(&id, |s| {
         s.execute_mql(&database, default_collection.as_deref(), &statement)
     })
+}
+
+/// #2092: the selected collection's indexes — the index manager's list.
+#[tauri::command]
+pub async fn mongo_list_indexes(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Vec<MongoIndexInfo>, ConnectionError> {
+    registry.with_mongo(&id, |s| s.list_indexes(&database, &collection))
+}
+
+/// #2092: create an index — the create dialog's submit; returns the name.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mongo_create_index(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    keys_json: String,
+    name: Option<String>,
+    unique: bool,
+    sparse: bool,
+    expire_after_seconds: Option<i64>,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<String, ConnectionError> {
+    registry.with_mongo(&id, |s| {
+        s.create_index(
+            &database,
+            &collection,
+            &keys_json,
+            name.as_deref(),
+            unique,
+            sparse,
+            expire_after_seconds,
+        )
+    })
+}
+
+/// #2092: drop an index — behind the shared confirm in the UI.
+#[tauri::command]
+pub async fn mongo_drop_index(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    name: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<(), ConnectionError> {
+    registry.with_mongo(&id, |s| s.drop_index(&database, &collection, &name))
+}
+
+/// #2092: per-collection doc counts and sizes — the tree's counts column.
+#[tauri::command]
+pub async fn mongo_collection_stats(
+    id: ConnectionId,
+    database: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<Vec<MongoCollectionStat>, ConnectionError> {
+    registry.with_mongo(&id, |s| s.collection_stats(&database))
+}
+
+/// #2092: create a collection — the tree's create row.
+#[tauri::command]
+pub async fn mongo_create_collection(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<(), ConnectionError> {
+    registry.with_mongo(&id, |s| s.create_collection(&database, &collection))
+}
+
+/// #2092: drop a collection — behind the shared confirm in the UI.
+#[tauri::command]
+pub async fn mongo_drop_collection(
+    id: ConnectionId,
+    database: String,
+    collection: String,
+    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
+) -> Result<(), ConnectionError> {
+    registry.with_mongo(&id, |s| s.drop_collection(&database, &collection))
 }
 
 #[tauri::command]

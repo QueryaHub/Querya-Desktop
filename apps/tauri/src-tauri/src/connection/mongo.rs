@@ -729,6 +729,311 @@ impl MongoSession {
             )),
         }
     }
+    /// #2092: the indexes of one collection — names, keys and options from
+    /// `listIndexes`, sizes from `collStats.indexSizes` (Flutter
+    /// `getIndexesWithStats` parity: a stats failure only blanks the sizes).
+    pub fn list_indexes(
+        &self,
+        database: &str,
+        collection: &str,
+    ) -> ConnectionResult<Vec<MongoIndexInfo>> {
+        let (db, coll) = target(database, collection)?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                let database = client.database(&db);
+                let mut cursor = database
+                    .collection::<Document>(&coll)
+                    .list_indexes()
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
+                let mut indexes = Vec::new();
+                while let Some(model) = cursor
+                    .try_next()
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?
+                {
+                    indexes.push(index_info(&model));
+                }
+                // Sizes are a nicety: collStats can fail (or lag) and the
+                // list itself must still render.
+                if let Ok(stats) = database.run_command(doc! { "collStats": &coll }).await {
+                    if let Ok(sizes) = stats.get_document("indexSizes") {
+                        for info in &mut indexes {
+                            info.size_bytes = numeric_i64(sizes, &info.name);
+                        }
+                    }
+                }
+                Ok(indexes)
+            })
+        })
+    }
+
+    /// #2092: create one index. The keys ride through `RawDocumentBuf` so a
+    /// compound index keeps the field order the dialog built (a serde_json
+    /// map would sort them alphabetically). Returns the created index name —
+    /// the caller's when given, else the server's `field_1_field2_1` shape
+    /// computed the same way the driver's `update_name` does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_index(
+        &self,
+        database: &str,
+        collection: &str,
+        keys_json: &str,
+        name: Option<&str>,
+        unique: bool,
+        sparse: bool,
+        expire_after_seconds: Option<i64>,
+    ) -> ConnectionResult<String> {
+        let (db, coll) = target(database, collection)?;
+        let keys = keys_document(keys_json)?;
+        if keys.is_empty() {
+            return Err(ConnectionError::invalid_config(
+                "index needs at least one key",
+            ));
+        }
+        let name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let computed = name.clone().unwrap_or_else(|| default_index_name(&keys));
+
+        // The spec nests the keys under `key` (Flutter `createIndex` parity):
+        // a field literally named `name`/`unique` must not collide with the
+        // option keys.
+        let mut spec = doc! { "key": keys };
+        spec.insert("name", computed.as_str());
+        if unique {
+            spec.insert("unique", true);
+        }
+        if sparse {
+            spec.insert("sparse", true);
+        }
+        if let Some(secs) = expire_after_seconds.filter(|s| *s >= 0) {
+            spec.insert("expireAfterSeconds", secs);
+        }
+
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .run_command(doc! {
+                        "createIndexes": coll.as_str(),
+                        "indexes": [spec],
+                    })
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
+                Ok(computed)
+            })
+        })
+    }
+
+    /// #2092: drop one index — `_id_` is refused like in the Flutter view.
+    pub fn drop_index(&self, database: &str, collection: &str, name: &str) -> ConnectionResult<()> {
+        let (db, coll) = target(database, collection)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ConnectionError::invalid_config("index name is empty"));
+        }
+        if name == "_id_" {
+            return Err(ConnectionError::invalid_config(
+                "primary index _id_ cannot be dropped",
+            ));
+        }
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            let name = name.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .drop_index(name)
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
+
+    /// #2092: per-collection doc counts and sizes for the tree — one
+    /// collStats per collection, a failing collection degrades to `None`
+    /// counts instead of dropping it (Flutter `getCollectionStats` parity).
+    pub fn collection_stats(&self, database: &str) -> ConnectionResult<Vec<MongoCollectionStat>> {
+        let db = database.trim();
+        if db.is_empty() {
+            return Err(ConnectionError::invalid_config("mongo database is empty"));
+        }
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            runtime::block_on_handed_off(async move {
+                let database = client.database(&db);
+                let mut names = database
+                    .list_collection_names()
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))?;
+                names.sort();
+                let mut stats = Vec::with_capacity(names.len());
+                for name in names {
+                    let entry = match database.run_command(doc! { "collStats": &name }).await {
+                        Ok(document) => MongoCollectionStat {
+                            name,
+                            count: numeric_i64(&document, "count"),
+                            size: numeric_i64(&document, "size"),
+                        },
+                        Err(_) => MongoCollectionStat {
+                            name,
+                            count: None,
+                            size: None,
+                        },
+                    };
+                    stats.push(entry);
+                }
+                Ok(stats)
+            })
+        })
+    }
+
+    /// #2092: create a collection from the tree's input row.
+    pub fn create_collection(&self, database: &str, collection: &str) -> ConnectionResult<()> {
+        let (db, coll) = target(database, collection)?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .create_collection(coll)
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
+
+    /// #2092: drop a collection — the tree's Del action, behind a confirm.
+    pub fn drop_collection(&self, database: &str, collection: &str) -> ConnectionResult<()> {
+        let (db, coll) = target(database, collection)?;
+        self.with_client(|client| {
+            let client = client.clone();
+            let db = db.to_owned();
+            let coll = coll.to_owned();
+            runtime::block_on_handed_off(async move {
+                client
+                    .database(&db)
+                    .collection::<Document>(&coll)
+                    .drop()
+                    .await
+                    .map_err(|e| ConnectionError::driver(DriverKind::Mongo, e.to_string()))
+            })
+        })
+    }
+}
+
+/// #2092: one index row — what the explorer's index list renders.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MongoIndexInfo {
+    pub name: String,
+    /// `field: direction` pairs in index order — numbers rendered as text,
+    /// string types (`text`, `2dsphere`) verbatim, like `default_index_name`.
+    pub keys: Vec<(String, String)>,
+    pub is_primary: bool,
+    pub unique: bool,
+    pub sparse: bool,
+    pub expire_after_seconds: Option<i64>,
+    /// From collStats `indexSizes`; `None` when stats are unavailable.
+    pub size_bytes: Option<i64>,
+}
+
+/// #2092: one tree row's stats — `None` when collStats failed for it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MongoCollectionStat {
+    pub name: String,
+    pub count: Option<i64>,
+    pub size: Option<i64>,
+}
+
+/// #2092: `listIndexes` output → the wire row.
+fn index_info(model: &mongodb::IndexModel) -> MongoIndexInfo {
+    let keys: Vec<(String, String)> = model
+        .keys
+        .iter()
+        .map(|(key, value)| (key.clone(), direction_text(value)))
+        .collect();
+    let is_primary = keys.len() == 1 && keys[0].0 == "_id";
+    let options = model.options.as_ref();
+    MongoIndexInfo {
+        name: options.and_then(|o| o.name.clone()).unwrap_or_default(),
+        keys,
+        is_primary,
+        unique: options.and_then(|o| o.unique).unwrap_or(false),
+        sparse: options.and_then(|o| o.sparse).unwrap_or(false),
+        expire_after_seconds: options
+            .and_then(|o| o.expire_after)
+            .map(|d| d.as_secs() as i64),
+        size_bytes: None,
+    }
+}
+
+/// #2092: the driver's `update_name` shape for a client-computed default —
+/// `field_1_field2_1`, string types verbatim (`field_text`).
+fn default_index_name(keys: &Document) -> String {
+    let parts: Vec<String> = keys
+        .iter()
+        .map(|(key, value)| format!("{key}_{}", direction_text(value)))
+        .collect();
+    if parts.is_empty() {
+        "new_index".to_owned()
+    } else {
+        parts.join("_")
+    }
+}
+
+/// #2092: one index-key direction as display text — numbers rendered,
+/// string types (`text`, `2dsphere`) verbatim. Shared by the computed
+/// default name and the list wire so both render identically.
+fn direction_text(value: &Bson) -> String {
+    match value {
+        Bson::Int32(n) => n.to_string(),
+        Bson::Int64(n) => n.to_string(),
+        Bson::Double(n) => n.to_string(),
+        Bson::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// #2092: the index keys JSON in field order — serde_json runs with
+/// `preserve_order` (#2092), so a compound key stays `{b, a}`, not `{a, b}`.
+/// #2092: a collStats number — servers answer `count`/`size`/indexSizes
+/// as Int32, Int64 or Double depending on version, so try each before
+/// blanking the cell.
+fn numeric_i64(document: &Document, key: &str) -> Option<i64> {
+    document
+        .get_i64(key)
+        .ok()
+        .or_else(|| document.get_i32(key).ok().map(i64::from))
+        .or_else(|| document.get_f64(key).ok().map(|v| v as i64))
+}
+
+fn keys_document(json: &str) -> ConnectionResult<Document> {
+    let value: JsonValue = serde_json::from_str(json.trim()).map_err(|e| {
+        ConnectionError::invalid_config(format!("invalid mongo index keys JSON: {e}"))
+    })?;
+    Bson::try_from(value)
+        .map_err(|e| {
+            ConnectionError::invalid_config(format!("mongo index keys must be Extended JSON: {e}"))
+        })?
+        .as_document()
+        .cloned()
+        .ok_or_else(|| ConnectionError::invalid_config("mongo index keys must be an object"))
 }
 
 /* ── #2091: the MQL console's wire contract ─────────────────────────── */
@@ -1544,7 +1849,85 @@ mod tests {
         live_typed_documents(&session);
         live_document_crud(&session);
         live_mql_console(&session);
+        live_indexes_and_tree(&session);
         session.disconnect().unwrap();
+    }
+
+    /// #2092: the client-computed default name mirrors the driver's
+    /// `update_name`: `field_1_field2_1`, string types verbatim.
+    #[test]
+    fn default_index_name_matches_the_driver_shape() {
+        let keys = keys_document(r#"{"email":1,"score":-1}"#).unwrap();
+        assert_eq!(default_index_name(&keys), "email_1_score_-1");
+        let text = keys_document(r#"{"bio":"text"}"#).unwrap();
+        assert_eq!(default_index_name(&text), "bio_text");
+        // The order the dialog built survives: `{tier, score}` stays `{tier, score}`.
+        let compound = keys_document(r#"{"tier":1,"score":1}"#).unwrap();
+        assert_eq!(default_index_name(&compound), "tier_1_score_1");
+    }
+
+    /// #2092: index manager + tree stats — the seeded `email_1` unique
+    /// index on `users`, a scratch create/TTL/drop round trip, and the
+    /// collStats counts the tree renders.
+    fn live_indexes_and_tree(session: &MongoSession) {
+        let indexes = session.list_indexes("querya", "users").unwrap();
+        let primary = indexes
+            .iter()
+            .find(|i| i.is_primary)
+            .expect("primary index");
+        assert_eq!(primary.name, "_id_");
+        let email = indexes
+            .iter()
+            .find(|i| i.name == "email_1")
+            .expect("seeded email index");
+        assert!(email.unique, "the seed creates email unique");
+        assert_eq!(email.keys, vec![("email".to_owned(), "1".to_owned())]);
+
+        // Scratch database: create → index → TTL → drop.
+        const DB: &str = "index_probe_db";
+        session.create_collection(DB, "probe").unwrap();
+        let name = session
+            .create_index(
+                DB,
+                "probe",
+                r#"{"score":1,"tier":1}"#,
+                None,
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(name, "score_1_tier_1");
+        let ttl = session
+            .create_index(
+                DB,
+                "probe",
+                r#"{"seenAt":1}"#,
+                Some("seen_ttl"),
+                true,
+                false,
+                Some(3600),
+            )
+            .unwrap();
+        assert_eq!(ttl, "seen_ttl");
+        let created = session.list_indexes(DB, "probe").unwrap();
+        let seen = created.iter().find(|i| i.name == "seen_ttl").unwrap();
+        assert_eq!(seen.expire_after_seconds, Some(3600));
+        assert!(seen.unique);
+
+        session.drop_index(DB, "probe", "score_1_tier_1").unwrap();
+        assert!(session.drop_index(DB, "probe", "_id_").is_err());
+        let after = session.list_indexes(DB, "probe").unwrap();
+        assert!(!after.iter().any(|i| i.name == "score_1_tier_1"));
+
+        // The tree's counts: the seeded users collection.
+        let stats = session.collection_stats("querya").unwrap();
+        let users = stats.iter().find(|s| s.name == "users").unwrap();
+        assert_eq!(users.count, Some(100));
+
+        session.drop_collection(DB, "probe").unwrap();
+        let cols = session.list_collections(DB).unwrap();
+        assert!(!cols.contains(&"probe".to_owned()));
     }
 
     /// #2090: skip/limit paging over the 100 seeded `users` — a second page
