@@ -21,7 +21,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicLimitInformation,
-    SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows::Win32::System::Threading::{
@@ -43,25 +44,50 @@ unsafe impl Sync for ChildJob {}
 impl ChildJob {
     /// A fresh job whose last-handle-close kills the group.
     pub fn create() -> io::Result<Self> {
-        let job = unsafe { CreateJobObjectW(None, None)? };
+        let job = unsafe { CreateJobObjectW(None, None) }
+            .map_err(|e| io::Error::other(format!("CreateJobObjectW: {e}")))?;
         let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
             LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             ..Default::default()
         };
-        match unsafe {
+        let basic = unsafe {
             SetInformationJobObject(
                 job,
                 JobObjectBasicLimitInformation,
                 &limits as *const JOBOBJECT_BASIC_LIMIT_INFORMATION as *const _,
                 size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
             )
+        };
+        if basic.is_ok() {
+            return Ok(Self(job));
+        }
+        // The Server 2025 runner answers 0x80070057 (E_INVALIDARG) to the
+        // basic-limit class although struct, size and flags match the SDK
+        // verbatim; the extended class embeds the basic struct as its
+        // first member — the same limit, the documented superset shape.
+        // The error carries BOTH attempts until the root is pinned (the
+        // ladder in the unit test below prints every suspect).
+        let extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: limits,
+            ..Default::default()
+        };
+        match unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &extended as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
         } {
             Ok(()) => Ok(Self(job)),
-            Err(e) => {
+            Err(e2) => {
                 // A job that never got its KILL_ON_JOB_CLOSE limit must
                 // still not leak its handle (security review).
                 let _ = unsafe { CloseHandle(job) };
-                Err(e.into())
+                Err(io::Error::other(format!(
+                    "SetInformationJobObject: basic {}; extended {e2}",
+                    basic.unwrap_err()
+                )))
             }
         }
     }
@@ -153,6 +179,8 @@ pub fn pid_alive(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
+    use windows::Win32::System::JobObjects::{QueryInformationJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
 
     #[test]
     fn a_created_job_is_terminable_and_closeable() {
@@ -160,6 +188,67 @@ mod tests {
         // the child is gone. The full group story (suspended spawn,
         // grandchild inheritance, KILL_ON_JOB_CLOSE) is proved by
         // tests/extension_host_rpc.rs, which has the echo sidecar.
+        //
+        // The E_INVALIDARG ladder: the canonical basic-limit call is
+        // byte-for-byte the SDK shape, so this prints every suspect —
+        // stale vs fresh error (SetLastError(0) first), the extended
+        // class, a Query canary on the same handle, a second handle, and
+        // the handle itself. Drop the ladder once the root is pinned.
+        let job_raw = unsafe { CreateJobObjectW(None, None) }.expect("create");
+        eprintln!("ladder: job handle = {job_raw:?}");
+        let basic = JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            ..Default::default()
+        };
+        unsafe { SetLastError(WIN32_ERROR(0)) };
+        let r_basic = unsafe {
+            SetInformationJobObject(
+                job_raw,
+                JobObjectBasicLimitInformation,
+                &basic as *const JOBOBJECT_BASIC_LIMIT_INFORMATION as *const _,
+                size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        eprintln!("ladder: basic (after SetLastError 0) → {r_basic:?}");
+        let extended = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: basic,
+            ..Default::default()
+        };
+        let r_ext = unsafe {
+            SetInformationJobObject(
+                job_raw,
+                JobObjectExtendedLimitInformation,
+                &extended as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        eprintln!("ladder: extended → {r_ext:?}");
+        let mut out = JOBOBJECT_BASIC_LIMIT_INFORMATION::default();
+        let mut returned = 0u32;
+        let q = unsafe {
+            QueryInformationJobObject(
+                Some(job_raw),
+                JobObjectBasicLimitInformation,
+                &mut out as *mut JOBOBJECT_BASIC_LIMIT_INFORMATION as *mut _,
+                size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+                Some(&mut returned),
+            )
+        };
+        eprintln!(
+            "ladder: query basic → {q:?} (returned {returned}, flags {:?})",
+            out.LimitFlags
+        );
+        let job2 = unsafe { CreateJobObjectW(None, None) }.expect("create2");
+        let r2 = unsafe {
+            SetInformationJobObject(
+                job2,
+                JobObjectBasicLimitInformation,
+                &basic as *const JOBOBJECT_BASIC_LIMIT_INFORMATION as *const _,
+                size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        eprintln!("ladder: second-handle basic → {r2:?}");
+
         let job = ChildJob::create().expect("job");
         let child = std::process::Command::new("ping")
             .args(["-n", "300", "127.0.0.1"])
