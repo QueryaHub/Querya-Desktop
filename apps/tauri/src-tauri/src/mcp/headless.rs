@@ -18,10 +18,10 @@ pub fn enabled() -> bool {
     std::env::var("QUERYA_HEADLESS_MCP").as_deref() == Ok("1")
 }
 
-/// `app_settings` key holding the shared-connection id list — Flutter
-/// `McpAccessStore.settingsKey` parity. A JSON list; ids may be strings or
-/// numbers (Flutter's LocalDb stores integers).
-const SHARED_KEY: &str = "mcp_read_connection_ids";
+/// `app_settings` key holding the shared-connection id list — the GUI
+/// writes it from the `mcpSharedIds` preference (#2039). A JSON list; ids
+/// may be strings or numbers (Flutter's LocalDb stores integers).
+use crate::profiles::SHARED_KEY;
 
 /// The shared ids, or none: a profile DB without the `app_settings` table
 /// (the fixture seed creates it; the app's migrations do not) shares nothing.

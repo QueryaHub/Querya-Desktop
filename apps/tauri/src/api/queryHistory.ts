@@ -18,19 +18,23 @@ export type SqlHistoryEntry = {
 /** The dialog's list cap — the store's `K_SQL_HISTORY_CAP` parity. */
 export const SQL_HISTORY_LIMIT = 100;
 
+/** `cap` (#2039): the `historyMax` preference — the backend's prune cap;
+ * absent keeps the store's `K_SQL_HISTORY_CAP`. */
 export async function historyRecord(
   connectionId: string,
   sqlText: string,
+  cap?: number | null,
 ): Promise<void> {
-  return invoke("history_record", { connectionId, sqlText });
+  return invoke("history_record", { connectionId, sqlText, cap: cap ?? null });
 }
 
 export async function historyList(
   connectionId: string,
+  limit: number = SQL_HISTORY_LIMIT,
 ): Promise<SqlHistoryEntry[]> {
   return invoke<SqlHistoryEntry[]>("history_list", {
     connectionId,
-    limit: SQL_HISTORY_LIMIT,
+    limit,
   });
 }
 
