@@ -271,6 +271,46 @@ describe("connections store — SSH reconnect (#2029)", () => {
     expect(dbDisconnect).toHaveBeenCalledWith("pg1");
   });
 
+  it("a tunnel missing from the registry counts as dead (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    // The registry no longer lists the row's tunnel (purged after death).
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+
+    const death = await store.surfaceTunnelDeath("pg1");
+
+    expect(death).toBe("SSH tunnel died");
+    expect(store.byId.get("pg1")?.connected).toBe(false);
+    expect(store.byId.get("pg1")?.sshTunnelId).toBeNull();
+  });
+
+  it("an unreadable list keeps the fail-open short-circuit (#2540)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+      ssh: sshForm,
+    });
+    vi.mocked(sshTunnelList).mockRejectedValueOnce(new Error("ipc down"));
+
+    const death = await store.surfaceTunnelDeath("pg1");
+
+    expect(death).toBeNull();
+    expect(store.byId.get("pg1")?.connected).toBe(true);
+  });
+
   it("an alive tunnel keeps the short-circuit (#2540)", async () => {
     const store = useConnectionsStore();
     await store.connectPostgres({
