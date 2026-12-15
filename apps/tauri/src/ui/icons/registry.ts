@@ -48,6 +48,8 @@ export const QUERYA_ICONS = {
   terminal: "terminal",
   /** Flutter `Icons.copy_rounded` (copy a console entry's output). */
   copy: "content_copy",
+  /** Flutter `Icons.open_in_new_rounded` (history row → new tab). */
+  openInNew: "open_in_new",
   /** Flutter `Icons.unfold_more_rounded` (expand all tree folders). */
   unfoldMore: "unfold_more",
   /** Flutter `Icons.unfold_less_rounded` (collapse all tree folders). */
