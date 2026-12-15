@@ -1,7 +1,7 @@
 //! #2470: the result surface (queryResult + gridStaging + shellStatus) is a
 //! singleton — a tab switch must hand it to the new tab instead of bleeding
 //! the previous tab's grid, staged edits and status into it.
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
@@ -177,5 +177,31 @@ describe("SqlWorkspace per-tab result handoff (#2470)", () => {
     expect(query.columns).toEqual(["name"]);
     expect(query.rowCount).toBe(2);
     expect(tab2.id).not.toBe(ws.tabs[0]!.id);
+  });
+
+  /// #2470 review: a tab change that happened WHILE the workspace was
+  /// unmounted (the palette's tab commands run from any home tab) must
+  /// still hand the singleton over on remount.
+  it("a tab changed while unmounted hands off on remount", async () => {
+    const query = useQueryResultStore();
+    const ws = useWorkspaceStore();
+    await wrapper.get("[data-testid='sql-run']").trigger("click");
+    await flushPromises();
+    expect(query.columns).toEqual(["name"]);
+
+    // The tab changes WHILE the workspace is unmounted — the watch cannot
+    // see it; the remount must.
+    wrapper.unmount();
+    const tab2 = ws.addTab();
+    await flushPromises();
+    expect(query.columns).toEqual(["name"]); // still the old tab's grid
+    wrapper = mount(TestHost, {
+      global: { plugins: [getActivePinia()!] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(ws.activeId).toBe(tab2.id);
+    expect(query.columns).toEqual([]);
+    expect(query.rowCount).toBe(0);
   });
 });
