@@ -361,6 +361,14 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         );
       }
       if (error.value) {
+        // #2540: a mid-stream `error` event lands here (the promise
+        // resolves) — surface the tunnel death the same way the reject
+        // path does, so the row un-marks on either failure channel.
+        const death = await connections.surfaceTunnelDeath(id);
+        // The liveness await can be superseded — a newer run owns the
+        // store now (the #2033 generation rule, review round).
+        if (!isCurrent(gen)) return;
+        if (death) error.value = death;
         status.setError(error.value);
       } else if (affectedRows.value != null && columns.value.length === 0) {
         status.setDone(
@@ -391,7 +399,14 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         return;
       }
       const msg = formatConnectionError(err);
-      error.value = error.value ?? msg;
+      // #2540: a tunnel that died mid-session un-marks the row and its
+      // relay/session error replaces the opaque driver failure.
+      const death = await connections.surfaceTunnelDeath(id);
+      // The liveness await can be superseded — a newer run owns the
+      // store now (the #2033 generation rule; the finally's isCurrent
+      // guard tolerates this early return).
+      if (!isCurrent(gen)) return;
+      error.value = error.value ?? (death ?? msg);
       status.setError(error.value);
     } finally {
       if (isCurrent(gen)) running.value = false;

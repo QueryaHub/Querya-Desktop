@@ -61,7 +61,7 @@ use commands::{
     profiles_startup_error, profiles_unlock_database, profiles_upsert, recent_connections,
     record_recent_connection, redis_del, redis_exec, redis_expire, redis_key_metas,
     redis_keyspace, redis_read_key, redis_scan, redis_scan_page, redis_set,
-    ssh_tunnel_close, ssh_tunnel_open, themes_copy, themes_dir,
+    ssh_tunnel_close, ssh_tunnel_list, ssh_tunnel_open, themes_copy, themes_dir,
     themes_install_url, themes_list, themes_read, write_bytes_file, write_text_file,
 };
 use updates::update_check;
@@ -272,6 +272,7 @@ pub fn run() {
             profiles_connect_mongo,
             ssh_tunnel_open,
             ssh_tunnel_close,
+            ssh_tunnel_list,
             mcp_start,
             mcp_stop,
             mcp_status,

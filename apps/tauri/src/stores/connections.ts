@@ -22,6 +22,7 @@ import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
 import {
   sshTunnelClose,
+  sshTunnelList,
   sshTunnelOpen,
   toBastionPayload,
   toOpenRequest,
@@ -462,6 +463,36 @@ export const useConnectionsStore = defineStore("connections", () => {
   async function closeRowSession(conn: LiveConnection): Promise<void> {
     if ("extensionId" in conn) await extDriverStop(conn.id);
     else await dbDisconnect(conn.id);
+  }
+
+  /* #2540: the row's tunnel died mid-session — un-mark the row (so
+   * click-to-reconnect and run()'s disconnected gate see it), close the
+   * zombie session the registry may still hold, and return the tunnel's
+   * first error as the surfacing text. `null` = alive, tunnel-less, or
+   * the list unreadable — every case keeps the short-circuit. */
+  async function tunnelDeathOf(conn: LiveConnection): Promise<string | null> {
+    if (!conn.sshTunnelId) return null;
+    // An unreadable list keeps the fail-open short-circuit — a transient
+    // invoke failure must not tear a live session down.
+    const list = await sshTunnelList().catch(() => null);
+    if (list === null) return null;
+    const info = list.find((t) => t.id === conn.sshTunnelId);
+    // Review (security round): the id missing from the registry IS the
+    // death — a purged/never-listed tunnel serves nothing; only an
+    // explicit `dead: false` keeps the row live.
+    if (info && !info.dead) return null;
+    conn.connected = false;
+    conn.sshTunnelId = null;
+    await closeRowSession(conn).catch(() => undefined);
+    return info?.error ?? "SSH tunnel died";
+  }
+
+  /** #2540: un-mark a row whose tunnel died and hand back its error text —
+   * queryResult.run()'s failure path surfaces it instead of the opaque
+   * driver failure. */
+  async function surfaceTunnelDeath(id: string): Promise<string | null> {
+    const conn = byId.get(id);
+    return conn && !conn.mock ? tunnelDeathOf(conn) : null;
   }
 
   /** #2109 review: the connect tails' shared gate. Verdicts:
@@ -1320,7 +1351,17 @@ export const useConnectionsStore = defineStore("connections", () => {
   async function ensureConnected(id: string, initiatingGen?: number) {
     const conn = byId.get(id);
     if (!conn || conn.mock) return conn ?? null;
-    if (conn.connected) return conn;
+    if (conn.connected) {
+      // #2540: a dead tunnel must not short-circuit — tunnelDeathOf
+      // un-marks the row (and closes the zombie session), and the
+      // reconnect below reopens the tunnel from the cached form.
+      // Review (security round): re-check `conn.connected` after the
+      // await — a concurrent run may have un-marked the row mid-flight;
+      // a gone row (remove() during the liveness await) must not be
+      // resurrected by the reconnect.
+      if ((await tunnelDeathOf(conn)) === null && conn.connected) return conn;
+      if (!byId.has(id)) return null;
+    }
     // #2109 review (round 4): capture the delete epoch BEFORE the
     // bastion-form await below — a remove() during that await must still
     // trip the tails' delete gate; the helpers' own capture would happen
@@ -1774,6 +1815,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     connectRedis,
     connectMongo,
     ensureConnected,
+    surfaceTunnelDeath,
     disconnect,
     removeConnection,
     select,
