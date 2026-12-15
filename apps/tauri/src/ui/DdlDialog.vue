@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { useShellStatusStore } from "../stores/shellStatus";
 import QueryaButton from "./QueryaButton.vue";
 
 /**
@@ -23,7 +24,14 @@ let copyTimer: number | undefined;
 
 async function onCopy() {
   if (!props.ddl) return;
-  await navigator.clipboard.writeText(props.ddl);
+  try {
+    await navigator.clipboard.writeText(props.ddl);
+  } catch {
+    // Denied permission — the same voice the export copy uses (#2099)
+    // (#2471).
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   copied.value = true;
   window.clearTimeout(copyTimer);
   // Flutter's indicator reverts after 2s (destructive_query_dialog).

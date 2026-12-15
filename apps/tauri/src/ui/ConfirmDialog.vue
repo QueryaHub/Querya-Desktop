@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { useShellStatusStore } from "../stores/shellStatus";
 import QueryaButton from "./QueryaButton.vue";
 
 /**
@@ -36,7 +37,14 @@ let copyTimer: number | undefined;
 
 async function onCopy() {
   if (!props.preview) return;
-  await navigator.clipboard.writeText(props.preview);
+  try {
+    await navigator.clipboard.writeText(props.preview);
+  } catch {
+    // Denied permission — the same voice the export copy uses (#2099),
+    // instead of an unhandled rejection over a dead Copy button (#2471).
+    useShellStatusStore().setError("Clipboard unavailable");
+    return;
+  }
   copied.value = true;
   window.clearTimeout(copyTimer);
   copyTimer = window.setTimeout(() => (copied.value = false), 2000);

@@ -1,7 +1,9 @@
 //! #2104: the shared confirm dialog — the destructive-run confirm and the
 //! dirty-tab-close guard replaced their `window.confirm` calls with it.
 import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useShellStatusStore } from "../stores/shellStatus";
 import ConfirmDialog from "./ConfirmDialog.vue";
 
 function mountDialog(overrides: Record<string, unknown> = {}) {
@@ -80,5 +82,24 @@ describe("ConfirmDialog (#2104)", () => {
     vi.advanceTimersByTime(2100);
     await flushPromises();
     expect(copy.text()).toBe("Copy SQL");
+  });
+
+  /// #2471: a denied clipboard permission is a named voice, not an
+  /// unhandled rejection over a dead Copy button.
+  it("a clipboard rejection names the voice, no Copied indicator", async () => {
+    setActivePinia(createPinia());
+    const writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const wrapper = mountDialog();
+    const copy = wrapper.get("[data-testid='confirm-copy']");
+    await copy.trigger("click");
+    await flushPromises();
+    expect(copy.text()).toBe("Copy SQL");
+    expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });
