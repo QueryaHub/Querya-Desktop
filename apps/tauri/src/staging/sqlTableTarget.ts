@@ -198,6 +198,18 @@ export function extractTableTarget(sql: string): SqlTableTarget | null {
     schema = first.name;
     table = second.name;
     i = second.next;
+    // A third part re-splits (`catalog.schema.table` in pg): the LAST
+    // identifier is the table, the one before it the schema — a bare
+    // two-name target would name the schema as the table (#2087 review).
+    i = skipTrivia(trimmed, i);
+    if (i < trimmed.length && trimmed[i] === ".") {
+      i = skipTrivia(trimmed, i + 1);
+      const third = readIdent(trimmed, i);
+      if (!third) return null;
+      schema = second.name;
+      table = third.name;
+      i = third.next;
+    }
   } else {
     table = first.name;
   }
@@ -321,8 +333,11 @@ export function sqlResultGridSaveEnabled(
 ): boolean {
   if (extractTableTarget(sql) == null) return false;
   if (primaryKeys.length === 0) return false;
-  const cols = new Set(resultColumns);
-  if (!primaryKeys.every((pk) => cols.has(pk))) return false;
+  // One comparison rule in both gates (#2087 review): the apply path
+  // matches PKs case-insensitively (`normalize_identifier` lowercases),
+  // so a driver-cased result column (`SELECT ID`) still gates as present.
+  const cols = new Set(resultColumns.map((c) => c.toLowerCase()));
+  if (!primaryKeys.every((pk) => cols.has(pk.toLowerCase()))) return false;
   const direct = directSelectColumns(sql);
   if (direct == null) return true; // `SELECT *`: every column is the table's.
   const names = new Set(direct.map((n) => n.toLowerCase()));

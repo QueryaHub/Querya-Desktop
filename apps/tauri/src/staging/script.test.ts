@@ -35,10 +35,18 @@ describe("splitScript", () => {
     expect(splitScript(`BEGIN;\nUPDATE t SET c = 'it''s; fine';\nCOMMIT;`)).toEqual(
       [`UPDATE t SET c = 'it''s; fine'`],
     );
-    // MySQL-style escaped quote: the ; after \' stays inside the literal.
-    expect(splitScript(`BEGIN;\nUPDATE t SET c = 'it\\'; x';\nCOMMIT;`)).toEqual([
-      `UPDATE t SET c = 'it\\'; x'`,
-    ]);
+    // MySQL lexer: the escaped quote's `;` stays inside the literal.
+    expect(
+      splitScript(`BEGIN;\nUPDATE t SET c = 'it\\'; x';\nCOMMIT;`, true),
+    ).toEqual([`UPDATE t SET c = 'it\\'; x'`]);
+  });
+
+  it("treats a backslash as a literal outside the MySQL lexer", () => {
+    // pg/sqlite: a value ending in a backslash — the closing quote is the
+    // quote, not an escape (#2087 security review: parser differential).
+    expect(
+      splitScript(`BEGIN;\nUPDATE t SET c = 'ab\\';\nCOMMIT;`, false),
+    ).toEqual([`UPDATE t SET c = 'ab\\'`]);
   });
 
   it("keeps a semicolon inside a comment out of the split", () => {
