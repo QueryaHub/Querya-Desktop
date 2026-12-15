@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from "vue";
-import { formatConnectionError } from "../api/connection";
 import { redisExec } from "../api/redis";
+import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { QueryaIcon } from "./icons";
@@ -33,6 +33,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const confirmStore = useConfirmStore();
+const connections = useConnectionsStore();
 
 type CliEntry = {
   id: number;
@@ -278,10 +279,16 @@ async function submit() {
       latencyMs: result.latencyMs,
     });
   } catch (err) {
+    // #2577: a dead tunnel un-marks the row and its error replaces the
+    // opaque driver message.
+    const msg = await connections.surfaceDriverError(
+      err,
+      props.connectionId,
+    );
     pushEntry({
       command: raw,
       database: cliDb.value,
-      output: `(error) ${formatConnectionError(err)}`,
+      output: `(error) ${msg}`,
       isError: true,
       latencyMs: null,
     });

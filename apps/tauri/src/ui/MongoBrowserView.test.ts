@@ -22,6 +22,7 @@ import {
   mongoReplaceDocument,
 } from "../api/mongo";
 import MongoBrowserView from "./MongoBrowserView.vue";
+import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import type { MongoFindResult, MongoIndexInfo } from "../api/mongo";
@@ -49,6 +50,13 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
+
+/* #2577: the liveness probe — only sshTunnelList is stubbed for the
+   connections store's tunnel-death check. */
+vi.mock("../api/sshTunnel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/sshTunnel")>()),
+  sshTunnelList: vi.fn(),
+}));
 
 vi.mock("../api/mongo", () => ({
   mongoFind: vi.fn(),
@@ -840,5 +848,36 @@ describe("index manager (#2092)", () => {
 
     expect(mongoDropIndex).toHaveBeenCalledWith("c1", "querya", "types_showcase", "email_1");
     vi.useRealTimers();
+  });
+});
+
+/* #2577: the Mongo panel — a dead tunnel un-marks the row and replaces
+   the opaque driver error. One representative per family; the sibling
+   call-sites share the shape. */
+describe("MongoBrowserView tunnel-death surfacing (#2577)", () => {
+  it("a dead tunnel replaces the driver error and un-marks the row", async () => {
+    const wrapper = await mountBrowser();
+    const row = useConnectionsStore().byId.get("c1")!;
+    row.connected = true;
+    row.sshTunnelId = "t1";
+    vi.mocked(sshTunnelList).mockResolvedValue([
+      {
+        id: "t1",
+        localHost: "127.0.0.1",
+        localPort: 54321,
+        remoteHost: "db.example.com",
+        remotePort: 5432,
+        dead: true,
+        error: "session closed",
+      },
+    ]);
+    vi.mocked(mongoFind).mockRejectedValue(new Error("channel closed"));
+    await openCollection(wrapper);
+    expect(wrapper.get("[data-testid='mongo-error']").text()).toContain(
+      "session closed",
+    );
+    expect(wrapper.text()).not.toContain("channel closed");
+    expect(row.connected).toBe(false);
+    expect(row.sshTunnelId).toBeNull();
   });
 });

@@ -6,9 +6,9 @@ import {
   type StagingApplyRequest,
   type StagingPreview,
 } from "../api/staging";
-import { formatConnectionError } from "../api/connection";
 import { StagingBuffer } from "../staging/buffer";
 import { splitScript } from "../staging/script";
+import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
 import { useQueryResultStore } from "./queryResult";
 
@@ -248,7 +248,12 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       if (qr.generation === gen) qr.refreshLastRun();
       return result.statementsApplied;
     } catch (err) {
-      applyError.value = formatConnectionError(err);
+      // #2577: a tunnel that died mid-apply un-marks the row and its
+      // error text replaces the opaque driver failure.
+      applyError.value = await useConnectionsStore().surfaceDriverError(
+        err,
+        t.connectionId,
+      );
       return null;
     } finally {
       saving.value = false;
@@ -277,7 +282,11 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
     try {
       plan = await dbPreviewStaging(request);
     } catch (err) {
-      applyError.value = formatConnectionError(err);
+      // #2577: same tunnel-death surfacing as the apply catch below.
+      applyError.value = await useConnectionsStore().surfaceDriverError(
+        err,
+        t.connectionId,
+      );
       return null;
     }
     let applied: number | null = null;
