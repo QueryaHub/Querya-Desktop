@@ -234,7 +234,11 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
     {
       id: "querya.sql.execute",
       title: "Execute Query",
-      subtitle: "Ctrl/Cmd+Enter",
+      // #2590: the whole-script command — the Flutter `querya.sql.execute`
+      // carries no shortcutLabel at all (`invokeExecute` has none; the
+      // Ctrl+Enter shortcutLabel there belongs to the editor's statement
+      // binding). The subtitle would have claimed the editor key.
+      subtitle: "",
       category: "SQL",
       icon: "playArrow",
       keywords: ["run", "query"],
