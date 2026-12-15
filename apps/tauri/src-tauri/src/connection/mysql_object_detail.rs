@@ -7,7 +7,7 @@ use super::mysql::{decode_text, MysqlSession};
 use super::object_tree::{parse_object_id, ParsedObjectId, SqlObjectKind};
 use super::runtime;
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -62,11 +62,11 @@ pub fn fetch_detail(
         let pool = pool.clone();
         let kind_word = kind_word.to_owned();
         runtime::block_on_handed_off(async move {
-            let rows = sqlx::query(&format!(
+            let rows = sqlx::query(AssertSqlSafe(format!(
                 "SHOW CREATE {kind_word} {}.{}",
                 quote_ident(&schema),
                 quote_ident(&name),
-            ))
+            )))
             .fetch_all(&pool)
             .await
             .map_err(mysql_err)?;

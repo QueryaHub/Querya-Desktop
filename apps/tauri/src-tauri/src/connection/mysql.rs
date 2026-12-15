@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
-use sqlx::{MySql, Pool, Row};
+use sqlx::{AssertSqlSafe, MySql, Pool, Row};
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -208,9 +208,11 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
             // Server-side cancellation for slow SELECTs (#2022).
             .after_connect(move |conn, _meta| {
                 Box::pin(async move {
-                    sqlx::query(&format!("SET SESSION max_execution_time = {timeout_ms}"))
-                        .execute(conn)
-                        .await?;
+                    sqlx::query(AssertSqlSafe(format!(
+                        "SET SESSION max_execution_time = {timeout_ms}"
+                    )))
+                    .execute(conn)
+                    .await?;
                     Ok(())
                 })
             })
@@ -221,9 +223,11 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
             // (0) or a tight grid budget.
             .after_release(move |_conn, _meta| {
                 Box::pin(async move {
-                    sqlx::query(&format!("SET SESSION max_execution_time = {timeout_ms}"))
-                        .execute(_conn)
-                        .await?;
+                    sqlx::query(AssertSqlSafe(format!(
+                        "SET SESSION max_execution_time = {timeout_ms}"
+                    )))
+                    .execute(_conn)
+                    .await?;
                     Ok(true)
                 })
             })
