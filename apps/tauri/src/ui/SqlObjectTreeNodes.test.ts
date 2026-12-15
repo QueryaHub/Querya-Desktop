@@ -3,6 +3,7 @@
 //! level keeps at most one muted hint when it is empty as a whole.
 import { createPinia, setActivePinia } from "pinia";
 import { mount } from "@vue/test-utils";
+import { nextTick, reactive } from "vue";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { TreeUiNode } from "../stores/objectTree";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
@@ -75,5 +76,69 @@ describe("SqlObjectTreeNodes — empty groups hide (#2624)", () => {
     expect(wrapper.text()).toContain("Tables");
     expect(wrapper.text()).toContain("users");
     expect(wrapper.findAll('[data-testid="tree-empty-hint"]')).toHaveLength(0);
+  });
+});
+/* ── #2630 — row-level memo: the v-memo deps must cover every mutation
+ * the store makes in place, so a re-render never strands a stale row. ── */
+describe("SqlObjectTreeNodes — row memo (#2630)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it("expanding one node shows its kids and leaves siblings rendered", async () => {
+    const kids = [node("c:1", "col_one", "column", loaded([]), false)];
+    const parent = reactive(
+      node("g:public", "Public", "folder", loaded(kids), true),
+    );
+    // The helper pre-expands loaded nodes — start collapsed to watch
+    // the expand render its kids.
+    parent.expanded = false;
+    const sibling = node("v:logs", "Logs", "view", loaded([]), false);
+    const wrapper = mountTree(reactive([parent, sibling]));
+    expect(wrapper.text()).not.toContain("col_one");
+    parent.expanded = true;
+    await nextTick();
+    expect(wrapper.text()).toContain("col_one");
+    expect(wrapper.text()).toContain("Logs");
+    parent.expanded = false;
+    await nextTick();
+    expect(wrapper.text()).not.toContain("col_one");
+  });
+
+  it("moves the selection highlight when the selected object changes", async () => {
+    const a = node("t:a", "alpha", "table", loaded([]), false);
+    const b = node("t:b", "beta", "table", loaded([]), false);
+    const wrapper = mountTree(reactive([a, b]));
+    const select = (objectId: string, name: string) =>
+      wrapper.setProps({
+        selectedObject: { connectionId: "c1", name, kind: "table", objectId },
+      });
+    await select("t:b", "beta");
+    expect(wrapper.findAll(".node-row.selected")).toHaveLength(1);
+    expect(wrapper.get(".node-row.selected").text()).toContain("beta");
+    await select("t:a", "alpha");
+    expect(wrapper.get(".node-row.selected").text()).toContain("alpha");
+  });
+
+  it("re-renders a row when the store replaces the node object", async () => {
+    const a = node("t:a", "alpha", "table", loaded([]), false);
+    const wrapper = mountTree(reactive([a]));
+    await wrapper.setProps({ nodes: reactive([{ ...a, name: "alpha_v2" }]) });
+    expect(wrapper.text()).toContain("alpha_v2");
+  });
+
+  it("swaps a reshaped children array (redis reshape parity)", async () => {
+    const k1 = node("k:1", "key_one", "key", loaded([]), false);
+    const k2 = node("k:2", "key_two", "key", loaded([]), false);
+    const parent = reactive(
+      node("db:0", "0", "database", loaded([k1]), true),
+    );
+    parent.expanded = true;
+    const wrapper = mountTree(reactive([parent]));
+    expect(wrapper.text()).toContain("key_one");
+    parent.children = loaded([k2]);
+    await nextTick();
+    expect(wrapper.text()).toContain("key_two");
+    expect(wrapper.text()).not.toContain("key_one");
   });
 });

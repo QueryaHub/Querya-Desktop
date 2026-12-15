@@ -6,8 +6,9 @@
  * The tree walk mirrors the Dart engine's nested groups; a collapsed
  * group hides its sub-groups (multi-level) or raw rows (leaf).
  */
-import { computed, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
+import { SUBTABLE_VIEWPORT, windowRows, type RowWindow } from "./gridWindow";
 import { useShellStatusStore } from "../stores/shellStatus";
 import {
   GROUPING_AGG_LABELS,
@@ -33,6 +34,17 @@ const sortBy = ref<GroupSortBy>("count");
 const sortAscending = ref(false);
 const expandedKeys = ref<Set<string>>(new Set());
 
+/* #2630 — per-subtable scroll state for the row window. The subgrid is
+ * its own scroll container (max-height 220), so each expanded group
+ * windows independently; the entry dies with the collapse (the remount
+ * starts at scrollTop 0) and with a new result set. */
+const subViewports = reactive(new Map<string, { top: number; height: number }>());
+
+function onSubScroll(path: string, e: Event) {
+  const el = e.currentTarget as HTMLElement;
+  subViewports.set(path, { top: el.scrollTop, height: el.clientHeight });
+}
+
 /* Flutter `didUpdateWidget`: clamp stale levels, keep at least one, drop
    a stale agg target and the expand state on a new result set. */
 watch(
@@ -43,6 +55,7 @@ watch(
     if (aggTargetCol.value !== null && aggTargetCol.value >= cols.length)
       aggTargetCol.value = null;
     expandedKeys.value = new Set();
+    subViewports.clear();
   },
   { immediate: true },
 );
@@ -92,6 +105,37 @@ function toggle(path: string) {
   if (next.has(path)) next.delete(path);
   else next.add(path);
   expandedKeys.value = next;
+  // #2630 — the subgrid remounts at scrollTop 0; a stale window would
+  // start mid-list. The scroll state lives under the SUBTABLE's path
+  // (`…|rows`), not the group's — both die with the collapse.
+  subViewports.delete(path);
+  subViewports.delete(`${path}|rows`);
+}
+
+/** #2630 — the rendered row window per expanded subtable (pure math in
+ * gridWindow.ts; the component only feeds it the scroll state). */
+const subWindows = computed(() => {
+  const windows = new Map<string, RowWindow>();
+  for (const row of renderRows.value) {
+    if (row.kind !== "subtable") continue;
+    const vp = subViewports.get(row.path);
+    windows.set(
+      row.path,
+      windowRows(row.rows.length, vp?.top ?? 0, vp?.height ?? SUBTABLE_VIEWPORT),
+    );
+  }
+  return windows;
+});
+
+function subtableWindow(row: SubtableRow): RowWindow {
+  return (
+    subWindows.value.get(row.path) ?? {
+      start: 0,
+      end: row.rows.length,
+      padTop: 0,
+      padBottom: 0,
+    }
+  );
 }
 
 /** Level selects and the add-level button — a group-column change drops
@@ -276,7 +320,15 @@ async function copyPivotCsv() {
               }}%)
             </span>
           </button>
-          <div v-else class="subgrid" data-testid="groupings-subgrid">
+          <!-- #2630 — the raw-rows subtable is a scroll window, not the
+               whole group: past 500 rows only the viewport + overscan
+               stay in the DOM, spacer rows carry the scroll extent. -->
+          <div
+            v-else
+            class="subgrid"
+            data-testid="groupings-subgrid"
+            @scroll.passive="onSubScroll(row.path, $event)"
+          >
             <table>
               <thead>
                 <tr>
@@ -284,8 +336,30 @@ async function copyPivotCsv() {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(cells, r) in row.rows" :key="r">
+                <tr
+                  v-if="subtableWindow(row).padTop > 0"
+                  class="win-pad"
+                  aria-hidden="true"
+                  :style="{ height: `${subtableWindow(row).padTop}px` }"
+                >
+                  <td :colspan="columns.length" />
+                </tr>
+                <tr
+                  v-for="(cells, i) in row.rows.slice(
+                    subtableWindow(row).start,
+                    subtableWindow(row).end,
+                  )"
+                  :key="`${row.path}:${subtableWindow(row).start + i}`"
+                >
                   <td v-for="(cell, c) in cells" :key="c">{{ cell }}</td>
+                </tr>
+                <tr
+                  v-if="subtableWindow(row).padBottom > 0"
+                  class="win-pad"
+                  aria-hidden="true"
+                  :style="{ height: `${subtableWindow(row).padBottom}px` }"
+                >
+                  <td :colspan="columns.length" />
                 </tr>
               </tbody>
             </table>
@@ -481,6 +555,13 @@ async function copyPivotCsv() {
   text-align: left;
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
+}
+
+/* #2630 — window spacer rows carry scroll extent, not content: no
+ * padding, no hairline (they are aria-hidden). */
+.subgrid .win-pad td {
+  padding: 0;
+  border-bottom: 0;
 }
 
 .subgrid th {
