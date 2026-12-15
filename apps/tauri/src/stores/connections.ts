@@ -495,6 +495,16 @@ export const useConnectionsStore = defineStore("connections", () => {
     return conn && !conn.mock ? tunnelDeathOf(conn) : null;
   }
 
+  /** #2577: the session-bound surfaces' error formatter — `formatConnectionError`
+   * with the row's tunnel death substituted in. A tunnel that died
+   * mid-operation un-marks the row and closes the zombie session
+   * (surfaceTunnelDeath), and its error text replaces the opaque driver
+   * message — the same shape as queryResult.run's catch (#2540). */
+  async function surfaceDriverError(err: unknown, id: string): Promise<string> {
+    const death = await surfaceTunnelDeath(id);
+    return death ?? formatConnectionError(err);
+  }
+
   /** #2109 review: the connect tails' shared gate. Verdicts:
    * - "closed" — this run lost (deleted id, or a superseded select-
    *   driven run): its session+tunnel close, and on a same-id double
@@ -1816,6 +1826,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     connectMongo,
     ensureConnected,
     surfaceTunnelDeath,
+    surfaceDriverError,
     disconnect,
     removeConnection,
     select,
