@@ -194,8 +194,9 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
 
   /**
    * Statements applied, or `null` when nothing was applied (not dirty, no
-   * primary key, apply failed). The old `>= 0` on a usize was a tautology —
-   * callers branch on null-ness, not on a fake boolean (#2127).
+   * primary key, apply failed, or a 0-row match — #2545). The old `>= 0`
+   * on a usize was a tautology — callers branch on null-ness, not on a
+   * fake boolean (#2127).
    *
    * `script` carries the DML preview dialog's EDITED statements (#2087) —
    * they execute verbatim (one transaction); absent → the backend
@@ -230,6 +231,16 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
       const result = await dbApplyStaging(
         script ? { ...request, scriptStatements: script } : request,
       );
+      if (result.unmatchedStatements > 0) {
+        // #2545 (+review): gate on the PER-STATEMENT count, not the summed
+        // rowcount — one concurrent miss among several statements still
+        // totals > 0. Honest for both apply paths (generated plan and the
+        // dialog's edited script): any 0-row statement keeps the user's
+        // edits instead of wiping the buffer silently.
+        applyError.value =
+          `${result.unmatchedStatements} of ${result.statementsApplied} statement(s) matched no rows — your edits are kept.`;
+        return null;
+      }
       buf.revertAll();
       bump();
       appliedCount.value += 1;
