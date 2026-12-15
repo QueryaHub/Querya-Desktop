@@ -7,7 +7,6 @@ import { useShellStatusStore } from "../stores/shellStatus";
 import {
   dbMysqlObjectDetail,
   dbPostgresObjectDetail,
-  formatConnectionError,
   type MysqlObjectDetail,
   type PostgresObjectDetail,
 } from "../api/connection";
@@ -102,9 +101,14 @@ async function load() {
     status.setDone(title.value);
   } catch (err) {
     if (gen !== loadGen) return;
+    // #2587: a dead tunnel un-marks the row and replaces the driver error.
+    const death = await connections.surfaceDriverError(err, c.id);
+    // #2587 review: the liveness await can let a newer selection in —
+    // the #2577 precedent re-checks the token BEFORE the stale write.
+    if (gen !== loadGen) return;
     detail.value = null;
-    error.value = formatConnectionError(err);
-    status.setError(error.value);
+    error.value = death;
+    status.setError(death);
   } finally {
     if (gen === loadGen) loading.value = false;
   }

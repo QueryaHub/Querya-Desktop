@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+// #2587 (non-session, вне класса): update_check is an app-level manifest
+// invoke — no connections-store row, no ssh tunnel to un-mark, so plain
+// formatConnectionError stays here.
 import { formatConnectionError } from "./connection";
 
 /** Typed update-check failures from the Rust `UpdateError` (#2126). */
