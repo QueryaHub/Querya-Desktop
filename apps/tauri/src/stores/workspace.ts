@@ -68,25 +68,24 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     if (id in sqlBuffers.value) savedSql.value[id] = sqlBuffers.value[id];
   }
 
-  /** Close through the unsaved-changes guard (#2076). */
-  function requestClose(id: string) {
+  /** Close through the unsaved-changes guard (#2076). Resolves with the id
+   * of the tab that takes over (TabStrip's focus restore, #2471) or null
+   * when nothing closed. */
+  function requestClose(id: string): Promise<string | null> {
     const tab = tabs.value.find((t) => t.id === id);
-    if (!tab) return;
+    if (!tab) return Promise.resolve(null);
     if (tab.kind === "sql" && isDirty(id)) {
       // #2104: the shared confirm dialog replaces window.confirm — the
       // close lands when the dialog settles true.
-      void useConfirmStore()
+      return useConfirmStore()
         .confirm({
           title: "Unsaved changes",
           message: `"${tab.title}" has unsaved changes. Close anyway?`,
           confirmLabel: "Discard & close",
         })
-        .then((ok) => {
-          if (ok) closeTab(id);
-        });
-      return;
+        .then((ok) => (ok ? closeTab(id) : null));
     }
-    closeTab(id);
+    return Promise.resolve(closeTab(id));
   }
 
   /**
@@ -126,23 +125,28 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     return tab;
   }
 
-  function closeTab(id: string) {
+  /** Closes `id` and returns the tab that takes over — the active tab
+   * (unchanged when an inactive tab closed), so callers can restore focus
+   * (#2471). Null when there was nothing to close. */
+  function closeTab(id: string): string | null {
     const idx = tabs.value.findIndex((t) => t.id === id);
-    if (idx < 0) return;
+    if (idx < 0) return null;
     delete sqlBuffers.value[id];
     delete savedSql.value[id];
     if (tabs.value.length === 1) {
       const welcome = { id: nextId(), title: "Welcome", kind: "welcome" as const };
       tabs.value = [welcome];
       activeId.value = welcome.id;
-      return;
+      return welcome.id;
     }
     const next = tabs.value.filter((t) => t.id !== id);
     tabs.value = next;
     if (activeId.value === id) {
       const fallback = next[Math.max(0, idx - 1)] ?? next[0];
       activeId.value = fallback.id;
+      return fallback.id;
     }
+    return activeId.value;
   }
 
   return {
