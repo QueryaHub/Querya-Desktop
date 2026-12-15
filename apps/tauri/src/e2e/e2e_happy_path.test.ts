@@ -404,8 +404,8 @@ describe("UI e2e — core happy path (#2111)", () => {
   });
 
   /* #2084: the quick filter — the bar (opened through the store; the
-     window-level Ctrl+F belongs to the tree-search input, which mounted
-     first) filters the rows client-side and the `N / M` badge tracks the
+     window-level Ctrl+F belongs to the sidebar's connection filter)
+     filters the rows client-side and the `N / M` badge tracks the
      match count (the Flutter DataGridFilterBar parity). */
   it("table view — the quick filter bar filters the grid (#2084)", { timeout: 20000 }, async () => {
     await connectShop(app);
@@ -441,17 +441,16 @@ describe("UI e2e — core happy path (#2111)", () => {
     expect(app.byTestId("grid-filter-count")).toBeNull();
   });
 
-  /* #2541: over TableObjectView (sidebar search + grid on screen) one Ctrl+F
+  /* #2541: over TableObjectView (sidebar + grid on screen) one Ctrl+F
      fires ONCE — the sidebar's Ctrl+F owner (ConnectionsPanel's capture
-     listener, or tree-search when the panel filter is not on screen) claims
-     the key, and the grid's listener honours defaultPrevented instead of
-     also toggling the quick filter bar (#2063 review gates, extended to
-     #2084's hotkey). */
+     listener; the object-tree search was removed in the #2619 re-scope)
+     claims the key, and the grid's listener honours defaultPrevented
+     instead of also toggling the quick filter bar (#2063 review gates,
+     extended to #2084's hotkey). */
   it("table view — Ctrl+F goes to the sidebar search, not double-fired (#2541)", { timeout: 20000 }, async () => {
     await connectShop(app);
     await openTableChip(app, "customers");
     await app.until(() => app.byTestId("result-view-pane"), "the result pane");
-    await app.until(() => app.byTestId("tree-search"), "the tree search");
 
     window.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -463,11 +462,11 @@ describe("UI e2e — core happy path (#2111)", () => {
     );
     await app.settle();
 
-    // One of the two search boxes owns the key (ConnectionsPanel's capture
-    // listener wins while the sidebar filter is rendered).
+    // The sidebar's connection filter owns the key (the tree-search box
+    // was removed in the #2619 re-scope).
     expect(
-      ["connections-filter", "tree-search"],
-    ).toContain(document.activeElement?.getAttribute("data-testid"));
+      document.activeElement?.getAttribute("data-testid"),
+    ).toBe("connections-filter");
     // The grid's listener must not also open the quick filter bar.
     expect(app.byTestId("grid-filter-bar")).toBeNull();
   });
