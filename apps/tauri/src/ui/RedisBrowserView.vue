@@ -3,15 +3,20 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { storeToRefs } from "pinia";
 import { formatConnectionError } from "../api/connection";
 import {
+  redisDel,
+  redisExec,
+  redisExpire,
   redisReadKey,
   redisScanPage,
   redisSet,
+  type RedisExecOutput,
   type RedisKeyMeta,
   type RedisKeyView,
   type Ttl,
 } from "../api/redis";
 import { useShellNavStore } from "../stores/shellNav";
 import { useConnectionsStore } from "../stores/connections";
+import { useConfirmStore } from "../stores/confirm";
 import { useRedisDbStore } from "../stores/redisDb";
 import { QueryaIcon } from "./icons";
 import RedisCliConsole from "./RedisCliConsole.vue";
@@ -19,12 +24,17 @@ import {
   buildKeyTree,
   collectFolderPrefixes,
   flattenKeyTreeRows,
+  type KeyTreeFolder,
   type KeyTreeRow,
 } from "./redisKeyTree";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
 const redisDb = useRedisDbStore();
+/** The shared #2104 confirm dialog — every destructive redis op below
+ * (key delete, folder multi-delete, field/member remove) settles through
+ * it; no second modal in this view. */
+const confirmStore = useConfirmStore();
 const { selectedConnectionId } = storeToRefs(nav);
 
 /** The db this pane targets (#2270): the sidebar's pick when there is
@@ -52,6 +62,19 @@ const stringEdit = ref("");
 const valueDirty = ref(false);
 const saving = ref(false);
 const loadingKey = ref(false);
+
+/* #2088 writes — the hash/set/zset editors' add-bar inputs and the
+   inline TTL form (the Flutter editors keep their controllers in state
+   the same way). */
+const hashField = ref("");
+const hashValue = ref("");
+const setMember = ref("");
+const zsetMember = ref("");
+const zsetScore = ref("");
+const ttlEditing = ref(false);
+/** The TTL input's model — `v-model` on a `type="number"` input casts a
+ * parsed value to number (Vue's looseToNumber), empty stays "". */
+const ttlSeconds = ref<string | number>("");
 
 /* #2089: the tree view mode + the CLI console — Flutter parity for the
    view-mode segmented control, the delimiter field and expand-all
@@ -141,14 +164,46 @@ const canSave = computed(
 );
 
 function ttlLabel(ttl: Ttl): string {
-  // Distinct from noExpiry on purpose: the key vanished between SCAN and
-  // TTL (redis -2). Final wording lives with the -2 label fix in #2088.
-  if (ttl.kind === "absent") return "expired";
-  if (ttl.kind === "noExpiry") return "no expiry";
+  // Flutter redis_key_editor.dart `_formatTtl` parity (#2088): the -1/-2
+  // magic values carry their own copy — "Key missing" is the -2 wording
+  // (the key vanished between SCAN and TTL), never the no-expiry one.
+  // Math.round matches Dart's toStringAsFixed(0) for the non-negative
+  // seconds below (both round .5 up — 90s renders "2m 30s" on both).
+  if (ttl.kind === "noExpiry") return "No expiry";
+  if (ttl.kind === "absent") return "Key missing";
   const secs = ttl.seconds;
   if (secs < 60) return `${secs}s`;
-  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
-  return `${Math.floor(secs / 3600)}h`;
+  if (secs < 3600) return `${Math.round(secs / 60)}m ${secs % 60}s`;
+  if (secs < 86400)
+    return `${Math.round(secs / 3600)}h ${Math.round((secs % 3600) / 60)}m`;
+  return `${Math.round(secs / 86400)}d ${Math.round((secs % 86400) / 3600)}h`;
+}
+
+/* #2088 TTL edit — the inline form behind the label (Flutter's "Set TTL"
+   dialog: seconds in, 0 removes the expiry). The host applies
+   EXPIRE/PERSIST and answers with the post-write TTL, so the label
+   patches without a reload. */
+function startTtlEdit() {
+  const ttl = view.value?.ttl;
+  ttlSeconds.value = ttl && ttl.kind === "seconds" ? String(ttl.seconds) : "";
+  ttlEditing.value = true;
+}
+
+async function applyTtl() {
+  const id = selectedConnectionId.value;
+  const key = selectedKey.value;
+  const raw = String(ttlSeconds.value).trim();
+  const secs = Number(raw);
+  // Flutter `_showTtlDialog`: int.tryParse — unparseable input is ignored.
+  if (!id || !key || raw === "" || !Number.isInteger(secs) || secs < 0) return;
+  keyError.value = null;
+  try {
+    const ttl = await redisExpire(id, key, secs, activeDb.value);
+    if (view.value) view.value = { ...view.value, ttl };
+    ttlEditing.value = false;
+  } catch (err) {
+    keyError.value = formatConnectionError(err);
+  }
 }
 
 /* #2291: loadKeys generation token — the #2033 convention's one gap in
@@ -336,6 +391,7 @@ async function selectKey(key: string) {
   if (!id) return;
   selectedKey.value = key;
   valueDirty.value = false;
+  ttlEditing.value = false; // #2088: the inline TTL form follows the selection
   keyError.value = null;
   loadingKey.value = true;
   view.value = null;
@@ -373,6 +429,192 @@ async function saveValue() {
   } finally {
     saving.value = false;
   }
+}
+
+/* ─── #2088 delete ─────────────────────────────────────────────────────
+   One DEL path behind the header button, the key-row ✕ and the folder's
+   multi-delete; the confirm is the shared #2104 store. Returns the banner
+   copy on a host error, null on success or cancel. */
+async function deleteKeys(
+  keys: readonly string[],
+  message: string,
+  preview: string,
+): Promise<string | null> {
+  const id = selectedConnectionId.value;
+  if (!id || keys.length === 0) return null;
+  const ok = await confirmStore.confirm({
+    title: "Destructive Operation Detected",
+    message,
+    preview,
+    confirmLabel: "Delete",
+  });
+  if (!ok) return null;
+  try {
+    await redisDel(id, [...keys], activeDb.value);
+  } catch (err) {
+    return formatConnectionError(err);
+  }
+  const removed = new Set(keys);
+  metas.value = metas.value.filter((m) => !removed.has(m.key));
+  // Flutter _deleteKey: the list loses the key at once; a deleted
+  // selection drops back to the "select a key" pane.
+  if (selectedKey.value !== null && removed.has(selectedKey.value)) {
+    selectedKey.value = null;
+    view.value = null;
+    stringEdit.value = "";
+    valueDirty.value = false;
+  }
+  return null;
+}
+
+/** The detector's copy for a single key (DestructiveSqlType.redisDel,
+ * targetName 'key (type)'). */
+function keyDeleteCopy(
+  key: string,
+  type: string,
+): { message: string; preview: string } {
+  return {
+    message: `Permanently deletes Redis key "${key} (${type})". This cannot be undone.`,
+    preview: `DEL ${key}`,
+  };
+}
+
+async function deleteSelectedKey() {
+  const key = selectedKey.value;
+  const v = view.value;
+  if (!key || !v) return;
+  const copy = keyDeleteCopy(key, v.keyType === "unsupported" ? v.raw : v.keyType);
+  const err = await deleteKeys([key], copy.message, copy.preview);
+  if (err) keyError.value = err;
+}
+
+/** A key-list row's ✕ (flat meta or tree leaf — both carry the key meta). */
+async function deleteRowKey(row: BrowserRow) {
+  const meta =
+    row.kind === "folder" ? null : row.kind === "leaf" ? row.leaf.meta : row.meta;
+  if (!meta) return;
+  const copy = keyDeleteCopy(meta.key, meta.keyType);
+  const err = await deleteKeys([meta.key], copy.message, copy.preview);
+  if (err) scanError.value = err;
+}
+
+/** The folder's multi-delete: every scanned key under the folder's prefix
+ * goes in one DEL (Flutter _deleteFolder parity — the preview caps at five
+ * names like its command preview). This is the tree segment's cheap
+ * multi-select: the row ✕ on a folder deletes its subtree. */
+async function deleteFolderKeys(folder: KeyTreeFolder) {
+  const keys = metas.value
+    .filter((m) => m.key.startsWith(folder.fullPrefix))
+    .map((m) => m.key);
+  if (keys.length === 0) return;
+  const count = keys.length;
+  const preview =
+    count > 5
+      ? `DEL ${keys.slice(0, 5).join(" ")} ... (${count} total)`
+      : `DEL ${keys.join(" ")}`;
+  const err = await deleteKeys(
+    keys,
+    `Permanently deletes Redis key "${folder.fullPrefix}* (${count} ${
+      count === 1 ? "key" : "keys"
+    }). This cannot be undone.`,
+    preview,
+  );
+  if (err) scanError.value = err;
+}
+
+/* ─── #2088 hash/set/zset writes ───────────────────────────────────────
+   One host pipe (`redis_exec`, the #2089 command forwarder) plus a key
+   reload — the Flutter editors' `await _load()` parity. Errors land in
+   the value-pane banner; the add-bar inputs clear on success only. */
+async function runWrite(args: string[]): Promise<boolean> {
+  const id = selectedConnectionId.value;
+  const key = selectedKey.value;
+  if (!id || !key) return false;
+  keyError.value = null;
+  let res: RedisExecOutput;
+  try {
+    res = await redisExec(id, args, activeDb.value);
+  } catch (err) {
+    keyError.value = formatConnectionError(err);
+    return false;
+  }
+  if (res.isError) {
+    const msg = res.output.startsWith("(error) ")
+      ? res.output.slice("(error) ".length)
+      : res.output;
+    keyError.value = `${args[0] ?? "write"} failed: ${msg}`;
+    return false;
+  }
+  await selectKey(key);
+  return true;
+}
+
+async function hashSet() {
+  const key = selectedKey.value;
+  const field = hashField.value.trim();
+  if (!key || !field) return;
+  // HSET on an existing field overwrites it — the Flutter hash editor's
+  // add bar doubles as the field's edit path.
+  if (await runWrite(["HSET", key, field, hashValue.value])) {
+    hashField.value = "";
+    hashValue.value = "";
+  }
+}
+
+async function hashDel(field: string) {
+  const key = selectedKey.value;
+  if (!key) return;
+  const ok = await confirmStore.confirm({
+    title: "Destructive Operation Detected",
+    message: `Permanently removes hash field "${field}".`,
+    preview: `HDEL ${key} ${field}`,
+    confirmLabel: "Remove",
+  });
+  if (ok) await runWrite(["HDEL", key, field]);
+}
+
+async function setAdd() {
+  const key = selectedKey.value;
+  const member = setMember.value.trim();
+  if (!key || !member) return;
+  if (await runWrite(["SADD", key, member])) setMember.value = "";
+}
+
+async function setDel(member: string) {
+  const key = selectedKey.value;
+  if (!key) return;
+  const ok = await confirmStore.confirm({
+    title: "Destructive Operation Detected",
+    message: `Permanently removes set member "${member}".`,
+    preview: `SREM ${key} ${member}`,
+    confirmLabel: "Remove",
+  });
+  if (ok) await runWrite(["SREM", key, member]);
+}
+
+async function zsetAdd() {
+  const key = selectedKey.value;
+  const member = zsetMember.value.trim();
+  const rawScore = zsetScore.value.trim();
+  const score = Number(rawScore);
+  // Flutter's ZADD bar: member non-empty AND a parseable score.
+  if (!key || !member || rawScore === "" || !Number.isFinite(score)) return;
+  if (await runWrite(["ZADD", key, String(score), member])) {
+    zsetMember.value = "";
+    zsetScore.value = "";
+  }
+}
+
+async function zsetDel(member: string) {
+  const key = selectedKey.value;
+  if (!key) return;
+  const ok = await confirmStore.confirm({
+    title: "Destructive Operation Detected",
+    message: `Permanently removes sorted-set member "${member}".`,
+    preview: `ZREM ${key} ${member}`,
+    confirmLabel: "Remove",
+  });
+  if (ok) await runWrite(["ZREM", key, member]);
 }
 
 watch(selectedConnectionId, () => {
@@ -643,6 +885,33 @@ onMounted(() => {
             <span class="k-name">{{ row.meta.key }}</span>
             <span class="k-type">{{ row.meta.keyType }}</span>
           </button>
+          <!-- #2088 row ✕ — a folder deletes its whole subtree (the tree
+               segment's multi-delete, Flutter _deleteFolder); a key row
+               deletes its key. Hover/focus revealed so the windowed rows
+               stay dense; the value pane's Delete button is the
+               discoverable path for the selection. -->
+          <button
+            v-if="row.kind === 'folder'"
+            type="button"
+            class="row-del"
+            data-testid="row-delete"
+            :aria-label="`Delete folder ${row.folder.name} and its ${row.folder.totalKeyCount} ${row.folder.totalKeyCount === 1 ? 'key' : 'keys'}`"
+            :title="`Delete folder (${row.folder.totalKeyCount} ${row.folder.totalKeyCount === 1 ? 'key' : 'keys'})`"
+            @click="deleteFolderKeys(row.folder)"
+          >
+            ×
+          </button>
+          <button
+            v-else
+            type="button"
+            class="row-del"
+            data-testid="row-delete"
+            :aria-label="`Delete key ${row.kind === 'leaf' ? row.leaf.meta.key : row.meta.key}`"
+            title="Delete key"
+            @click="deleteRowKey(row)"
+          >
+            ×
+          </button>
         </li>
         <li
           v-if="padBottomPx > 0"
@@ -705,18 +974,75 @@ onMounted(() => {
               >
               <h2 data-testid="redis-selected-key">{{ selectedKey }}</h2>
             </div>
-            <p v-if="view" class="ttl">TTL · {{ ttlLabel(view.ttl) }}</p>
+            <!-- #2088 TTL row — the label plus its inline edit (Flutter's
+                 "Set TTL" dialog: seconds in, 0 removes the expiry). -->
+            <div v-if="view" class="ttl-row" data-testid="redis-ttl-row">
+              <template v-if="ttlEditing">
+                <input
+                  v-model="ttlSeconds"
+                  class="ttl-input"
+                  data-testid="redis-ttl-input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="Seconds (0 = no expiry)"
+                  aria-label="TTL in seconds"
+                  @keydown.enter="applyTtl"
+                  @keydown.esc="ttlEditing = false"
+                />
+                <button
+                  type="button"
+                  class="btn primary"
+                  data-testid="redis-ttl-apply"
+                  @click="applyTtl"
+                >
+                  Apply
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  data-testid="redis-ttl-cancel"
+                  @click="ttlEditing = false"
+                >
+                  Cancel
+                </button>
+              </template>
+              <template v-else>
+                <span class="ttl">TTL · {{ ttlLabel(view.ttl) }}</span>
+                <button
+                  type="button"
+                  class="ttl-edit"
+                  data-testid="redis-ttl-edit"
+                  aria-label="Edit TTL"
+                  title="Edit TTL"
+                  @click="startTtlEdit"
+                >
+                  Edit
+                </button>
+              </template>
+            </div>
           </div>
-          <button
-            v-if="view?.keyType === 'string'"
-            type="button"
-            class="btn primary"
-            data-testid="redis-save"
-            :disabled="!canSave"
-            @click="saveValue"
-          >
-            {{ saving ? "Saving…" : "Save" }}
-          </button>
+          <div class="hdr-actions">
+            <button
+              v-if="view"
+              type="button"
+              class="btn danger"
+              data-testid="redis-delete-key"
+              @click="deleteSelectedKey"
+            >
+              Delete
+            </button>
+            <button
+              v-if="view?.keyType === 'string'"
+              type="button"
+              class="btn primary"
+              data-testid="redis-save"
+              :disabled="!canSave"
+              @click="saveValue"
+            >
+              {{ saving ? "Saving…" : "Save" }}
+            </button>
+          </div>
         </header>
 
         <!-- Dismissable like the Flutter banner (redis_keys_view.dart:
@@ -749,29 +1075,74 @@ onMounted(() => {
           @input="valueDirty = true"
         />
 
+        <!-- #2088 hash editor — the HSET add bar (Flutter RedisHashEditor
+             parity; HSET on an existing field overwrites = the edit path)
+             plus the per-field ✕ (HDEL behind the shared confirm). -->
         <div
           v-else-if="view?.keyType === 'hash'"
-          class="table-wrap"
+          class="type-editor"
           data-testid="redis-hash"
         >
-          <table>
-            <thead>
-              <tr>
-                <th>Field</th>
-                <th>Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in view.fields" :key="f.field">
-                <td>{{ f.field }}</td>
-                <td>{{ f.value }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="!view.fields.length" class="empty">Empty hash</p>
-          <p v-else-if="view.truncated" class="empty">
-            Truncated — the hash has more fields
-          </p>
+          <div class="add-bar">
+            <input
+              v-model="hashField"
+              class="add-input"
+              data-testid="redis-hash-field"
+              placeholder="Field"
+              aria-label="Hash field"
+              @keydown.enter="hashSet"
+            />
+            <input
+              v-model="hashValue"
+              class="add-input"
+              data-testid="redis-hash-value"
+              placeholder="Value"
+              aria-label="Hash value"
+              @keydown.enter="hashSet"
+            />
+            <button
+              type="button"
+              class="btn primary"
+              data-testid="redis-hash-set"
+              :disabled="!hashField.trim()"
+              @click="hashSet"
+            >
+              HSET
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Value</th>
+                  <th class="cell-del" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in view.fields" :key="f.field">
+                  <td>{{ f.field }}</td>
+                  <td>{{ f.value }}</td>
+                  <td class="cell-del">
+                    <button
+                      type="button"
+                      class="row-del"
+                      data-testid="hash-del"
+                      :aria-label="`Delete field ${f.field}`"
+                      title="Delete field"
+                      @click="hashDel(f.field)"
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="!view.fields.length" class="empty">Empty hash</p>
+            <p v-else-if="view.truncated" class="empty">
+              Truncated — the hash has more fields
+            </p>
+          </div>
         </div>
 
         <ul
@@ -789,41 +1160,121 @@ onMounted(() => {
           Truncated — showing the first 200 entries
         </p>
 
-        <ul
+        <!-- #2088 set editor — the SADD add bar plus the per-member ✕
+             (SREM behind the shared confirm; Flutter RedisSetEditor). -->
+        <div
           v-else-if="view?.keyType === 'set'"
-          class="members"
+          class="type-editor"
           data-testid="redis-set"
         >
-          <li v-for="m in view.members" :key="m">{{ m }}</li>
-          <li v-if="!view.members.length" class="empty">Empty set</li>
-        </ul>
-        <p v-if="view && view.keyType === 'set' && view.truncated" class="empty">
-          Truncated — the set has more members
-        </p>
+          <div class="add-bar">
+            <input
+              v-model="setMember"
+              class="add-input"
+              data-testid="redis-set-member"
+              placeholder="New member"
+              aria-label="New member"
+              @keydown.enter="setAdd"
+            />
+            <button
+              type="button"
+              class="btn primary"
+              data-testid="redis-set-add"
+              :disabled="!setMember.trim()"
+              @click="setAdd"
+            >
+              SADD
+            </button>
+          </div>
+          <ul class="members">
+            <li v-for="m in view.members" :key="m" class="member-row">
+              <span class="member-name">{{ m }}</span>
+              <button
+                type="button"
+                class="row-del"
+                data-testid="set-del"
+                :aria-label="`Delete member ${m}`"
+                title="Delete member"
+                @click="setDel(m)"
+              >
+                ×
+              </button>
+            </li>
+            <li v-if="!view.members.length" class="empty">Empty set</li>
+          </ul>
+          <p v-if="view.truncated" class="empty">
+            Truncated — the set has more members
+          </p>
+        </div>
 
+        <!-- #2088 zset editor — the ZADD add bar (member + score, Flutter
+             RedisZsetEditor parity) plus the per-member ✕ (ZREM behind the
+             shared confirm). -->
         <div
           v-else-if="view?.keyType === 'zset'"
-          class="table-wrap"
+          class="type-editor"
           data-testid="redis-zset"
         >
-          <table>
-            <thead>
-              <tr>
-                <th>Score</th>
-                <th>Member</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="z in view.members" :key="z.member">
-                <td>{{ z.score }}</td>
-                <td>{{ z.member }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="!view.members.length" class="empty">Empty zset</p>
-          <p v-else-if="view.truncated" class="empty">
-            Truncated — showing the first 200 entries
-          </p>
+          <div class="add-bar">
+            <input
+              v-model="zsetMember"
+              class="add-input"
+              data-testid="redis-zset-member"
+              placeholder="Member"
+              aria-label="Zset member"
+              @keydown.enter="zsetAdd"
+            />
+            <input
+              v-model="zsetScore"
+              class="add-input score"
+              data-testid="redis-zset-score"
+              placeholder="Score"
+              aria-label="Zset score"
+              @keydown.enter="zsetAdd"
+            />
+            <button
+              type="button"
+              class="btn primary"
+              data-testid="redis-zset-add"
+              :disabled="!zsetMember.trim() || zsetScore.trim() === ''"
+              @click="zsetAdd"
+            >
+              ZADD
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Score</th>
+                  <th>Member</th>
+                  <th class="cell-del" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="z in view.members" :key="z.member">
+                  <td>{{ z.score }}</td>
+                  <td>{{ z.member }}</td>
+                  <td class="cell-del">
+                    <button
+                      type="button"
+                      class="row-del"
+                      data-testid="zset-del"
+                      :aria-label="`Delete member ${z.member}`"
+                      title="Delete member"
+                      @click="zsetDel(z.member)"
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="!view.members.length" class="empty">Empty zset</p>
+            <p v-else-if="view.truncated" class="empty">
+              Truncated — showing the first 200 entries
+            </p>
+          </div>
         </div>
 
         <p
@@ -1241,10 +1692,60 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.ttl {
+/* #2088 TTL row — the label plus its inline edit. Flutter's "Set TTL"
+ * dialog lives here as an inline form: seconds in, 0 removes the expiry,
+ * and the host's post-write TTL patches the label without a reload. */
+.ttl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 4px 0 0;
+  flex-wrap: wrap;
+}
+
+.ttl {
   font-size: 11px;
   color: var(--q-muted-foreground);
+}
+
+.ttl-input {
+  width: 160px;
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+  background: var(--q-editor-bg);
+  color: var(--q-foreground);
+}
+
+.ttl-edit {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--q-muted-foreground);
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.ttl-edit:hover {
+  color: var(--q-foreground);
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+}
+
+.hdr-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .value {
@@ -1438,5 +1939,109 @@ th {
 
 .err-close:hover {
   opacity: 1;
+}
+
+/* ─── #2088 write chrome ────────────────────────────────────────────────
+   The destructive delete button, the hash/set/zset add bars and the row
+   ✕ buttons. The ✕ recipe follows the .err-close precedent (real button,
+   aria-label, inherits the pane's type); the danger tint is the banner's
+   danger@12 mix. */
+.btn.danger {
+  background: color-mix(in srgb, var(--q-danger) 14%, transparent);
+  color: var(--q-danger);
+  font-weight: 600;
+}
+
+.btn.danger:hover {
+  background: color-mix(in srgb, var(--q-danger) 22%, transparent);
+}
+
+/* The type editors (hash/set/zset): add bar over a scrolling list —
+   the bar stays pinned while the table/members scroll. */
+.type-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.add-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.add-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  font-family: var(--q-font-mono);
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--q-border) calc(var(--q-hairline-alpha) * 100%),
+      transparent
+    );
+  background: var(--q-editor-bg);
+  color: var(--q-foreground);
+}
+
+/* The zset score is narrow (a number, not a name). */
+.add-input.score {
+  flex: 0 0 90px;
+}
+
+.row-del {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--q-muted-foreground);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.row-del:hover {
+  color: var(--q-danger);
+  background: color-mix(in srgb, var(--q-danger) 12%, transparent);
+}
+
+/* The key list's ✕ stays out of the way until the row is hovered or the
+ * button focused (:focus-within keeps the keyboard path alive — the
+ * windowed rows are dense and the value pane's Delete button is the
+ * discoverable path). */
+.keys li .row-del {
+  opacity: 0;
+}
+
+.keys li:hover .row-del,
+.keys li:focus-within .row-del {
+  opacity: 1;
+}
+
+.cell-del {
+  width: 32px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.member-name {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
 }
 </style>
