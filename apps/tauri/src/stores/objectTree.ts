@@ -6,11 +6,17 @@ import {
   type SqlObjectNode,
 } from "../api/connection";
 import { demoListChildren } from "../mock/demoCatalog";
+import { buildKeyTree, type KeyTreeFolder } from "../ui/redisKeyTree";
 import { useConnectionsStore } from "./connections";
+import { useRedisDbStore } from "./redisDb";
 import { isRelationObjectKind, useShellNavStore } from "./shellNav";
 
 export type TreeUiNode = SqlObjectNode & {
   expanded: boolean;
+  /** #2624 — the driver's raw nodes behind a redis db's shaped folder
+   * tree: pattern / mode / delimiter edits re-shape these instead of
+   * re-scanning the server. Absent on every other node. */
+  raw?: SqlObjectNode[];
   /**
    * One field, four states (#2117): the old `loading` + `children: T[]|null`
    * + `error` pile made loading∧error, expanded∧¬children and the null-vs-[]
@@ -45,6 +51,113 @@ function toUi(nodes: SqlObjectNode[]): TreeUiNode[] {
     expanded: false,
     children: n.expandable ? ({ s: "idle" } as const) : { s: "loaded" as const, items: [] },
   }));
+}
+
+/* #2624 — redis MATCH glob as a whole-name regex, faithful to the
+ * server's SCAN MATCH semantics: `*`, `?`, `[...]` classes (with `^`
+ * negation and ranges) and `\x` escapes. Security review: escaping the
+ * class brackets as literals made `q[a-z]:*` match nothing the server
+ * would have matched. */
+const GLOB_META = /[.*+?^${}()|[\]\\]/;
+
+function globEscape(ch: string): string {
+  return GLOB_META.test(ch) ? `\\${ch}` : ch;
+}
+
+export function globToRegExp(pattern: string): RegExp {
+  let body = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      body += ".*";
+    } else if (ch === "?") {
+      body += ".";
+    } else if (ch === "\\" && i + 1 < pattern.length) {
+      body += globEscape(pattern[++i]);
+    } else if (ch === "[") {
+      // A class runs to its `]`; an unterminated `[` is a literal.
+      let j = i + 1;
+      const neg = pattern[j] === "^" ? "^" : "";
+      if (neg) j++;
+      let cls = "";
+      let closed = false;
+      for (; j < pattern.length; j++) {
+        if (pattern[j] === "\\" && j + 1 < pattern.length) {
+          cls += globEscape(pattern[++j]);
+        } else if (pattern[j] === "]") {
+          closed = true;
+          break;
+        } else {
+          cls += pattern[j];
+        }
+      }
+      // An empty class (`[]`, `[^]`) stays a literal: JS reads `[]` as
+      // never-matching and `[^]` as any-char — neither is SCAN MATCH.
+      if (closed && cls !== "") {
+        body += `[${neg}${cls}]`;
+        i = j;
+      } else {
+        body += "\\[";
+      }
+    } else {
+      body += globEscape(ch);
+    }
+  }
+  try {
+    return new RegExp(`^${body}$`);
+  } catch {
+    // A bad class range (`[z-a]`) throws RangeError — the server's MATCH
+    // would reject it too, so the reshape degrades to never-matching
+    // instead of throwing out of the toolbar's v-model setter.
+    return /(?!)/;
+  }
+}
+
+/** #2624 — one redis key row: the full key is the label (selection and
+ * the value pane address it), its type rides the badge. */
+function redisLeafNode(
+  db: string,
+  key: string,
+  keyType: string,
+): TreeUiNode {
+  return {
+    id: `redis:db:${db}:key:${key}`,
+    name: key,
+    kind: "key",
+    parent_id: `redis:db:${db}`,
+    expandable: false,
+    badge: keyType,
+    expanded: false,
+    children: { s: "loaded", items: [] },
+  };
+}
+
+/** #2624 — a delimiter folder over shaped leaves: the count badge is the
+ * subtree's key total, children preloaded (the engine groups in memory —
+ * the server was scanned once by the parent expand). */
+function redisFolderNode(
+  db: string,
+  parentId: string,
+  folder: KeyTreeFolder,
+): TreeUiNode {
+  const items: TreeUiNode[] = [];
+  for (const sub of folder.folders) {
+    items.push(redisFolderNode(db, folder.fullPrefix, sub));
+  }
+  for (const leaf of folder.leaves) {
+    items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+  }
+  const total = folder.totalKeyCount;
+  return {
+    id: `redis:db:${db}:folder:${folder.fullPrefix}`,
+    name: folder.name,
+    kind: "folder",
+    parent_id: parentId,
+    expandable: true,
+    badge: `${total} ${total === 1 ? "key" : "keys"}`,
+    expanded: false,
+    children: { s: "loaded", items },
+  };
 }
 
 function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
@@ -103,10 +216,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     return useConnectionsStore().byId.get(id)?.driver === "redis";
   }
 
-  function isMongo(id: string): boolean {
-    return useConnectionsStore().byId.get(id)?.driver === "mongo";
-  }
-
   /**
    * #2109 review: does this connection's tree expose MORE THAN ONE root
    * branch — PG databases (roots of kind "database") or MySQL schemas
@@ -124,17 +233,58 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     ).length > 1;
   }
 
-  function isNosqlBrowser(id: string): boolean {
-    return isRedis(id) || isMongo(id);
-  }
-
   async function fetchChildren(
     connId: string,
     parentId: string | null,
   ): Promise<SqlObjectNode[]> {
     if (isMock(connId)) return demoListChildren(parentId);
-    if (isNosqlBrowser(connId)) return [];
     return dbListChildren(connId, parentId);
+  }
+
+  function shapeRedisFor(
+    db: string,
+    raw: SqlObjectNode[],
+    pattern: string,
+    mode: "flat" | "tree",
+    delimiter: string,
+  ): TreeUiNode[] {
+    const re = globToRegExp(pattern.trim() || "*");
+    const matched = raw.filter((n) => re.test(n.name));
+    if (mode !== "tree") {
+      return matched.map((n) =>
+        redisLeafNode(db, n.name, n.badge ?? ""),
+      );
+    }
+    const tree = buildKeyTree(
+      matched.map((n) => ({
+        key: n.name,
+        keyType: n.badge ?? "",
+        ttl: { kind: "noExpiry" } as const,
+      })),
+      delimiter,
+    );
+    const items: TreeUiNode[] = [];
+    for (const folder of tree.rootFolders) {
+      items.push(redisFolderNode(db, `redis:db:${db}`, folder));
+    }
+    for (const leaf of tree.rootLeaves) {
+      items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+    }
+    return items;
+  }
+
+  /** `redis:db:<n>` → the db index (shapeRedis's id namespace). */
+  function dbIndexOf(node: { id: string }): number {
+    const tail = node.id.split(":").pop() ?? "0";
+    const n = Number(tail);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function uiTriple(
+    connId: string,
+  ): [string, "flat" | "tree", string] {
+    const ui = useRedisDbStore().uiFor(connId);
+    return [ui.pattern, ui.mode, ui.delimiter];
   }
 
   async function expandNode(connId: string, node: TreeUiNode) {
@@ -144,10 +294,18 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     if (node.children.s !== "idle") return;
     node.children = { s: "loading" };
     try {
-      node.children = {
-        s: "loaded",
-        items: toUi(await fetchChildren(connId, node.id)),
-      };
+      const raw = await fetchChildren(connId, node.id);
+      if (isRedis(connId) && node.kind === "database") {
+        // #2624: the db row's children ARE the shaped key tree; `raw`
+        // keeps the unshaped rows for a toolbar re-shape.
+        node.raw = raw;
+        node.children = {
+          s: "loaded",
+          items: shapeRedisFor(String(dbIndexOf(node)), raw, ...uiTriple(connId)),
+        };
+      } else {
+        node.children = { s: "loaded", items: toUi(raw) };
+      }
     } catch (err) {
       node.children = { s: "error", message: formatConnectionError(err) };
     }
@@ -199,12 +357,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     st.error = null;
     try {
       await useConnectionsStore().ensureConnected(connId);
-      // Redis/Mongo use dedicated browser panes — no SQL object tree.
-      if (isNosqlBrowser(connId)) {
-        st.roots = [];
-        st.loaded = true;
-        return;
-      }
       st.roots = toUi(await fetchChildren(connId, null));
       // C14 / C118: relations and the switcher read *loaded* tree nodes, so
       // the whole subtree loads here instead of waiting for manual
@@ -212,7 +364,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       await loadSubtree(connId, st.roots);
       st.loaded = true;
     } catch (err) {
-      st.error = formatConnectionError(err);
+      // #2587 family: a dead tunnel replaces the opaque driver error and
+      // un-marks the row — the tree's error lane is a surfacing site.
+      st.error = await useConnectionsStore().surfaceDriverError(err, connId);
       st.roots = [];
       st.loaded = false;
     } finally {
@@ -247,6 +401,32 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   function drop(connId: string) {
     delete byConnection[connId];
+  }
+
+  /** #2624 — re-shape every loaded redis db's key tree from the cached
+   * raw rows: the toolbar's pattern / mode / delimiter edits land here.
+   * The db rows keep their expanded flag — only their items swap. */
+  function reshapeRedis(connId: string) {
+    const st = byConnection[connId];
+    if (!st?.loaded) return;
+    for (const root of st.roots) {
+      if (root.kind !== "database" || !root.raw) continue;
+      root.children = {
+        s: "loaded",
+        items: shapeRedisFor(
+          String(dbIndexOf(root)),
+          root.raw,
+          ...uiTriple(connId),
+        ),
+      };
+    }
+  }
+
+  /** #2624 — the tree section label is driver DATA, not a template fork:
+   * the NoSQL roots are databases, the SQL roots are objects. */
+  function treeSectionLabel(connId: string): string {
+    const driver = useConnectionsStore().byId.get(connId)?.driver;
+    return driver === "redis" || driver === "mongo" ? "DATABASES" : "OBJECTS";
   }
 
   function refresh(connId: string) {
@@ -311,5 +491,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     drop,
     refresh,
     relationsOf,
+    reshapeRedis,
+    treeSectionLabel,
   };
 });

@@ -145,8 +145,15 @@ async function mountBrowser() {
   return wrapper;
 }
 
-async function openCollection(wrapper: Awaited<ReturnType<typeof mountBrowser>>) {
-  await wrapper.get("[data-testid='mongo-coll-types_showcase']").trigger("click");
+/* #2624 — the picker lives in the sidebar tree: the test selects the
+   collection through the nav store the way a tree click would. */
+async function openCollection(_wrapper: Awaited<ReturnType<typeof mountBrowser>>) {
+  useShellNavStore().selectObject({
+    connectionId: "c1",
+    name: "types_showcase",
+    kind: "collection",
+    schema: "querya",
+  });
   await flushPromises();
 }
 
@@ -525,238 +532,130 @@ describe("MQL console (#2091)", () => {
 });
 
 describe("connection switch race (#2461)", () => {
-  /** Two mongo connections whose database lists resolve on command —
-   * the gates let the test resolve the slow one AFTER the fast one. */
-  async function mountTwoConnections() {
+  /* #2624 — the db/collection lists moved to the sidebar tree, so the
+     race this describe used to gate (slow db list over fast one) is the
+     tree store's; the pane's remaining race is the find itself: a slow
+     find must not paint the OLD collection's documents. */
+  it("a slow find never paints over the newer collection's documents", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const nav = useShellNavStore();
-    nav.selectedConnectionId = "slowA";
-    const conns = useConnectionsStore();
-    conns.byId.set("slowA", {
-      id: "slowA",
-      name: "mongo A",
+    nav.selectedConnectionId = "c1";
+    useConnectionsStore().byId.set("c1", {
+      id: "c1",
+      name: "local mongo",
       driver: "mongo",
-      host: "a",
+      host: "127.0.0.1",
       port: 27017,
-      database: "dbA",
-    });
-    conns.byId.set("fastB", {
-      id: "fastB",
-      name: "mongo B",
-      driver: "mongo",
-      host: "b",
-      port: 27017,
-      database: "dbB",
+      database: "querya",
     });
     const gates = new Map<
       string,
-      { resolve: (names: string[]) => void; reject: (err: unknown) => void }
+      { resolve: (r: MongoFindResult) => void }
     >();
-    vi.mocked(mongoListDatabases).mockImplementation(
-      (id: string) =>
-        new Promise<string[]>((resolve, reject) => {
-          gates.set(id, { resolve, reject });
+    vi.mocked(mongoFind).mockImplementation(
+      (_id: string, opts: { database: string }) =>
+        new Promise<MongoFindResult>((resolve) => {
+          gates.set(opts.database, { resolve });
         }),
     );
-    vi.mocked(mongoListCollections).mockResolvedValue(["collA", "collB"]);
     const wrapper = mount(MongoBrowserView, {
       attachTo: document.body,
       global: { plugins: [pinia] },
     });
     current = wrapper;
     await flushPromises();
-    return { wrapper, nav, gates };
-  }
 
-  it("a slow connection's database list never paints over the newer one", async () => {
-    const { wrapper, nav, gates } = await mountTwoConnections();
-    // slowA's list call is in flight…
-    expect(gates.has("slowA")).toBe(true);
-
-    // …and the user switches to fastB, whose list resolves first.
-    nav.selectedConnectionId = "fastB";
-    await flushPromises();
-    gates.get("fastB")!.resolve(["dbB", "admin"]);
-    await flushPromises();
-
-    // fastB's databases render and its collections load under fastB.
-    expect(mongoListCollections).toHaveBeenCalledWith("fastB", "dbB");
-
-    // Now slowA resolves late — the straggler must be dropped: no A
-    // databases under B's connect, and no collections call for A.
-    gates.get("slowA")!.resolve(["dbA"]);
-    await flushPromises();
-    const dbOptions = wrapper
-      .findAll("[data-testid='mongo-db-select'] option")
-      .map((o) => o.text());
-    expect(dbOptions).toContain("dbB");
-    expect(dbOptions).not.toContain("dbA");
-    expect(mongoListCollections).not.toHaveBeenCalledWith(
-      "slowA",
-      expect.anything(),
-    );
-  });
-
-  it("a stale failure does not paint over the newer connection's success", async () => {
-    const { nav, gates, wrapper } = await mountTwoConnections();
-    nav.selectedConnectionId = "fastB";
-    await flushPromises();
-    gates.get("fastB")!.resolve(["dbB"]);
-    await flushPromises();
-    expect(wrapper.find("[data-testid='mongo-error']").exists()).toBe(false);
-
-    // slowA fails after fastB succeeded — the error belongs to nobody.
-    gates.get("slowA")!.reject(new Error("A timed out"));
-    await flushPromises();
-    expect(wrapper.find("[data-testid='mongo-error']").exists()).toBe(false);
-  });
-
-  it("a switch to a non-mongo connection drops the in-flight mongo list", async () => {
-    const { wrapper, nav, gates } = await mountTwoConnections();
-    expect(gates.has("slowA")).toBe(true);
-
-    // The postgres row hits loadDatabases' early return — it still
-    // supersedes the run in flight (the token bumps BEFORE the guard).
-    const conns = useConnectionsStore();
-    conns.byId.set("pgX", {
-      id: "pgX",
-      name: "pg",
-      driver: "postgres",
-      host: "p",
-      port: 5432,
-      database: "postgres",
-      user: "u",
+    nav.selectObject({
+      connectionId: "c1",
+      name: "slow",
+      kind: "collection",
+      schema: "slow",
     });
-    nav.selectedConnectionId = "pgX";
     await flushPromises();
+    expect(gates.has("slow")).toBe(true);
 
-    gates.get("slowA")!.resolve(["dbA"]);
+    // The user moves on; the new find resolves first.
+    nav.selectObject({
+      connectionId: "c1",
+      name: "fast",
+      kind: "collection",
+      schema: "fast",
+    });
     await flushPromises();
-    // The straggler is dropped: pgX's early return bumped dbGen, so the
-    // in-flight slowA list never paints dbA (and never calls loadCollections).
-    const dbSelect = wrapper.get<HTMLSelectElement>(
-      "[data-testid='mongo-db-select']",
+    gates.get("fast")!.resolve(findResult([{ tag: "fast-doc" }]));
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-documents-table']").text()).toContain(
+      "fast-doc",
     );
-    expect(dbSelect.element.options.length).toBe(0);
-    expect(wrapper.get("[data-testid='mongo-collection-list']").text()).toBe("");
-    // The busy flag the dropped run left behind is cleared, not stuck:
-    // loadingDbs=false means the select's only disabled reason is the
-    // empty list, which the pgX early return guarantees.
-    expect(dbSelect.attributes("disabled")).toBeDefined();
-  });
 
-  it("a collections list in flight when the connection switches never paints", async () => {
-    const { wrapper, nav, gates } = await mountTwoConnections();
-    // slowA's databases resolve first — its collections list goes in
-    // flight under slowA.
-    const collResolvers: Array<(names: string[]) => void> = [];
-    vi.mocked(mongoListCollections).mockImplementation(
-      () =>
-        new Promise<string[]>((resolve) => {
-          collResolvers.push(resolve);
-        }),
+    // The straggler lands late — the generation drops it.
+    gates.get("slow")!.resolve(findResult([{ tag: "slow-doc" }]));
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-documents-table']").text()).toContain(
+      "fast-doc",
     );
-    gates.get("slowA")!.resolve(["dbA"]);
-    await flushPromises();
-    expect(mongoListCollections).toHaveBeenCalledWith("slowA", "dbA");
-
-    // Switch while the list is pending; fastB's own databases stay in
-    // flight, so collGen is NOT bumped — only the id check can drop the
-    // straggler.
-    nav.selectedConnectionId = "fastB";
-    await flushPromises();
-    collResolvers[0]!(["collA"]);
-    await flushPromises();
-    expect(wrapper.get("[data-testid='mongo-collection-list']").text()).toBe("");
-  });
-
-  it("a stale collection list never paints over the newer database", async () => {
-    const { wrapper, nav, gates } = await mountTwoConnections();
-    nav.selectedConnectionId = "fastB";
-    await flushPromises();
-    gates.get("fastB")!.resolve(["dbB", "admin"]);
-    await flushPromises();
-    expect(mongoListCollections).toHaveBeenCalledWith("fastB", "dbB");
-
-    // Two collection loads race: a database switch leaves the first list
-    // in flight, the refresh fires a second one, and the stale answer
-    // resolves last.
-    const lists: Array<(names: string[]) => void> = [];
-    vi.mocked(mongoListCollections).mockImplementation(
-      () =>
-        new Promise<string[]>((resolve) => {
-          lists.push(resolve);
-        }),
+    expect(wrapper.get("[data-testid='mongo-documents-table']").text()).not.toContain(
+      "slow-doc",
     );
-    const dbSelect = wrapper.get<HTMLSelectElement>(
-      "[data-testid='mongo-db-select']",
-    );
-    await dbSelect.setValue("admin");
-    await wrapper
-      .get("[data-testid='mongo-refresh-collections']")
-      .trigger("click");
-    await flushPromises();
-    expect(lists.length).toBe(2);
-    lists[1]!(["fresh"]);
-    await flushPromises();
-    lists[0]!(["stale"]);
-    await flushPromises();
-
-    const tree = wrapper.get("[data-testid='mongo-collection-list']").text();
-    expect(tree).toContain("fresh");
-    expect(tree).not.toContain("stale");
   });
 });
 
-describe("collection tree with counts (#2092)", () => {
-  it("shows the doc count per collection from collStats", async () => {
+describe("collection create + drop from the toolbar (#2092, #2624)", () => {
+  /* #2624 — the collection LIST moved to the sidebar tree; create/drop
+     stayed behind as toolbar actions on the selected collection. */
+  it("shows the selected collection in the header", async () => {
     const wrapper = await mountBrowser();
-    expect(mongoCollectionStats).toHaveBeenCalledWith("c1", "querya");
-    expect(wrapper.get("[data-testid='mongo-coll-count-types_showcase']").text()).toBe("7");
-    expect(wrapper.get("[data-testid='mongo-coll-count-users']").text()).toBe("100");
+    await openCollection(wrapper);
+    expect(wrapper.get("[data-testid='mongo-selected-coll']").text()).toBe(
+      "types_showcase",
+    );
   });
 
-  it("refreshes the collection list on demand", async () => {
+  it("creates a collection from the toolbar form", async () => {
     const wrapper = await mountBrowser();
-    expect(mongoListCollections).toHaveBeenCalledTimes(1);
-    await wrapper.get("[data-testid='mongo-refresh-collections']").trigger("click");
-    await flushPromises();
-    expect(mongoListCollections).toHaveBeenCalledTimes(2);
-  });
-
-  it("creates a collection from the tree's input row", async () => {
-    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    await wrapper
+      .get("[data-testid='mongo-new-collection-toggle']")
+      .trigger("click");
     await wrapper
       .get<HTMLInputElement>("[data-testid='mongo-new-collection']")
       .setValue("staging");
-    await wrapper.get("[data-testid='mongo-create-collection']").trigger("click");
+    await wrapper
+      .get("[data-testid='mongo-create-collection']")
+      .trigger("click");
     await flushPromises();
 
     expect(mongoCreateCollection).toHaveBeenCalledWith("c1", "querya", "staging");
-    // The create reloads the tree, so the new collection can appear.
-    expect(mongoListCollections).toHaveBeenCalledTimes(2);
+    // #2624 — the create closes the inline form: the draft is spent.
     expect(
-      wrapper.get<HTMLInputElement>("[data-testid='mongo-new-collection']").element.value,
-    ).toBe("");
+      wrapper.find("[data-testid='mongo-new-collection-form']").exists(),
+    ).toBe(false);
   });
 
-  it("drops a collection after the shared confirm", async () => {
+  it("drops the selected collection after the shared confirm", async () => {
     vi.useFakeTimers();
     const wrapper = await mountBrowser();
+    await openCollection(wrapper);
 
-    await wrapper.get("[data-testid='mongo-coll-drop-users']").trigger("click");
+    await wrapper
+      .get("[data-testid='mongo-drop-collection']")
+      .trigger("click");
     const confirm = wrapper.get("[data-testid='confirm-dialog']");
     expect(confirm.text()).toContain("Drop Collection");
-    expect(confirm.get("[data-testid='confirm-preview']").text()).toBe("db.users.drop()");
-    // The destructive button arms after the 3s hold.
+    expect(confirm.get("[data-testid='confirm-preview']").text()).toBe(
+      "db.types_showcase.drop()",
+    );
     vi.advanceTimersByTime(3000);
     await flushPromises();
     await confirm.get("[data-testid='confirm-accept']").trigger("click");
     await flushPromises();
 
-    expect(mongoDropCollection).toHaveBeenCalledWith("c1", "querya", "users");
-    expect(mongoListCollections).toHaveBeenCalledTimes(2);
+    expect(mongoDropCollection).toHaveBeenCalledWith(
+      "c1",
+      "querya",
+      "types_showcase",
+    );
     vi.useRealTimers();
   });
 });
