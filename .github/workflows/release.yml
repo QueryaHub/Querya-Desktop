@@ -649,8 +649,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tauri-manifests
+          # Newest published (non-draft, non-prerelease) Tauri release — the
+          # stable manifests, not an rc's.
           tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
-            --jq '[.[] | select(.tag_name | startswith("querya-tauri-v"))][0].tag_name // empty' || true)"
+            --jq '[.[] | select(.tag_name | startswith("querya-tauri-v")) | select(.draft == false and .prerelease == false)][0].tag_name // empty' || true)"
           if [ -z "$tag" ]; then
             echo "::warning::No querya-tauri-* release yet — the Tauri updater manifests stay unattached until the first Tauri release (the updater endpoint 404s, the stub tolerates it)."
             exit 0
