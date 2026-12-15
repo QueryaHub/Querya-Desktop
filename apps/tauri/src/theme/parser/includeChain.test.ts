@@ -174,6 +174,24 @@ describe("resolveThemeIncludes", () => {
     expect(read).not.toContain("/escape.json");
   });
 
+  /// #2471: a root-level theme file (no directory above it) roots the
+  /// chain at the cwd ("") — its own "./base.json" include must resolve,
+  /// not die on a boundary made of the file's own name.
+  it("a root-relative theme includes its same-directory base", async () => {
+    const result = await resolve(
+      {
+        "dark.json": doc({ name: "Dark", include: "./base.json" }),
+        "base.json": doc({ colors: { "editor.background": "#222222" } }),
+      },
+      "dark.json",
+      "",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const merged = JSON.parse(result.raw) as Record<string, Record<string, string>>;
+    expect(merged["colors"]["editor.background"]).toBe("#222222");
+  });
+
   it("an absolute include outside the themes root is refused too", async () => {
     const result = await resolve(
       {
