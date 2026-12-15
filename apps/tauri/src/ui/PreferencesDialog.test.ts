@@ -558,6 +558,44 @@ describe("PreferencesDialog theme picker (#2439)", () => {
       wrapper.find("[data-testid^='prefs-theme-row-']").exists(),
     ).toBe(false);
   });
+
+  /// #2468: "Reset appearance" fades the colors together with the theme
+  /// attribute — the palette mutation happens INSIDE the fade window
+  /// (the .q-theme-anim class + --q-theme-dur are set when clearSelection's
+  /// applyPalette runs), not before it.
+  it("reset appearance fades the colors, not just the theme attribute", async () => {
+    vi.mocked(themesList).mockResolvedValue({
+      themes: [entry("a")],
+      skipped: [],
+    });
+    vi.mocked(themesRead).mockResolvedValue(oneDarkRaw);
+    const wrapper = await themeDialog();
+    await wrapper.get("[data-testid='prefs-theme-row-a']").trigger("click");
+    await flushPromises();
+    expect(root.getAttribute("data-palette")).toBe("a");
+
+    const queryaTheme = await import("../theme/queryaTheme");
+    const origApplyPalette = queryaTheme.applyPalette;
+    const fadedAtPaletteCall: boolean[] = [];
+    const spy = vi
+      .spyOn(queryaTheme, "applyPalette")
+      .mockImplementation((id: string | null) => {
+        fadedAtPaletteCall.push(
+          root.classList.contains("q-theme-anim") &&
+            root.style.getPropertyValue("--q-theme-dur") === "320ms",
+        );
+        origApplyPalette(id);
+      });
+    await wrapper
+      .get("[data-testid='prefs-reset-appearance']")
+      .trigger("click");
+    spy.mockRestore();
+    // animateThemeChanges defaults on + full motion → a 320ms fade; the
+    // palette clear must run inside it.
+    expect(fadedAtPaletteCall.length).toBeGreaterThan(0);
+    expect(fadedAtPaletteCall.every(Boolean)).toBe(true);
+    expect(root.getAttribute("data-palette")).toBe(null);
+  });
 });
 
 describe("PreferencesDialog obscured gate (#2390)", () => {
