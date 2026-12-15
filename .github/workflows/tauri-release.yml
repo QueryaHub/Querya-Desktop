@@ -242,6 +242,24 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=querya-tauri-v$VERSION" >> "$GITHUB_OUTPUT"
 
+      # A SemVer pre-release part (`0.5.0-beta.1`) keeps a Tauri release off
+      # `latest`, so stable-channel `releases/latest` users are not offered an
+      # rc (parity: the Flutter release.yml "Release kind" step).
+      - name: Release kind
+        id: kind
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERSION" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "Pre-release: version $VERSION"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate the updater manifests (dual-ship option (a))
         shell: bash
         env:
@@ -285,7 +303,8 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: Querya (Tauri) ${{ steps.ver.outputs.version }}
           body_path: release-notes.md
-          make_latest: 'true'
+          prerelease: ${{ steps.kind.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.kind.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: |
             artifacts/*.AppImage
             artifacts/*.AppImage.tar.gz
