@@ -49,6 +49,17 @@ describe("booleanCellFor", () => {
     expect(booleanCellFor("can_edit", false)).toEqual(checkbox(false));
   });
 
+  it("is editable when the grid is editable (staging parity)", () => {
+    expect(
+      booleanCellFor("is_active", 1, true),
+    ).toEqual({
+      kind: GridCellKind.Boolean,
+      data: true,
+      readonly: false,
+      allowOverlay: false,
+    });
+  });
+
   it("returns null so non-boolean columns keep the raw text cell", () => {
     expect(booleanCellFor("users_count", 1)).toBeNull();
     expect(booleanCellFor("quantity", 0)).toBeNull();
