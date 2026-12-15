@@ -93,7 +93,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     data-testid="welcome-tour"
     @click.self="emit('close')"
   >
-    <div class="card" role="dialog" aria-modal="true" :aria-label="slide.title">
+    <div
+      class="card q-glass-card"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="slide.title"
+    >
       <header class="head">
         <p class="step">{{ index + 1 }} / {{ slides.length }}</p>
         <button type="button" class="x" aria-label="Close" @click="emit('close')">
@@ -141,8 +146,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .card {
   width: min(440px, 100%);
   border-radius: 14px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
+  /* Glass overlay (#2612 wave 2a): background/backdrop ride
+     `.q-glass-card`; the card keeps its own radius and border side. */
+  border: 1px solid var(--q-glass-border);
   padding: 18px 20px 16px;
 }
 
