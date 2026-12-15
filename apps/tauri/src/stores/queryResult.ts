@@ -498,6 +498,15 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     } | null = null;
     try {
       for (let i = 0; i < statements.length; i++) {
+        // #2036 security review: a cancel that landed on a catch-up
+        // statement (#2535 — the DML ran to completion) must still end the
+        // script HERE: the flag would otherwise relabel a later statement's
+        // genuine error as "Cancelled".
+        if (cancelRequested.value) {
+          error.value = "Cancelled";
+          status.setDone(error.value);
+          return;
+        }
         const stmt = statements[i];
         const text = stmt.sql.trim();
         let confirmed = !prefs.state.confirmDestructive;
@@ -607,6 +616,11 @@ export const useQueryResultStore = defineStore("queryResult", () => {
           cols: columns.value.length,
           durationMs: elapsed,
         });
+        // Security review (#2087 semantics): the re-runnable text is the
+        // SHOWN statement — Flutter's `lastExecutedSql` parity — not the
+        // whole script: a staged apply re-runs it, and a multi-statement
+        // text cannot be prepared by the PG driver.
+        lastRunSql = shown.sql;
         // #2087: stage the shown result — the target rides ITS statement,
         // not the last one.
         if (shown.columns.length > 0) {
