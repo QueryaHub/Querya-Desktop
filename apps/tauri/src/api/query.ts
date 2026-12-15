@@ -44,3 +44,10 @@ export async function dbExecuteQuery(
     onEvent: channel,
   });
 }
+
+/** #2036: cancels the connection's running UI query — the driver reacts
+ * (pg cancel key / mysql KILL QUERY / sqlite interrupt) and the stream
+ * ends; `false` when no stream is running for the connection. */
+export async function dbCancelQuery(id: string): Promise<boolean> {
+  return invoke<boolean>("db_cancel_query", { id });
+}

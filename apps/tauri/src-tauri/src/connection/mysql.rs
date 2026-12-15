@@ -8,6 +8,7 @@ use super::url_sanitize::strip_userinfo;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
 use sqlx::{MySql, Pool, Row};
 use std::str::FromStr;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -79,11 +80,13 @@ impl MysqlSession {
         sql: &str,
         limit: Option<usize>,
         timeout_secs: Option<u64>,
+        // #2036: the stream's cancel flag — the KILL QUERY watcher.
+        cancel: Option<Arc<AtomicBool>>,
         // #2267: the bound comes from the query-side hand-off future.
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         self.with_pool(|pool| {
-            super::mysql_query::execute_streaming(pool, sql, limit, timeout_secs, None, emit)
+            super::mysql_query::execute_streaming(pool, sql, limit, timeout_secs, cancel, None, emit)
         })
     }
 }

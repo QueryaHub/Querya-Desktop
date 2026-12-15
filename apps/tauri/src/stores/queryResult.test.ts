@@ -36,6 +36,7 @@ vi.mock("../api/query", () => ({
         });
       }),
   ),
+  dbCancelQuery: vi.fn(async (_id: string) => true),
 }));
 
 /* #2087: the grid-schema fixture — table → PKs (or "error" to reject).
@@ -93,6 +94,7 @@ vi.mock("../api/queryHistory", () => ({
 }));
 
 import { flushPromises } from "@vue/test-utils";
+import { dbCancelQuery } from "../api/query";
 import { useQueryResultStore } from "./queryResult";
 import { useConfirmStore } from "./confirm";
 import { useGridStagingStore } from "./gridStaging";
@@ -444,5 +446,49 @@ describe("disconnected row gate (#2462)", () => {
     expect(status.statusMessage).toContain("Disconnected");
     expect(streams).toHaveLength(0);
     TEST_ROW.connected = true;
+  });
+});
+
+describe("query cancellation (#2036)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    streams = [];
+    vi.mocked(dbCancelQuery).mockClear();
+  });
+
+  it("cancel() maps the driver's interruption error to Cancelled", async () => {
+    const query = useQueryResultStore();
+    const status = useShellStatusStore();
+
+    const p = query.run("SELECT heavy()");
+    expect(streams).toHaveLength(1);
+    query.cancel();
+    await flushPromises();
+    expect(vi.mocked(dbCancelQuery)).toHaveBeenCalledWith("c1");
+
+    // The driver surfaces the cancellation as its interruption error.
+    streams[0].reject(new Error("canceling statement due to user request"));
+    await p;
+
+    expect(query.error).toBe("Cancelled");
+    expect(status.statusMessage).toBe("Cancelled");
+    expect(query.running).toBe(false);
+  });
+
+  it("the cancel flag does not leak into the next run", async () => {
+    const query = useQueryResultStore();
+
+    const p1 = query.run("SELECT 1");
+    query.cancel();
+    streams[0].reject(new Error("cancelled"));
+    await p1;
+    expect(query.error).toBe("Cancelled");
+
+    // reset() inside the new run clears the flag — a genuine failure
+    // reports the driver's error again.
+    const p2 = query.run("SELECT 2");
+    streams[1].reject(new Error("boom"));
+    await p2;
+    expect(query.error).toBe("boom");
   });
 });
