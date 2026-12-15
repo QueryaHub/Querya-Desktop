@@ -316,12 +316,34 @@ mod tests {
     fn the_network_mode_decides_share_net() {
         let mut with = spec();
         with.network = true;
-        let (_, argv_with) = build_launch(Path::new("/bin/true"), &[], &with);
-        assert!(argv_with.contains(&"--share-net".to_owned()));
         let mut without = spec();
         without.network = false;
-        let (_, argv_without) = build_launch(Path::new("/bin/true"), &[], &without);
-        assert!(!argv_without.contains(&"--share-net".to_owned()));
+        // Each platform asserts through ITS OWN launch shape — the
+        // bindings are per-branch so no platform sees another's unused.
+        #[cfg(target_os = "linux")]
+        {
+            let (_, argv_with) = build_launch(Path::new("/bin/true"), &[], &with);
+            let (_, argv_without) = build_launch(Path::new("/bin/true"), &[], &without);
+            assert!(argv_with.contains(&"--share-net".to_owned()));
+            assert!(!argv_without.contains(&"--share-net".to_owned()));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // The network policy rides the seatbelt PROFILE, not argv.
+            let (launch_with, _) = build_launch(Path::new("/bin/true"), &[], &with);
+            let (launch_without, _) = build_launch(Path::new("/bin/true"), &[], &without);
+            assert_eq!(launch_with, PathBuf::from("sandbox-exec"));
+            assert_eq!(launch_without, launch_with);
+        }
+        #[cfg(windows)]
+        {
+            // Direct launch: argv is the plugin args alone; the
+            // unenforced-network note rides the session's ring (#2380).
+            let (launch_with, argv_with) = build_launch(Path::new("/bin/true"), &[], &with);
+            let (_, argv_without) = build_launch(Path::new("/bin/true"), &[], &without);
+            assert_eq!(launch_with, PathBuf::from("/bin/true"));
+            assert!(argv_with.is_empty() && argv_without.is_empty());
+        }
     }
 
     #[test]
