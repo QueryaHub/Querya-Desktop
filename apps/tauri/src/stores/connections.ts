@@ -14,7 +14,7 @@ import {
   profilesUpsert,
   type ConnectionProfile,
 } from "../api/connection";
-import { extDriverStart } from "../api/extensions";
+import { extDriverStart, extDriverStop } from "../api/extensions";
 import { profilesConnectMongo } from "../api/mongo";
 import { profilesConnectRedis } from "../api/redis";
 import {
@@ -85,6 +85,22 @@ export type LiveConnection =
       user?: string;
       /** Canonical TLS mode from the profile (#2020). */
       sslMode?: string | null;
+    })
+  /** Extension-driver connection (#2448): any catalog driver id + the
+   * manifest id that contributed it. `extensionId`'s presence is the
+   * union marker — narrowing goes through `"extensionId" in conn`,
+   * because the wide driver string keeps this variant in every literal
+   * comparison's branch otherwise. */
+  | (LiveConnectionBase & {
+      driver: string & {};
+      extensionId: string;
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      /** The persisted options bag (safeMode etc) — rides the round trip
+       * through toProfile like connectionString does (#2101). */
+      driverOptions?: string | null;
     });
 
 /**
@@ -93,7 +109,9 @@ export type LiveConnection =
  * instead of the union's per-variant fields.
  */
 export function connTargetText(conn: LiveConnection): string {
-  if (conn.driver === "sqlite") return conn.path;
+  // `"path" in conn` ⇔ the sqlite variant — a driver-literal comparison
+  // would keep the extension variant (wide driver string) in the branch.
+  if ("path" in conn) return conn.path;
   return `${conn.host}:${conn.port}/${conn.database}`;
 }
 
@@ -145,7 +163,7 @@ function fieldsName(
 
 function endpointLabel(conn: LiveConnection): string {
   if (conn.mock) return "Demo (offline)";
-  if (conn.driver === "sqlite") return conn.path ?? "";
+  if ("path" in conn) return conn.path;
   const host = conn.sshRemoteHost ?? conn.host ?? "localhost";
   const port =
     conn.sshRemotePort ??
@@ -184,6 +202,30 @@ async function openSshIfNeeded(
 }
 
 export function fromProfile(p: ConnectionProfile, connected = false): LiveConnection | null {
+  // #2448: the extension-driver variant — `extension_id` is the marker;
+  // the driver id is an arbitrary catalog string. Checked first: the
+  // built-in branches below would otherwise fall through to `null`.
+  if (p.extension_id) {
+    const host = p.host?.trim();
+    if (!host) return null;
+    return {
+      id: p.id,
+      driver: p.driver,
+      extensionId: p.extension_id,
+      name: p.name,
+      host,
+      port: p.port != null ? Number(p.port) : 0,
+      // The runtime's canonical fallbacks — the connect dialog writes
+      // these same defaults (#2395), so a persisted profile always has
+      // both; the fallback only guards hand-written rows.
+      database: p.database_name?.trim() || "default",
+      user: p.username?.trim() || "default",
+      folderId: p.folder_id ?? null,
+      connectionString: p.connection_string ?? null,
+      driverOptions: p.driver_options ?? null,
+      connected,
+    };
+  }
   if (p.driver === "sqlite") {
     const path = p.path?.trim();
     if (!path) return null;
@@ -285,6 +327,22 @@ export function toProfile(conn: LiveConnection): ConnectionProfile {
     // never open read-only (#2236).
     read_only: false,
   };
+  // #2448: the extension variant — driver id + options bag ride the round
+  // trip like connection_string does (#2101). Checked before the switch:
+  // the wide driver string would defeat its exhaustiveness.
+  if ("extensionId" in conn) {
+    return {
+      ...base,
+      driver: conn.driver,
+      host: conn.host,
+      port: conn.port,
+      username: conn.user,
+      database_name: conn.database,
+      extension_id: conn.extensionId,
+      driver_options: conn.driverOptions ?? null,
+      ssh_enabled: false,
+    };
+  }
   switch (conn.driver) {
     case "sqlite":
       return {
@@ -380,6 +438,15 @@ export const useConnectionsStore = defineStore("connections", () => {
     };
   }
 
+  /** #2448: the session a connect tail / teardown closes — a driver row's
+   * session lives in the DriverSessionManager (ext_driver_stop, which
+   * also evicts the tree cache), every other row's in the Connection
+   * Registry (db_disconnect would answer NotFound on a driver row). */
+  async function closeRowSession(conn: LiveConnection): Promise<void> {
+    if ("extensionId" in conn) await extDriverStop(conn.id);
+    else await dbDisconnect(conn.id);
+  }
+
   /** #2109 review: the connect tails' shared gate. Verdicts:
    * - "closed" — this run lost (deleted id, or a superseded select-
    *   driven run): its session+tunnel close, and on a same-id double
@@ -405,7 +472,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       // (#2109 review round 4, finding 4): remove() clears them too, but
       // an in-flight run seeds AFTER remove() executed.
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
-      await dbDisconnect(conn.id).catch(() => undefined);
+      await closeRowSession(conn).catch(() => undefined);
       sessionPasswords.delete(conn.id);
       sessionSshForms.delete(conn.id);
       return "closed";
@@ -428,7 +495,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       if (row?.sshTunnelId && row.sshTunnelId !== tunnelId) {
         await sshTunnelClose(row.sshTunnelId).catch(() => undefined);
       }
-      await dbDisconnect(conn.id).catch(() => undefined);
+      await closeRowSession(conn).catch(() => undefined);
       // Un-mark the row this run's dbDisconnect just emptied — the
       // winner's upsert may have re-marked it, and a "connected" row
       // over a closed session never reconnects (ensureConnected would
@@ -538,7 +605,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     // The row must not claim a session the close just ended — on a failed
     // re-connect ensureConnected would otherwise short-circuit on it.
     prev.connected = false;
-    await dbDisconnect(prev.id).catch(() => undefined);
+    // #2448: driver rows tear down through ext_driver_stop (closeRowSession).
+    await closeRowSession(prev).catch(() => undefined);
   }
 
   /** #2103: a blank password field means "the saved one" (Flutter
@@ -1109,7 +1177,15 @@ export const useConnectionsStore = defineStore("connections", () => {
       updated_at: now,
       read_only: false,
     };
+    // #2109 gate parity: capture the delete epoch BEFORE the awaits below
+    // — a remove() mid-flight must still trip the tail's gate. The
+    // dialog passes no initiating generation (a fresh row goes live even
+    // when a tree click bumped selectGen mid-connect).
+    const entry = connectEntryGates(opts.id);
     status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
+    // #2103 parity for the edit path: the live session belongs to the
+    // pre-edit config — close it so ext_driver_start respawns.
+    await closeStaleSession(opts.id);
     try {
       const saved = await profilesUpsert(profile);
       if (opts.password) {
@@ -1119,14 +1195,45 @@ export const useConnectionsStore = defineStore("connections", () => {
       try {
         await extDriverStart(saved.id);
       } catch (err) {
-        // A failed first connect leaves nothing behind: the profile row
+        // A failed FIRST connect leaves nothing behind: the profile row
         // and both keyring slots go with it (#2395 review — fail-open
         // partial persistence otherwise strands a profile with no
-        // session). profiles_delete clears both keyring slots.
-        await profilesDelete(saved.id).catch(() => undefined);
-        sessionPasswords.delete(saved.id);
+        // session). profiles_delete clears both keyring slots. An EDIT
+        // keeps its profile — the row was saved before this dialog, and
+        // a transient start failure must not delete it; the next
+        // ensureConnected retries the session under the new config.
+        if (opts.id == null) {
+          await profilesDelete(saved.id).catch(() => undefined);
+          sessionPasswords.delete(saved.id);
+        }
         throw err;
       }
+      // #2448: materialize the row — the sidebar/tree render the store,
+      // and a driver session has no ConnectionRegistry entry to appear
+      // through. The tail mirrors the built-in connect helpers: the gate
+      // closes this run's session when a deletion superseded it.
+      const conn: LiveConnection = {
+        id: saved.id,
+        driver: saved.driver,
+        extensionId: saved.extension_id ?? opts.extensionId,
+        name: saved.name,
+        host: saved.host ?? opts.host,
+        port: saved.port != null ? Number(saved.port) : opts.port,
+        database: saved.database_name ?? opts.database,
+        user: saved.username ?? opts.user,
+        folderId: saved.folder_id ?? opts.folderId ?? null,
+        connectionString: saved.connection_string ?? null,
+        driverOptions: saved.driver_options ?? null,
+        connected: true,
+      };
+      const gate = await connectTailGate(conn, null, entry);
+      if (gate === "closed") return saved;
+      upsert(conn);
+      if (gate === "upsert-only") return saved;
+      const nav = useShellNavStore();
+      nav.setExpanded(conn.id, true);
+      nav.selectConnection(conn.id);
+      status.setConnection(conn.name, endpointLabel(conn));
       status.setDone(`Connected · ${saved.name}`);
       return saved;
     } catch (err) {
@@ -1144,6 +1251,34 @@ export const useConnectionsStore = defineStore("connections", () => {
     // trip the tails' delete gate; the helpers' own capture would happen
     // after the bump and miss it (resurrecting the deleted row).
     const initiatingEpoch = deleteEpoch.get(id) ?? 0;
+    // #2448: the driver session runtime IS the session for extension
+    // drivers — ext_driver_start reuses a live session and respawns a dead
+    // one (the eviction #2375 made lazy is Rust-side), reading the keyring
+    // secret itself. No registry session, no tunnel, no SSH form.
+    if ("extensionId" in conn) {
+      const status = useShellStatusStore();
+      status.setBusy(`Connecting ${conn.name}…`);
+      // The re-auth dialog's fresh secret lands in the session cache and
+      // the built-in helpers ride it into profiles_connect (Rust writes
+      // the keyring there). ext_driver_start reads the keyring via
+      // driver_inputs — push the cached secret first or a db-reauth
+      // dead-ends against the old one.
+      const cachedSecret = sessionPasswords.get(conn.id);
+      if (cachedSecret != null) {
+        await profilesSetPassword(conn.id, cachedSecret);
+      }
+      await extDriverStart(conn.id);
+      // The row can be removed DURING the start await — a detached row
+      // must not claim a live session; close it and let select()'s
+      // tombstone see the vanish (the built-in tails gate the same
+      // deletion, #2109).
+      if (!byId.has(id) || (deleteEpoch.get(id) ?? 0) !== initiatingEpoch) {
+        await closeRowSession(conn).catch(() => undefined);
+        return null;
+      }
+      conn.connected = true;
+      return conn;
+    }
     if (conn.driver === "sqlite") {
       return connectSqlite(conn.path ?? "", {
         name: conn.name,
@@ -1227,7 +1362,10 @@ export const useConnectionsStore = defineStore("connections", () => {
     const conn = byId.get(id);
     let failed = false;
     try {
-      if (conn && !conn.mock && conn.connected) await dbDisconnect(id);
+      // #2448: driver rows tear down through ext_driver_stop.
+      if (conn && !conn.mock && conn.connected) {
+        await closeRowSession(conn);
+      }
     } catch (err) {
       // #2129: the finally below still cleans the UI; say why it failed —
       // and keep the error visible instead of overwriting it below.
@@ -1264,7 +1402,8 @@ export const useConnectionsStore = defineStore("connections", () => {
       try {
         if (conn.connected) {
           try {
-            await dbDisconnect(id);
+            // #2448: driver rows tear down through ext_driver_stop.
+            await closeRowSession(conn);
           } catch {
             /* already closed */
           }
