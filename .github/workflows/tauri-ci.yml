@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  packages: read # GHCR's mirror-mysql pull (docker/login-action)
 
 concurrency:
   group: tauri-ci-${{ github.workflow }}-${{ github.ref }}
