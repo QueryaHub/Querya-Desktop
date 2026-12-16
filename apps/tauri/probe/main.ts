@@ -16,6 +16,7 @@ import { glassSettings } from "@bitoflab/liquid-glass-core";
 import { createDogfoodBackend } from "./dogfoodBackend";
 import { useConnectionsStore } from "../src/stores/connections";
 import { useObjectTreeStore } from "../src/stores/objectTree";
+import { useQueryResultStore } from "../src/stores/queryResult";
 import { useShellNavStore } from "../src/stores/shellNav";
 
 /* ------------------------------------------------------------------ */
@@ -426,7 +427,36 @@ const probe = {
   chartOff(): void {
     document.getElementById("probe-chart")?.remove();
   },
-  stores: { connections, tree, nav },
+  /** #2705 — stream `batches`×`size` rows through queryResult with the
+   * grid open (ConnectionHome → sql tab), so the frame recorder watches
+   * the displayRows/Glide repaint path the front-allocation audit (#1)
+   * changed. Yields between batches like the real stream does. */
+  async streamGrid(batches: number, size: number): Promise<number> {
+    const query = useQueryResultStore();
+    const conn = connections.items[0];
+    if (conn != null) nav.selectConnection(conn.id);
+    nav.homeTab = "sql";
+    query.feedEvent({
+      type: "columns",
+      names: Array.from({ length: 8 }, (_, i) => `c${i}`),
+    });
+    await settle();
+    let offset = 0;
+    for (let b = 0; b < batches; b++) {
+      const rows = Array.from({ length: size }, (_, i) =>
+        Array.from({ length: 8 }, (_, c) =>
+          c === 0 ? null : `${offset + i}:${c}`,
+        ),
+      );
+      query.feedEvent({ type: "rows", rows, offset });
+      offset += size;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await settle();
+    return offset;
+  },
+
+  stores: { connections, tree, nav, query: useQueryResultStore() },
   bootMs: () => bootTs,
 };
 

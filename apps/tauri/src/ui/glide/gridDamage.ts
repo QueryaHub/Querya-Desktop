@@ -13,16 +13,18 @@
 /**
  * Cells to damage when the row buffer swaps from `prev` to `next`.
  * `null` prev (first paint, nothing to diff) damages the whole grid.
- * Returns `[col, row]` tuples in row-major order.
+ * Returns Glide `updateCells` payloads ({cell: [col, row]}) in row-major
+ * order — #2705: the intermediate `[col, row]` tuple pass used to make a
+ * full-grid repaint allocate 3 objects per cell; this shape costs 2.
  */
 export function damagedCells(
   prev: readonly (readonly unknown[])[] | null,
   next: readonly (readonly unknown[])[],
   columns: number,
-): [number, number][] {
-  const cells: [number, number][] = [];
+): { cell: [number, number] }[] {
+  const cells: { cell: [number, number] }[] = [];
   const damageRow = (r: number) => {
-    for (let c = 0; c < columns; c++) cells.push([c, r]);
+    for (let c = 0; c < columns; c++) cells.push({ cell: [c, r] });
   };
   if (prev === null) {
     for (let r = 0; r < next.length; r++) damageRow(r);

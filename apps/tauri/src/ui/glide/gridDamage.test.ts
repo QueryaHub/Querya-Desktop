@@ -10,12 +10,12 @@ describe("damagedCells", () => {
   it("damages the whole grid when there is no previous buffer", () => {
     const cells = damagedCells(null, [row("a"), row("b")], 3);
     expect(cells).toEqual([
-      [0, 0],
-      [1, 0],
-      [2, 0],
-      [0, 1],
-      [1, 1],
-      [2, 1],
+      { cell: [0, 0] },
+      { cell: [1, 0] },
+      { cell: [2, 0] },
+      { cell: [0, 1] },
+      { cell: [1, 1] },
+      { cell: [2, 1] },
     ]);
   });
 
@@ -26,8 +26,8 @@ describe("damagedCells", () => {
     const next = [a, row("B-edited"), c]; // replace the edited row only
     const cells = damagedCells(prev, next, 2);
     expect(cells).toEqual([
-      [0, 1],
-      [1, 1],
+      { cell: [0, 1] },
+      { cell: [1, 1] },
     ]);
   });
 
@@ -41,8 +41,8 @@ describe("damagedCells", () => {
     const next = [...prev, row("c")];
     const cells = damagedCells(prev, next, 2);
     expect(cells).toEqual([
-      [0, 2],
-      [1, 2],
+      { cell: [0, 2] },
+      { cell: [1, 2] },
     ]);
   });
 
@@ -52,7 +52,7 @@ describe("damagedCells", () => {
     const cells = damagedCells(prev, next, 2);
     // Every row from the insert point mismatches by identity.
     expect(cells.length).toBe(6);
-    expect(new Set(cells.map(([, r]) => r))).toEqual(new Set([0, 1, 2]));
+    expect(new Set(cells.map((x) => x.cell[1]))).toEqual(new Set([0, 1, 2]));
   });
 
   it("bounds damage by the new length on a removal", () => {
@@ -61,8 +61,8 @@ describe("damagedCells", () => {
     const cells = damagedCells(prev, next, 2);
     // Row 1 of the new buffer is prev[2] (shifted) — damaged; row 0 kept.
     expect(cells).toEqual([
-      [0, 1],
-      [1, 1],
+      { cell: [0, 1] },
+      { cell: [1, 1] },
     ]);
   });
 });

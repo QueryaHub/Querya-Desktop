@@ -53,11 +53,43 @@ function provenEmpty(node: TreeUiNode): boolean {
 }
 
 /** The kids that survive the empty-group filter — one predicate for the
- * mount cap and for the empty-hint rule below. */
+ * mount cap and for the empty-hint rule below.
+ * #2705: the filtered array is memoised on the children identity PLUS a
+ * signature of every kid's proven-empty state — the template calls this
+ * 2-3× per expanded row per re-render (v-else-if condition, showsEmptyHint,
+ * the nested component's :nodes), and a kid loading empty later must still
+ * invalidate the cache (the items array identity alone would not). The
+ * signature pass allocates nothing; only a real state change re-filters. */
+const NO_KIDS: TreeUiNode[] = [];
+const kidsCache = new WeakMap<TreeUiNode[], TreeUiNode[]>();
+
 function visibleKids(node: TreeUiNode): TreeUiNode[] {
-  return node.children.s === "loaded"
-    ? node.children.items.filter((c) => !provenEmpty(c))
-    : [];
+  const kids = node.children;
+  if (kids.s !== "loaded") return NO_KIDS;
+  const items = kids.items;
+  let count = 0;
+  for (const c of items) if (!provenEmpty(c)) count++;
+  const hit = kidsCache.get(items);
+  if (hit != null && hit.length === count) {
+    // Verify order-preserving membership — a kid whose OWN children
+    // loaded (proving it empty) swaps items without changing identity,
+    // so the cached array must be checked, not trusted. No allocation.
+    let i = 0;
+    let stale = false;
+    for (const c of items) {
+      if (provenEmpty(c)) continue;
+      if (hit[i++] !== c) {
+        stale = true;
+        break;
+      }
+    }
+    if (!stale) return hit;
+  }
+  const visible: TreeUiNode[] = new Array(count);
+  let i = 0;
+  for (const c of items) if (!provenEmpty(c)) visible[i++] = c;
+  kidsCache.set(items, visible);
+  return visible;
 }
 
 function showsEmptyHint(node: TreeUiNode): boolean {
@@ -146,14 +178,21 @@ function isDatabaseRow(node: TreeUiNode): boolean {
  * Flutter differs per kind). #2109 review: the tool rows and the
  * "Schemas (N)" group row take the muted group chrome too
  * (connections_panel_pg_tree.dart:239-268, 313-330). */
+/* #2705: shared frozen class arrays — the old literals allocated a fresh
+   array per row per render for the same three shapes. */
+const GROUP_CLASSES: string[] = ["group"];
+const DB_ROW_CLASSES: string[] = ["db-row"];
+const SCHEMA_ROW_CLASSES: string[] = ["schema-row"];
+const PLAIN_CLASSES: string[] = [];
+
 function nodeMainClasses(node: TreeUiNode): string[] {
   if (node.kind === "folder" || node.kind === "schemas" || isToolRow(node)) {
-    return ["group"];
+    return GROUP_CLASSES;
   }
   if (node.kind === "schema" || node.kind === "database") {
-    return isDatabaseRow(node) ? ["db-row"] : ["schema-row"];
+    return isDatabaseRow(node) ? DB_ROW_CLASSES : SCHEMA_ROW_CLASSES;
   }
-  return [];
+  return PLAIN_CLASSES;
 }
 
 /** The glyph carries the kind — Flutter rows never paint a kind tag. */
