@@ -63,6 +63,35 @@ const HEADER_CHAR_PX = 8.0;
 const NAME_CHAR_PX = 7.0;
 const TYPE_CHAR_PX = 6.3;
 
+/** #2704 m5: display width of one character in glyphs — CJK / fullwidth /
+ * emoji count as TWO (the px estimates above are Latin widths; they
+ * render at ~2× on those scripts). Surrogate-safe: iterates code points,
+ * so a lone surrogate is never sliced in half. */
+export function glyphWidth(ch: string): number {
+  const cp = ch.codePointAt(0)!;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1f9ff)
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+/** m5: the width of `s` in glyph units (sum of glyphWidth over its code
+ * points) — shared by the card sizing and the export's fit(). */
+export function glyphUnits(s: string): number {
+  let units = 0;
+  for (const ch of s) units += glyphWidth(ch);
+  return units;
+}
+
 /** Short markers after the type — ErdColumn.badges (erd_model.dart:48-53). */
 export function columnBadges(c: ErdColumn): string[] {
   return [
@@ -105,17 +134,18 @@ export function columnTip(c: ErdColumn): string {
  * erd_layout.dart:43-58 — #1276). */
 export function widthOf(table: ErdTable): number {
   // Padding 10 + icon 14 + gap 6, name, gap 6, column count, padding 10.
+  // m5: glyph units, not code units — a CJK name needs the double width.
   let w =
     46 +
-    table.name.length * HEADER_CHAR_PX +
+    glyphUnits(table.name) * HEADER_CHAR_PX +
     String(table.columns.length).length * TYPE_CHAR_PX;
   for (const c of table.columns) {
     const type = c.isNullable ? `${c.dataType}?` : c.dataType;
     // Padding 10 + marker slot 26, name, gap 8, type, padding 10.
     const row =
       54 +
-      c.name.length * NAME_CHAR_PX +
-      type.length * TYPE_CHAR_PX +
+      glyphUnits(c.name) * NAME_CHAR_PX +
+      glyphUnits(type) * TYPE_CHAR_PX +
       columnBadges(c).length * 18;
     if (row > w) w = row;
   }

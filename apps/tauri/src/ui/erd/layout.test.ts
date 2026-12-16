@@ -90,6 +90,23 @@ describe("schemaToFlow", () => {
     expect(widthOf(fixture.tables[0]!)).toBe(160);
   });
 
+  // #2704 m5: a CJK name is ~2× the width of the same-length Latin one.
+  it("sizes CJK cards by glyph width, not code units (#2704 m5)", () => {
+    const latin = {
+      name: "aaaaaaaa",
+      columns: [
+        { name: "id", dataType: "INT", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+      ],
+    };
+    const cjk = {
+      name: "表表表表表表表表",
+      columns: [
+        { name: "id", dataType: "INT", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+      ],
+    };
+    expect(widthOf(cjk)).toBeGreaterThan(widthOf(latin));
+  });
+
   it("assigns one palette slot per schema (erdSchemaSlot)", () => {
     expect(headerSlotFor("users")).toBeNull();
     const a = headerSlotFor("sales.orders");
