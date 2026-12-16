@@ -3,17 +3,22 @@
 //! hand-written PDF (plan fit + byte layout).
 import { describe, expect, it } from "vitest";
 import type { ErdSchema } from "../../api/connection";
+import { chartPalette } from "../../charts/toEchartsOption";
+import { HEADER_SLOTS, erdSchemaSlot } from "./erdModel";
 import type { ErdGroupDoc, ErdNoteDoc } from "./erdModel";
 import {
   PDF_A4,
   PDF_A3,
   buildJpegPdf,
+  dbmlHeaderColors,
+  headerFills,
   jpegBytesFromDataUrl,
   mixColor,
   pdfPagePlanFit,
   toDbml,
   toMermaid,
   toSvg,
+  type ErdSvgColors,
 } from "./erdExport";
 
 const fixture: ErdSchema = {
@@ -197,7 +202,13 @@ describe("toDbml", () => {
         { fromTable: "sales.orders", fromColumn: "id", toTable: "sales.users", toColumn: "id", oneToOne: true },
       ],
     });
-    expect(out).toContain('Table "sales"."orders" {');
+    // A schema-qualified table keeps its schema slot's headercolor even
+    // with no picked map (#2703 — the on-screen tint).
+    const slotColor =
+      chartPalette()[
+        HEADER_SLOTS.indexOf(erdSchemaSlot("sales"))
+      ];
+    expect(out).toContain(`Table "sales"."orders" [headercolor: ${slotColor}] {`);
     expect(out).toContain('"at" "timestamp with time zone"');
     expect(out).toContain('Ref: "sales"."orders"."id" - "sales"."users"."id"');
   });
@@ -375,6 +386,55 @@ describe("toSvg", () => {
     );
     // The bounds include the note: its bottom (1000) + the 24px margin.
     expect(svg).toContain("1048.0");
+  });
+});
+
+describe("picked header colors (#2703)", () => {
+  const colors: ErdSvgColors = {
+    background: "#f6f6f6",
+    card: "#ffffff",
+    border: "#e4e4e7",
+    text: "#0f172a",
+    muted: "#5d6b82",
+    primaryKey: "#2662d9",
+    foreignKey: "#2eb88a",
+  };
+
+  it("dbmlHeaderColors resolves the picked slot, skipping untinted tables", () => {
+    const palette = chartPalette();
+    expect(dbmlHeaderColors(fixture, { orders: "type3" })).toEqual({
+      orders: palette[2],
+    });
+    // Without a picked map the fixture's dotless tables stay untinted.
+    expect(dbmlHeaderColors(fixture)).toEqual({});
+  });
+
+  it("headerFills blends the picked slot over the card", () => {
+    const palette = chartPalette();
+    const fills = headerFills(fixture, colors, { orders: "type2" });
+    expect(fills.orders).toBe(mixColor(palette[1]!, colors.card, 0.1));
+    // The accent fallback only for tables no picked map colors.
+    expect(fills.users).toBe(mixColor("#0e7490", colors.card, 0.1));
+  });
+
+  it("toDbml carries headerColorsPicked as headercolor settings", () => {
+    const palette = chartPalette();
+    const out = toDbml(fixture, { headerColorsPicked: { orders: "type3" } });
+    expect(out).toContain(`Table "orders" [headercolor: ${palette[2]}] {`);
+    expect(out).toContain('Table "users" {');
+  });
+
+  it("toSvg tints the picked card's header with the picked slot", () => {
+    const palette = chartPalette();
+    const out = toSvg(fixture, {
+      positions: POSITIONS,
+      colors,
+      headerColorsPicked: { orders: "type3" },
+    });
+    expect(out).toContain(mixColor(palette[2]!, colors.card, 0.1));
+    // An unthreaded export (no picked map) never contains that tint.
+    const plain = toSvg(fixture, { positions: POSITIONS, colors });
+    expect(plain).not.toContain(mixColor(palette[2]!, colors.card, 0.1));
   });
 });
 
