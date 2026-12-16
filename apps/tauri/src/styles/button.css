@@ -1,0 +1,266 @@
+/**
+ * QueryaButton — one control, four variants, three sizes (Flutter ui-kit).
+ * Prefer <QueryaButton> / class="q-btn q-btn--*" over local .btn copies.
+ */
+
+:root {
+  --q-btn-radius: var(--q-radius-control);
+  --q-btn-h-sm: var(--q-control-h-sm);
+  --q-btn-h-md: var(--q-control-h-md);
+  --q-btn-h-lg: var(--q-control-h-lg);
+  --q-btn-pad-sm: 8px;
+  --q-btn-pad-md: 12px;
+  --q-btn-pad-lg: 16px;
+  --q-btn-font-sm: 12px;
+  --q-btn-font-md: 13px;
+  --q-btn-font-lg: 14px;
+}
+
+a.q-btn {
+  text-decoration: none;
+}
+
+.q-btn {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--q-btn-h-md);
+  padding: 0 var(--q-btn-pad-md);
+  border-radius: var(--q-btn-radius);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--q-foreground);
+  font: inherit;
+  font-size: var(--q-btn-font-md);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  cursor: pointer;
+  user-select: none;
+  /* Motion tokens, not literals — Motion=Off must zero the hover
+     transitions like it does for glass.css and the App zoom (#2147).
+     Flutter animates with motionDuration(fast) + motionCurve(enter),
+     i.e. easeOutCubic, not the symmetric ease (querya_button.dart). */
+  transition:
+    background-color var(--q-motion-fast) var(--q-motion-ease-enter),
+    border-color var(--q-motion-fast) var(--q-motion-ease-enter),
+    color var(--q-motion-fast) var(--q-motion-ease-enter);
+}
+
+.q-btn:focus-visible {
+  /* Flutter draws the focus ring as a 2px foregroundDecoration border on the
+     container itself — inset over the edge, not an outer halo
+     (querya_button.dart). */
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
+}
+
+.q-btn:disabled,
+.q-btn[aria-disabled="true"] {
+  /* Flutter: Opacity(0.5) on the outlined / ghost variants only. */
+  opacity: 0.5;
+  cursor: default;
+  /* C100: pointer-events:none swallowed the native title tooltip — the
+     one explanation a dead button has. The disabled attribute still
+     blocks clicks and every hover rule is :not(:disabled). */
+}
+
+/* A disabled filled button is a quiet grey chip, not a faded accent —
+   Flutter swaps to mutedForeground-on-muted (querya_button.dart). */
+.q-btn--primary:disabled,
+.q-btn--primary[aria-disabled="true"],
+.q-btn--destructive:disabled,
+.q-btn--destructive[aria-disabled="true"] {
+  opacity: 1;
+  background: var(--q-muted);
+  border-color: transparent;
+  color: var(--q-muted-foreground);
+}
+
+/* Sizes — Flutter QueryaControlSize */
+.q-btn--sm {
+  height: var(--q-btn-h-sm);
+  padding: 0 var(--q-btn-pad-sm);
+  font-size: var(--q-btn-font-sm);
+  gap: 6px;
+}
+
+.q-btn--md {
+  height: var(--q-btn-h-md);
+  padding: 0 var(--q-btn-pad-md);
+  font-size: var(--q-btn-font-md);
+}
+
+.q-btn--lg {
+  height: var(--q-btn-h-lg);
+  padding: 0 var(--q-btn-pad-lg);
+  font-size: var(--q-btn-font-lg);
+  gap: 8px;
+}
+
+/* primary — filled accent */
+.q-btn--primary {
+  background: var(--q-primary);
+  border-color: transparent;
+  color: var(--q-primary-foreground);
+  font-weight: 500;
+}
+
+/* Flutter blends the label colour over the fill: hover @0.12, pressed
+   @0.22 — alphaBlend(foreground@tint, base) (querya_button.dart). */
+.q-btn--primary:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--q-primary-foreground) 12%,
+    var(--q-primary)
+  );
+}
+
+.q-btn--primary:active:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--q-primary-foreground) 22%,
+    var(--q-primary)
+  );
+}
+
+/* secondary — glass neutral (#2660): frost fill (--q-glass-bg) + the
+   hairline step (#2635) + the highlight edge (#2629) — the same material
+   language as the dialog card, so kit buttons stop reading flat next to
+   glass surfaces. Hover steps up to --q-glass-bg-strong; the fills are
+   translucent, so the frost reads through on both themes. */
+.q-btn--secondary {
+  background: var(--q-glass-bg);
+  border-color: var(--q-border-hairline);
+  box-shadow: var(--q-vibrancy-edge);
+  color: var(--q-foreground);
+}
+
+.q-btn--secondary:hover:not(:disabled):not(.q-btn--active) {
+  background: var(--q-glass-bg-strong);
+}
+
+.q-btn--secondary:active:not(:disabled):not(.q-btn--active) {
+  background: color-mix(
+    in srgb,
+    var(--q-foreground) 10%,
+    var(--q-glass-bg-strong)
+  );
+}
+
+.q-btn--secondary.q-btn--tone-destructive {
+  border-color: color-mix(in srgb, var(--q-destructive) 60%, transparent);
+  color: var(--q-destructive);
+}
+
+.q-btn--secondary.q-btn--tone-destructive:hover:not(:disabled):not(
+  .q-btn--active
+) {
+  background: color-mix(in srgb, var(--q-destructive) 8%, transparent);
+}
+
+.q-btn--secondary.q-btn--tone-destructive:active:not(:disabled):not(
+  .q-btn--active
+) {
+  background: color-mix(in srgb, var(--q-destructive) 16%, transparent);
+}
+
+/* ghost — no fill, no outline (Cancel / Back / tertiary) */
+.q-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--q-foreground);
+  font-weight: 500;
+}
+
+.q-btn--ghost:hover:not(:disabled):not(.q-btn--active) {
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+}
+
+.q-btn--ghost:active:not(:disabled):not(.q-btn--active) {
+  background: color-mix(in srgb, var(--q-foreground) 16%, transparent);
+}
+
+.q-btn--ghost.q-btn--tone-destructive {
+  color: var(--q-destructive);
+}
+
+.q-btn--ghost.q-btn--tone-destructive:hover:not(:disabled):not(.q-btn--active) {
+  background: color-mix(in srgb, var(--q-destructive) 8%, transparent);
+}
+
+.q-btn--ghost.q-btn--tone-destructive:active:not(:disabled):not(
+  .q-btn--active
+) {
+  background: color-mix(in srgb, var(--q-destructive) 16%, transparent);
+}
+
+/* destructive — filled red */
+.q-btn--destructive {
+  background: var(--q-destructive);
+  border-color: transparent;
+  color: var(--q-destructive-foreground);
+  font-weight: 500;
+}
+
+.q-btn--destructive:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--q-destructive-foreground) 12%,
+    var(--q-destructive)
+  );
+}
+
+.q-btn--destructive:active:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--q-destructive-foreground) 22%,
+    var(--q-destructive)
+  );
+}
+
+/* icon-only square */
+.q-btn--icon {
+  width: var(--q-btn-h-md);
+  padding: 0;
+}
+
+.q-btn--icon.q-btn--sm {
+  width: var(--q-btn-h-sm);
+}
+
+.q-btn--icon.q-btn--lg {
+  width: var(--q-btn-h-lg);
+}
+
+/* Toggled-on (Flutter isActive): tone colour @0.14, @0.22 while pressed —
+   the active branch ignores hover, so the hover tints above opt out of
+   active buttons (querya_button.dart). */
+.q-btn--active:not(.q-btn--primary):not(.q-btn--destructive) {
+  background: color-mix(in srgb, var(--q-primary) 14%, transparent);
+  color: var(--q-primary);
+}
+
+.q-btn--active:not(.q-btn--primary):not(.q-btn--destructive):active:not(
+  :disabled
+) {
+  background: color-mix(in srgb, var(--q-primary) 22%, transparent);
+}
+
+.q-btn--active.q-btn--tone-destructive:not(
+  .q-btn--primary
+):not(.q-btn--destructive) {
+  background: color-mix(in srgb, var(--q-destructive) 14%, transparent);
+  color: var(--q-destructive);
+}
+
+.q-btn--active.q-btn--tone-destructive:not(.q-btn--primary):not(
+  .q-btn--destructive
+):active:not(:disabled) {
+  background: color-mix(in srgb, var(--q-destructive) 22%, transparent);
+}

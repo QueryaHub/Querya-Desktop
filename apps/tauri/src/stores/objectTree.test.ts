@@ -1,0 +1,306 @@
+//! #2624 — the universal root tree: the NoSQL drivers' flat wire rows
+//! become the SAME tree shape the SQL trees render (folders over leaves,
+//! driver metadata as badges), and the redis toolbar's pattern / mode /
+//! delimiter edits re-shape the cached rows instead of rescanning.
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SqlObjectNode } from "../api/connection";
+import { dbListChildren } from "../api/connection";
+import { sshTunnelList } from "../api/sshTunnel";
+import { useConnectionsStore } from "./connections";
+import { globToRegExp, useObjectTreeStore } from "./objectTree";
+import { useRedisDbStore } from "./redisDb";
+
+vi.mock("../api/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/connection")>()),
+  dbListChildren: vi.fn(),
+}));
+
+vi.mock("../api/sshTunnel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/sshTunnel")>()),
+  sshTunnelList: vi.fn(),
+}));
+
+let pinia: ReturnType<typeof createPinia>;
+
+function seed(driver: "redis" | "mongo"): void {
+  const conns = useConnectionsStore();
+  conns.byId.set("c1", {
+    id: "c1",
+    name: `local ${driver}`,
+    driver,
+    host: "127.0.0.1",
+    port: driver === "redis" ? 6379 : 27017,
+    database: "0",
+    connected: true,
+  } as never);
+  vi.mocked(sshTunnelList).mockResolvedValue([]);
+}
+
+function node(
+  id: string,
+  name: string,
+  kind: SqlObjectNode["kind"],
+  extra: Partial<SqlObjectNode> = {},
+): SqlObjectNode {
+  return { id, name, kind, expandable: false, ...extra };
+}
+
+const REDIS_DB = node("redis:db:0", "db0", "database", {
+  expandable: true,
+  badge: "5 keys",
+});
+const REDIS_KEYS: SqlObjectNode[] = [
+  node("redis:db:0:key:user:100:profile", "user:100:profile", "key", {
+    badge: "string",
+  }),
+  node("redis:db:0:key:user:100:email", "user:100:email", "key", {
+    badge: "hash",
+  }),
+  node("redis:db:0:key:session:abc", "session:abc", "key", {
+    badge: "string",
+  }),
+  node("redis:db:0:key:plain", "plain", "key", { badge: "string" }),
+];
+
+beforeEach(() => {
+  pinia = createPinia();
+  setActivePinia(pinia);
+  vi.mocked(dbListChildren).mockReset();
+  vi.mocked(dbListChildren).mockImplementation(
+    (_id: string, parent?: string | null) =>
+      Promise.resolve(parent === null ? [REDIS_DB] : REDIS_KEYS),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("redis key-tree shaping (#2624)", () => {
+  it("flat mode renders the driver rows as leaves with the type badge", async () => {
+    seed("redis");
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    expect(db.kind).toBe("database");
+    expect(db.badge).toBe("5 keys");
+
+    await tree.expandNode("c1", db);
+    const items = db.children.s === "loaded" ? db.children.items : [];
+    expect(items.map((n) => n.kind)).toEqual(["key", "key", "key", "key"]);
+    expect(items.map((n) => n.name)).toEqual([
+      "user:100:profile",
+      "user:100:email",
+      "session:abc",
+      "plain",
+    ]);
+    expect(items[0]!.badge).toBe("string");
+    expect(items[1]!.badge).toBe("hash");
+  });
+
+  it("tree mode splits on the delimiter and counts each subtree", async () => {
+    seed("redis");
+    useRedisDbStore().setMode("c1", "tree");
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    await tree.expandNode("c1", db);
+
+    const items = db.children.s === "loaded" ? db.children.items : [];
+    const folders = items.filter((n) => n.kind === "folder");
+    // The engine sorts folders case-insensitively: session < user.
+    expect(folders.map((n) => n.name)).toEqual(["session", "user"]);
+    // The count is the subtree total, pluralised like the old center list.
+    expect(folders[0]!.badge).toBe("1 key");
+    expect(folders[1]!.badge).toBe("2 keys");
+    // Expanding a folder reveals its subtree (children ride preloaded):
+    // user → the 100 folder → the two leaf keys.
+    const user = folders[1]!;
+    await tree.expandNode("c1", user);
+    const userKids = user.children.s === "loaded" ? user.children.items : [];
+    expect(userKids.map((n) => [n.kind, n.name])).toEqual([
+      ["folder", "100"],
+    ]);
+    const hundred = userKids[0]!;
+    await tree.expandNode("c1", hundred);
+    const kids =
+      hundred.children.s === "loaded" ? hundred.children.items : [];
+    // Leaves sort case-insensitively inside the folder.
+    expect(kids.map((n) => n.name)).toEqual(["user:100:email", "user:100:profile"]);
+  });
+
+  it("the MATCH pattern filters the leaves before shaping", async () => {
+    seed("redis");
+    useRedisDbStore().setPattern("c1", "session:*");
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    await tree.expandNode("c1", db);
+    const items = db.children.s === "loaded" ? db.children.items : [];
+    expect(items.map((n) => n.name)).toEqual(["session:abc"]);
+  });
+
+  it("a toolbar edit re-shapes the cached rows without a rescan", async () => {
+    seed("redis");
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    await tree.expandNode("c1", db);
+    const scans = vi.mocked(dbListChildren).mock.calls.length;
+
+    useRedisDbStore().setMode("c1", "tree");
+    tree.reshapeRedis("c1");
+    const items = db.children.s === "loaded" ? db.children.items : [];
+    expect(items.some((n) => n.kind === "folder")).toBe(true);
+    expect(vi.mocked(dbListChildren).mock.calls.length).toBe(scans);
+  });
+});
+
+describe("mongo collections ride the universal tree (#2624)", () => {
+  it("collection rows keep the driver's doc-count badge", async () => {
+    seed("mongo");
+    vi.mocked(dbListChildren).mockImplementation(
+      (_id: string, parent?: string | null) =>
+        Promise.resolve(
+          parent === null
+            ? [node("mongo:db:querya", "querya", "database", { expandable: true })]
+            : [
+                node("mongo:db:querya:coll:users", "users", "collection", {
+                  schema: "querya",
+                  badge: "100",
+                }),
+              ],
+        ),
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    await tree.expandNode("c1", db);
+    const items = db.children.s === "loaded" ? db.children.items : [];
+    expect(items[0]!.kind).toBe("collection");
+    expect(items[0]!.badge).toBe("100");
+  });
+});
+describe("globToRegExp — redis MATCH semantics", () => {
+  const matches = (pattern: string, key: string) =>
+    globToRegExp(pattern).test(key);
+
+  it("star and question mark are the wildcards", () => {
+    expect(matches("*", "anything")).toBe(true);
+    expect(matches("user:*", "user:3")).toBe(true);
+    expect(matches("user:*", "server:3")).toBe(false);
+    expect(matches("a?c", "abc")).toBe(true);
+    expect(matches("a?c", "abbc")).toBe(false);
+  });
+
+  it("character classes, negation and ranges behave like SCAN MATCH", () => {
+    expect(matches("[ab]:*", "a:1")).toBe(true);
+    expect(matches("[ab]:*", "c:1")).toBe(false);
+    expect(matches("[^a]:*", "c:1")).toBe(true);
+    expect(matches("[^a]:*", "a:1")).toBe(false);
+    expect(matches("q[a-z]:*", "qu:1")).toBe(true);
+    expect(matches("q[a-z]:*", "qU:1")).toBe(false);
+  });
+
+  it("backslash escapes a literal metacharacter", () => {
+    expect(matches("\\*log", "*log")).toBe(true);
+    expect(matches("\\*log", "a log")).toBe(false);
+    expect(matches("a\\[b\\]", "a[b]")).toBe(true);
+  });
+
+  it("an unterminated bracket stays a literal", () => {
+    expect(matches("[abc", "[abc")).toBe(true);
+    expect(matches("[abc", "a")).toBe(false);
+  });
+
+  it("an empty class and a bad range degrade instead of throwing", () => {
+    expect(matches("[]", "[]")).toBe(true);
+    expect(matches("[]", "a")).toBe(false);
+    expect(matches("[^]", "[^]")).toBe(true);
+    expect(() => globToRegExp("[z-a]")).not.toThrow();
+    expect(matches("[z-a]", "z-a")).toBe(false);
+  });
+});
+
+describe("lazy step-by-step expansion (#2650)", () => {
+  beforeEach(() => {
+    pinia = createPinia();
+    setActivePinia(pinia);
+    const conns = useConnectionsStore();
+    conns.byId.set("c1", {
+      id: "c1",
+      name: "local pg",
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 5432,
+      database: "shop",
+      connected: true,
+    } as never);
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+  });
+
+  const SQL_TREE: [string | null, SqlObjectNode[]][] = [
+    [null, [node("db:shop", "shop", "database", { expandable: true })]],
+    [
+      "db:shop",
+      [node("db:shop:sch", "public", "schema", { expandable: true })],
+    ],
+    [
+      "db:shop:sch",
+      [node("db:shop:sch:t", "Tables", "folder", { expandable: true })],
+    ],
+    ["db:shop:sch:t", [node("db:shop:sch:t:users", "users", "table")]],
+  ];
+
+  function mockSqlTree() {
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) => {
+      const hit = SQL_TREE.find(([p]) => p === parentId);
+      return hit ? hit[1] : [];
+    });
+  }
+
+  it("connect loads the root level only — no subtree sweep on the frame", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    expect(tree.peek("c1")!.roots).toHaveLength(1);
+    expect(tree.peek("c1")!.roots[0]!.children.s).toBe("idle");
+  });
+
+  it("the relations index sweeps COLLAPSED — rows cached, nodes closed", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await new Promise((r) => setTimeout(r, 20));
+    const db = tree.peek("c1")!.roots[0]!;
+    expect(db.children.s).toBe("loaded");
+    expect(db.expanded).toBe(false);
+    const relations = tree.relationsOf(tree.peek("c1")!.roots);
+    expect(relations.map((n) => n.name)).toEqual(["users"]);
+  });
+
+  it("a concurrent expand shares the in-flight fetch (#2650 review)", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    vi.mocked(dbListChildren).mockClear();
+    await Promise.all([tree.expandNode("c1", db), tree.expandNode("c1", db)]);
+    const calls = vi.mocked(dbListChildren).mock.calls.filter(
+      (c) => c[1] === "db:shop",
+    );
+    expect(calls).toHaveLength(1);
+    expect(db.children.s).toBe("loaded");
+  });
+
+  it("expand is on demand: toggleExpand fetches and opens that node", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await tree.toggleExpand("c1", "db:shop");
+    const db = tree.peek("c1")!.roots[0]!;
+    expect(db.expanded).toBe(true);
+    expect(db.children.s).toBe("loaded");
+  });
+});

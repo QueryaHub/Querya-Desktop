@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mysql_client/exception.dart';
 import 'package:querya_desktop/core/database/mysql_connection.dart';
 import 'package:querya_desktop/core/security/ssl_certificate_support.dart';
 
@@ -283,7 +284,8 @@ void main() {
       expect(conn.isConnected, isFalse, reason: '_conn is null');
     });
 
-    test('execute force-closes and marks disconnected on connection lost error', () async {
+    test('execute force-closes and marks disconnected on connection lost error',
+        () async {
       final conn = MysqlConnection(
         id: 1,
         name: 'test',
@@ -291,7 +293,8 @@ void main() {
       );
       conn.setConnectionForTest(null, isConnected: true);
       conn.runStatementForTest = (sql, params, iterable, timeout) =>
-          Future.error(Exception('Lost connection to MySQL server during query'));
+          Future.error(
+              Exception('Lost connection to MySQL server during query'));
 
       try {
         await conn.execute('SELECT 1');
@@ -300,6 +303,30 @@ void main() {
 
       await Future.delayed(const Duration(milliseconds: 10));
       expect(conn.isConnected, isFalse);
+    });
+  });
+
+  group('caching_sha2 secure fallback (#2269)', () {
+    // The vendored mysql_client carries no error codes — its refusal
+    // wording IS the contract the escalation matches on.
+    test("the driver's refusal wording is the contract", () {
+      expect(
+        MysqlConnection.isCachingSha2SecureRequired(
+          const MySQLClientException(
+            'Auth plugin caching_sha2_password is supported only with secure connections. Pass secure: true or use another auth method',
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('other client errors do not trigger the escalation', () {
+      expect(
+        MysqlConnection.isCachingSha2SecureRequired(
+          const MySQLClientException('Server does not support SSL connection'),
+        ),
+        isFalse,
+      );
     });
   });
 }

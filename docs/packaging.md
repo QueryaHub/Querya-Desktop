@@ -37,6 +37,29 @@ Connection passwords remain in the **OS keyring** (`flutter_secure_storage` /
 libsecret / Credential Manager / Keychain). Portable mode does **not** move
 secrets into `QueryaData` in v1.
 
+## Tauri client parity (#2106)
+
+The `apps/tauri` client honours the same contract. ONE resolver —
+[`apps/tauri/src-tauri/src/portable.rs`](../apps/tauri/src-tauri/src/portable.rs)
+(the `AppDataRoot` parity) — feeds every data path instead of each caller
+re-deriving it:
+
+- **When portable:** `QUERYA_PORTABLE=1` (also `true` / `yes` / `on`), a
+  `.portable` or `portable.txt` marker next to the binary (AppImage: next to
+  the `.AppImage` file, resolved through `$APPIMAGE`), or an existing
+  `QueryaData/` folder — the same detection shape and truthy words as the
+  Flutter client.
+- **Where data lives (portable):** `QueryaData/` next to the binary —
+  `querya_desktop/querya.db` (profiles), `themes/`, `extensions/`. Passwords
+  stay in the OS keyring either way.
+- **Where data lives (normal):** profiles in OS application-support
+  (`dirs::data_dir` + `querya_desktop/querya.db`); themes and extensions in
+  `~/.querya/themes` / `~/.querya/extensions` (the Tauri client's home-data
+  convention — Flutter's app-support layout differs).
+- **Badge:** the About dialog shows a `PORTABLE` badge + "Portable Mode
+  Active" line when portable (Flutter badge parity; the state comes from the
+  `portable_info` command).
+
 ## Bundle / application IDs
 
 | Platform | ID |
@@ -51,6 +74,7 @@ Legacy `com.example.*` support directories are migrated once into the new paths
 ## Related code
 
 - `lib/core/storage/app_data_root.dart` — portable detection, support-dir redirect, id migration
+- `apps/tauri/src-tauri/src/portable.rs` — the Tauri parity resolver (#2106): env / marker / sidecar detection + `data_directory()`
 - Updater packaging context: `lib/core/updater/installers/update_install_context.dart`
 - Release workflow: `.github/workflows/release.yml`
 

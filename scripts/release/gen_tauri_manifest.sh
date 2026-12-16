@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Generates the Tauri updater manifests for a release: querya-tauri-latest.json
+# (stable) and querya-tauri-latest-dev.json (dev channel — same content until a
+# dev tag stream exists; the updater reads both, see apps/tauri/src-tauri/src/updates.rs).
+#
+# Manifest = one entry per platform: {platform, url, signature}, where url is the
+# release asset URL of the signed artifact and signature is the .sig file content
+# (minisign, one base64 line). Tauri v2 updater artifact naming is bundler-side
+# (*.AppImage[.tar.gz], *-setup.nsis.zip, *.app.tar.gz); classification below is
+# name-based and the first querya-tauri-v* tag confirms it against real output.
+#
+#   scripts/release/gen_tauri_manifest.sh <assets-dir> <tag> [out-dir]
+#
+#   <assets-dir> — directory with the built bundles and their .sig files
+#   <tag>         — release tag, e.g. querya-tauri-v0.4.0
+#   [out-dir]    — where the manifests are written (default: <assets-dir>)
+#
+# QUERYA_RELEASE_ROOT points at another checkout (tests).
+set -euo pipefail
+
+[[ $# -ge 2 ]] || { echo "usage: $0 <assets-dir> <tag> [out-dir]" >&2; exit 2; }
+ASSETS="$1"
+TAG="$2"
+OUT="${3:-$ASSETS}"
+[[ -d "$ASSETS" ]] || { echo "error: no such directory: $ASSETS" >&2; exit 1; }
+
+REPO="${GITHUB_REPOSITORY:-QueryaHub/Querya-Desktop}"
+BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+
+# platform<TAB>priority<TAB>asset<TAB>sig — priority: lower wins when several
+# signed artifacts map to one platform (the updater takes exactly one).
+collect() {
+  local sig asset plat prio
+  while IFS= read -r sig; do
+    asset="$(basename "$sig")"; asset="${asset%.sig}"
+    case "$asset" in
+      # Linux: the wrapped updater artifact first, then the plain ones.
+      *.AppImage.tar.gz) plat=linux-x86_64; prio=0 ;;
+      *.AppImage)        plat=linux-x86_64; prio=1 ;;
+      *.deb)             plat=linux-x86_64; prio=2 ;;
+      # Windows: the NSIS updater zip first, MSI as fallback.
+      *nsis.zip|*-setup.nsis.zip) plat=windows-x86_64; prio=0 ;;
+      *.msi)             plat=windows-x86_64; prio=1 ;;
+      # macOS: .app.tar.gz is the updater artifact; the arch is in its name.
+      *.app.tar.gz)
+        case "$asset" in
+          *aarch64*|*arm64*) plat=darwin-aarch64 ;;
+          *x64*|*x86_64*)     plat=darwin-x64 ;;
+          *) echo "warn: cannot read the arch from $asset — skipped" >&2; continue ;;
+        esac
+        prio=0 ;;
+      *) echo "warn: $asset.sig is not a known updater artifact — skipped" >&2; continue ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$plat" "$prio" "$asset" "$sig"
+  done < <(find "$ASSETS" -name '*.sig' -type f | sort)
+}
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+collect | sort -t$'\t' -k1,1 -k2,2n | awk -F'\t' '!seen[$1]++' > "$tmp/picked.tsv"
+
+if [[ ! -s "$tmp/picked.tsv" ]]; then
+  echo "error: no *.sig files under $ASSETS — was the build signed? (TAURI_SIGNING_PRIVATE_KEY)" >&2
+  exit 1
+fi
+for plat in linux-x86_64 windows-x86_64; do
+  grep -q "^${plat}	" "$tmp/picked.tsv" || echo "warn: no signed ${plat} artifact in $ASSETS" >&2
+done
+
+entries="$tmp/entries.jsonl"
+: > "$entries"
+while IFS=$'\t' read -r plat _prio asset sig; do
+  signature="$(tr -d '\n\r' < "$sig")"
+  jq -n --arg platform "$plat" --arg url "${BASE_URL}/${asset}" --arg signature "$signature" \
+    '{platform: $platform, url: $url, signature: $signature}' >> "$entries"
+done < "$tmp/picked.tsv"
+
+mkdir -p "$OUT"
+jq -s '.' "$entries" > "$OUT/querya-tauri-latest.json"
+cp "$OUT/querya-tauri-latest.json" "$OUT/querya-tauri-latest-dev.json"
+echo "wrote $OUT/querya-tauri-latest.json and $OUT/querya-tauri-latest-dev.json:"
+jq -r '.[] | "  \(.platform)  \(.url)"' "$OUT/querya-tauri-latest.json"

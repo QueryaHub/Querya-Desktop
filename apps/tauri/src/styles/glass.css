@@ -1,0 +1,167 @@
+/**
+ * Querya Liquid Glass materials.
+ * macOS-first visual language; Win/Linux keep the same tokens with a softer
+ * blur (or solid card) when backdrop-filter is missing / expensive.
+ */
+
+:root {
+  --q-glass-blur: 24px;
+  --q-glass-saturate: 1.35;
+  --q-glass-border: color-mix(in srgb, var(--q-foreground) 12%, transparent);
+  --q-glass-highlight: color-mix(in srgb, #ffffff 35%, transparent);
+  --q-glass-bg: color-mix(in srgb, var(--q-card) 62%, transparent);
+  --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 82%, transparent);
+}
+
+:root[data-theme="dark"] {
+  --q-glass-border: color-mix(in srgb, #ffffff 14%, transparent);
+  --q-glass-highlight: color-mix(in srgb, #ffffff 18%, transparent);
+  --q-glass-bg: color-mix(in srgb, var(--q-card) 55%, transparent);
+  --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 78%, transparent);
+  /* #2654: the 68% vibrancy fill let bright content (the welcome hero,
+     pane copy) read THROUGH the dialog card on dark. The stronger step
+     kills the bleed while the card's own backdrop-filter keeps the frost.
+     Light stays at 68% — the #2629 flat-sheet lesson. */
+  --q-vibrancy-card: color-mix(in srgb, var(--q-card) 86%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --q-glass-border: color-mix(in srgb, #ffffff 14%, transparent);
+    --q-glass-highlight: color-mix(in srgb, #ffffff 18%, transparent);
+    --q-glass-bg: color-mix(in srgb, var(--q-card) 55%, transparent);
+    --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 78%, transparent);
+    --q-vibrancy-card: color-mix(in srgb, var(--q-card) 86%, transparent);
+  }
+}
+
+/* Softer blur off macOS — WebKitGTK / WebView2 pay more for heavy filters. */
+:root[data-platform="linux"],
+:root[data-platform="windows"] {
+  --q-glass-blur: 14px;
+  --q-glass-saturate: 1.15;
+}
+
+/**
+ * Vibrancy levels (#2626 token part, pulled forward via #2629): the dialog
+ * card fill. The 82% strong tint painted a FLAT sheet on light — the scrim
+ * blur never showed through. A lighter translucent fill lets the frost read
+ * on both themes; the highlight inset gives the card its frosted top edge.
+ * Declared BEFORE the motion block so Reduced/Off can flatten it.
+ */
+:root {
+  --q-vibrancy-card: color-mix(in srgb, var(--q-card) 68%, transparent);
+  --q-vibrancy-edge: inset 0 1px 0 var(--q-glass-highlight);
+}
+
+/* Motion Off / Reduced: drop expensive blur (Flutter Fluid F1–F3 lesson). */
+:root[data-motion="off"],
+:root[data-motion="reduced"] {
+  --q-glass-blur: 0px;
+  --q-glass-saturate: 1;
+  --q-glass-bg: var(--q-glass-bg-strong);
+  /* No blur to show through — the card fill goes solid like --q-glass-bg. */
+  --q-vibrancy-card: var(--q-glass-bg-strong);
+}
+
+.q-glass {
+  background: var(--q-glass-bg);
+  border: 1px solid var(--q-glass-border);
+  border-radius: var(--q-radius-lg);
+  box-shadow:
+    var(--q-shadow-sm),
+    inset 0 1px 0 var(--q-glass-highlight);
+}
+
+/* Continuous (squircle) corners — the apple design pass (#2626). `corner-shape`
+ * is progressive: WebKitGTK/WebView2 that lack it keep the plain radius
+ * above, which is exactly the fallback the issue's risk note asks for. */
+.q-glass,
+.q-glass-card,
+.q-dialog-card {
+  corner-shape: squircle;
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass {
+    background: var(--q-glass-bg-strong);
+  }
+}
+
+.q-glass--strong {
+  background: var(--q-glass-bg-strong);
+}
+
+/**
+ * Wave 1 (#2612): chrome + overlay material — sidebar, tab strip, toolbar,
+ * status bar and the dialog/menu/toast cards. Same --q-glass-* tokens as
+ * .q-glass, but background/backdrop only: each surface keeps its own border
+ * sides, radius and shadow (bars are flush, cards rounded), and the
+ * platform blur-reduction + motion-flatten above flow through the tokens.
+ * The @supports-not fallback paints the solid card, like .q-glass.
+ */
+.q-glass-bar {
+  background: var(--q-glass-bg);
+}
+
+.q-glass-card {
+  background: var(--q-glass-bg-strong);
+  border-color: var(--q-glass-border);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass-bar,
+  .q-glass-card {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-glass-bar,
+  .q-glass-card {
+    background: var(--q-glass-bg-strong);
+  }
+}
+
+/**
+ * Frosted modal scrim (Flutter `app_dialog` bokeh): constant blur sigma ≈ 8
+ * + dim tint. Tint only fades; blur stays fixed so enter/exit stay cheap (#1341).
+ */
+:root {
+  --q-modal-scrim-blur: 12px;
+  --q-modal-scrim-tint: color-mix(in srgb, #000 32%, transparent);
+}
+
+:root[data-platform="linux"],
+:root[data-platform="windows"] {
+  /* WebKitGTK/WebView2: a bit softer than macOS, still clearly frosted. */
+  --q-modal-scrim-blur: 10px;
+}
+
+:root[data-motion="off"],
+:root[data-motion="reduced"] {
+  --q-modal-scrim-blur: 0px;
+  --q-modal-scrim-tint: color-mix(in srgb, #000 45%, transparent);
+}
+
+.q-modal-scrim {
+  background: var(--q-modal-scrim-tint);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-modal-scrim {
+    -webkit-backdrop-filter: blur(var(--q-modal-scrim-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-modal-scrim-blur))
+      saturate(var(--q-glass-saturate));
+  }
+}

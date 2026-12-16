@@ -1,0 +1,12 @@
+# Two keys coexist until the pnpm 11 migration: pnpm 10 (the tauri-ci.yml
+# pin, and the devcontainer image) reads onlyBuiltDependencies; pnpm 11
+# reads allowBuilds and ignores the old key on its own. A dependency that
+# needs a build script goes into BOTH.
+onlyBuiltDependencies:
+  - esbuild
+  - vue-demi
+  - "@scarf/scarf"
+allowBuilds:
+  esbuild: true
+  vue-demi: true
+  "@scarf/scarf": true

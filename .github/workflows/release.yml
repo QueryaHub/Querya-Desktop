@@ -24,6 +24,8 @@ concurrency:
 jobs:
   version-hint:
     name: Version vs tag (hint only)
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +54,8 @@ jobs:
   # End-to-end scenarios (test/e2e) must pass before a release is published.
   e2e:
     name: E2E tests
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -65,7 +69,8 @@ jobs:
           cache: true
 
       - name: Install Linux dependencies
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
@@ -81,6 +86,8 @@ jobs:
 
   build-windows:
     name: Build Windows
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -152,6 +159,8 @@ jobs:
 
   build-linux:
     name: Build Linux
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -236,6 +245,8 @@ jobs:
 
   build-macos:
     name: Build macOS
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -381,6 +392,8 @@ jobs:
 
   build-ext-tester:
     name: Build querya-ext-tester (${{ matrix.target }})
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -490,6 +503,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     needs: [e2e, build-windows, build-linux, build-macos, build-ext-tester]
     runs-on: ubuntu-latest
     permissions:
@@ -622,6 +637,32 @@ jobs:
             echo "- **Commit**: ${{ github.sha }}"
           } >> release-notes.md
 
+      # Dual-ship option (a) (#2501): the Tauri updater endpoint is
+      # releases/latest/download/querya-tauri-latest.json — "latest" is the
+      # newest non-prerelease release of the WHOLE repo, so every Flutter
+      # release re-attaches the manifests of the newest Tauri release and the
+      # URL keeps resolving between Tauri tags. Manifest URLs inside are
+      # absolute, pointing at the Tauri release's own assets.
+      - name: Re-attach the Tauri updater manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p tauri-manifests
+          # Newest published (non-draft, non-prerelease) Tauri release — the
+          # stable manifests, not an rc's. Paginated: once the repo outgrows
+          # one page, a single window would silently miss the newest Tauri
+          # release and keep re-attaching a stale one.
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '[.[] | select(.tag_name | startswith("querya-tauri-v")) | select(.draft == false and .prerelease == false)][0].tag_name // empty' \
+            | grep -m1 . || true)"
+          if [ -z "$tag" ]; then
+            echo "::warning::No published (non-draft, non-prerelease) querya-tauri-* release found in the fetched pages — the Tauri updater manifests stay unattached until the first stable Tauri release (the updater endpoint 404s, the stub tolerates it)."
+            exit 0
+          fi
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p 'querya-tauri-latest*.json' -D tauri-manifests
+          echo "Re-attached the Tauri manifests from $tag."
+
       - name: Release tag name
         id: rel
         run: |
@@ -651,6 +692,7 @@ jobs:
             dist/*.AppImage
             dist/*-windows-setup.exe
             dist/SHA256SUMS.txt
+            tauri-manifests/*.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -658,7 +700,7 @@ jobs:
     name: Publish AUR (querya-desktop)
     needs: [publish]
     # A beta stays off AUR (#1492).
-    if: needs.publish.outputs.prerelease != 'true'
+    if: needs.publish.outputs.prerelease != 'true' && !startsWith(github.ref, 'refs/tags/querya-tauri')
     runs-on: ubuntu-latest
     steps:
       - name: Check AUR secret
@@ -698,7 +740,7 @@ jobs:
     name: Publish APT + DNF repository
     needs: [publish]
     # A beta stays off the APT / DNF repositories (#1492).
-    if: needs.publish.outputs.prerelease != 'true'
+    if: needs.publish.outputs.prerelease != 'true' && !startsWith(github.ref, 'refs/tags/querya-tauri')
     runs-on: ubuntu-latest
     steps:
       - name: Check repository secrets

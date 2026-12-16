@@ -260,6 +260,11 @@ class PostgresConnection with SshTunnelHost {
       effectiveConnectionString = secrets.connectionString;
     }
 
+    final viaUri = _usesConnectionString(effectiveConnectionString);
+    debugPrint(
+      'PostgresConnection.connect: host=$host port=$port db=$database '
+      'user=$username viaUri=$viaUri useSSL=$useSSL ssh=${sshConfig != null}',
+    );
     try {
       adoptSshTunnel(await openSshTunnel(id: id, host: host, port: port));
 
@@ -321,6 +326,10 @@ class PostgresConnection with SshTunnelHost {
       _inTransaction = false;
       scrubCredentials();
     } catch (e, st) {
+      debugPrint(
+        'PostgresConnection.connect failed: host=$host port=$port '
+        'viaUri=$viaUri error=${e.runtimeType}: $e\n$st',
+      );
       _isConnected = false;
       _conn = null;
       await releaseSshTunnel();

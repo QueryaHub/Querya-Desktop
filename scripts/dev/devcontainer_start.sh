@@ -79,8 +79,11 @@ forward 6379 redis
 forward 27017 mongo
 forward 8123 clickhouse
 forward 9000 clickhouse
-# Profile `live-tests`: MySQL 8.0 with mysql_native_password, its own host port.
+# Profile `live-tests`: the live-test MySQL pair — 3307 caching_sha2
+# (the escalation path, #2269), 3308 mysql_native_password (the
+# plaintext counterpart, #2365 review).
 forward "${MYSQL_LIVE_PORT:-3307}" mysql-live
+forward "${MYSQL_LIVE_PLAIN_PORT:-3308}" mysql-live-plain
 
 say "postgres :5432  mysql :3306  redis :6379  mongo :27017  clickhouse :8123/:9000 on localhost"
 docker compose -f "$compose_file" ps --format 'table {{.Name}}\t{{.Status}}' 2>/dev/null || true
