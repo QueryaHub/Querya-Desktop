@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONNECTION_ERROR_STACK_CAP,
   connectionErrorKey,
+  entryBelongsTo,
   pushUnique,
   splitVisible,
   withoutConnection,
@@ -45,6 +46,35 @@ describe("connectionErrorStack — dedup (#2655)", () => {
       entry("pg2", "refused"),
     );
     expect(list).toHaveLength(2);
+  });
+
+  it("a first-connect failure (no id) and its reconnect failure are ONE entry", () => {
+    // Security review, stale-identity-mapping: the first failure pushes
+    // under connectionId === name (no profile id yet); the reconnect
+    // failure must not add a second card for the same error.
+    const first = entry("pg1", "refused", "prod");
+    const list = pushUnique(
+      pushUnique([], { ...first, connectionId: "prod" }),
+      first,
+    );
+    expect(list).toHaveLength(1);
+  });
+});
+
+describe("connectionErrorStack — entryBelongsTo (#2655 review)", () => {
+  it("matches the id-keyed entry of a reconnect failure", () => {
+    const e = entry("pg1", "refused");
+    expect(entryBelongsTo(e, "pg1", "c1")).toBe(true);
+  });
+
+  it("matches the name-keyed entry of a first-connect failure", () => {
+    const e = { ...entry("pg1", "refused", "prod"), connectionId: "prod" };
+    expect(entryBelongsTo(e, "pg1", "prod")).toBe(true);
+  });
+
+  it("leaves a same-named sibling's own entries on the stack", () => {
+    const sibling = { ...entry("pg2", "refused", "prod"), connectionId: "pg2" };
+    expect(entryBelongsTo(sibling, "pg1", "prod")).toBe(false);
   });
 });
 

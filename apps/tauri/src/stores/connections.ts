@@ -33,6 +33,7 @@ import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import {
   connectionErrorKey,
+  entryBelongsTo,
   pushUnique,
   type ConnectionErrorEntry,
 } from "./connectionErrorStack";
@@ -423,8 +424,10 @@ export const useConnectionsStore = defineStore("connections", () => {
   /* #2655: the deduped connection-error stack. One entry per
    * (connection, error) — a retry or refresh of the same failure pushes
    * nothing; a successful connect dismisses the connection's entries.
-   * The first-connect failure keys by name (no id yet), the reconnect by
-   * the profile id, hence clear's two identities. */
+   * The key rides the NAME, not the id: a first-connect failure has no
+   * id yet, and keying that one by name while the reconnect keys by id
+   * would let the same failure sit on the stack twice (security review,
+   * stale-identity-mapping). clear() matches both identities. */
   const errorStack = ref<readonly ConnectionErrorEntry[]>([]);
 
   function pushConnectionError(
@@ -433,7 +436,7 @@ export const useConnectionsStore = defineStore("connections", () => {
     message: string,
   ) {
     errorStack.value = pushUnique(errorStack.value, {
-      key: connectionErrorKey(connectionId, message),
+      key: connectionErrorKey(name, message),
       connectionId,
       name,
       message,
@@ -442,7 +445,7 @@ export const useConnectionsStore = defineStore("connections", () => {
 
   function clearConnectionError(connectionId: string, name: string) {
     errorStack.value = errorStack.value.filter(
-      (e) => e.connectionId !== connectionId && e.name !== name,
+      (e) => !entryBelongsTo(e, connectionId, name),
     );
   }
 
@@ -638,10 +641,17 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   function remove(id: string) {
+    const gone = byId.get(id);
     byId.delete(id);
     deleteEpoch.set(id, ++deleteCounter);
     sessionPasswords.delete(id);
     sessionSshForms.delete(id);
+    // #2655: a deleted connection must not keep its error card on the
+    // stack (security review, missing teardown cleanup). Both identities
+    // via entryBelongsTo — a same-named sibling keeps its own entries.
+    errorStack.value = errorStack.value.filter(
+      (e) => !entryBelongsTo(e, id, gone?.name ?? ""),
+    );
     // A dialog target must not outlive its connection (#2133 review).
     if (reauthTarget.value?.conn.id === id) reauthTarget.value = null;
     const list = items.value;
@@ -1435,7 +1445,16 @@ export const useConnectionsStore = defineStore("connections", () => {
       if (cachedSecret != null) {
         await profilesSetPassword(conn.id, cachedSecret);
       }
-      await extDriverStart(conn.id);
+      // #2655: the extension branch's failure rides the error stack like
+      // every sibling connect path (security review, sibling-path-parity).
+      try {
+        await extDriverStart(conn.id);
+      } catch (err) {
+        const msg = formatConnectionError(err);
+        status.setError(msg);
+        pushConnectionError(conn.id, conn.name, msg);
+        throw err;
+      }
       // The row can be removed DURING the start await — a detached row
       // must not claim a live session; close it and let select()'s
       // tombstone see the vanish (the built-in tails gate the same
@@ -1445,6 +1464,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         return null;
       }
       conn.connected = true;
+      clearConnectionError(conn.id, conn.name);
       return conn;
     }
     if (conn.driver === "sqlite") {
