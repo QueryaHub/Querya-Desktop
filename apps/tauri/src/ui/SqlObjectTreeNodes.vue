@@ -273,13 +273,22 @@ function isSelected(
 /** QueryaAnimatedExpand.skipSizeAnimationAbove / kConnectionTreeEagerThreshold. */
 const TREE_ANIM_SKIP_ABOVE = 24;
 
+/** #2667 — the token read was per-row (getComputedStyle forces a style
+ * flush per call; 3.1% self-time on the expand frame). The value only
+ * moves when the motion level does — `applyDom` writes `data-motion` on
+ * every change, so the attribute is the invalidation key. */
+let durationCache: { motion: string; ms: number } | null = null;
+
 function expandDurationMs(): number {
+  const motion = document.documentElement.dataset.motion ?? "";
+  if (durationCache && durationCache.motion === motion) return durationCache.ms;
   const raw = getComputedStyle(document.documentElement)
     .getPropertyValue("--q-motion-standard")
     .trim();
   const n = Number.parseFloat(raw);
-  if (Number.isNaN(n)) return 200;
-  return raw.endsWith("ms") ? n : n * 1000;
+  const ms = Number.isNaN(n) ? 200 : raw.endsWith("ms") ? n : n * 1000;
+  durationCache = { motion, ms };
+  return ms;
 }
 
 function skipKidsMorph(node: TreeUiNode): boolean {
@@ -290,32 +299,53 @@ function skipKidsMorph(node: TreeUiNode): boolean {
   );
 }
 
+/** #2667 — the hooks used to measure per row: every scrollHeight/
+ * offsetHeight read interleaved with a height write forced its own
+ * layout (~20 ms of the 62 ms expand frame, probe/diagnose-2667.mjs).
+ * Jobs queue during the patch; ONE rAF flush does all reads before all
+ * writes — a single layout pass for the whole batch, and the read phase
+ * doubles as the commit that lets each transition start from 0 (the old
+ * per-row `void offsetHeight` reflow). */
+type MorphJob = { el: HTMLElement; enter: boolean; done: () => void };
+const morphJobs: MorphJob[] = [];
+let morphRaf = 0;
+
+function scheduleMorphFlush() {
+  if (morphRaf) return;
+  morphRaf = requestAnimationFrame(() => {
+    morphRaf = 0;
+    const jobs = morphJobs.splice(0, morphJobs.length);
+    if (!jobs.length) return;
+    // Reads first — enter targets the content height, leave collapses
+    // from the CURRENT height (an interrupted enter leaves a mid-morph
+    // inline height; Flutter AnimatedSize parity).
+    const heights = jobs.map((j) =>
+      j.enter ? j.el.scrollHeight : j.el.offsetHeight,
+    );
+    jobs.forEach((j, i) => {
+      j.el.style.transition =
+        "height var(--q-motion-standard) var(--q-motion-ease-enter)";
+      j.el.style.height = j.enter ? `${heights[i]}px` : "0px";
+      settleKids(j.el, j.done);
+    });
+  });
+}
+
 function onKidsEnter(el: Element, done: () => void, node: TreeUiNode) {
-  const html = el as HTMLElement;
   if (skipKidsMorph(node)) return done();
+  const html = el as HTMLElement;
   html.style.overflow = "hidden"; // Clip.hardEdge parity
-  const target = html.scrollHeight;
   html.style.height = "0px";
-  void html.offsetHeight; // reflow — the morph must start from 0
-  html.style.transition =
-    "height var(--q-motion-standard) var(--q-motion-ease-enter)";
-  html.style.height = `${target}px`;
-  settleKids(html, done);
+  morphJobs.push({ el: html, enter: true, done });
+  scheduleMorphFlush();
 }
 
 function onKidsLeave(el: Element, done: () => void, node: TreeUiNode) {
-  const html = el as HTMLElement;
   if (skipKidsMorph(node)) return done();
+  const html = el as HTMLElement;
   html.style.overflow = "hidden";
-  // offsetHeight (not scrollHeight): an interrupted enter leaves an inline
-  // mid-morph height, and collapsing from the current height keeps the
-  // gesture interruptible like Flutter's AnimatedSize.
-  html.style.height = `${html.offsetHeight}px`;
-  void html.offsetHeight;
-  html.style.transition =
-    "height var(--q-motion-standard) var(--q-motion-ease-enter)";
-  html.style.height = "0px";
-  settleKids(html, done);
+  morphJobs.push({ el: html, enter: false, done });
+  scheduleMorphFlush();
 }
 
 /** Clear the inline morph styles once the transition lands; the timeout
@@ -472,6 +502,13 @@ function settleKids(html: HTMLElement, done: () => void) {
 
 .node {
   list-style: none;
+  /* #2667 — the sidebar shows ~25 of a fully-expanded tree's rows (the
+     gate expands all five: ~500 mounted). content-visibility skips
+     layout/paint/style for the off-screen ones; `auto` keeps the last
+     rendered size for the scrollbar estimate, the fallback is the row
+     extent token. The height morph measures on-screen rows only. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--q-tree-row-h, 28px);
 }
 
 /* #2632: rows carrying the house tooltip shed paint containment
