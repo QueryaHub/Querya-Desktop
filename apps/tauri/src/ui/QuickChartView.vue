@@ -301,6 +301,7 @@ onBeforeUnmount(() => {
       <label>
         {{ chartType === "line" ? "Time" : "Category" }}
         <select
+          class="q-select"
           data-testid="chart-label-col"
           :value="labelCol === null ? '' : String(labelCol)"
           @change="
@@ -324,6 +325,7 @@ onBeforeUnmount(() => {
       <label>
         Value
         <select
+          class="q-select"
           data-testid="chart-value-col"
           :value="valueCol ?? ''"
           :disabled="!numeric.length"
@@ -342,6 +344,7 @@ onBeforeUnmount(() => {
       <label v-if="chartType !== 'line'">
         Aggregation
         <select
+          class="q-select"
           data-testid="chart-aggregation"
           :value="aggregation"
           @change="
@@ -361,6 +364,7 @@ onBeforeUnmount(() => {
       <label v-if="chartType !== 'line'">
         Top N
         <select
+          class="q-select"
           data-testid="chart-topn"
           :value="topN === null ? 'all' : String(topN)"
           @change="
@@ -499,14 +503,13 @@ label {
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
+/* Material (glass card + chevron) rides .q-select (#2660); the right
+   pad clears the chevron glyph. */
 select {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  padding: 3px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-sidebar-bg);
+  padding: 3px 24px 3px 6px;
   color: var(--q-foreground);
 }
 

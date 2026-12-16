@@ -203,7 +203,7 @@ async function copyPivotCsv() {
         <select
           v-for="(col, level) in groupCols"
           :key="level"
-          class="toolbar-select"
+          class="toolbar-select q-select"
           :data-testid="level === 0 ? 'groupings-group-col' : `groupings-group-col-${level}`"
           :value="col"
           :title="`Group by level ${level + 1}`"
@@ -231,7 +231,7 @@ async function copyPivotCsv() {
 
         <span class="toolbar-label">Agg:</span>
         <select
-          class="toolbar-select"
+          class="toolbar-select q-select"
           data-testid="groupings-agg-type"
           :value="aggType"
           @change="
@@ -245,7 +245,7 @@ async function copyPivotCsv() {
         </select>
         <select
           v-if="aggType !== 'count'"
-          class="toolbar-select"
+          class="toolbar-select q-select"
           data-testid="groupings-agg-col"
           :value="aggTargetCol ?? ''"
           @change="
@@ -265,7 +265,7 @@ async function copyPivotCsv() {
 
         <span class="toolbar-label">Sort:</span>
         <select
-          class="toolbar-select"
+          class="toolbar-select q-select"
           data-testid="groupings-sort-by"
           :value="sortBy"
           @change="
@@ -455,10 +455,9 @@ async function copyPivotCsv() {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  padding: 3px 6px;
-  border-radius: var(--q-radius-sm);
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-sidebar-bg);
+  /* Material (glass card + chevron) rides .q-select (#2660); the right
+     pad clears the chevron glyph. */
+  padding: 3px 24px 3px 6px;
   color: var(--q-foreground);
 }
 

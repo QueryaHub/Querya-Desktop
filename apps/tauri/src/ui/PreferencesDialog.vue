@@ -773,9 +773,11 @@ onUnmounted(() => {
       </header>
 
       <div class="body">
-        <!-- Rail: icon + label only. Glass bar inside the dialog card
-             (#2612 wave 2a) — `.q-glass-bar` rides the same tokens. -->
-        <aside class="rail q-glass-bar">
+        <!-- Rail: icon + label only. The rail rides the CARD material
+             (#2660 — the old `.q-glass-bar` tint stacked on the vibrancy
+             card and read as a flat detached column on light); the hairline
+             divider carries the separation, the pills carry the state. -->
+        <aside class="rail">
           <button
             v-for="c in categories"
             :key="c.id"
@@ -818,7 +820,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-update-channel">Release channel</label>
               <div class="field-control">
-                <select id="pref-update-channel" v-model="prefs.state.updateChannel">
+                <select class="q-select" id="pref-update-channel" v-model="prefs.state.updateChannel">
                   <option value="stable">Stable (Recommended)</option>
                   <option value="dev">Beta / Early Access</option>
                 </select>
@@ -836,7 +838,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-theme-mode">Theme mode</label>
               <div class="field-control">
-                <select id="pref-theme-mode" :value="themeMode" @change="onThemeChange">
+                <select class="q-select" id="pref-theme-mode" :value="themeMode" @change="onThemeChange">
                   <option value="system">System (match OS)</option>
                   <option value="dark">Dark</option>
                   <option value="light">Light</option>
@@ -921,7 +923,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-motion">Motion</label>
               <div class="field-control">
-                <select id="pref-motion" :value="motion.level.value" @change="onMotionChange">
+                <select class="q-select" id="pref-motion" :value="motion.level.value" @change="onMotionChange">
                   <option value="full">Full</option>
                   <option value="reduced">Reduced</option>
                   <option value="off">Off</option>
@@ -1105,7 +1107,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-editor-font-size">Editor font size</label>
               <div class="field-control">
-                <select id="pref-editor-font-size" v-model.number="prefs.state.editorFontSize">
+                <select class="q-select" id="pref-editor-font-size" v-model.number="prefs.state.editorFontSize">
                   <option :value="11">11 pt</option>
                   <option :value="12">12 pt</option>
                   <option :value="13">13 pt (Default)</option>
@@ -1118,7 +1120,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-pg-timeout">PostgreSQL timeout</label>
               <div class="field-control">
-                <select id="pref-pg-timeout" v-model="pgTimeout">
+                <select class="q-select" id="pref-pg-timeout" v-model="pgTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1135,7 +1137,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-mysql-timeout">MySQL timeout</label>
               <div class="field-control">
-                <select id="pref-mysql-timeout" v-model="mysqlTimeout">
+                <select class="q-select" id="pref-mysql-timeout" v-model="mysqlTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1153,7 +1155,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-sqlite-timeout">SQLite timeout</label>
               <div class="field-control">
-                <select id="pref-sqlite-timeout" v-model="sqliteTimeout">
+                <select class="q-select" id="pref-sqlite-timeout" v-model="sqliteTimeout">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1171,7 +1173,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-history-limit">Query history limit</label>
               <div class="field-control">
-                <select id="pref-history-limit" v-model.number="prefs.state.historyMax">
+                <select class="q-select" id="pref-history-limit" v-model.number="prefs.state.historyMax">
                   <option v-for="n in HISTORY_OPTS" :key="n" :value="n">
                     {{ n }} entries
                   </option>
@@ -1200,7 +1202,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-max-rows">Max rows in results</label>
               <div class="field-control">
-                <select id="pref-max-rows" v-model.number="prefs.state.maxResultRows">
+                <select class="q-select" id="pref-max-rows" v-model.number="prefs.state.maxResultRows">
                   <option v-for="n in ROWS_OPTS" :key="n" :value="n">
                     {{ n }} rows
                   </option>
@@ -1551,6 +1553,9 @@ onUnmounted(() => {
   flex: 0 0 auto;
 }
 
+/* Glass field (#2660): the filter input rides the material tokens —
+   frost fill + the glass border step + the highlight edge, same language
+   as the select cards; the focus ring is the kit token (#2632). */
 .search-wrap {
   flex: 1;
   min-width: 0;
@@ -1560,9 +1565,15 @@ onUnmounted(() => {
   gap: 8px;
   padding: 0 10px;
   margin-left: 20px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--q-muted-foreground) 12%, transparent);
-  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-control);
+  background: var(--q-glass-bg);
+  border: 1px solid var(--q-glass-border);
+  box-shadow: var(--q-vibrancy-edge);
+}
+
+.search-wrap:focus-within {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
 }
 
 .search-wrap.active {
@@ -1648,16 +1659,17 @@ onUnmounted(() => {
   text-align: left;
 }
 
-/* Glass pill on hover/active (#2652): the hover step rides the glass
-   material tokens (waves 1/2a) instead of a flat accent fill; the selected
-   state keeps the primary tint + a hairline so it reads as a frosted pill. */
+/* Glass pills (#2652/#2660): hover = the same foreground step the kit
+   buttons ride; the SELECTED pill is the glass material itself
+   (--q-glass-bg + the highlight edge), with the accent carried by the
+   label — a frosted pill on the card, not a flat tint slab. */
 .rail-tile:hover {
-  background: var(--q-glass-bg);
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
   border-radius: var(--q-radius-control);
 }
 
 .rail-tile.on {
-  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  background: var(--q-glass-bg);
   box-shadow: var(--q-vibrancy-edge);
   color: var(--q-primary);
 }
@@ -1774,39 +1786,14 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* Dropdown trigger = Flutter QueryaDropdownTokens: lg height, fontLg,
-   h-pad 12, control radius. Glass card (#2652): the vibrancy fill +
-   hairline/glass-border step + the frost highlight edge, like the dialog
-   card itself (#2629 pattern — .q-glass-card waves 1/2a); the kit chevron
-   rides as an appearance-none background glyph on the muted-foreground
-   step, matching QueryaDropdown's trailing arrow. */
+/* Dropdown geometry = Flutter QueryaDropdownTokens: lg height, fontLg,
+   h-pad 12. Material (glass card + chevron + focus ring) rides the shared
+   `.q-select` kit class (#2660) — one component, no per-surface copies. */
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  appearance: none;
-  border: 1px solid var(--q-glass-border);
-  border-radius: var(--q-radius-control);
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='%2394a3b8'%3E%3Cpath d='M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E")
-      no-repeat right 10px center,
-    var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
   padding: 0 32px 0 12px;
-  font: inherit;
   font-size: 14px;
-  transition:
-    background-color var(--q-motion-fast) var(--q-motion-ease-enter),
-    border-color var(--q-motion-fast) var(--q-motion-ease-enter);
-}
-
-.field-control select:hover {
-  border-color: var(--q-border-strong);
-}
-
-.field-control select:focus-visible {
-  outline: var(--q-focus-ring);
-  outline-offset: -2px;
 }
 
 .field-hint {
