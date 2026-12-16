@@ -258,7 +258,7 @@ console.log(
 await shot("05-home-strip");
 
 if (!ONLY || ONLY === "strip") {
-  for (const [i, st] of STATES.entries()) {
+  for (const st of STATES) {
     // The strip carries no lens canvas (house CSS glass + the line-variant
     // tabs) — no remount needed; the states still measure the same surface.
     await idleGate(`strip ${st.key}`);
