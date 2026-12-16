@@ -1,0 +1,125 @@
+name: Mirror db images
+
+# Plan-B of the CI pull triage (#2705): docker.io's ANONYMOUS pull rate
+# limit kept the live-db steps out of 429 windows longer than any backoff
+# (runs 49894740022 / 49896998293 / 49897785877 — and postgres:16-alpine
+# hit the same wall on 49901194786 right after mysql was fixed). The
+# consumer steps pull the mirrors below; this workflow (re)creates them
+# manually or on the weekly schedule when a tag moves.
+#
+# MIRROR NAMES ARE CONTRACT with tauri-ci.yml's resolve step and
+# ci.yml's mysql step — ghcr.io/queryahub/mirror-<image>:<tag>.
+# `docker buildx imagetools create` copies the FULL multi-arch manifest
+# list without a local pull; each source sits behind the same exponential
+# backoff, and Google's library mirror (no Docker Hub auth at all) is the
+# fallback tier.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream mysql tag to mirror (e.g. 8.0)
+        required: true
+        default: "8.0"
+  # mysql:8.0 and friends are MUTABLE tags — the weekly refresh keeps the
+  # mirrors in step with upstream patch releases without anyone dispatching.
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read # actions/checkout needs to clone the repo
+  packages: write
+
+jobs:
+  copy:
+    name: Mirror the live-db images
+    runs-on: ubuntu-latest
+    steps:
+      # The Copy step sources .github/scripts/pull_classify.sh — the
+      # workspace must actually contain the repo.
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy the manifest lists
+        id: copy
+        env:
+          TAG: ${{ inputs.tag || '8.0' }}
+        run: |
+          set -euo pipefail
+          # The copy step records what it pushed; the verify step consumes
+          # the SAME list — the verifier can never check a tag the copier
+          # did not just push.
+          # One shared permanent/transient classification for all the
+          # pull-backoff loops (review: the list had drifted once).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
+          MIRROR_LIST="$RUNNER_TEMP/mirrored-images.txt"
+          : > "$MIRROR_LIST"
+          echo "list=$MIRROR_LIST" >> "$GITHUB_OUTPUT"
+          # The dispatch input rides through env, never interpolated into
+          # the script body (injection hygiene) — and it must look like a
+          # tag before it reaches the registry.
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "::error::'$TAG' is not a tag-shaped string"; exit 1; }
+
+          # mirror_image <name> <tag> — docker.io first (backed off), then
+          # Google's library mirror. A PERMANENT failure (404/denied — a
+          # missing package cannot self-heal) skips the backoff at once.
+          mirror_image() {
+            local name=$1 tag=$2 src out
+            local short=${name##*/}
+            local dst="ghcr.io/queryahub/mirror-${short}:${tag}"
+            local -a refs
+            if [[ "$name" == */* ]]; then
+              # Namespaced: the gcr library mirror usually 404s these —
+              # the permanent fast-path costs one round-trip.
+              refs=("docker.io/$name:$tag" "mirror.gcr.io/$name:$tag")
+            else
+              refs=("docker.io/library/$name:$tag"
+                    "mirror.gcr.io/library/$name:$tag")
+            fi
+            for src in "${refs[@]}"; do
+              for i in 1 2 3 4 5; do
+                if out=$(docker buildx imagetools create -t "$dst" "$src" 2>&1); then
+                  echo "$dst <- $src"
+                  echo "$short:$tag" >> "$MIRROR_LIST"
+                  return 0
+                fi
+                echo "$out"
+                if pull_is_permanent "$out"; then
+                  echo "::notice::$src is permanently unavailable; next source"
+                  break
+                fi
+                if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+              done
+            done
+            echo "::error::no source yielded $name:$tag"
+            return 1
+          }
+
+          # buildkit FIRST — it is small and the buildx-mirror builder
+          # action blocks on it (the devcontainer job died waiting); the
+          # db images can keep 429-ing in parallel runs behind it.
+          mirror_image moby/buildkit buildx-stable-1
+          mirror_image mysql "$TAG"
+          mirror_image postgres 16-alpine
+          mirror_image redis 7-alpine
+          mirror_image mongo 7
+          mirror_image clickhouse/clickhouse-server 24.8
+
+      - name: Verify the mirrors
+        env:
+          MIRROR_LIST: ${{ steps.copy.outputs.list }}
+        run: |
+          # set -euo pipefail: a failed inspect must fail the job — and the
+          # output is captured first, because with pipefail `inspect | head`
+          # fails on head's SIGPIPE close, not on a real failure.
+          set -euo pipefail
+          while IFS= read -r spec; do
+            OUT=$(docker buildx imagetools inspect "ghcr.io/queryahub/mirror-${spec%%:*}:${spec##*:}")
+            echo "${spec%%:*}: $(echo "$OUT" | head -1)"
+          done < "$MIRROR_LIST"

@@ -92,14 +92,26 @@ export function glyphUnits(s: string): number {
   return units;
 }
 
+/* #2705: the tip string and badge array are pure functions of the column
+   — cache them on the column's identity so a card re-render (selection /
+   drag class flips) reuses them instead of rebuilding 5-10 element arrays
+   and joining a string per column. WeakMap: a rebuilt schema drops its
+   columns' entries with the old objects. */
+const badgeCache = new WeakMap<ErdColumn, string[]>();
+const tipCache = new WeakMap<ErdColumn, string>();
+
 /** Short markers after the type — ErdColumn.badges (erd_model.dart:48-53). */
 export function columnBadges(c: ErdColumn): string[] {
-  return [
+  const hit = badgeCache.get(c);
+  if (hit !== undefined) return hit;
+  const badges = [
     ...(c.enumValues && c.enumValues.length > 0 ? ["EN"] : []),
     ...(c.isUnique && !c.isPrimaryKey ? ["UQ"] : []),
     ...(c.isIdentity ? ["AI"] : []),
     ...(c.defaultValue != null && !c.isIdentity ? ["DF"] : []),
   ];
+  badgeCache.set(c, badges);
+  return badges;
 }
 
 /** At most [cap] enum labels, then how many more — ErdTableCard._enumList,
@@ -113,7 +125,9 @@ function enumList(values: string[], cap = 12): string {
 /** Everything a column row knows, one fact a line — the card's tooltip
  * (ErdTableCard._columnTip, erd_table_card.dart:64-75). */
 export function columnTip(c: ErdColumn): string {
-  return [
+  const hit = tipCache.get(c);
+  if (hit !== undefined) return hit;
+  const tip = [
     `${c.name}  ${c.dataType}`,
     ...(c.isPrimaryKey ? ["Primary key"] : []),
     ...(c.isForeignKey ? ["Foreign key"] : []),
@@ -127,6 +141,8 @@ export function columnTip(c: ErdColumn): string {
       : []),
     ...(c.comment != null && c.comment !== "" ? [`Note: ${c.comment}`] : []),
   ].join("\n");
+  tipCache.set(c, tip);
+  return tip;
 }
 
 /** Width that shows the table name and every `column  type` row without
