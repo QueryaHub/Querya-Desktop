@@ -52,19 +52,6 @@ String? tableViewEditDisabledReason({
   return null;
 }
 
-/// Column name → SQL type from [schema], omitting empty types.
-Map<String, String> columnDataTypesFromSchema(TableSchemaMeta schema) {
-  return {
-    for (final c in schema.columns)
-      if (c.dataType.isNotEmpty) c.name: c.dataType,
-  };
-}
-
-/// Column name → schema flags used by INSERT (generated / defaults).
-Map<String, TableColumnMeta> columnMetaFromSchema(TableSchemaMeta schema) {
-  return {for (final c in schema.columns) c.name: c};
-}
-
 /// Disposes [previous] and returns a new buffer when [enabled].
 DataGridStagingBuffer? replaceTableViewStagingBuffer({
   DataGridStagingBuffer? previous,
