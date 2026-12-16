@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/querya.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Mirror of the app's index.html — same font preloads (#2289) and
+         the glide overlay portal, so the probe paints what the app paints. -->
+    <link
+      rel="preload"
+      href="/fonts/Geist-Regular.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/Geist-SemiBold.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <title>Querya — #2628 perf probe</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="portal"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
