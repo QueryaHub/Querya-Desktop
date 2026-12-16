@@ -1,0 +1,4718 @@
+{
+ "profiles": [
+  {
+   "id": "fa82bdfe-ec0b-4428-98d0-783993985f5a",
+   "driver": "postgres",
+   "name": "querya",
+   "host": "localhost",
+   "port": 5432,
+   "database_name": "querya",
+   "username": "querya",
+   "environment": null,
+   "folder_id": null,
+   "sort_order": 0,
+   "created_at": "1794736948",
+   "updated_at": "1797361323",
+   "read_only": false,
+   "path": null,
+   "extension_id": null,
+   "driver_options": null,
+   "connection_string": null,
+   "ssl_mode": null
+  },
+  {
+   "id": "6154da1c-372d-43cf-b19d-862705ed20e1",
+   "driver": "redis",
+   "name": "redis",
+   "host": "localhost",
+   "port": 6379,
+   "database_name": "0",
+   "username": null,
+   "environment": null,
+   "folder_id": null,
+   "sort_order": 0,
+   "created_at": "1794753884",
+   "updated_at": "1797360627",
+   "read_only": false,
+   "path": null,
+   "extension_id": null,
+   "driver_options": null,
+   "connection_string": null,
+   "ssl_mode": null
+  },
+  {
+   "id": "b1000000-0000-4000-8000-000000000003",
+   "driver": "clickhouse",
+   "name": "ClickHouse local",
+   "host": "localhost",
+   "port": 8123,
+   "database_name": "querya",
+   "username": "querya",
+   "environment": null,
+   "folder_id": null,
+   "sort_order": 4,
+   "created_at": "1797358225",
+   "updated_at": "1797358225",
+   "read_only": false,
+   "path": null,
+   "extension_id": "queryahub.clickhouse-driver",
+   "driver_options": null,
+   "connection_string": null,
+   "ssl_mode": null
+  },
+  {
+   "id": "b1000000-0000-4000-8000-000000000001",
+   "driver": "mysql",
+   "name": "MySQL local",
+   "host": "localhost",
+   "port": 3306,
+   "database_name": "querya",
+   "username": "querya",
+   "environment": null,
+   "folder_id": null,
+   "sort_order": 12,
+   "created_at": "2026-12-10T00:00:00Z",
+   "updated_at": "1797360623",
+   "read_only": false,
+   "path": null,
+   "extension_id": null,
+   "driver_options": null,
+   "connection_string": null,
+   "ssl_mode": null
+  },
+  {
+   "id": "b1000000-0000-4000-8000-000000000002",
+   "driver": "mongo",
+   "name": "Mongo local",
+   "host": "localhost",
+   "port": 27017,
+   "database_name": "admin",
+   "username": "querya",
+   "environment": null,
+   "folder_id": null,
+   "sort_order": 13,
+   "created_at": "2026-12-10T00:00:00Z",
+   "updated_at": "1797360587",
+   "read_only": false,
+   "path": null,
+   "extension_id": null,
+   "driver_options": null,
+   "connection_string": null,
+   "ssl_mode": null
+  }
+ ],
+ "trees": {
+  "fa82bdfe-ec0b-4428-98d0-783993985f5a": {
+   "roots": [
+    {
+     "id": "postgres:database:postgres",
+     "name": "postgres",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "postgres:database:querya",
+     "name": "querya",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "postgres:database:analytics",
+     "name": "analytics",
+     "kind": "database",
+     "expandable": true
+    }
+   ],
+   "byParent": {
+    "postgres:database:postgres": [
+     {
+      "id": "postgres:extension:postgres",
+      "name": "Extensions",
+      "kind": "extension",
+      "expandable": false,
+      "database": "postgres",
+      "parent_id": "postgres:database:postgres"
+     },
+     {
+      "id": "postgres:foreign_data:postgres",
+      "name": "Foreign data",
+      "kind": "foreign_data",
+      "expandable": false,
+      "database": "postgres",
+      "parent_id": "postgres:database:postgres"
+     },
+     {
+      "id": "postgres:schemas:postgres",
+      "name": "Schemas (1)",
+      "kind": "schemas",
+      "expandable": true,
+      "database": "postgres",
+      "parent_id": "postgres:database:postgres"
+     }
+    ],
+    "postgres:schemas:postgres": [
+     {
+      "id": "postgres:schema:postgres:public",
+      "name": "public",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:postgres"
+     }
+    ],
+    "postgres:schema:postgres:public": [
+     {
+      "id": "postgres:folder:postgres:public:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     },
+     {
+      "id": "postgres:folder:postgres:public:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "postgres",
+      "parent_id": "postgres:schema:postgres:public"
+     }
+    ],
+    "postgres:database:querya": [
+     {
+      "id": "postgres:extension:querya",
+      "name": "Extensions",
+      "kind": "extension",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "postgres:database:querya"
+     },
+     {
+      "id": "postgres:foreign_data:querya",
+      "name": "Foreign data",
+      "kind": "foreign_data",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "postgres:database:querya"
+     },
+     {
+      "id": "postgres:schemas:querya",
+      "name": "Schemas (3)",
+      "kind": "schemas",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "postgres:database:querya"
+     }
+    ],
+    "postgres:schemas:querya": [
+     {
+      "id": "postgres:schema:querya:public",
+      "name": "public",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:querya"
+     },
+     {
+      "id": "postgres:schema:querya:shop",
+      "name": "shop",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:querya"
+     },
+     {
+      "id": "postgres:schema:querya:types_showcase",
+      "name": "types_showcase",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:querya"
+     }
+    ],
+    "postgres:schema:querya:public": [
+     {
+      "id": "postgres:folder:querya:public:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     },
+     {
+      "id": "postgres:folder:querya:public:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:public"
+     }
+    ],
+    "postgres:schema:querya:shop": [
+     {
+      "id": "postgres:folder:querya:shop:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     },
+     {
+      "id": "postgres:folder:querya:shop:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:shop"
+     }
+    ],
+    "postgres:folder:querya:shop:tables": [
+     {
+      "id": "postgres:table:querya:shop:customers",
+      "name": "customers",
+      "kind": "table",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:tables"
+     },
+     {
+      "id": "postgres:table:querya:shop:order_lines",
+      "name": "order_lines",
+      "kind": "table",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:tables"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders",
+      "name": "orders",
+      "kind": "table",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:tables"
+     },
+     {
+      "id": "postgres:table:querya:shop:products",
+      "name": "products",
+      "kind": "table",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:tables"
+     }
+    ],
+    "postgres:table:querya:shop:customers": [
+     {
+      "id": "postgres:table:querya:shop:customers:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:name",
+      "name": "name",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:city",
+      "name": "city",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:is_vip",
+      "name": "is_vip",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:metadata",
+      "name": "metadata",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     },
+     {
+      "id": "postgres:table:querya:shop:customers:created_at",
+      "name": "created_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:customers"
+     }
+    ],
+    "postgres:table:querya:shop:order_lines": [
+     {
+      "id": "postgres:table:querya:shop:order_lines:order_id",
+      "name": "order_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:order_lines"
+     },
+     {
+      "id": "postgres:table:querya:shop:order_lines:product_id",
+      "name": "product_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:order_lines"
+     },
+     {
+      "id": "postgres:table:querya:shop:order_lines:qty",
+      "name": "qty",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:order_lines"
+     },
+     {
+      "id": "postgres:table:querya:shop:order_lines:unit_price",
+      "name": "unit_price",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:order_lines"
+     },
+     {
+      "id": "postgres:table:querya:shop:order_lines:discount_applied",
+      "name": "discount_applied",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:order_lines"
+     }
+    ],
+    "postgres:table:querya:shop:orders": [
+     {
+      "id": "postgres:table:querya:shop:orders:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:customer_id",
+      "name": "customer_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:status",
+      "name": "status",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:total",
+      "name": "total",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:discount",
+      "name": "discount",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:shipping_address",
+      "name": "shipping_address",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:placed_at",
+      "name": "placed_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     },
+     {
+      "id": "postgres:table:querya:shop:orders:delivered_at",
+      "name": "delivered_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:orders"
+     }
+    ],
+    "postgres:table:querya:shop:products": [
+     {
+      "id": "postgres:table:querya:shop:products:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:sku",
+      "name": "sku",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:title",
+      "name": "title",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:category",
+      "name": "category",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:price",
+      "name": "price",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:cost",
+      "name": "cost",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:stock",
+      "name": "stock",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:tags",
+      "name": "tags",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:specs",
+      "name": "specs",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:is_active",
+      "name": "is_active",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     },
+     {
+      "id": "postgres:table:querya:shop:products:created_at",
+      "name": "created_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:shop:products"
+     }
+    ],
+    "postgres:folder:querya:shop:views": [
+     {
+      "id": "postgres:view:querya:shop:customer_spending",
+      "name": "customer_spending",
+      "kind": "view",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:views"
+     }
+    ],
+    "postgres:view:querya:shop:customer_spending": [
+     {
+      "id": "postgres:view:querya:shop:customer_spending:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:name",
+      "name": "name",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:city",
+      "name": "city",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:is_vip",
+      "name": "is_vip",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:order_count",
+      "name": "order_count",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:lifetime_total",
+      "name": "lifetime_total",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     },
+     {
+      "id": "postgres:view:querya:shop:customer_spending:last_order_date",
+      "name": "last_order_date",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:view:querya:shop:customer_spending"
+     }
+    ],
+    "postgres:folder:querya:shop:materialized_views": [
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary",
+      "name": "monthly_sales_summary",
+      "kind": "materialized_view",
+      "expandable": true,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:materialized_views"
+     }
+    ],
+    "postgres:materialized_view:querya:shop:monthly_sales_summary": [
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary:sales_month",
+      "name": "sales_month",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:materialized_view:querya:shop:monthly_sales_summary"
+     },
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary:total_orders",
+      "name": "total_orders",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:materialized_view:querya:shop:monthly_sales_summary"
+     },
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary:unique_customers",
+      "name": "unique_customers",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:materialized_view:querya:shop:monthly_sales_summary"
+     },
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary:gross_revenue",
+      "name": "gross_revenue",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:materialized_view:querya:shop:monthly_sales_summary"
+     },
+     {
+      "id": "postgres:materialized_view:querya:shop:monthly_sales_summary:avg_order_value",
+      "name": "avg_order_value",
+      "kind": "column",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:materialized_view:querya:shop:monthly_sales_summary"
+     }
+    ],
+    "postgres:folder:querya:shop:functions": [
+     {
+      "id": "postgres:function:querya:shop:get_customer_tier",
+      "name": "get_customer_tier",
+      "kind": "function",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:functions"
+     },
+     {
+      "id": "postgres:function:querya:shop:order_count_for_customer",
+      "name": "order_count_for_customer",
+      "kind": "function",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:functions"
+     }
+    ],
+    "postgres:folder:querya:shop:sequences": [
+     {
+      "id": "postgres:sequence:querya:shop:customers_id_seq",
+      "name": "customers_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:shop:orders_id_seq",
+      "name": "orders_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:shop:products_id_seq",
+      "name": "products_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:sequences"
+     }
+    ],
+    "postgres:folder:querya:shop:indexes": [
+     {
+      "id": "postgres:index:querya:shop:customers:customers_email_key",
+      "name": "customers_email_key",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     },
+     {
+      "id": "postgres:index:querya:shop:customers:customers_pkey",
+      "name": "customers_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     },
+     {
+      "id": "postgres:index:querya:shop:order_lines:order_lines_pkey",
+      "name": "order_lines_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     },
+     {
+      "id": "postgres:index:querya:shop:orders:orders_pkey",
+      "name": "orders_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     },
+     {
+      "id": "postgres:index:querya:shop:products:products_pkey",
+      "name": "products_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     },
+     {
+      "id": "postgres:index:querya:shop:products:products_sku_key",
+      "name": "products_sku_key",
+      "kind": "index",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:indexes"
+     }
+    ],
+    "postgres:folder:querya:shop:types": [
+     {
+      "id": "postgres:type:querya:shop:customer_spending",
+      "name": "customer_spending",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     },
+     {
+      "id": "postgres:type:querya:shop:customers",
+      "name": "customers",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     },
+     {
+      "id": "postgres:type:querya:shop:monthly_sales_summary",
+      "name": "monthly_sales_summary",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     },
+     {
+      "id": "postgres:type:querya:shop:order_lines",
+      "name": "order_lines",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     },
+     {
+      "id": "postgres:type:querya:shop:orders",
+      "name": "orders",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     },
+     {
+      "id": "postgres:type:querya:shop:products",
+      "name": "products",
+      "kind": "type",
+      "expandable": false,
+      "schema": "shop",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:shop:types"
+     }
+    ],
+    "postgres:schema:querya:types_showcase": [
+     {
+      "id": "postgres:folder:querya:types_showcase:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     },
+     {
+      "id": "postgres:folder:querya:types_showcase:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:schema:querya:types_showcase"
+     }
+    ],
+    "postgres:folder:querya:types_showcase:tables": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays",
+      "name": "all_arrays",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits",
+      "name": "all_binary_and_bits",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities",
+      "name": "all_custom_entities",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime",
+      "name": "all_datetime",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric",
+      "name": "all_geometric",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network",
+      "name": "all_identifiers_and_network",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml",
+      "name": "all_json_xml",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics",
+      "name": "all_numerics",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges",
+      "name": "all_ranges",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings",
+      "name": "all_strings",
+      "kind": "table",
+      "expandable": true,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:tables"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_arrays": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_int_array",
+      "name": "col_int_array",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_text_array",
+      "name": "col_text_array",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_uuid_array",
+      "name": "col_uuid_array",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_bool_array",
+      "name": "col_bool_array",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_jsonb_array",
+      "name": "col_jsonb_array",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:col_matrix",
+      "name": "col_matrix",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_arrays:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_arrays"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_binary_and_bits": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_binary_and_bits"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits:col_bytea",
+      "name": "col_bytea",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_binary_and_bits"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits:col_bit",
+      "name": "col_bit",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_binary_and_bits"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits:col_varbit",
+      "name": "col_varbit",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_binary_and_bits"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_binary_and_bits:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_binary_and_bits"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_custom_entities": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:user_role",
+      "name": "user_role",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:order_status",
+      "name": "order_status",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:age_positive",
+      "name": "age_positive",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:contact_email",
+      "name": "contact_email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:location",
+      "name": "location",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:home_address",
+      "name": "home_address",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_custom_entities:notes",
+      "name": "notes",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_custom_entities"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_datetime": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_date",
+      "name": "col_date",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_time",
+      "name": "col_time",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_timetz",
+      "name": "col_timetz",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_timestamp",
+      "name": "col_timestamp",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_timestamptz",
+      "name": "col_timestamptz",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:col_interval",
+      "name": "col_interval",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_datetime:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_datetime"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_geometric": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_point",
+      "name": "col_point",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_line",
+      "name": "col_line",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_lseg",
+      "name": "col_lseg",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_box",
+      "name": "col_box",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_path",
+      "name": "col_path",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_polygon",
+      "name": "col_polygon",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:col_circle",
+      "name": "col_circle",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_geometric:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_geometric"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_identifiers_and_network": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_uuid",
+      "name": "col_uuid",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_inet",
+      "name": "col_inet",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_cidr",
+      "name": "col_cidr",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_macaddr",
+      "name": "col_macaddr",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_macaddr8",
+      "name": "col_macaddr8",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:col_oid",
+      "name": "col_oid",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_identifiers_and_network:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_identifiers_and_network"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_json_xml": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_json_xml"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml:col_json",
+      "name": "col_json",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_json_xml"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml:col_jsonb",
+      "name": "col_jsonb",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_json_xml"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml:col_xml",
+      "name": "col_xml",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_json_xml"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_json_xml:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_json_xml"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_numerics": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_smallint",
+      "name": "col_smallint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_integer",
+      "name": "col_integer",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_bigint",
+      "name": "col_bigint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_numeric",
+      "name": "col_numeric",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_decimal",
+      "name": "col_decimal",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_real",
+      "name": "col_real",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_double",
+      "name": "col_double",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_money",
+      "name": "col_money",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:col_boolean",
+      "name": "col_boolean",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_numerics:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_numerics"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_ranges": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_int4range",
+      "name": "col_int4range",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_int8range",
+      "name": "col_int8range",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_numrange",
+      "name": "col_numrange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_tsrange",
+      "name": "col_tsrange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_tstzrange",
+      "name": "col_tstzrange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_daterange",
+      "name": "col_daterange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_int4multirange",
+      "name": "col_int4multirange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:col_datemultirange",
+      "name": "col_datemultirange",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_ranges:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_ranges"
+     }
+    ],
+    "postgres:table:querya:types_showcase:all_strings": [
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:col_char",
+      "name": "col_char",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:col_varchar",
+      "name": "col_varchar",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:col_text",
+      "name": "col_text",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:col_name",
+      "name": "col_name",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     },
+     {
+      "id": "postgres:table:querya:types_showcase:all_strings:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:table:querya:types_showcase:all_strings"
+     }
+    ],
+    "postgres:folder:querya:types_showcase:sequences": [
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_arrays_id_seq",
+      "name": "all_arrays_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_binary_and_bits_id_seq",
+      "name": "all_binary_and_bits_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_custom_entities_id_seq",
+      "name": "all_custom_entities_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_datetime_id_seq",
+      "name": "all_datetime_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_geometric_id_seq",
+      "name": "all_geometric_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_identifiers_and_network_id_seq",
+      "name": "all_identifiers_and_network_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_json_xml_id_seq",
+      "name": "all_json_xml_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_numerics_id_seq",
+      "name": "all_numerics_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_ranges_id_seq",
+      "name": "all_ranges_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     },
+     {
+      "id": "postgres:sequence:querya:types_showcase:all_strings_id_seq",
+      "name": "all_strings_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:sequences"
+     }
+    ],
+    "postgres:folder:querya:types_showcase:indexes": [
+     {
+      "id": "postgres:index:querya:types_showcase:all_arrays:all_arrays_pkey",
+      "name": "all_arrays_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_binary_and_bits:all_binary_and_bits_pkey",
+      "name": "all_binary_and_bits_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_custom_entities:all_custom_entities_pkey",
+      "name": "all_custom_entities_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_datetime:all_datetime_pkey",
+      "name": "all_datetime_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_geometric:all_geometric_pkey",
+      "name": "all_geometric_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_identifiers_and_network:all_identifiers_and_network_pkey",
+      "name": "all_identifiers_and_network_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_json_xml:all_json_xml_pkey",
+      "name": "all_json_xml_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_numerics:all_numerics_pkey",
+      "name": "all_numerics_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_ranges:all_ranges_pkey",
+      "name": "all_ranges_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     },
+     {
+      "id": "postgres:index:querya:types_showcase:all_strings:all_strings_pkey",
+      "name": "all_strings_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:indexes"
+     }
+    ],
+    "postgres:folder:querya:types_showcase:types": [
+     {
+      "id": "postgres:type:querya:types_showcase:address_type",
+      "name": "address_type",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_arrays",
+      "name": "all_arrays",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_binary_and_bits",
+      "name": "all_binary_and_bits",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_custom_entities",
+      "name": "all_custom_entities",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_datetime",
+      "name": "all_datetime",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_geometric",
+      "name": "all_geometric",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_identifiers_and_network",
+      "name": "all_identifiers_and_network",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_json_xml",
+      "name": "all_json_xml",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_numerics",
+      "name": "all_numerics",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_ranges",
+      "name": "all_ranges",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:all_strings",
+      "name": "all_strings",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:geo_coordinate",
+      "name": "geo_coordinate",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:order_status_enum",
+      "name": "order_status_enum",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:positive_int",
+      "name": "positive_int",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:user_role_enum",
+      "name": "user_role_enum",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     },
+     {
+      "id": "postgres:type:querya:types_showcase:valid_email",
+      "name": "valid_email",
+      "kind": "type",
+      "expandable": false,
+      "schema": "types_showcase",
+      "database": "querya",
+      "parent_id": "postgres:folder:querya:types_showcase:types"
+     }
+    ],
+    "postgres:database:analytics": [
+     {
+      "id": "postgres:extension:analytics",
+      "name": "Extensions",
+      "kind": "extension",
+      "expandable": false,
+      "database": "analytics",
+      "parent_id": "postgres:database:analytics"
+     },
+     {
+      "id": "postgres:foreign_data:analytics",
+      "name": "Foreign data",
+      "kind": "foreign_data",
+      "expandable": false,
+      "database": "analytics",
+      "parent_id": "postgres:database:analytics"
+     },
+     {
+      "id": "postgres:schemas:analytics",
+      "name": "Schemas (2)",
+      "kind": "schemas",
+      "expandable": true,
+      "database": "analytics",
+      "parent_id": "postgres:database:analytics"
+     }
+    ],
+    "postgres:schemas:analytics": [
+     {
+      "id": "postgres:schema:analytics:metrics",
+      "name": "metrics",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:analytics"
+     },
+     {
+      "id": "postgres:schema:analytics:public",
+      "name": "public",
+      "kind": "schema",
+      "expandable": true,
+      "parent_id": "postgres:schemas:analytics"
+     }
+    ],
+    "postgres:schema:analytics:metrics": [
+     {
+      "id": "postgres:folder:analytics:metrics:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     },
+     {
+      "id": "postgres:folder:analytics:metrics:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:metrics"
+     }
+    ],
+    "postgres:folder:analytics:metrics:tables": [
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales",
+      "name": "daily_sales",
+      "kind": "table",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:tables"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events",
+      "name": "user_events",
+      "kind": "table",
+      "expandable": true,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:tables"
+     }
+    ],
+    "postgres:table:analytics:metrics:daily_sales": [
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:day",
+      "name": "day",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:orders",
+      "name": "orders",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:gross_revenue",
+      "name": "gross_revenue",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:net_revenue",
+      "name": "net_revenue",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:refunds",
+      "name": "refunds",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:daily_sales:new_customers",
+      "name": "new_customers",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:daily_sales"
+     }
+    ],
+    "postgres:table:analytics:metrics:user_events": [
+     {
+      "id": "postgres:table:analytics:metrics:user_events:event_id",
+      "name": "event_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:user_id",
+      "name": "user_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:event_type",
+      "name": "event_type",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:page_url",
+      "name": "page_url",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:referrer",
+      "name": "referrer",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:user_agent",
+      "name": "user_agent",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:ip_address",
+      "name": "ip_address",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:duration_seconds",
+      "name": "duration_seconds",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     },
+     {
+      "id": "postgres:table:analytics:metrics:user_events:event_time",
+      "name": "event_time",
+      "kind": "column",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:table:analytics:metrics:user_events"
+     }
+    ],
+    "postgres:folder:analytics:metrics:sequences": [
+     {
+      "id": "postgres:sequence:analytics:metrics:user_events_event_id_seq",
+      "name": "user_events_event_id_seq",
+      "kind": "sequence",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:sequences"
+     }
+    ],
+    "postgres:folder:analytics:metrics:indexes": [
+     {
+      "id": "postgres:index:analytics:metrics:daily_sales:daily_sales_pkey",
+      "name": "daily_sales_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:indexes"
+     },
+     {
+      "id": "postgres:index:analytics:metrics:user_events:user_events_pkey",
+      "name": "user_events_pkey",
+      "kind": "index",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:indexes"
+     }
+    ],
+    "postgres:folder:analytics:metrics:types": [
+     {
+      "id": "postgres:type:analytics:metrics:daily_sales",
+      "name": "daily_sales",
+      "kind": "type",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:types"
+     },
+     {
+      "id": "postgres:type:analytics:metrics:user_events",
+      "name": "user_events",
+      "kind": "type",
+      "expandable": false,
+      "schema": "metrics",
+      "database": "analytics",
+      "parent_id": "postgres:folder:analytics:metrics:types"
+     }
+    ],
+    "postgres:schema:analytics:public": [
+     {
+      "id": "postgres:folder:analytics:public:tables",
+      "name": "Tables",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:views",
+      "name": "Views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:materialized_views",
+      "name": "Materialized views",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:functions",
+      "name": "Functions",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:sequences",
+      "name": "Sequences",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:indexes",
+      "name": "Indexes",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:triggers",
+      "name": "Triggers",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     },
+     {
+      "id": "postgres:folder:analytics:public:types",
+      "name": "Types",
+      "kind": "folder",
+      "expandable": true,
+      "schema": "public",
+      "database": "analytics",
+      "parent_id": "postgres:schema:analytics:public"
+     }
+    ]
+   }
+  },
+  "6154da1c-372d-43cf-b19d-862705ed20e1": {
+   "roots": [
+    {
+     "id": "redis:db:0",
+     "name": "db0",
+     "kind": "database",
+     "expandable": true,
+     "badge": "18 keys"
+    }
+   ],
+   "byParent": {
+    "redis:db:0": [
+     {
+      "id": "redis:db:0:key:querya%3Auser%3A1",
+      "name": "querya:user:1",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "hash"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aapp%3Aversion",
+      "name": "querya:app:version",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Ametrics%3Auptime_seconds",
+      "name": "querya:metrics:uptime_seconds",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Auser%3A2",
+      "name": "querya:user:2",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "hash"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aconfig%3Atheme",
+      "name": "querya:config:theme",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Auser%3A3",
+      "name": "querya:user:3",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "hash"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aconfig%3Ascale",
+      "name": "querya:config:scale",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Alogs%3Arecent",
+      "name": "querya:logs:recent",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "list"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Astream%3Aevents",
+      "name": "querya:stream:events",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "stream"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Atags%3Aall",
+      "name": "querya:tags:all",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "set"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Afeatures%3Aenabled",
+      "name": "querya:features:enabled",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "set"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aleaderboard%3Apoints",
+      "name": "querya:leaderboard:points",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "zset"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Auser%3A4",
+      "name": "querya:user:4",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "hash"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aqueue%3Atasks",
+      "name": "querya:queue:tasks",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "list"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Ametrics%3Acpu_usage",
+      "name": "querya:metrics:cpu_usage",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "zset"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aapp%3Aname",
+      "name": "querya:app:name",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aconfig%3Arefresh_rate_hz",
+      "name": "querya:config:refresh_rate_hz",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     },
+     {
+      "id": "redis:db:0:key:querya%3Aseed%3Amarker",
+      "name": "querya:seed:marker",
+      "kind": "key",
+      "expandable": false,
+      "database": "0",
+      "parent_id": "redis:db:0",
+      "badge": "string"
+     }
+    ]
+   }
+  },
+  "b1000000-0000-4000-8000-000000000003": {
+   "roots": [
+    {
+     "id": "clickhouse:database:default",
+     "name": "default",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "clickhouse:database:querya",
+     "name": "querya",
+     "kind": "database",
+     "expandable": true
+    }
+   ],
+   "byParent": {
+    "clickhouse:database:querya": [
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types",
+      "name": "all_clickhouse_types",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     },
+     {
+      "id": "clickhouse:table:querya.customers",
+      "name": "customers",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     },
+     {
+      "id": "clickhouse:table:querya.events",
+      "name": "events",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     },
+     {
+      "id": "clickhouse:table:querya.order_lines",
+      "name": "order_lines",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     },
+     {
+      "id": "clickhouse:table:querya.orders",
+      "name": "orders",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     },
+     {
+      "id": "clickhouse:table:querya.products",
+      "name": "products",
+      "kind": "table",
+      "expandable": true,
+      "database": "querya",
+      "parent_id": "clickhouse:database:querya"
+     }
+    ],
+    "clickhouse:table:querya.all_clickhouse_types": [
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_int8",
+      "name": "col_int8",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_int16",
+      "name": "col_int16",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_int32",
+      "name": "col_int32",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_int64",
+      "name": "col_int64",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_uint8",
+      "name": "col_uint8",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_uint16",
+      "name": "col_uint16",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_uint32",
+      "name": "col_uint32",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_uint64",
+      "name": "col_uint64",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_float32",
+      "name": "col_float32",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_float64",
+      "name": "col_float64",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_decimal",
+      "name": "col_decimal",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_string",
+      "name": "col_string",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_fixed_string",
+      "name": "col_fixed_string",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_low_card",
+      "name": "col_low_card",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_date",
+      "name": "col_date",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_date32",
+      "name": "col_date32",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_datetime",
+      "name": "col_datetime",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_datetime64",
+      "name": "col_datetime64",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_uuid",
+      "name": "col_uuid",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_ipv4",
+      "name": "col_ipv4",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_ipv6",
+      "name": "col_ipv6",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_enum",
+      "name": "col_enum",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_bool",
+      "name": "col_bool",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_array_str",
+      "name": "col_array_str",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_array_int",
+      "name": "col_array_int",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_tuple",
+      "name": "col_tuple",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_map",
+      "name": "col_map",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_nullable_str",
+      "name": "col_nullable_str",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     },
+     {
+      "id": "clickhouse:table:querya.all_clickhouse_types:col_nullable_int",
+      "name": "col_nullable_int",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.all_clickhouse_types"
+     }
+    ],
+    "clickhouse:table:querya.customers": [
+     {
+      "id": "clickhouse:table:querya.customers:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:name",
+      "name": "name",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:city",
+      "name": "city",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:is_vip",
+      "name": "is_vip",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     },
+     {
+      "id": "clickhouse:table:querya.customers:created_at",
+      "name": "created_at",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.customers"
+     }
+    ],
+    "clickhouse:table:querya.events": [
+     {
+      "id": "clickhouse:table:querya.events:event_id",
+      "name": "event_id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:event_time",
+      "name": "event_time",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:user_id",
+      "name": "user_id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:event_type",
+      "name": "event_type",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:path",
+      "name": "path",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:ip_v4",
+      "name": "ip_v4",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:properties",
+      "name": "properties",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     },
+     {
+      "id": "clickhouse:table:querya.events:revenue",
+      "name": "revenue",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.events"
+     }
+    ],
+    "clickhouse:table:querya.order_lines": [
+     {
+      "id": "clickhouse:table:querya.order_lines:order_id",
+      "name": "order_id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.order_lines"
+     },
+     {
+      "id": "clickhouse:table:querya.order_lines:product_id",
+      "name": "product_id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.order_lines"
+     },
+     {
+      "id": "clickhouse:table:querya.order_lines:qty",
+      "name": "qty",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.order_lines"
+     },
+     {
+      "id": "clickhouse:table:querya.order_lines:unit_price",
+      "name": "unit_price",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.order_lines"
+     }
+    ],
+    "clickhouse:table:querya.orders": [
+     {
+      "id": "clickhouse:table:querya.orders:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     },
+     {
+      "id": "clickhouse:table:querya.orders:customer_id",
+      "name": "customer_id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     },
+     {
+      "id": "clickhouse:table:querya.orders:status",
+      "name": "status",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     },
+     {
+      "id": "clickhouse:table:querya.orders:total",
+      "name": "total",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     },
+     {
+      "id": "clickhouse:table:querya.orders:discount",
+      "name": "discount",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     },
+     {
+      "id": "clickhouse:table:querya.orders:placed_at",
+      "name": "placed_at",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.orders"
+     }
+    ],
+    "clickhouse:table:querya.products": [
+     {
+      "id": "clickhouse:table:querya.products:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:sku",
+      "name": "sku",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:title",
+      "name": "title",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:category",
+      "name": "category",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:price",
+      "name": "price",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:cost",
+      "name": "cost",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:stock",
+      "name": "stock",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     },
+     {
+      "id": "clickhouse:table:querya.products:tags",
+      "name": "tags",
+      "kind": "column",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "clickhouse:table:querya.products"
+     }
+    ]
+   }
+  },
+  "b1000000-0000-4000-8000-000000000001": {
+   "roots": [
+    {
+     "id": "mysql:schema:analytics",
+     "name": "analytics",
+     "kind": "schema",
+     "expandable": true
+    },
+    {
+     "id": "mysql:schema:querya",
+     "name": "querya",
+     "kind": "schema",
+     "expandable": true
+    }
+   ],
+   "byParent": {
+    "mysql:schema:analytics": [
+     {
+      "id": "mysql:table:analytics:daily_sales",
+      "name": "daily_sales",
+      "kind": "table",
+      "expandable": true,
+      "schema": "analytics",
+      "parent_id": "mysql:schema:analytics"
+     }
+    ],
+    "mysql:table:analytics:daily_sales": [
+     {
+      "id": "mysql:table:analytics:daily_sales:day",
+      "name": "day",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     },
+     {
+      "id": "mysql:table:analytics:daily_sales:orders",
+      "name": "orders",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     },
+     {
+      "id": "mysql:table:analytics:daily_sales:gross_revenue",
+      "name": "gross_revenue",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     },
+     {
+      "id": "mysql:table:analytics:daily_sales:net_revenue",
+      "name": "net_revenue",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     },
+     {
+      "id": "mysql:table:analytics:daily_sales:refunds",
+      "name": "refunds",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     },
+     {
+      "id": "mysql:table:analytics:daily_sales:new_customers",
+      "name": "new_customers",
+      "kind": "column",
+      "expandable": false,
+      "schema": "analytics",
+      "parent_id": "mysql:table:analytics:daily_sales"
+     }
+    ],
+    "mysql:schema:querya": [
+     {
+      "id": "mysql:table:querya:all_mysql_types",
+      "name": "all_mysql_types",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:customers",
+      "name": "customers",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:order_lines",
+      "name": "order_lines",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:orders",
+      "name": "orders",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:products",
+      "name": "products",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_dup",
+      "name": "querya_erd_cat_dup",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_orders",
+      "name": "querya_erd_cat_orders",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_users",
+      "name": "querya_erd_cat_users",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_dup",
+      "name": "querya_erd_foc_dup",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_orders",
+      "name": "querya_erd_foc_orders",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_users",
+      "name": "querya_erd_foc_users",
+      "kind": "table",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending",
+      "name": "customer_spending",
+      "kind": "view",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_cat_Dup",
+      "name": "querya_erd_cat_Dup",
+      "kind": "view",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_cat_v",
+      "name": "querya_erd_cat_v",
+      "kind": "view",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_foc_Dup",
+      "name": "querya_erd_foc_Dup",
+      "kind": "view",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_foc_v",
+      "name": "querya_erd_foc_v",
+      "kind": "view",
+      "expandable": true,
+      "schema": "querya",
+      "parent_id": "mysql:schema:querya"
+     }
+    ],
+    "mysql:table:querya:all_mysql_types": [
+     {
+      "id": "mysql:table:querya:all_mysql_types:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_tinyint",
+      "name": "col_tinyint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_smallint",
+      "name": "col_smallint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_mediumint",
+      "name": "col_mediumint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_int",
+      "name": "col_int",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_bigint",
+      "name": "col_bigint",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_decimal",
+      "name": "col_decimal",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_float",
+      "name": "col_float",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_double",
+      "name": "col_double",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_bit",
+      "name": "col_bit",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_boolean",
+      "name": "col_boolean",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_char",
+      "name": "col_char",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_varchar",
+      "name": "col_varchar",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_text",
+      "name": "col_text",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_json",
+      "name": "col_json",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_date",
+      "name": "col_date",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_time",
+      "name": "col_time",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_datetime",
+      "name": "col_datetime",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_timestamp",
+      "name": "col_timestamp",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_year",
+      "name": "col_year",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_enum",
+      "name": "col_enum",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_set",
+      "name": "col_set",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_binary",
+      "name": "col_binary",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_varbinary",
+      "name": "col_varbinary",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:col_blob",
+      "name": "col_blob",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     },
+     {
+      "id": "mysql:table:querya:all_mysql_types:description",
+      "name": "description",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:all_mysql_types"
+     }
+    ],
+    "mysql:table:querya:customers": [
+     {
+      "id": "mysql:table:querya:customers:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:name",
+      "name": "name",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:city",
+      "name": "city",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:is_vip",
+      "name": "is_vip",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:metadata",
+      "name": "metadata",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     },
+     {
+      "id": "mysql:table:querya:customers:created_at",
+      "name": "created_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:customers"
+     }
+    ],
+    "mysql:table:querya:order_lines": [
+     {
+      "id": "mysql:table:querya:order_lines:order_id",
+      "name": "order_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:order_lines"
+     },
+     {
+      "id": "mysql:table:querya:order_lines:product_id",
+      "name": "product_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:order_lines"
+     },
+     {
+      "id": "mysql:table:querya:order_lines:qty",
+      "name": "qty",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:order_lines"
+     },
+     {
+      "id": "mysql:table:querya:order_lines:unit_price",
+      "name": "unit_price",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:order_lines"
+     },
+     {
+      "id": "mysql:table:querya:order_lines:discount_applied",
+      "name": "discount_applied",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:order_lines"
+     }
+    ],
+    "mysql:table:querya:orders": [
+     {
+      "id": "mysql:table:querya:orders:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:customer_id",
+      "name": "customer_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:status",
+      "name": "status",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:total",
+      "name": "total",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:discount",
+      "name": "discount",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:shipping_address",
+      "name": "shipping_address",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:placed_at",
+      "name": "placed_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     },
+     {
+      "id": "mysql:table:querya:orders:delivered_at",
+      "name": "delivered_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:orders"
+     }
+    ],
+    "mysql:table:querya:products": [
+     {
+      "id": "mysql:table:querya:products:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:sku",
+      "name": "sku",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:title",
+      "name": "title",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:category",
+      "name": "category",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:price",
+      "name": "price",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:cost",
+      "name": "cost",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:stock",
+      "name": "stock",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:is_active",
+      "name": "is_active",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     },
+     {
+      "id": "mysql:table:querya:products:created_at",
+      "name": "created_at",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:products"
+     }
+    ],
+    "mysql:table:querya:querya_erd_cat_dup": [
+     {
+      "id": "mysql:table:querya:querya_erd_cat_dup:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_dup"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_dup:note",
+      "name": "note",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_dup"
+     }
+    ],
+    "mysql:table:querya:querya_erd_cat_orders": [
+     {
+      "id": "mysql:table:querya:querya_erd_cat_orders:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_orders:user_id",
+      "name": "user_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_orders:note",
+      "name": "note",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_orders:state",
+      "name": "state",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_orders"
+     }
+    ],
+    "mysql:table:querya:querya_erd_cat_users": [
+     {
+      "id": "mysql:table:querya:querya_erd_cat_users:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_users"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_cat_users:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_cat_users"
+     }
+    ],
+    "mysql:table:querya:querya_erd_foc_dup": [
+     {
+      "id": "mysql:table:querya:querya_erd_foc_dup:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_dup"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_dup:note",
+      "name": "note",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_dup"
+     }
+    ],
+    "mysql:table:querya:querya_erd_foc_orders": [
+     {
+      "id": "mysql:table:querya:querya_erd_foc_orders:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_orders:user_id",
+      "name": "user_id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_orders:note",
+      "name": "note",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_orders"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_orders:state",
+      "name": "state",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_orders"
+     }
+    ],
+    "mysql:table:querya:querya_erd_foc_users": [
+     {
+      "id": "mysql:table:querya:querya_erd_foc_users:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_users"
+     },
+     {
+      "id": "mysql:table:querya:querya_erd_foc_users:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:table:querya:querya_erd_foc_users"
+     }
+    ],
+    "mysql:view:querya:customer_spending": [
+     {
+      "id": "mysql:view:querya:customer_spending:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:name",
+      "name": "name",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:city",
+      "name": "city",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:country",
+      "name": "country",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:is_vip",
+      "name": "is_vip",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:order_count",
+      "name": "order_count",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:lifetime_total",
+      "name": "lifetime_total",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     },
+     {
+      "id": "mysql:view:querya:customer_spending:last_order_date",
+      "name": "last_order_date",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:customer_spending"
+     }
+    ],
+    "mysql:view:querya:querya_erd_cat_Dup": [
+     {
+      "id": "mysql:view:querya:querya_erd_cat_Dup:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_cat_Dup"
+     }
+    ],
+    "mysql:view:querya:querya_erd_cat_v": [
+     {
+      "id": "mysql:view:querya:querya_erd_cat_v:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_cat_v"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_cat_v:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_cat_v"
+     }
+    ],
+    "mysql:view:querya:querya_erd_foc_Dup": [
+     {
+      "id": "mysql:view:querya:querya_erd_foc_Dup:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_foc_Dup"
+     }
+    ],
+    "mysql:view:querya:querya_erd_foc_v": [
+     {
+      "id": "mysql:view:querya:querya_erd_foc_v:id",
+      "name": "id",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_foc_v"
+     },
+     {
+      "id": "mysql:view:querya:querya_erd_foc_v:email",
+      "name": "email",
+      "kind": "column",
+      "expandable": false,
+      "schema": "querya",
+      "parent_id": "mysql:view:querya:querya_erd_foc_v"
+     }
+    ]
+   }
+  },
+  "b1000000-0000-4000-8000-000000000002": {
+   "roots": [
+    {
+     "id": "mongo:db:admin",
+     "name": "admin",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "mongo:db:analytics",
+     "name": "analytics",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "mongo:db:config",
+     "name": "config",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "mongo:db:explorer_probe",
+     "name": "explorer_probe",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "mongo:db:local",
+     "name": "local",
+     "kind": "database",
+     "expandable": true
+    },
+    {
+     "id": "mongo:db:querya",
+     "name": "querya",
+     "kind": "database",
+     "expandable": true
+    }
+   ],
+   "byParent": {
+    "mongo:db:admin": [
+     {
+      "id": "mongo:db:admin:coll:system.users",
+      "name": "system.users",
+      "kind": "collection",
+      "expandable": false,
+      "database": "admin",
+      "parent_id": "mongo:db:admin",
+      "badge": "1"
+     },
+     {
+      "id": "mongo:db:admin:coll:system.version",
+      "name": "system.version",
+      "kind": "collection",
+      "expandable": false,
+      "database": "admin",
+      "parent_id": "mongo:db:admin",
+      "badge": "2"
+     }
+    ],
+    "mongo:db:analytics": [
+     {
+      "id": "mongo:db:analytics:coll:metrics",
+      "name": "metrics",
+      "kind": "collection",
+      "expandable": false,
+      "database": "analytics",
+      "parent_id": "mongo:db:analytics",
+      "badge": "60"
+     }
+    ],
+    "mongo:db:config": [
+     {
+      "id": "mongo:db:config:coll:system.sessions",
+      "name": "system.sessions",
+      "kind": "collection",
+      "expandable": false,
+      "database": "config",
+      "parent_id": "mongo:db:config"
+     }
+    ],
+    "mongo:db:explorer_probe": [
+     {
+      "id": "mongo:db:explorer_probe:coll:probe",
+      "name": "probe",
+      "kind": "collection",
+      "expandable": false,
+      "database": "explorer_probe",
+      "parent_id": "mongo:db:explorer_probe",
+      "badge": "0"
+     }
+    ],
+    "mongo:db:local": [
+     {
+      "id": "mongo:db:local:coll:startup_log",
+      "name": "startup_log",
+      "kind": "collection",
+      "expandable": false,
+      "database": "local",
+      "parent_id": "mongo:db:local",
+      "badge": "30"
+     }
+    ],
+    "mongo:db:querya": [
+     {
+      "id": "mongo:db:querya:coll:types_showcase",
+      "name": "types_showcase",
+      "kind": "collection",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "mongo:db:querya",
+      "badge": "2"
+     },
+     {
+      "id": "mongo:db:querya:coll:products",
+      "name": "products",
+      "kind": "collection",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "mongo:db:querya",
+      "badge": "50"
+     },
+     {
+      "id": "mongo:db:querya:coll:orders",
+      "name": "orders",
+      "kind": "collection",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "mongo:db:querya",
+      "badge": "250"
+     },
+     {
+      "id": "mongo:db:querya:coll:users",
+      "name": "users",
+      "kind": "collection",
+      "expandable": false,
+      "database": "querya",
+      "parent_id": "mongo:db:querya",
+      "badge": "100"
+     }
+    ]
+   }
+  }
+ },
+ "mongoDocs": {
+  "admin": {
+   "system.users": [
+    "{\"_id\":\"admin.querya\",\"userId\":\"46206073-0f83-491a-a1ae-090965546e59\",\"user\":\"querya\",\"db\":\"admin\",\"credentials\":{\"SCRAM-SHA-1\":{\"iterationCount\":10000,\"salt\":\"gMlofyUMY5v6xYnlxOLiWg==\",\"storedKey\":\"3jJ4u1MGKdPzTIhngKvdrGrdp+I=\",\"serverKey\":\"Af7pc6+MRBWJNHgiQJHOSVfyK1U=\"},\"SCRAM-SHA-256\":{\"iterationCount\":15000,\"salt\":\"H7Ly+5yaNQ4zQqWIDAR0IFkWu1aL2I1O7zCBaQ==\",\"storedKey\":\"jcyhJd8V3B5YUVdC9hSdgH7GDug5HoxRzt4tipz1Uhg=\",\"serverKey\":\"9bFevYhYR++u9caWTuJ4O/nx61ofUBw66ZZ1hKD5ECg=\"}},\"roles\":[{\"role\":\"root\",\"db\":\"admin\"}]}"
+   ],
+   "system.version": [
+    "{\"_id\":\"featureCompatibilityVersion\",\"version\":\"7.0\"}",
+    "{\"_id\":\"authSchema\",\"currentVersion\":5}"
+   ]
+  },
+  "analytics": {
+   "metrics": [
+    "{\"_id\":\"6a8e995edfde7298506cd1b4\",\"day\":\"2026-06-28T07:44:30.443Z\",\"orders\":13,\"revenue\":{\"$numberDecimal\":\"535.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1b5\",\"day\":\"2026-06-29T07:44:30.444Z\",\"orders\":16,\"revenue\":{\"$numberDecimal\":\"571.00\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1b6\",\"day\":\"2026-06-30T07:44:30.444Z\",\"orders\":19,\"revenue\":{\"$numberDecimal\":\"606.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1b7\",\"day\":\"2026-07-01T07:44:30.444Z\",\"orders\":22,\"revenue\":{\"$numberDecimal\":\"642.00\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1b8\",\"day\":\"2026-07-02T07:44:30.444Z\",\"orders\":25,\"revenue\":{\"$numberDecimal\":\"677.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1b9\",\"day\":\"2026-07-03T07:44:30.444Z\",\"orders\":28,\"revenue\":{\"$numberDecimal\":\"713.00\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1ba\",\"day\":\"2026-07-04T07:44:30.444Z\",\"orders\":31,\"revenue\":{\"$numberDecimal\":\"748.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1bb\",\"day\":\"2026-07-05T07:44:30.444Z\",\"orders\":34,\"revenue\":{\"$numberDecimal\":\"784.00\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1bc\",\"day\":\"2026-07-06T07:44:30.444Z\",\"orders\":37,\"revenue\":{\"$numberDecimal\":\"819.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1bd\",\"day\":\"2026-07-07T07:44:30.444Z\",\"orders\":40,\"revenue\":{\"$numberDecimal\":\"855.00\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1be\",\"day\":\"2026-07-08T07:44:30.444Z\",\"orders\":43,\"revenue\":{\"$numberDecimal\":\"890.50\"}}",
+    "{\"_id\":\"6a8e995edfde7298506cd1bf\",\"day\":\"2026-07-09T07:44:30.444Z\",\"orders\":46,\"revenue\":{\"$numberDecimal\":\"926.00\"}}"
+   ]
+  },
+  "config": {},
+  "explorer_probe": {
+   "probe": []
+  },
+  "local": {
+   "startup_log": [
+    "{\"_id\":\"6f1e998114fa-1787730269212\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-08-26T07:44:29.000Z\",\"startTimeLocal\":\"Wed Aug 26 07:44:29.212\",\"cmdLine\":{\"net\":{\"bindIp\":\"127.0.0.1\",\"port\":27017,\"tls\":{\"mode\":\"disabled\"}},\"processManagement\":{\"fork\":true,\"pidFilePath\":\"/tmp/docker-entrypoint-temp-mongod.pid\"},\"systemLog\":{\"destination\":\"file\",\"logAppend\":true,\"path\":\"/proc/1/fd/1\"}},\"pid\":{\"high\":0,\"low\":28,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"6f1e998114fa-1787730271821\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-08-26T07:44:31.000Z\",\"startTimeLocal\":\"Wed Aug 26 07:44:31.821\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"6f1e998114fa-1788044402291\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-08-29T23:00:02.000Z\",\"startTimeLocal\":\"Sat Aug 29 23:00:02.291\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"6f1e998114fa-1788158954007\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-08-31T06:49:14.000Z\",\"startTimeLocal\":\"Mon Aug 31 06:49:14.007\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"6f1e998114fa-1788198607351\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-08-31T17:50:07.000Z\",\"startTimeLocal\":\"Mon Aug 31 17:50:07.351\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"6f1e998114fa-1788256253174\",\"hostname\":\"6f1e998114fa\",\"startTime\":\"2026-09-01T09:50:53.000Z\",\"startTimeLocal\":\"Tue Sep  1 09:50:53.174\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1790237450297\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-09-24T08:10:50.000Z\",\"startTimeLocal\":\"Thu Sep 24 08:10:50.297\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1790349106197\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-09-25T15:11:46.000Z\",\"startTimeLocal\":\"Fri Sep 25 15:11:46.197\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1791270058991\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-10-06T07:00:58.000Z\",\"startTimeLocal\":\"Tue Oct  6 07:00:58.991\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1791527913531\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-10-09T06:38:33.000Z\",\"startTimeLocal\":\"Fri Oct  9 06:38:33.531\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1791623386448\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-10-10T09:09:46.000Z\",\"startTimeLocal\":\"Sat Oct 10 09:09:46.448\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}",
+    "{\"_id\":\"29d8452f8802-1791796940918\",\"hostname\":\"29d8452f8802\",\"startTime\":\"2026-10-12T09:22:20.000Z\",\"startTimeLocal\":\"Mon Oct 12 09:22:20.918\",\"cmdLine\":{\"net\":{\"bindIp\":\"*\"},\"security\":{\"authorization\":\"enabled\"}},\"pid\":{\"high\":0,\"low\":1,\"unsigned\":false},\"buildinfo\":{\"version\":\"7.0.39\",\"gitVersion\":\"636e201a5c0732b95e88bb011a72938ce01d290b\",\"modules\":[],\"allocator\":\"tcmalloc\",\"javascriptEngine\":\"mozjs\",\"sysInfo\":\"deprecated\",\"versionArray\":[7,0,39,0],\"openssl\":{\"running\":\"OpenSSL 3.0.2 15 Mar 2022\",\"compiled\":\"OpenSSL 3.0.2 15 Mar 2022\"},\"buildEnvironment\":{\"distmod\":\"ubuntu2204\",\"distarch\":\"x86_64\",\"cc\":\"/opt/mongodbtoolchain/v4/bin/gcc: gcc (GCC) 11.3.0\",\"ccflags\":\"-Werror -include mongo/platform/basic.h -ffp-contract=off -fasynchronous-unwind-tables -g2 -Wall -Wsign-compare -Wno-unknown-pragmas -Winvalid-pch -gdwarf-5 -fno-omit-frame-pointer -fno-strict-aliasing -O2 -march=sandybridge -mtune=generic -mprefer-vector-width=128 -Wno-unused-local-typedefs -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-but-set-variable -Wno-missing-braces -fstack-protector-strong -gdwarf64 -Wa,--nocompress-debug-sections -fno-builtin-memcmp -Wimplicit-fallthrough=5\",\"cxx\":\"/opt/mongodbtoolchain/v4/bin/g++: g++ (GCC) 11.3.0\",\"cxxflags\":\"-Woverloaded-virtual -Wpessimizing-move -Wno-maybe-uninitialized -fsized-deallocation -Wno-deprecated -std=c++20\",\"linkflags\":\"-Wl,--fatal-warnings -B/opt/mongodbtoolchain/v4/bin -gdwarf-5 -pthread -Wl,-z,now -fuse-ld=lld -fstack-protector-strong -gdwarf64 -Wl,--build-id -Wl,--hash-style=gnu -Wl,-z,noexecstack -Wl,--warn-execstack -Wl,-z,relro -Wl,--compress-debug-sections=none -Wl,-z,origin -Wl,--enable-new-dtags\",\"target_arch\":\"x86_64\",\"target_os\":\"linux\",\"cppdefines\":\"SAFEINT_USE_INTRINSICS 0 PCRE2_STATIC NDEBUG _XOPEN_SOURCE 700 _GNU_SOURCE _FORTIFY_SOURCE 2 ABSL_FORCE_ALIGNED_ACCESS BOOST_ENABLE_ASSERT_DEBUG_HANDLER BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF BOOST_LOG_NO_SHORTHAND_NAMES BOOST_LOG_USE_NATIVE_SYSLOG BOOST_LOG_WITHOUT_THREAD_ATTR BOOST_MATH_NO_LONG_DOUBLE_MATH_FUNCTIONS BOOST_SYSTEM_NO_DEPRECATED BOOST_THREAD_USES_DATETIME BOOST_THREAD_VERSION 5\"},\"bits\":64,\"debug\":false,\"maxBsonObjectSize\":16777216,\"storageEngines\":[\"devnull\",\"wiredTiger\"]}}"
+   ]
+  },
+  "querya": {
+   "types_showcase": [
+    "{\"_id\":\"6a8e995edfde7298506cd022\",\"title\":\"Rich BSON Document 1\",\"col_string\":\"MongoDB BSON String with emoji 🚀 🍃\",\"col_int32\":2147483647,\"col_int64\":{\"high\":2147483647,\"low\":-1,\"unsigned\":false},\"col_double\":3.141592653589793,\"col_decimal\":{\"$numberDecimal\":\"12345678901234.5678\"},\"col_boolean\":true,\"col_date\":\"2026-08-26T10:30:00.000Z\",\"col_array_primitives\":[1,2,3,42,99],\"col_array_strings\":[\"Alpha\",\"Beta\",\"Gamma\"],\"col_array_objects\":[{\"id\":1,\"label\":\"First\"},{\"id\":2,\"label\":\"Second\"}],\"col_object\":{\"nested_key\":\"nested_value\",\"level_2\":{\"deep\":true,\"count\":10}},\"col_binary\":\"3q2+7w==\",\"col_regex\":{},\"col_null\":null}",
+    "{\"_id\":\"6a8e995edfde7298506cd023\",\"title\":\"Boundary & Min Values\",\"col_string\":\"\",\"col_int32\":-2147483648,\"col_int64\":{\"high\":-2147483648,\"low\":0,\"unsigned\":false},\"col_double\":-2.71828,\"col_decimal\":{\"$numberDecimal\":\"-999999.99\"},\"col_boolean\":false,\"col_date\":\"1970-01-01T00:00:00.000Z\",\"col_array_primitives\":[],\"col_array_strings\":[],\"col_array_objects\":[],\"col_object\":{},\"col_binary\":\"\",\"col_regex\":{},\"col_null\":null}"
+   ],
+   "products": [
+    "{\"_id\":\"6a8e995edfde7298506cd088\",\"sku\":\"SKU-0001\",\"title\":\"Product 1\",\"category\":\"Peripherals\",\"price\":{\"$numberDecimal\":\"27.44\"},\"stock\":15,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-25T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd089\",\"sku\":\"SKU-0002\",\"title\":\"Product 2\",\"category\":\"Hardware\",\"price\":{\"$numberDecimal\":\"34.89\"},\"stock\":30,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-24T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08a\",\"sku\":\"SKU-0003\",\"title\":\"Product 3\",\"category\":\"Audio\",\"price\":{\"$numberDecimal\":\"42.34\"},\"stock\":45,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-23T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08b\",\"sku\":\"SKU-0004\",\"title\":\"Product 4\",\"category\":\"Furniture\",\"price\":{\"$numberDecimal\":\"49.79\"},\"stock\":60,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-22T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08c\",\"sku\":\"SKU-0005\",\"title\":\"Product 5\",\"category\":\"Accessories\",\"price\":{\"$numberDecimal\":\"57.24\"},\"stock\":75,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-21T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08d\",\"sku\":\"SKU-0006\",\"title\":\"Product 6\",\"category\":\"Peripherals\",\"price\":{\"$numberDecimal\":\"64.69\"},\"stock\":90,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-20T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08e\",\"sku\":\"SKU-0007\",\"title\":\"Product 7\",\"category\":\"Hardware\",\"price\":{\"$numberDecimal\":\"72.14\"},\"stock\":105,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-19T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd08f\",\"sku\":\"SKU-0008\",\"title\":\"Product 8\",\"category\":\"Audio\",\"price\":{\"$numberDecimal\":\"79.59\"},\"stock\":120,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-18T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd090\",\"sku\":\"SKU-0009\",\"title\":\"Product 9\",\"category\":\"Furniture\",\"price\":{\"$numberDecimal\":\"87.04\"},\"stock\":135,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-17T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd091\",\"sku\":\"SKU-0010\",\"title\":\"Product 10\",\"category\":\"Accessories\",\"price\":{\"$numberDecimal\":\"94.49\"},\"stock\":150,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-16T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd092\",\"sku\":\"SKU-0011\",\"title\":\"Product 11\",\"category\":\"Peripherals\",\"price\":{\"$numberDecimal\":\"101.94\"},\"stock\":165,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-15T07:44:30.318Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd093\",\"sku\":\"SKU-0012\",\"title\":\"Product 12\",\"category\":\"Hardware\",\"price\":{\"$numberDecimal\":\"109.39\"},\"stock\":180,\"tags\":[\"electronics\",\"gadget\"],\"createdAt\":\"2026-08-14T07:44:30.318Z\"}"
+   ],
+   "orders": [
+    "{\"_id\":\"6a8e995edfde7298506cd0ba\",\"orderId\":1,\"customerEmail\":\"customer2@example.org\",\"status\":\"new\",\"total\":{\"$numberDecimal\":\"53.14\"},\"placedAt\":\"2026-08-15T22:44:30.335Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0bb\",\"orderId\":2,\"customerEmail\":\"customer3@example.org\",\"status\":\"processing\",\"total\":{\"$numberDecimal\":\"56.29\"},\"placedAt\":\"2026-08-15T23:44:30.335Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0bc\",\"orderId\":3,\"customerEmail\":\"customer4@example.org\",\"status\":\"shipped\",\"total\":{\"$numberDecimal\":\"59.44\"},\"placedAt\":\"2026-08-16T00:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0bd\",\"orderId\":4,\"customerEmail\":\"customer5@example.org\",\"status\":\"delivered\",\"total\":{\"$numberDecimal\":\"62.59\"},\"placedAt\":\"2026-08-16T01:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0be\",\"orderId\":5,\"customerEmail\":\"customer6@example.org\",\"status\":\"cancelled\",\"total\":{\"$numberDecimal\":\"65.74\"},\"placedAt\":\"2026-08-16T02:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0bf\",\"orderId\":6,\"customerEmail\":\"customer7@example.org\",\"status\":\"refunded\",\"total\":{\"$numberDecimal\":\"68.89\"},\"placedAt\":\"2026-08-16T03:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c0\",\"orderId\":7,\"customerEmail\":\"customer8@example.org\",\"status\":\"new\",\"total\":{\"$numberDecimal\":\"72.04\"},\"placedAt\":\"2026-08-16T04:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c1\",\"orderId\":8,\"customerEmail\":\"customer9@example.org\",\"status\":\"processing\",\"total\":{\"$numberDecimal\":\"75.19\"},\"placedAt\":\"2026-08-16T05:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c2\",\"orderId\":9,\"customerEmail\":\"customer10@example.org\",\"status\":\"shipped\",\"total\":{\"$numberDecimal\":\"78.34\"},\"placedAt\":\"2026-08-16T06:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c3\",\"orderId\":10,\"customerEmail\":\"customer11@example.org\",\"status\":\"delivered\",\"total\":{\"$numberDecimal\":\"81.49\"},\"placedAt\":\"2026-08-16T07:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c4\",\"orderId\":11,\"customerEmail\":\"customer12@example.org\",\"status\":\"cancelled\",\"total\":{\"$numberDecimal\":\"84.64\"},\"placedAt\":\"2026-08-16T08:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}",
+    "{\"_id\":\"6a8e995edfde7298506cd0c5\",\"orderId\":12,\"customerEmail\":\"customer13@example.org\",\"status\":\"refunded\",\"total\":{\"$numberDecimal\":\"87.79\"},\"placedAt\":\"2026-08-16T09:44:30.336Z\",\"lines\":[{\"sku\":\"SKU-0001\",\"qty\":1,\"unitPrice\":{\"$numberDecimal\":\"29.99\"}},{\"sku\":\"SKU-0002\",\"qty\":2,\"unitPrice\":{\"$numberDecimal\":\"45.50\"}}]}"
+   ],
+   "users": [
+    "{\"_id\":\"6a8e995edfde7298506cd024\",\"userId\":1,\"name\":\"Customer 1\",\"email\":\"customer1@example.org\",\"city\":\"Berlin\",\"country\":\"DEU\",\"role\":\"customer\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":15},\"createdAt\":\"2026-08-25T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd025\",\"userId\":2,\"name\":\"Customer 2\",\"email\":\"customer2@example.org\",\"city\":\"London\",\"country\":\"GBR\",\"role\":\"customer\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":30},\"createdAt\":\"2026-08-24T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd026\",\"userId\":3,\"name\":\"Customer 3\",\"email\":\"customer3@example.org\",\"city\":\"Madrid\",\"country\":\"ESP\",\"role\":\"editor\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"silver\",\"score\":45},\"createdAt\":\"2026-08-23T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd027\",\"userId\":4,\"name\":\"Customer 4\",\"email\":\"customer4@example.org\",\"city\":\"Paris\",\"country\":\"FRA\",\"role\":\"customer\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":60},\"createdAt\":\"2026-08-22T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd028\",\"userId\":5,\"name\":\"Customer 5\",\"email\":\"customer5@example.org\",\"city\":\"Tokyo\",\"country\":\"JPN\",\"role\":\"admin\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"gold\",\"score\":75},\"createdAt\":\"2026-08-21T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd029\",\"userId\":6,\"name\":\"Customer 6\",\"email\":\"customer6@example.org\",\"city\":\"New York\",\"country\":\"USA\",\"role\":\"editor\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"silver\",\"score\":90},\"createdAt\":\"2026-08-20T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02a\",\"userId\":7,\"name\":\"Customer 7\",\"email\":\"customer7@example.org\",\"city\":\"San Francisco\",\"country\":\"USA\",\"role\":\"customer\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":105},\"createdAt\":\"2026-08-19T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02b\",\"userId\":8,\"name\":\"Customer 8\",\"email\":\"customer8@example.org\",\"city\":\"Sydney\",\"country\":\"AUS\",\"role\":\"customer\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":120},\"createdAt\":\"2026-08-18T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02c\",\"userId\":9,\"name\":\"Customer 9\",\"email\":\"customer9@example.org\",\"city\":\"Toronto\",\"country\":\"CAN\",\"role\":\"editor\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"silver\",\"score\":135},\"createdAt\":\"2026-08-17T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02d\",\"userId\":10,\"name\":\"Customer 10\",\"email\":\"customer10@example.org\",\"city\":\"Singapore\",\"country\":\"SGP\",\"role\":\"admin\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"gold\",\"score\":150},\"createdAt\":\"2026-08-16T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02e\",\"userId\":11,\"name\":\"Customer 11\",\"email\":\"customer11@example.org\",\"city\":\"Berlin\",\"country\":\"DEU\",\"role\":\"customer\",\"active\":true,\"tags\":[\"standard\"],\"metadata\":{\"loyaltyTier\":\"bronze\",\"score\":165},\"createdAt\":\"2026-08-15T07:44:30.302Z\"}",
+    "{\"_id\":\"6a8e995edfde7298506cd02f\",\"userId\":12,\"name\":\"Customer 12\",\"email\":\"customer12@example.org\",\"city\":\"London\",\"country\":\"GBR\",\"role\":\"editor\",\"active\":true,\"tags\":[\"vip\",\"tech\"],\"metadata\":{\"loyaltyTier\":\"silver\",\"score\":180},\"createdAt\":\"2026-08-14T07:44:30.302Z\"}"
+   ]
+  }
+ },
+ "redisValues": {
+  "querya:user:1": {
+   "type": "hash",
+   "value": ""
+  },
+  "querya:app:version": {
+   "type": "string",
+   "value": "0.4.14"
+  },
+  "querya:metrics:uptime_seconds": {
+   "type": "string",
+   "value": "86400"
+  },
+  "querya:user:2": {
+   "type": "hash",
+   "value": ""
+  },
+  "querya:config:theme": {
+   "type": "string",
+   "value": "dark"
+  },
+  "querya:user:3": {
+   "type": "hash",
+   "value": ""
+  },
+  "querya:config:scale": {
+   "type": "string",
+   "value": "1.0"
+  },
+  "querya:logs:recent": {
+   "type": "list",
+   "value": ""
+  },
+  "querya:stream:events": {
+   "type": "stream",
+   "value": ""
+  },
+  "querya:tags:all": {
+   "type": "set",
+   "value": ""
+  },
+  "querya:features:enabled": {
+   "type": "set",
+   "value": ""
+  },
+  "querya:leaderboard:points": {
+   "type": "zset",
+   "value": ""
+  },
+  "querya:user:4": {
+   "type": "hash",
+   "value": ""
+  },
+  "querya:queue:tasks": {
+   "type": "list",
+   "value": ""
+  },
+  "querya:metrics:cpu_usage": {
+   "type": "zset",
+   "value": ""
+  },
+  "querya:app:name": {
+   "type": "string",
+   "value": "Querya Desktop"
+  },
+  "querya:config:refresh_rate_hz": {
+   "type": "string",
+   "value": "120"
+  },
+  "querya:seed:marker": {
+   "type": "string",
+   "value": "1"
+  }
+ }
+}
