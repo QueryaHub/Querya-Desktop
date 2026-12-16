@@ -234,8 +234,18 @@ pub fn scan_directory(dir: &Path) -> ThemeScan {
         files.push((name, path));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0)); // stable, readable order
+    // #2702: two files carrying one id (hand-edited dir, case-insensitive
+    // FS) used to both load and the id-keyed UI picked arbitrarily — the
+    // first in filename order wins, the rest skip with a reason.
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (name, path) in files {
         match inspect_file(&path) {
+            Ok(scanned) if !seen_ids.insert(scanned.id.clone()) => scan.skipped.push(
+                ThemeSkip {
+                    file: name,
+                    reason: "Duplicate theme id — an earlier file (filename order) already defines it".to_owned(),
+                },
+            ),
             Ok(scanned) => scan.themes.push(ThemeEntry {
                 id: scanned.id,
                 name: scanned.name,
@@ -349,6 +359,32 @@ mod tests {
         assert_eq!(vscode.id, "vscode");
         assert_eq!(vscode.name, "VS Code Theme");
         assert_eq!(vscode.format, ThemeFormat::Vscode);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_duplicate_id_skips_the_later_file() {
+        // #2702: two files carrying one id — the first in filename order
+        // wins deterministically, the rest skip with a reason.
+        let dir = tmp_dir("dup-id");
+        write_theme(
+            &dir,
+            "aaa.json",
+            r#"{"schema":"querya.theme.v1","id":"q.dup","name":"First","type":"dark"}"#,
+        );
+        write_theme(
+            &dir,
+            "zzz.json",
+            r#"{"schema":"querya.theme.v1","id":"q.dup","name":"Second","type":"light"}"#,
+        );
+
+        let scan = scan_directory(&dir);
+        assert_eq!(scan.themes.len(), 1, "{:?}", scan.skipped);
+        assert_eq!(scan.themes[0].file_name, "aaa.json");
+        assert_eq!(scan.themes[0].name, "First");
+        assert_eq!(scan.skipped.len(), 1);
+        assert_eq!(scan.skipped[0].file, "zzz.json");
+        assert!(scan.skipped[0].reason.contains("Duplicate theme id"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
