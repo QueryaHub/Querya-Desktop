@@ -7,16 +7,21 @@ on:
     branches: [epic/tauri-migration, dev, main]
     paths:
       - apps/tauri/**
+      - test/fixtures/themes/**
+      - .github/actions/test-extension/**
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
     paths:
       - apps/tauri/**
+      - test/fixtures/themes/**
+      - .github/actions/test-extension/**
       - .github/workflows/tauri-ci.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: read # GHCR's mirror-mysql pull (docker/login-action)
 
 concurrency:
   group: tauri-ci-${{ github.workflow }}-${{ github.ref }}
@@ -27,6 +32,113 @@ defaults:
     working-directory: apps/tauri
 
 jobs:
+  fixtures-drift:
+    name: Drift checks (theme fixtures + published action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Diff the copied theme fixtures
+        # The theme fixtures under apps/tauri/fixtures/themes/ are a 1:1 copy
+        # of test/fixtures/themes/ (the flutter side is the source of truth —
+        # #2383/#2409). The parser-parity gates run against each side's own
+        # copy, so a silent edit on the flutter side would make the two gates
+        # test different data. Plain recursive diff: the copy is byte-identical
+        # today, no rename normalization is needed — if a deliberate rename
+        # ever lands, teach this step the mapping instead of widening the gate.
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ! diff -r test/fixtures/themes apps/tauri/fixtures/themes; then
+            echo ""
+            echo "Theme fixture drift: apps/tauri/fixtures/themes/ ≠ test/fixtures/themes/ (source of truth)."
+            echo "Re-copy the files listed above (or update both sides on purpose)."
+            exit 1
+          fi
+
+      - name: Diff the published action copy
+        # .github/actions/test-extension/ is published as the PRIVATE
+        # QueryaHub/action-test-extension@v1, which external extension
+        # repos pin (the published README names this repo the source of
+        # truth). Re-publishing is manual, so the copies only ever match
+        # "by process luck" — fetch the published v1 copy and diff (#2382).
+        # The token is the fine-grained PAT of docs/extension-registry.md
+        # (needs Contents: Read on the action repo); missing/unreadable
+        # fails loud instead of going dark (#2307 E10 pattern).
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ secrets.QUERYA_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::QUERYA_DISPATCH_TOKEN is not set — the published action copy cannot be fetched; grant the PAT Contents: Read on QueryaHub/action-test-extension (docs/extension-registry.md)"
+            exit 1
+          fi
+          published=$(mktemp)
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/QueryaHub/action-test-extension/contents/action.yml?ref=v1" > "$published"
+          if ! diff -u "$published" .github/actions/test-extension/action.yml; then
+            echo ""
+            echo "Action drift: .github/actions/test-extension/action.yml ≠ QueryaHub/action-test-extension@v1."
+            echo "Re-publish: copy the file to the action repo and move the v1 tag there."
+            exit 1
+          fi
+
+  tauri-version-parity:
+    name: Tauri Rust↔npm version parity (#2569)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare tauri crates (Cargo.lock) with @tauri-apps/* (pnpm-lock.yaml)
+        # The Tauri CLI compares major.minor of Rust crates against the npm
+        # packages only at `tauri build` — the most expensive, last CI stage
+        # (the #2557 lock-only cargo update failed both packaging jobs there;
+        # #2561 fixed the mismatch, not the gate). Fail early in the check
+        # stage instead: every pair below must agree on major.minor.
+        working-directory: ${{ github.workspace }}
+        run: |
+          fail=0
+          check_pair() {
+            crate="$1"; pkg="$2"
+            # Collect ALL locked versions of the crate and sort -u: two majors
+            # coexisting would make "first match" a silent wrong-source pick,
+            # so fail closed and ask for disambiguation instead.
+            rust_vers="$(awk -v n="$crate" '$1 == "name" && $3 == "\"" n "\"" { f=1; next } f && $1 == "version" { gsub(/"/, "", $3); print $3; f=0 }' apps/tauri/src-tauri/Cargo.lock | sort -u)"
+            npm_ver="$(grep -m1 -A2 -F "'$pkg':" apps/tauri/pnpm-lock.yaml | grep -m1 'version:' | awk '{ print $2 }')"
+            if [ -z "$rust_vers" ] || [ -z "$npm_ver" ]; then
+              echo "::error::Tauri parity: could not extract versions — $crate='$rust_vers', $pkg='$npm_ver'."
+              fail=1
+              return
+            fi
+            if [ "$(printf '%s\n' "$rust_vers" | grep -c .)" -gt 1 ]; then
+              echo "::error::Tauri parity: $crate has multiple locked versions in Cargo.lock ($(printf '%s, ' "$rust_vers")) — teach the gate to disambiguate."
+              fail=1
+              return
+            fi
+            if [ "${rust_vers%.*}" != "${npm_ver%.*}" ]; then
+              echo "::error::Tauri version mismatch: $crate (Cargo.lock $rust_vers) ≠ $pkg (pnpm-lock $npm_ver). The Tauri CLI compares major.minor at \`tauri build\` — bump the npm side (pnpm update $pkg) alongside the Rust bump, or pin the crate back."
+              fail=1
+            else
+              echo "OK: $crate $rust_vers ↔ $pkg $npm_ver"
+            fi
+          }
+          # Derive the pairs from the npm manifest so a new @tauri-apps/*
+          # package is gated automatically instead of needing a gate edit.
+          for pkg in $(grep -o '"@tauri-apps/[a-z0-9-]*"' apps/tauri/package.json | tr -d '"' | sort -u); do
+            case "$pkg" in
+              # The CLI itself is not parity-checked: the Tauri CLI compares
+              # crates against the api/plugin packages; #2561 shipped with
+              # cli 2.12.4 next to api 2.13.0 and the build passed.
+              '@tauri-apps/cli') continue ;;
+              '@tauri-apps/api') crate='tauri' ;;
+              *) crate="tauri-plugin-${pkg#@tauri-apps/plugin-}" ;;
+            esac
+            check_pair "$crate" "$pkg"
+          done
+          exit $fail
+
   frontend:
     name: Frontend (typecheck + build)
     runs-on: ubuntu-latest
@@ -50,7 +162,13 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Unit / slice smoke (vitest)
+      - name: Lint (#2664)
+        run: pnpm lint
+
+      - name: Unit / slice / UI e2e smoke (vitest)
+        # The UI e2e suite (#2111) lives under src/e2e/ — it mounts the real
+        # App.vue over the harness's fake Tauri backend, so `pnpm test` owns
+        # it like every other frontend gate.
         run: pnpm test
 
       - name: Production build
@@ -59,12 +177,18 @@ jobs:
   rust:
     name: Rust (check + test)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45, not 30: apt may eat the full 25-min step cap on a bad mirror day,
+    # and the healthy path (apt ~1 min + check/clippy/test ~6 min) still
+    # leaves ample headroom.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Linux WebKit / Tauri deps
-        timeout-minutes: 8
+        # Raised 8 → 15 (run 49350287845: slow mirror, 25.7 MB webkit ~4 min),
+        # then 15 → 25 after a second ceiling hit (run 49369752313: apt was
+        # killed 3 s from finishing — slow mirror + large webkit2gtk unpack).
+        timeout-minutes: 25
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
@@ -78,6 +202,154 @@ jobs:
         with:
           workspaces: apps/tauri/src-tauri -> target
 
+      - name: Log in to GHCR (the mysql mirror)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start MySQL for the live introspection tests
+        # #2268: the tree decode is only proven against a real MySQL 8 —
+        # information_schema strings arrive as VARBINARY there, and without
+        # a server the live tests skip and CI proves nothing. The container
+        # mirrors ci.yml's live-MySQL step (querya/querya/querya) and keeps
+        # MySQL 8's default caching_sha2_password: sqlx completes the full
+        # auth with the password over the container's auto-generated TLS —
+        # the same route the dev-stack 8.4 container takes.
+        # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
+        # window before the container-readiness loop starts.
+        timeout-minutes: 8
+        run: |
+          # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
+          # mirror-mysql.yml) — the 429 windows outlasted every backoff
+          # (runs 49896681668/49896998293/49897785877). The retry loop
+          # stays as cheap insurance; exhaustion fails the step explicitly.
+          pulled=0
+          for i in 1 2 3 4 5; do
+            if docker pull ghcr.io/queryahub/mirror-mysql:8.0; then pulled=1; break; fi
+            echo "::warning::mirror-mysql:8.0 pull failed (attempt $i); retrying"
+            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+          done
+          if [ "$pulled" != 1 ]; then
+            echo "::error::mirror-mysql:8.0 pull still failing after 5 attempts"
+            exit 1
+          fi
+          docker run -d --name mysql-live -p 3306:3306 \
+            -e MYSQL_ROOT_PASSWORD=root \
+            -e MYSQL_DATABASE=querya \
+            -e MYSQL_USER=querya \
+            -e MYSQL_PASSWORD=querya \
+            ghcr.io/queryahub/mirror-mysql:8.0
+          for _ in $(seq 1 60); do
+            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+              echo "MySQL is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs mysql-live
+          exit 1
+
+      - name: Start PostgreSQL for the live tests
+        # Same idea as the MySQL step: the PG live tests (streaming,
+        # statement timeout, staging apply) used to skip without a server,
+        # so CI proved nothing about the PG path. The dev-stack init SQL
+        # seeds shop.* and types_showcase.* — the entrypoint runs it on
+        # first start. The wait is a host-side TCP probe plus a seeded-table
+        # check: the entrypoint's temporary server answers on a socket
+        # before the seed finishes, and the tests connect over TCP.
+        timeout-minutes: 5
+        run: |
+          docker run -d --name pg-live -p 5432:5432 \
+            -e POSTGRES_USER=querya \
+            -e POSTGRES_PASSWORD=querya \
+            -e POSTGRES_DB=querya \
+            -v "$GITHUB_WORKSPACE/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
+            postgres:16-alpine
+          for _ in $(seq 1 60); do
+            if (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; then
+              if docker exec pg-live psql -U querya -d querya \
+                   -tc "SELECT 1 FROM shop.customers LIMIT 1" >/dev/null 2>&1; then
+                echo "PostgreSQL is up and seeded"
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          docker logs pg-live
+          exit 1
+
+      - name: Start Redis for the live database tests
+        # #2270: the keyspace/db-targeting live tests need a server; without
+        # one they fail closed (#2373) and CI proves nothing (the MySQL step
+        # gates the same way). No seed: the tests write and delete their
+        # own keys.
+        timeout-minutes: 3
+        run: |
+          docker run -d --name redis-live -p 6379:6379 redis:7-alpine
+          for _ in $(seq 1 30); do
+            if docker exec redis-live redis-cli ping 2>/dev/null | grep -q PONG; then
+              echo "Redis is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs redis-live
+          exit 1
+
+      - name: Start MongoDB for the live tests
+        # #2373: the mongo live test (ping → list_databases → list_collections
+        # → find against the seeded querya db) needs a server; without one it
+        # skipped and CI proved nothing about the mongo path (the redis step
+        # gates the same way). Credentials mirror docker/docker-compose.yml's
+        # mongo service (querya/querya, auth source admin); the dev-stack init
+        # seed is mounted so the `users` collection the test asserts exists.
+        # The wait loop is an authed mongosh probe — the entrypoint's temporary
+        # auth-less server answers pings before the root user and the seed
+        # exist, and the seeded-count check fails until both are in place.
+        timeout-minutes: 5
+        run: |
+          docker run -d --name mongo-live -p 27017:27017 \
+            -e MONGO_INITDB_ROOT_USERNAME=querya \
+            -e MONGO_INITDB_ROOT_PASSWORD=querya \
+            -v "$GITHUB_WORKSPACE/docker/mongo/init:/docker-entrypoint-initdb.d:ro" \
+            mongo:7
+          for _ in $(seq 1 60); do
+            if docker exec mongo-live mongosh --quiet -u querya -p querya \
+                 --authenticationDatabase admin \
+                 --eval "db.getSiblingDB('querya').users.countDocuments({}) >= 1 || quit(1)" \
+                 >/dev/null 2>&1; then
+              echo "MongoDB is up and seeded"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs mongo-live
+          exit 1
+
+      - name: Start ClickHouse for the live driver tests
+        # #2375: the driver-session live test speaks the full wire protocol
+        # (injectCredentials → db.connect → query/schema/stats/commands)
+        # against a real server; without one it skips and CI proves nothing
+        # about the db.* surface. The test's env defaults match this
+        # container (querya/querya on 8123) — no step-level env needed.
+        timeout-minutes: 4
+        run: |
+          docker run -d --name clickhouse-live -p 8123:8123 \
+            -e CLICKHOUSE_USER=querya \
+            -e CLICKHOUSE_PASSWORD=querya \
+            clickhouse/clickhouse-server:24.8
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8123/ping >/dev/null 2>&1; then
+              echo "ClickHouse is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs clickhouse-live
+          exit 1
+
       - name: cargo check
         working-directory: apps/tauri/src-tauri
         run: cargo check --locked
@@ -86,9 +358,104 @@ jobs:
         working-directory: apps/tauri/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      - name: Build the sidecar binaries
+        # The live-extension test (#2374) resolves the echo sidecar through
+        # the profile directory — `cargo test` alone only produces the
+        # hashed test-mode artifacts under deps/, and sidecar resolution
+        # looks for the plain-named binaries.
+        working-directory: apps/tauri/src-tauri
+        run: cargo build --locked --bins
+
+      - name: Drift-check the tracked hello-panel binary
+        # The registry's dev-catalog scan (extensions/registry.rs) trusts
+        # the COMMITTED ELF in extensions/hello-panel/ as the sample
+        # package's entry point, and the binary is only refreshed by hand —
+        # a .rs edit without a rebuild would ship a stale sample (#2382).
+        # The sidecar build above already produced the fresh binary: run
+        # BOTH through the full RPC surface (including the #2309 flag
+        # variants) and diff the NDJSON. Behavioural, not byte-level —
+        # rustc/profile differences pass; a changed descriptor, method or
+        # id fails until the binary is rebuilt and committed.
+        working-directory: apps/tauri
+        run: |
+          set -euo pipefail
+          reqs=$(mktemp)
+          tracked_out=$(mktemp)
+          fresh_out=$(mktemp)
+          cat > "$reqs" <<'EOF'
+          {"jsonrpc":"2.0","id":1,"method":"system.handshake","params":{"pluginId":"querya.hello-panel"}}
+          {"jsonrpc":"2.0","id":2,"method":"system.ping"}
+          {"jsonrpc":"2.0","id":3,"method":"panel.get"}
+          {"jsonrpc":"2.0","id":4,"method":"no.such.method"}
+          {"jsonrpc":"2.0","id":5,"method":"system.shutdown"}
+          EOF
+          run_pair() {
+            local label=$1; shift
+            extensions/hello-panel/querya-ext-hello-panel "$@" < "$reqs" > "$tracked_out"
+            src-tauri/target/debug/querya-ext-hello-panel "$@" < "$reqs" > "$fresh_out"
+            if ! diff -u "$tracked_out" "$fresh_out"; then
+              echo ""
+              echo "hello-panel drift ($label): the tracked binary disagrees with a build from source."
+              echo "Rebuild and commit in the same PR:"
+              echo "  cd apps/tauri/src-tauri && cargo build --release --bin querya-ext-hello-panel"
+              echo "  cp target/release/querya-ext-hello-panel ../extensions/hello-panel/"
+              exit 1
+            fi
+          }
+          run_pair default
+          run_pair broken-line-before --broken-line-before
+          run_pair panel-error --panel-error
+
       - name: cargo test
         working-directory: apps/tauri/src-tauri
         run: cargo test --locked
+
+  rust-windows:
+    name: Rust windows (clippy + extension tests)
+    runs-on: windows-latest
+    # #2380: the Job Object kill-group path compiles and runs HERE only —
+    # the ubuntu rust job never sees the cfg(windows) half (3e40c04e: two
+    # platform bugs sat unseen on epic pushes for days). The cost is the
+    # cold compile of the tauri/sqlx graph on windows; rust-cache shares
+    # package-windows' workspace key, so later runs stay lean.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      # clippy --all-targets doubles as the compile proof for the windows
+      # gates; -D warnings keeps them honest.
+      - name: cargo clippy
+        working-directory: apps/tauri/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build the sidecar binaries
+        # The live-extension tests resolve sidecars through the profile
+        # directory — same reason as the rust job (#2374).
+        working-directory: apps/tauri/src-tauri
+        run: cargo build --locked --bins
+
+      # The extension-host gates: the kill-group tests (stop_kills_the_
+      # grandchildren, dropping_the_job_handle_kills_the_group) run here.
+      # No docker services on this job — the live-service tests skip
+      # (the same escape hatches local runs without Docker use).
+      - name: cargo test
+        working-directory: apps/tauri/src-tauri
+        env:
+          QUERYA_SKIP_CLICKHOUSE: "1"
+          QUERYA_SKIP_KEYRING: "1"
+          QUERYA_SKIP_MCP: "1"
+          QUERYA_SKIP_MONGO: "1"
+          QUERYA_SKIP_MYSQL: "1"
+          QUERYA_SKIP_PG: "1"
+          QUERYA_SKIP_REDIS: "1"
+          QUERYA_SKIP_SSH: "1"
+        run: cargo test --locked --lib --test extension_host_rpc --test extension_hello_panel
 
   package-linux:
     name: Linux packages (AppImage + deb)
@@ -101,7 +468,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux WebKit / bundler deps
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        # 15 → 25 for symmetry with the rust job (#2431): same package set
+        # (~120 pkgs, webkit ~25.7 MB, ~150 MB via the slow azure mirror).
+        timeout-minutes: 25
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
@@ -143,13 +513,27 @@ jobs:
           test -n "$APPIMAGE" && test -n "$APPDIR"
           BEFORE=$(stat -c%s "$APPIMAGE")
           TRIMMED="${APPIMAGE%.AppImage}.trimmed.AppImage"
-          apps/tauri/scripts/trim-appimage.sh "$APPDIR" "$TRIMMED"
+          # The workflow default working-directory is apps/tauri — the
+          # script path must be relative to THAT, not the repo root (the
+          # root-relative form 404'd the step: exit 127 since #2051).
+          # Third arg = the bundler's AppImage; the script ships the
+          # smaller of (repack, original).
+          scripts/trim-appimage.sh "$APPDIR" "$TRIMMED" "$APPIMAGE"
           AFTER=$(stat -c%s "$TRIMMED")
           echo "AppImage: $BEFORE → $AFTER bytes"
-          # The encoder libs + duplicate soname chains are ~35 MB
-          # uncompressed; compression absorbs most of it, but the artifact
-          # must still come out smaller, never larger.
-          test "$AFTER" -lt "$BEFORE" || { echo "trim did not shrink the AppImage"; exit 1; }
+          # History: the "~35 MB of encoder libs + duplicates" win was
+          # calibrated on the 0.1.0 dependency set; on 0.4.0 (run
+          # 49346821504) the encoder libs are gone (0 deleted) and the
+          # 2023-generation standalone appimagetool's xz+bcj repack
+          # landed +1 MB OVER the bundler's own zstd image — the strict
+          # `-lt` guard failed on tooling, not on the trim. The script
+          # now (a) repacks with the plugin's appimagetool — the
+          # bundler's own generation — (b) gates the trimmed repack
+          # against an untrimmed same-tool repack, and (c) deletes the
+          # inert girepository typelibs (~1.8 MB compressed even where
+          # the encoder libs are absent). The `-le` guard below stays as
+          # the artifact invariant: never larger than the bundler's.
+          test "$AFTER" -le "$BEFORE" || { echo "trim grew the AppImage ($BEFORE → $AFTER bytes)"; exit 1; }
           mv "$TRIMMED" "$APPIMAGE"
 
       - name: List bundle artifacts

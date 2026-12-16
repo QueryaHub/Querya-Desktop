@@ -24,9 +24,20 @@ concurrency:
 jobs:
   version-hint:
     name: Version vs tag (hint only)
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Release checks (scripts/release/check_release.sh)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # The same checks as before tagging (#1498); here they only warn, the
+          # tag is already pushed.
+          if ! ./scripts/release/check_release.sh "${{ github.ref_name }}" --no-tag-check; then
+            echo "::warning::scripts/release/check_release.sh found problems with tag ${{ github.ref_name }} (see the log above)."
+          fi
 
       - name: Warn when git tag and pubspec semver differ
         if: startsWith(github.ref, 'refs/tags/')
@@ -43,6 +54,8 @@ jobs:
   # End-to-end scenarios (test/e2e) must pass before a release is published.
   e2e:
     name: E2E tests
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -51,12 +64,13 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.1'
+          flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
 
       - name: Install Linux dependencies
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
@@ -72,6 +86,8 @@ jobs:
 
   build-windows:
     name: Build Windows
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -94,7 +110,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.1'
+          flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
 
@@ -143,6 +159,8 @@ jobs:
 
   build-linux:
     name: Build Linux
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -164,7 +182,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.1'
+          flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
 
@@ -227,6 +245,8 @@ jobs:
 
   build-macos:
     name: Build macOS
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -241,7 +261,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.1'
+          flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
 
@@ -250,6 +270,19 @@ jobs:
 
       - name: Build macOS (release)
         run: flutter build macos --release
+
+      # Shipped as is when there are no signing secrets: it must not be the
+      # sandboxed app, which cannot reach ~/.querya, ~/.ssh or update itself
+      # (#1592).
+      - name: Check the build has no App Sandbox
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/querya_desktop.app"
+          ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
+          if printf '%s' "$ENTITLEMENTS" | grep -q 'com.apple.security.app-sandbox'; then
+            echo "::error::The release build has the App Sandbox entitlement (see macos/Runner/ReleaseUnsigned.entitlements)."
+            exit 1
+          fi
 
       - name: Sign and notarize macOS app
         env:
@@ -359,6 +392,8 @@ jobs:
 
   build-ext-tester:
     name: Build querya-ext-tester (${{ matrix.target }})
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -390,7 +425,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.1'
+          flutter-version: '3.47.7'
           channel: stable
           cache: true
 
@@ -468,11 +503,18 @@ jobs:
 
   publish:
     name: Publish GitHub Release
+    # Tauri tags have their own pipeline (tauri-release.yml) — #2501.
+    if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
     needs: [e2e, build-windows, build-linux, build-macos, build-ext-tester]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     outputs:
       version: ${{ needs.build-windows.outputs.version }}
       release_tag: ${{ steps.rel.outputs.tag }}
+      prerelease: ${{ steps.kind.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -512,11 +554,53 @@ jobs:
           cd dist
           sha256sum *.* | tee SHA256SUMS.txt
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.deb
+            dist/*.rpm
+            dist/*.flatpak
+            dist/*.AppImage
+            dist/*-windows-setup.exe
+            dist/querya-ext-tester-*
+            dist/querya-mcp-*
+
+      # A version or tag with a SemVer pre-release part (`0.5.0-beta.1`) is a
+      # Beta release (#1492): published as a GitHub pre-release, never
+      # `latest`, so Stable users (who read `releases/latest`) are not offered
+      # it, and not sent to AUR or the APT / DNF repositories. The pubspec
+      # version decides for a manual run; on a tag either one having a `-`
+      # is enough, so a mismatch can only make it a pre-release.
+      - name: Release kind
+        id: kind
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.build-windows.outputs.version }}"
+          TAG=""
+          if [ "${{ github.ref_type }}" = "tag" ]; then TAG="${{ github.ref_name }}"; fi
+          if [[ "$VERSION" == *-* || "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "Pre-release: version $VERSION, tag ${TAG:-none}"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build release notes from CHANGELOG.md
         run: |
           set -euo pipefail
           VERSION="${{ needs.build-windows.outputs.version }}"
-          ./scripts/extract-changelog-section.sh "$VERSION" > release-notes.md
+          if [ "${{ steps.kind.outputs.prerelease }}" = "true" ]; then
+            {
+              echo "> **Pre-release (Beta channel).** Offered in the app only to users on *Beta / Early Access* (Preferences → Release channel), and not published to AUR or the APT / DNF repositories."
+              echo ""
+            } > release-notes.md
+          else
+            : > release-notes.md
+          fi
+          ./scripts/extract-changelog-section.sh "$VERSION" >> release-notes.md
           {
             echo ""
             echo "---"
@@ -546,12 +630,38 @@ jobs:
             echo "#### MCP (AI clients)"
             echo "- **querya-mcp** (stdio bridge for Claude Desktop, Cursor, VS Code and other MCP clients; also bundled with the Linux and Windows builds): \`querya-mcp-v${VERSION}-linux-x64.tar.gz\`, \`-macos-arm64.tar.gz\`, \`-macos-x64.tar.gz\`, \`-windows-x64.zip\`"
             echo ""
-            echo "Verify checksums: \`SHA256SUMS.txt\`"
+            echo "Verify checksums: \`SHA256SUMS.txt\`. Build provenance: \`gh attestation verify <file> --repo QueryaHub/Querya-Desktop\`"
             echo ""
             echo "### Build info"
             echo "- **pubspec**: ${{ needs.build-windows.outputs.full_version }}"
             echo "- **Commit**: ${{ github.sha }}"
           } >> release-notes.md
+
+      # Dual-ship option (a) (#2501): the Tauri updater endpoint is
+      # releases/latest/download/querya-tauri-latest.json — "latest" is the
+      # newest non-prerelease release of the WHOLE repo, so every Flutter
+      # release re-attaches the manifests of the newest Tauri release and the
+      # URL keeps resolving between Tauri tags. Manifest URLs inside are
+      # absolute, pointing at the Tauri release's own assets.
+      - name: Re-attach the Tauri updater manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p tauri-manifests
+          # Newest published (non-draft, non-prerelease) Tauri release — the
+          # stable manifests, not an rc's. Paginated: once the repo outgrows
+          # one page, a single window would silently miss the newest Tauri
+          # release and keep re-attaching a stale one.
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '[.[] | select(.tag_name | startswith("querya-tauri-v")) | select(.draft == false and .prerelease == false)][0].tag_name // empty' \
+            | grep -m1 . || true)"
+          if [ -z "$tag" ]; then
+            echo "::warning::No published (non-draft, non-prerelease) querya-tauri-* release found in the fetched pages — the Tauri updater manifests stay unattached until the first stable Tauri release (the updater endpoint 404s, the stub tolerates it)."
+            exit 0
+          fi
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p 'querya-tauri-latest*.json' -D tauri-manifests
+          echo "Re-attached the Tauri manifests from $tag."
 
       - name: Release tag name
         id: rel
@@ -568,6 +678,8 @@ jobs:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: Querya Desktop ${{ needs.build-windows.outputs.version }}
           body_path: release-notes.md
+          prerelease: ${{ steps.kind.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.kind.outputs.prerelease == 'true' && 'false' || 'true' }}
           fail_on_unmatched_files: false
           files: |
             dist/Querya-Desktop-*.zip
@@ -580,12 +692,15 @@ jobs:
             dist/*.AppImage
             dist/*-windows-setup.exe
             dist/SHA256SUMS.txt
+            tauri-manifests/*.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-aur:
     name: Publish AUR (querya-desktop)
     needs: [publish]
+    # A beta stays off AUR (#1492).
+    if: needs.publish.outputs.prerelease != 'true' && !startsWith(github.ref, 'refs/tags/querya-tauri')
     runs-on: ubuntu-latest
     steps:
       - name: Check AUR secret
@@ -624,6 +739,8 @@ jobs:
   publish-linux-repo:
     name: Publish APT + DNF repository
     needs: [publish]
+    # A beta stays off the APT / DNF repositories (#1492).
+    if: needs.publish.outputs.prerelease != 'true' && !startsWith(github.ref, 'refs/tags/querya-tauri')
     runs-on: ubuntu-latest
     steps:
       - name: Check repository secrets
