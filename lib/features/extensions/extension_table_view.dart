@@ -45,8 +45,8 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
   String get _whereClause => whereClauseProvider?.call() ?? '';
 
   Future<ExtensionDriverCapabilities> getCapabilities() async {
-    _capabilities ??= await ExtensionDriverSession.instance
-        .getCapabilities(connectionRow);
+    _capabilities ??=
+        await ExtensionDriverSession.instance.getCapabilities(connectionRow);
     return _capabilities!;
   }
 
@@ -109,7 +109,8 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
     int? totalRows;
     if (refreshCount) {
       try {
-        final countQuery = 'SELECT count(*) AS cnt FROM $qualifiedName$_whereClause';
+        final countQuery =
+            'SELECT count(*) AS cnt FROM $qualifiedName$_whereClause';
         final countResult = await ExtensionDriverSession.instance.query(
           connectionRow,
           countQuery,
@@ -119,12 +120,14 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
         }
       } catch (_) {
         try {
-          final fallbackQuery = 'SELECT count() AS cnt FROM $qualifiedName$_whereClause';
+          final fallbackQuery =
+              'SELECT count() AS cnt FROM $qualifiedName$_whereClause';
           final countResult = await ExtensionDriverSession.instance.query(
             connectionRow,
             fallbackQuery,
           );
-          if (countResult.rows.isNotEmpty && countResult.rows.first.isNotEmpty) {
+          if (countResult.rows.isNotEmpty &&
+              countResult.rows.first.isNotEmpty) {
             totalRows = int.tryParse(countResult.rows.first.first);
           }
         } catch (e, st) {
@@ -366,7 +369,10 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
       });
       showAppToast(
         context: context,
-        message: failureMessage('Driver restart failed', e, where: 'ExtensionTableView', stack: st, driver: DatabaseDriver.extension),
+        message: failureMessage('Driver restart failed', e,
+            where: 'ExtensionTableView',
+            stack: st,
+            driver: DatabaseDriver.extension),
         variant: AppToastVariant.error,
       );
     }
@@ -424,13 +430,10 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
                     ),
                   ),
                 ),
-                const Gap(16),
-                material.Align(
-                  alignment: material.Alignment.centerRight,
-                  child: QueryaButton.ghost(
+                QueryaDialogActions(
+                  cancel: QueryaButton.ghost(
                     label: 'Close',
                     onPressed: () => material.Navigator.of(ctx).pop(),
-                    size: QueryaControlSize.md,
                   ),
                 ),
               ],
@@ -443,7 +446,10 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: failureMessage('Failed to fetch DDL', e, where: 'ExtensionTableView', stack: st, driver: DatabaseDriver.extension),
+        message: failureMessage('Failed to fetch DDL', e,
+            where: 'ExtensionTableView',
+            stack: st,
+            driver: DatabaseDriver.extension),
         variant: AppToastVariant.error,
       );
     }
@@ -490,8 +496,7 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
               padding: const material.EdgeInsets.symmetric(
                   horizontal: 16, vertical: 8),
               decoration: material.BoxDecoration(
-                color:
-                    context.colors.muted.withValues(alpha: 0.3),
+                color: context.colors.muted.withValues(alpha: 0.3),
                 border: material.Border(
                   bottom: material.BorderSide(
                     color: context.colors.border.withValues(alpha: 0.3),
@@ -607,13 +612,10 @@ Future<void> _showSaveFileErrorDialog(material.BuildContext context) {
             const Text(
               'The file could not be saved. Please check folder permissions or disk space.',
             ).muted().small(),
-            const Gap(20),
-            material.Align(
-              alignment: material.Alignment.centerRight,
-              child: QueryaButton.primary(
+            QueryaDialogActions(
+              primary: QueryaButton.primary(
                 label: 'OK',
                 onPressed: () => material.Navigator.of(ctx).pop(),
-                size: QueryaControlSize.md,
               ),
             ),
           ],

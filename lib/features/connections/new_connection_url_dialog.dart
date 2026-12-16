@@ -5,7 +5,6 @@ import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/connections/connection_url_parser.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Shows a dialog to create a new database connection from a URI.
 /// Returns the ConnectionRow or null if cancelled.
@@ -219,30 +218,14 @@ class _NewConnectionUrlDialogContentState
             ),
             material.FocusTraversalGroup(
               policy: material.WidgetOrderTraversalPolicy(),
-              child: material.Container(
-                padding: const material.EdgeInsets.symmetric(
-                    horizontal: 24, vertical: 16),
-                decoration: material.BoxDecoration(
-                  border: material.Border(
-                    top: material.BorderSide(
-                        color: theme.border.withValues(alpha: 0.3)),
-                  ),
+              child: QueryaDialogActions(
+                cancel: QueryaButton.ghost(
+                  label: 'Cancel',
+                  onPressed: () => material.Navigator.of(context).pop(),
                 ),
-                child: material.Row(
-                  mainAxisAlignment: material.MainAxisAlignment.end,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Cancel',
-                      onPressed: () => material.Navigator.of(context).pop(),
-                      size: QueryaControlSize.lg,
-                    ),
-                    const material.SizedBox(width: 12),
-                    QueryaButton.primary(
-                      label: 'Create',
-                      onPressed: _validateAndSubmit,
-                      size: QueryaControlSize.lg,
-                    ),
-                  ],
+                primary: QueryaButton.primary(
+                  label: 'Create',
+                  onPressed: _validateAndSubmit,
                 ),
               ),
             ),

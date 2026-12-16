@@ -114,18 +114,18 @@ class _ExtensionSideloadDialogState
           ],
         ),
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.pop(context),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Install',
           onPressed: _submit,
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

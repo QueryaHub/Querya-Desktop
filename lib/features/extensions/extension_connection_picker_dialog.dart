@@ -5,7 +5,6 @@ import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/core/ui/querya_icons.dart';
 import 'package:querya_desktop/features/connections/driver_icon.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Prompts the user to pick which of several equally-live connections an
 /// ambiguous extension command should target (#892), instead of silently
@@ -50,67 +49,71 @@ class _ExtensionConnectionPickerDialog extends material.StatelessWidget {
         minWidth: 320,
         maxHeight: 420,
       ),
-      child: material.Padding(
-        padding: const material.EdgeInsets.all(16),
-        child: material.Column(
-          mainAxisSize: material.MainAxisSize.min,
-          crossAxisAlignment: material.CrossAxisAlignment.start,
-          children: [
-            Text('Select a $extensionName connection').semiBold().large(),
-            const Gap(6),
-            Text(
-              'Multiple $extensionName connections are open. Choose which one '
-              'should run "$commandTitle".',
-            ).muted().small(),
-            const Gap(12),
-            material.Flexible(
-              child: material.ListView.separated(
-                shrinkWrap: true,
-                itemCount: connections.length,
-                separatorBuilder: (_, __) => const Gap(4),
-                itemBuilder: (context, index) {
-                  final connection = connections[index];
-                  return material.InkWell(
-                    key: material.ValueKey('extension_picker_${connection.id}'),
-                    borderRadius: material.BorderRadius.circular(8),
-                    onTap: () =>
-                        material.Navigator.of(context).pop(connection.id),
-                    child: material.Padding(
-                      padding: const material.EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      child: material.Row(
-                        children: [
-                          DriverIcon(
-                            size: 18,
-                            fallbackIcon:
-                                QueryaIcons.connectionIcon(connection.type),
-                            assetPath:
-                                QueryaIcons.connectionAsset(connection.type),
+      child: material.Column(
+        mainAxisSize: material.MainAxisSize.min,
+        crossAxisAlignment: material.CrossAxisAlignment.stretch,
+        children: [
+          material.Padding(
+            padding: const material.EdgeInsets.all(16),
+            child: material.Column(
+              mainAxisSize: material.MainAxisSize.min,
+              crossAxisAlignment: material.CrossAxisAlignment.start,
+              children: [
+                Text('Select a $extensionName connection').semiBold().large(),
+                const Gap(6),
+                Text(
+                  'Multiple $extensionName connections are open. Choose which one '
+                  'should run "$commandTitle".',
+                ).muted().small(),
+                const Gap(12),
+                material.Flexible(
+                  child: material.ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: connections.length,
+                    separatorBuilder: (_, __) => const Gap(4),
+                    itemBuilder: (context, index) {
+                      final connection = connections[index];
+                      return material.InkWell(
+                        key: material.ValueKey(
+                            'extension_picker_${connection.id}'),
+                        borderRadius: material.BorderRadius.circular(8),
+                        onTap: () =>
+                            material.Navigator.of(context).pop(connection.id),
+                        child: material.Padding(
+                          padding: const material.EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
                           ),
-                          const Gap(10),
-                          material.Expanded(
-                            child: Text(connection.name).small(),
+                          child: material.Row(
+                            children: [
+                              DriverIcon(
+                                size: 18,
+                                fallbackIcon:
+                                    QueryaIcons.connectionIcon(connection.type),
+                                assetPath: QueryaIcons.connectionAsset(
+                                    connection.type),
+                              ),
+                              const Gap(10),
+                              material.Expanded(
+                                child: Text(connection.name).small(),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
-            const Gap(12),
-            material.Align(
-              alignment: material.Alignment.centerRight,
-              child: QueryaButton.ghost(
-                label: 'Cancel',
-                onPressed: () => material.Navigator.of(context).pop(),
-                size: QueryaControlSize.lg,
-              ),
+          ),
+          QueryaDialogActions(
+            cancel: QueryaButton.ghost(
+              label: 'Cancel',
+              onPressed: () => material.Navigator.of(context).pop(),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
