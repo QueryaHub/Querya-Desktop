@@ -35,6 +35,9 @@ const emit = defineEmits<{
   openTour: [];
   openAbout: [];
   checkUpdates: [];
+  /** #2691: the Help log items ride through to the app (log_actions parity). */
+  openLogsFolder: [];
+  copyDiagnostics: [];
   /** #2105: the Connection menu rides through — the app owns the dialog
    * opens, the environment tag write and the disconnect. */
   newConnection: [];
@@ -185,6 +188,8 @@ onUnmounted(() => {
         @open-tour="emit('openTour')"
         @open-about="emit('openAbout')"
         @check-updates="emit('checkUpdates')"
+        @open-logs-folder="emit('openLogsFolder')"
+        @copy-diagnostics="emit('copyDiagnostics')"
         @new-connection="emit('newConnection')"
         @new-connection-from-url="emit('newConnectionFromUrl')"
         @set-environment="emit('setEnvironment', $event)"

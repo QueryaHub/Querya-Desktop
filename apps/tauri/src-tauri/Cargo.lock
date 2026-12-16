@@ -4218,6 +4218,7 @@ dependencies = [
  "ipnetwork",
  "keyring",
  "libc",
+ "log",
  "mac_address",
  "mongodb",
  "rand 0.10.5",

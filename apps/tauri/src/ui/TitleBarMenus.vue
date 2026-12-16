@@ -28,6 +28,10 @@ const emit = defineEmits<{
   openTour: [];
   openAbout: [];
   checkUpdates: [];
+  /** #2691: the Help log items — Flutter `log_actions.dart` parity
+   * (open the persistent log's folder / copy the diagnostics report). */
+  openLogsFolder: [];
+  copyDiagnostics: [];
   /** #2105: the Connection menu — the dialog opens and the environment
    * tag write ride the app's handlers (the menu is the tag's write
    * path; the badge/tint surfaces read it back). */
@@ -385,6 +389,27 @@ onUnmounted(() => {
           @click="act(() => emit('openAbout'))"
         >
           <span class="q-menu-item__label">About Querya</span>
+        </button>
+        <div class="q-menu-divider" role="separator" />
+        <!-- #2691: the log items — same Help menu shape as Flutter
+             (querya_window_title_bar.dart: Open Logs Folder, Copy Diagnostics). -->
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          data-testid="menu-open-logs-folder"
+          @click="act(() => emit('openLogsFolder'))"
+        >
+          <span class="q-menu-item__label">Open Logs Folder</span>
+        </button>
+        <button
+          type="button"
+          class="q-menu-item"
+          role="menuitem"
+          data-testid="menu-copy-diagnostics"
+          @click="act(() => emit('copyDiagnostics'))"
+        >
+          <span class="q-menu-item__label">Copy Diagnostics</span>
         </button>
       </QueryaMenuSurface>
       </Transition>

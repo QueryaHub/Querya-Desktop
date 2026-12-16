@@ -46,6 +46,9 @@ tauri-plugin-updater = "2"
 url = "2"
 # The updater plugin's Update.date is a `time` crate OffsetDateTime.
 time = "0.3"
+# #2691: the persistent log rides the `log` facade — querya_log.rs installs
+# itself as the process-wide logger (Flutter `QueryaLog` parity).
+log = "0.4"
 serde = { version = "1", features = ["derive"] }
 # #2092: compound index keys keep their field order through the wire —
 # serde_json's default BTreeMap would sort them alphabetically.
