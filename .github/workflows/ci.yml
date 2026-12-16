@@ -281,13 +281,20 @@ jobs:
       - name: Gate — does the Tauri tree exist?
         id: tauri_tree
         run: |
-          if [ -f apps/tauri/src-tauri/Cargo.toml ]; then
+          if [ ! -d apps/tauri ]; then
+            # No tree at all (main until the #2720 mirror lands): skip, and
+            # say why — a green job with a skipped body must not read as a
+            # passing suite.
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri tree absent — the dogfood body is skipped on this branch (no Tauri tree yet)."
+          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ -f apps/tauri/extensions/hello-panel/manifest.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            # Three-state on purpose: the tree is here but a consumed marker
+            # went missing (rename/partial sync) — that must not silently
+            # disable the check the way a single-file test would.
             echo "present=false" >> "$GITHUB_OUTPUT"
-            # Make the no-op visible: a green dogfood job whose body
-            # skipped must not read as a passing suite in the logs.
-            echo "::notice::apps/tauri/src-tauri/Cargo.toml absent — the dogfood body is skipped on this branch (no Tauri tree yet)."
+            echo "::warning::apps/tauri exists but a dogfood marker is missing (src-tauri/Cargo.toml or extensions/hello-panel/manifest.json) — the body is skipped; restore both together."
           fi
 
       # The sidecar is a bin of the src-tauri package, so cargo builds the
