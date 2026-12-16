@@ -14,7 +14,8 @@
     "typecheck": "vue-tsc --noEmit",
     "subset-icons": "python3 scripts/subset-icons.py",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@bitoflab/liquid-glass-core": "^0.5.0",
@@ -42,6 +43,7 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@tauri-apps/cli": "^2",
     "@types/dagre": "^0.7.54",
     "@types/lodash": "^4.17.27",
@@ -49,11 +51,16 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-vue": "^6.0.7",
     "@vue/test-utils": "^2.6.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
     "jsdom": "^31.0.1",
     "material-symbols": "^0.49.0",
     "typescript": "~5.8.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^6.3.5",
     "vitest": "^3.2.4",
+    "vue-eslint-parser": "^10.5.1",
     "vue-tsc": "^2.2.10"
   }
 }
