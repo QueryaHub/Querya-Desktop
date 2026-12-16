@@ -153,10 +153,16 @@ jobs:
       # in a job-level if ("Unrecognized function"), so the gate is a step
       # and every step below checks its output (same pattern as ci.yml's
       # dogfood gate): without the workspace the whole body skips.
-      # Three-state (#2727, ci.yml parity): tree absent → false (green
-      # skip); marker present → true; tree present but the marker missing
-      # (partial sync) → partial — the body still skips, and the
-      # enforcement step below fails the job so the gap cannot stay green.
+      # Four-state (#2727 + main-mirror deviation): tree absent → false
+      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
+      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json) →
+      # mirror (green skip — main carries no Vue workspace by design, and
+      # the shape test keeps it working on schedule runs, which have no
+      # base_ref); marker present → true; tree present but the marker
+      # missing (partial sync, e.g. package.json without its lock) →
+      # partial — the body still skips, and the enforcement step below
+      # fails the job so the gap cannot stay green. Epic behaviour
+      # unchanged: full → run, partial → fail.
       - name: Gate — does the frontend workspace exist?
         id: tauri_tree
         # Pinned to the workspace root: the workflow default would resolve
@@ -166,6 +172,9 @@ jobs:
           if [ ! -d apps/tauri ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the frontend body is skipped on this branch (no Tauri tree yet)."
+          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ]; then
+            echo "present=mirror" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri is the fixtures-only mirror (#2720): extensions/hello-panel + fixtures/themes + the sidecar crate — no Vue workspace to typecheck, so the body is skipped by design on this branch."
           elif [ -f apps/tauri/pnpm-lock.yaml ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
@@ -557,10 +566,15 @@ jobs:
       # is a step (same pattern as ci.yml's dogfood gate): toolchain,
       # cache, clippy and the sidecar build are bin-only-safe and run on
       # the mirror too; only the lib/test step is gated.
-      # Three-state (#2727, ci.yml parity): tree absent → false (green
-      # skip); lib.rs present → true; tree present but lib.rs missing
-      # (partial sync) → partial — the body still skips, and the
-      # enforcement step below fails the job so the gap cannot stay green.
+      # Four-state (#2727 + main-mirror deviation): tree absent → false
+      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
+      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json and
+      # no lib.rs — the mirror crate is bin-only by design) → mirror
+      # (green skip, shape-based so schedule runs work without a base_ref);
+      # lib.rs present → true; tree present but lib.rs missing (partial
+      # sync) → partial — the body still skips, and the enforcement step
+      # below fails the job so the gap cannot stay green. Epic behaviour
+      # unchanged: full → run, partial → fail.
       - name: Gate — does the full Tauri crate exist?
         id: tauri_tree
         # The windows runner defaults to pwsh — `[ -f ]` is a ParserError
@@ -573,6 +587,9 @@ jobs:
           if [ ! -d apps/tauri ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the windows lib/test step is skipped on this branch."
+          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ] && [ ! -f apps/tauri/src-tauri/src/lib.rs ]; then
+            echo "present=mirror" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri is the fixtures-only mirror (#2720): the bin-only sidecar crate with no lib target — the windows lib/test step is skipped by design on this branch."
           elif [ -f apps/tauri/src-tauri/src/lib.rs ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
