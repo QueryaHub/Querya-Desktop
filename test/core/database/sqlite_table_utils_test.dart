@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_table_utils.dart';
+import 'package:querya_desktop/core/database/sqlite_table_utils.dart';
 
 void main() {
   group('sqliteTableBrowserPrimaryKeys', () {

@@ -14,7 +14,7 @@ import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/settings/preferences_shortcuts_section.dart';
 import 'package:querya_desktop/features/workspace/generic_sql_workspace.dart';
 import 'package:querya_desktop/features/workspace/results_tab.dart' show formatResultElapsed;
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 import 'package:querya_desktop/shared/widgets/querya_button.dart';
 
 import '../../support/fake_sql_execution_delegate.dart';

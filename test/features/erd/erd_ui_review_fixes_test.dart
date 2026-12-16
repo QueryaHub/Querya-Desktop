@@ -13,7 +13,7 @@ import 'package:querya_desktop/core/erd/erd_layout.dart';
 import 'package:querya_desktop/core/erd/erd_router.dart';
 import 'package:querya_desktop/features/erd/erd_source.dart';
 import 'package:querya_desktop/features/erd/erd_view.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 
 import '../../support/fake_sql_execution_delegate.dart';
 import '../../support/querya_theme_test_shell.dart';

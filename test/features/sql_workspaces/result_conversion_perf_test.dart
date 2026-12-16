@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/features/mysql/mysql_result_utils.dart';
 import 'package:querya_desktop/features/postgresql/postgres_result_utils.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_result_utils.dart';
+import 'package:querya_desktop/core/database/sqlite_result_utils.dart';
 
 void main() {
   group('Result Conversion Job & Utilities', () {

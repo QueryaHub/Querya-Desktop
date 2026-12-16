@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 
 /// MySQL `EXPLAIN FORMAT=JSON` of a join of orders, customers and items.
 /// Prefix costs are cumulative: 30, then 70, then the query cost 120.5.

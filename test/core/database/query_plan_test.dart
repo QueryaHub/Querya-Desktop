@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 
 /// PostgreSQL plan of a join of orders, customers and items.
 const _pgPlan = '''
