@@ -20,7 +20,9 @@
   --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 78%, transparent);
   /* #2654: the 68% vibrancy fill let bright content (the welcome hero,
      pane copy) read THROUGH the dialog card on dark. The stronger step
-     kills the bleed while the card's own backdrop-filter keeps the frost.
+     kills the bleed while the frosted scrim behind the card keeps the
+     frost (#2692: the card itself carries no backdrop-filter — a nested
+     one kills the scrim's blur on WebKitGTK's DMABUF-off path).
      Light stays at 68% — the #2629 flat-sheet lesson. */
   --q-vibrancy-card: color-mix(in srgb, var(--q-card) 86%, transparent);
 }

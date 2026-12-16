@@ -84,12 +84,24 @@ describe("scrim blur policy (#2656)", () => {
       /\.q-overlay-enter-active,\s*\.q-overlay-leave-active\s*\{[^}]*transition:\s*background-color/,
     );
     expect(css).toMatch(
+      /\.q-overlay-leave-to\s*\{[^}]*background-color:\s*transparent/,
+    );
+    // #2692: the enter-from frame must NOT be transparent — WebKitGTK's
+    // DMABUF-off raster path builds the scrim's backdrop-filter layer on
+    // the element's first paint, and a transparent first frame leaves that
+    // layer unblurred (the modal loses its bokeh on every Wayland session).
+    expect(css).not.toMatch(
       /\.q-overlay-enter-from,\s*\.q-overlay-leave-to\s*\{[^}]*background-color:\s*transparent/,
     );
-    const scrimRoot = css.match(
-      /\.q-overlay-enter-from,\s*\.q-overlay-leave-to\s*\{[^}]*\}/,
-    );
+    const scrimRoot = css.match(/\.q-overlay-leave-to\s*\{[^}]*\}/);
     expect(scrimRoot?.[0]).not.toMatch(/opacity:\s*0/);
+  });
+
+  it("the dialog card rides the scrim's blur, not its own (#2692)", () => {
+    // A second backdrop-filter nested in the scrim's kills it on the
+    // WebKitGTK DMABUF-off path; the card sits on the blurred scrim.
+    expect(css).not.toMatch(/\.q-dialog-card\s*\{[^}]*backdrop-filter/);
+    expect(css).not.toMatch(/\.overlay \.shell\s*\{[^}]*backdrop-filter/);
   });
 });
 
