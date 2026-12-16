@@ -200,8 +200,11 @@ jobs:
         run: |
           echo "sections: ${{ needs.test-sections.result }}"
           echo "coverage: ${{ needs.test-coverage.result }}"
-          echo "dogfood: ${{ needs.test-extension-action.result }}"
-          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ]
+          DOGFOOD="${{ needs.test-extension-action.result }}"
+          echo "dogfood: $DOGFOOD"
+          # `skipped` is fine: the dogfood guard skips the job on branches
+          # without apps/ (see test-extension-action.if).
+          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && { [ "$DOGFOOD" = "success" ] || [ "$DOGFOOD" = "skipped" ]; }
 
   # Every test file must belong to exactly one section.
   test-coverage:
@@ -267,6 +270,12 @@ jobs:
   # external author.
   test-extension-action:
     name: Dogfood the test-extension action (hello-panel)
+    # apps/ (the Tauri tree with the hello-panel sidecar) lives on dev/epic
+    # only — main has no apps/ yet, so the job died deterministically there
+    # on `cd apps/tauri/src-tauri` (run 49899627560). The guard runs the
+    # job wherever the tree exists and skips it elsewhere; the Run Tests
+    # gate accepts `skipped`.
+    if: hashFiles('apps/tauri/src-tauri/Cargo.toml') != ''
     timeout-minutes: 40
     runs-on: ubuntu-latest
     steps:
