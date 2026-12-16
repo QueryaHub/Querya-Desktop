@@ -22,13 +22,12 @@
   }
 }
 
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .q-dialog-card {
-    -webkit-backdrop-filter: blur(var(--q-glass-blur))
-      saturate(var(--q-glass-saturate));
-    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-  }
-}
+/* #2692: NO backdrop-filter on the card itself. The card sits on the scrim,
+ * which already carries the bokeh blur; a SECOND backdrop-filter nested in
+ * the first one kills it on WebKitGTK's DMABUF-off raster path (the path
+ * #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) — the modal
+ * lost its bokeh entirely there while Chromium painted both. One filter
+ * (the scrim's) is the whole material; the card's frost is fill + edge. */
 
 .q-dialog-title {
   font-size: 16px;
@@ -69,13 +68,9 @@
   }
 }
 
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .overlay .shell {
-    -webkit-backdrop-filter: blur(var(--q-glass-blur))
-      saturate(var(--q-glass-saturate));
-    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-  }
-}
+/* #2692: same as .q-dialog-card above — the shell card rides the scrim's
+ * blur; a nested backdrop-filter here would kill it on the WebKitGTK
+ * DMABUF-off path. */
 
 .eyebrow {
   margin: 0;
@@ -113,7 +108,14 @@
   transition: background-color var(--q-motion-fast) var(--q-motion-ease);
 }
 
-.q-overlay-enter-from,
+/* #2692: only the EXIT frame fades to transparent. The enter-from frame
+ * must already carry the tint: WebKitGTK's DMABUF-off raster path (the
+ * path #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) builds a
+ * backdrop-filter layer on the element's FIRST paint, and a transparent
+ * first frame leaves that layer without the blur — the modal's bokeh never
+ * appears there. Chromium re-rasters and tolerates either frame. The tint
+ * still fades on exit; the enter reads as the card's spring pop over a
+ * frosted (not ramping) scrim, which is what #2656/#1341 wanted anyway. */
 .q-overlay-leave-to {
   background-color: transparent;
 }

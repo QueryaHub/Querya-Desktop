@@ -84,12 +84,37 @@ describe("scrim blur policy (#2656)", () => {
       /\.q-overlay-enter-active,\s*\.q-overlay-leave-active\s*\{[^}]*transition:\s*background-color/,
     );
     expect(css).toMatch(
-      /\.q-overlay-enter-from,\s*\.q-overlay-leave-to\s*\{[^}]*background-color:\s*transparent/,
+      /\.q-overlay-leave-to\s*\{[^}]*background-color:\s*transparent/,
     );
-    const scrimRoot = css.match(
-      /\.q-overlay-enter-from,\s*\.q-overlay-leave-to\s*\{[^}]*\}/,
-    );
+    // #2692: the enter-from frame must NOT be transparent — WebKitGTK's
+    // DMABUF-off raster path builds the scrim's backdrop-filter layer on
+    // the element's first paint, and a transparent first frame leaves that
+    // layer unblurred. Per-selector negation: a lone `.q-overlay-enter-from`
+    // rule with transparent must fail the gate, not just the old combined
+    // enter-from+leave-to form.
+    // Every rule that mentions the enter-from frame (lone or combined with
+    // .q-overlay-leave-to) must keep the tint — a transparent body on any
+    // of those shapes fails the gate.
+    const enterFromRules =
+      css.match(/\.q-overlay-enter-from[^{]*\{[^}]*\}/g) ?? [];
+    for (const rule of enterFromRules) {
+      expect(rule).not.toMatch(/background-color:\s*transparent/);
+    }
+    const scrimRoot = css.match(/\.q-overlay-leave-to\s*\{[^}]*\}/);
     expect(scrimRoot?.[0]).not.toMatch(/opacity:\s*0/);
+  });
+
+  it("the dialog card rides the scrim's blur, not its own (#2692)", () => {
+    // dialog.css owns the whole dialog material; ANY backdrop-filter
+    // declaration here nests a second filter in the scrim's, which kills
+    // the scrim's blur on WebKitGTK's DMABUF-off raster path. Positive
+    // shape: zero declarations, so a new one fails by default, not by
+    // regex luck over one selector. The (?:^|[;{\s]) prefix keeps the
+    // @supports prelude probes (preceded by "(") out of the count while
+    // still catching inline mid-line declarations.
+    const decls =
+      css.match(/(?:^|[;{\s])(?:-webkit-)?backdrop-filter\s*:/gm) ?? [];
+    expect(decls).toEqual([]);
   });
 });
 

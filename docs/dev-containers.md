@@ -213,7 +213,12 @@ needs the same tools as L2 — `xvfb`, `xdotool` or `xwininfo`, ImageMagick
 (`import`), `sqlite3` for `--seed-sql` — plus the webkit2gtk-4.1 runtime libs.
 Under a bare Xvfb the script sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; should
 the window come up blank anyway, `WEBKIT_DISABLE_COMPOSITING_MODE=1` and/or
-`LIBGL_ALWAYS_SOFTWARE=1` are the documented fallbacks (tauri#15936).
+`LIBGL_ALWAYS_SOFTWARE=1` are the documented fallbacks (tauri#15936). That
+pin is the app's escape hatch too: since #2692 `main.rs` defaults to the
+DMABUF-ON renderer (the path that paints the modal bokeh) and the raster
+path is opt-in via `QUERYA_DMABUF=0`; `QUERYA_DMABUF=1` overrides an
+inherited `WEBKIT_DISABLE_DMABUF_RENDERER` pin, and the chosen path is
+echoed on stderr at startup.
 
 The [Tauri headless smoke (L2)](../.github/workflows/tauri-headless-smoke.yml)
 workflow builds the release binary and runs the script (on changes to it or
