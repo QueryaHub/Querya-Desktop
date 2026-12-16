@@ -1230,12 +1230,16 @@ impl ExtensionHost {
             )
         };
 
+        // #2679: set BEFORE the shutdown request — the child exits the
+        // moment it answers, often before the flag would otherwise land;
+        // the watchdog then reaps a clean exit as a stop (not a crash →
+        // wasted respawn + a fabricated Killed on the status timeout).
+        stopping.store(true, Ordering::SeqCst);
+
         let _ = rpc
             .send_request_timeout("system.shutdown", None, SHUTDOWN_TIMEOUT)
             .await;
         rpc.close().await;
-        // The watchdog stops restarting and reports the status (#2299).
-        stopping.store(true, Ordering::SeqCst);
 
         // The watchdog is the only reaper: it reports the ExitStatus. A
         // crash that preceded stop() already left the status BUFFERED in

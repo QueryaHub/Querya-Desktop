@@ -142,6 +142,40 @@ async fn ignore_shutdown_extension_is_killed_and_reported() {
     assert!(host.list().await.is_empty());
 }
 
+/// #2679: stop() raises the stopping flag BEFORE system.shutdown, so the
+/// child's clean post-shutdown exit is reaped as a STOP, never a crash:
+/// the outcome is the clean `Exited`, and the wasted respawn cycle (spawn
+/// + handshake) cannot burn the shutdown budget into a fabricated Killed.
+#[tokio::test]
+async fn clean_shutdown_reports_exited_without_wasted_respawn() {
+    let host = ExtensionHost::new();
+    host.start(
+        "stop-clean-1".into(),
+        echo_bin(),
+        vec![],
+        json!({
+            "queryaVersion": "0.1.0",
+            "pluginId": "querya.echo",
+        }),
+    )
+    .await
+    .expect("start");
+
+    let started = Instant::now();
+    let outcome = host.stop("stop-clean-1").await.expect("stop");
+    let elapsed = started.elapsed();
+
+    assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
+    // The bug's teardown sat through the whole wasted-respawn cycle
+    // (~7 s = the 5 s shutdown timeout + the 2 s kill-report wait) before
+    // reporting Killed for a session that exited cleanly.
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "stop() took {elapsed:?} — the wasted-respawn path"
+    );
+    assert!(host.list().await.is_empty());
+}
+
 /// #2023: a chatty extension that overflows the ~64 KB stderr pipe buffer
 /// must not stall RPCs — the host drains stderr into a bounded tail.
 #[tokio::test]
