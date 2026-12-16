@@ -18,6 +18,11 @@ on:
         description: Upstream mysql tag to mirror (e.g. 8.0)
         required: true
         default: "8.0"
+  # mysql:8.0 is a MUTABLE tag — the weekly refresh keeps the mirror in
+  # step with upstream patch releases without anyone dispatching. Consumers
+  # pull the tag; a digest pin would freeze the mirror to copy time.
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   packages: write
@@ -35,7 +40,7 @@ jobs:
 
       - name: Copy the manifest list
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || '8.0' }}
           DST: ghcr.io/queryahub/mirror-mysql
         run: |
           set -euo pipefail
@@ -63,6 +68,13 @@ jobs:
 
       - name: Verify the mirror
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || '8.0' }}
+          DST: ghcr.io/queryahub/mirror-mysql
         run: |
-          docker buildx imagetools inspect "ghcr.io/queryahub/mirror-mysql:$TAG" | head -8
+          # set -euo pipefail: a failed inspect must fail the job — the
+          # old bare `inspect | head` let head's exit status mask it.
+          set -euo pipefail
+          # Capture first — with pipefail, `inspect | head` fails the step
+          # on head's SIGPIPE close, not on a real inspect failure.
+          OUT=$(docker buildx imagetools inspect "$DST:$TAG")
+          echo "$OUT" | head -8
