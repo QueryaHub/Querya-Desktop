@@ -129,21 +129,28 @@ a.q-btn {
   );
 }
 
-/* secondary — outlined neutral: transparent fill + the control-outline
-   step (#2635; was full-strength borderSubtle — inputs now share this
-   step, one border language for controls). */
+/* secondary — glass neutral (#2660): frost fill (--q-glass-bg) + the
+   hairline step (#2635) + the highlight edge (#2629) — the same material
+   language as the dialog card, so kit buttons stop reading flat next to
+   glass surfaces. Hover steps up to --q-glass-bg-strong; the fills are
+   translucent, so the frost reads through on both themes. */
 .q-btn--secondary {
-  background: transparent;
-  border-color: var(--q-border-strong);
+  background: var(--q-glass-bg);
+  border-color: var(--q-border-hairline);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
 }
 
 .q-btn--secondary:hover:not(:disabled):not(.q-btn--active) {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  background: var(--q-glass-bg-strong);
 }
 
 .q-btn--secondary:active:not(:disabled):not(.q-btn--active) {
-  background: color-mix(in srgb, var(--q-foreground) 16%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--q-foreground) 10%,
+    var(--q-glass-bg-strong)
+  );
 }
 
 .q-btn--secondary.q-btn--tone-destructive {

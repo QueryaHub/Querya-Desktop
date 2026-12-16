@@ -172,7 +172,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
             :data-testid="`mongo-index-field-${index}`"
             :ref="index === 0 ? (el) => (firstInput = el as HTMLInputElement) : undefined"
           />
-          <select v-model="row.direction" :data-testid="`mongo-index-direction-${index}`">
+          <select class="q-select" v-model="row.direction" :data-testid="`mongo-index-direction-${index}`">
             <option value="1">1 (Asc)</option>
             <option value="-1">-1 (Desc)</option>
             <option value="text">text</option>
@@ -287,8 +287,7 @@ h2 {
   flex: 1;
 }
 
-.key-row input,
-.key-row select {
+.key-row input {
   font: inherit;
   font-size: 13px;
   color: var(--q-foreground);
@@ -296,6 +295,13 @@ h2 {
   border: 1px solid var(--q-border-strong);
   border-radius: 6px;
   padding: 6px 8px;
+}
+
+/* Material (glass card + chevron) rides .q-select (#2660). */
+.key-row select {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 24px 6px 8px;
 }
 
 .remove {

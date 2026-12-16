@@ -79,6 +79,9 @@ function toggle() {
   border-radius: 999px;
   transform: translateY(-50%);
   background: var(--q-muted-foreground);
+  /* Frosted-knob edge (#2660): the inset highlight is the card's own
+     sheen language — the ON toggle stops reading as a flat kit solid. */
+  box-shadow: inset 0 1px 0 var(--q-glass-highlight);
   transition:
     left var(--q-motion-fast) var(--q-motion-ease-enter),
     width var(--q-motion-fast) var(--q-motion-ease-enter),
