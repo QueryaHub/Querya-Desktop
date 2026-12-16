@@ -507,6 +507,9 @@ jobs:
       # build, the lib/test targets stay for the full workspace.
       - name: Gate — does the full Tauri crate exist?
         id: tauri_tree
+        # The windows runner defaults to pwsh — `[ -f ]` is a ParserError
+        # there (run 49907647273); git-bash ships on the runner.
+        shell: bash
         run: |
           if [ -f apps/tauri/src-tauri/src/lib.rs ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
