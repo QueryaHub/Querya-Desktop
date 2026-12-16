@@ -211,6 +211,14 @@ jobs:
         # the same route the dev-stack 8.4 container takes.
         timeout-minutes: 5
         run: |
+          # Same anonymous-pull flake as ci.yml (run 49896681668: 429
+          # Too Many Requests from auth.docker.io) — retry the pull before
+          # the run; the docker run itself then hits the cache.
+          for i in 1 2 3; do
+            docker pull mysql:8.0 && break
+            echo "::warning::mysql:8.0 pull failed (attempt $i); retrying"
+            sleep 15
+          done
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
