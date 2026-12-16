@@ -65,6 +65,19 @@ export function createDogfoodBackend(): DogfoodBackend {
   const base = createBackend({ profiles: profiles as never });
   const unhandled: string[] = [];
 
+  /* #2690: `?fail=1` — the field report's boot state: every saved dial
+     dies at once (the five-toast stack of the AppImage report), so the
+     storm phase has failures to push onto the #2655 error stack. */
+  const fail =
+    typeof location !== "undefined" && location.search.includes("fail=1");
+  const failMsg: Record<string, string> = {
+    postgres: "postgres: pool timed out while waiting for an open connection",
+    mysql: "mysql: Connection refused (os error 111)",
+    mongo: "mongo: Server selection timeout: No available servers",
+    redis: "redis: Connection refused (os error 111)",
+    clickhouse: "HTTP request error: error sending request for url",
+  };
+
   const findProfile = (driver: string) =>
     profiles.find((p) => p.driver === driver) ?? profiles[0]!;
 
@@ -102,9 +115,11 @@ export function createDogfoodBackend(): DogfoodBackend {
       case "profiles_connect_mongo":
       case "profiles_connect_redis": {
         const driver = cmd.slice("profiles_connect_".length);
+        if (fail) return Promise.reject(new Error(failMsg[driver] ?? driver));
         return findProfile(driver);
       }
       case "ext_driver_start":
+        if (fail) return Promise.reject(new Error(failMsg.clickhouse));
         return {
           connectionId: args.connectionId,
           sessionId: `probe-session-${args.connectionId}`,
