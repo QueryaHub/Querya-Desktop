@@ -51,6 +51,21 @@ describe("stripJsonc", () => {
     expect(stripJsonc(input)).toBe(input);
   });
 
+  it("a trailing comma before a comment still strips (#2702)", () => {
+    // The lookahead skipped whitespace only — a comma before a comment
+    // survived and JSON.parse rejected the whole theme.
+    // The comment span (and its leading space) strips with the comma;
+    // only the comma is dropped — the assertion pins no-comma-before-
+    // closer, not exact spacing.
+    expect(stripJsonc('{"a": 1, /* c */ }')).toBe('{"a": 1  }');
+    expect(stripJsonc('{\n  "a": 1, // line\n}')).toBe('{\n  "a": 1 \n}');
+    expect(JSON.parse(stripJsonc('[1, /* x */ 2, // y\n]'))).toEqual([1, 2]);
+    // A comma NOT before the closer still stays.
+    expect(stripJsonc('{"a": 1, /* c */ "b": 2}')).toBe(
+      '{"a": 1,  "b": 2}',
+    );
+  });
+
   it("comment markers and trailing commas inside strings survive", () => {
     const input = '{"a": "/* x */", "b": "[1,]", "c": "x,}"}';
     expect(stripJsonc(input)).toBe(input);
