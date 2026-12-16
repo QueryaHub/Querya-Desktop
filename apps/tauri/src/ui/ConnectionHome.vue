@@ -19,7 +19,7 @@ import {
 } from "../api/connection";
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
-import { useObjectTreeStore } from "../stores/objectTree";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useRedisDbStore } from "../stores/redisDb";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
@@ -74,14 +74,19 @@ const serverConn = computed(() => {
     : null;
 });
 
-const tables = computed(() =>
-  tree.relations.filter((o) => o.kind === "table"),
-);
-const views = computed(() =>
-  tree.relations.filter(
-    (o) => o.kind === "view" || o.kind === "materialized_view",
-  ),
-);
+/* #2705: ONE pass over the relations index — the tables and views
+   computeds used to filter the same list twice per sweep step. */
+const relationChips = computed(() => {
+  const tables: TreeUiNode[] = [];
+  const views: TreeUiNode[] = [];
+  for (const o of tree.relations) {
+    if (o.kind === "table") tables.push(o);
+    else if (o.kind === "view" || o.kind === "materialized_view") views.push(o);
+  }
+  return { tables, views };
+});
+const tables = computed(() => relationChips.value.tables);
+const views = computed(() => relationChips.value.views);
 
 /* #2109 review: relationsOf spans every branch — on a multi-root server
    (PG databases / MySQL schemas, #2109) same-named relations are

@@ -81,6 +81,42 @@ function countKey(
   return JSON.stringify([database ?? "", schema, name, kind]);
 }
 
+/* #2705 — per-keystroke allocations out of the search hot path. The
+   lowercased haystacks are cached on node/connection identity (WeakMap —
+   a reshaped tree drops its entry); the `sig` guard re-verifies the
+   MUTABLE inputs baked into the haystack (a connection renamed in place
+   must not serve the old name's rows). The count index is rebuilt only
+   when the counts array it was built from changes identity (i.e. once
+   per loadCounts, not per keystroke). */
+const hayCache = new WeakMap<object, { sig: string; hay: string }>();
+
+function cachedHay(keyed: object, sig: string, build: () => string): string {
+  const hit = hayCache.get(keyed);
+  if (hit != null && hit.sig === sig) return hit.hay;
+  const hay = build();
+  hayCache.set(keyed, { sig, hay });
+  return hay;
+}
+const countIndexCache = new Map<
+  string,
+  { src: readonly RelationRowCount[] | undefined; index: Map<string, number | null> }
+>();
+
+function countIndexOf(connId: string): Map<string, number | null> {
+  const src = counts.get(connId);
+  const hit = countIndexCache.get(connId);
+  if (hit != null && hit.src === src) return hit.index;
+  const index = new Map<string, number | null>();
+  for (const row of src ?? []) {
+    index.set(
+      countKey(row.database, row.schema, row.name, row.kind),
+      row.row_count,
+    );
+  }
+  countIndexCache.set(connId, { src, index });
+  return index;
+}
+
 /** #2100: per-connection row counts, refreshed on every open — a failed
  * read just hides the count cell (the rows stay searchable). */
 const counts = reactive(new Map<string, RelationRowCount[]>());
@@ -109,14 +145,21 @@ const results = computed(() => {
      loads, with no extra fetch fired from here. */
   for (const c of connections.items) {
     // The connection row itself — the hand-off the issue asks for: a
-    // server name lands on its home.
-    const connHay = `${c.name} ${connTargetText(c)}`.toLowerCase();
+    // server name lands on its home. #2705: the haystack is cached on
+    // the connection identity, and connTargetText runs once per MATCH
+    // (it used to run twice inside the meta ternary).
+    // The sig covers EVERY mutable input baked into the haystack (name +
+    // the target text's host/port/database/path parts).
+    const connHay = cachedHay(c, `${c.name}|${connTargetText(c)}`, () =>
+      `${c.name} ${connTargetText(c)}`.toLowerCase(),
+    );
     if (matches(connHay)) {
+      const target = connTargetText(c);
       out.push({
         kind: "connection",
         connectionId: c.id,
         name: c.name,
-        meta: c.mock ? `${connTargetText(c)} · demo` : connTargetText(c),
+        meta: c.mock ? `${target} · demo` : target,
         schema: null,
         objectId: c.id,
         database: null,
@@ -149,18 +192,25 @@ const results = computed(() => {
        server (PG databases / MySQL schemas) same-named relations need
        the qualifier on the row AND in the key, per connection. */
     const multiRoot = tree.hasMultipleRootBranches(c.id);
-    const countIndex = new Map<string, number | null>();
-    for (const row of counts.get(c.id) ?? []) {
-      countIndex.set(
-        countKey(row.database, row.schema, row.name, row.kind),
-        row.row_count,
+    // #2705: the count index survives keystrokes (rebuilt only when the
+    // counts array identity changes) and the relation haystack is cached
+    // on the node identity — a 10k-relation search stops allocating two
+    // template strings + a toLowerCase per node per keystroke.
+    const countIndex = countIndexOf(c.id);
+    for (const node of tree.relationsFor(c.id)) {
+      const hay = cachedHay(
+        node,
+        `${node.name}|${node.kind}|${c.name}`,
+        () => {
+          const qualified = node.schema
+            ? `${node.schema}.${node.name}`
+            : node.name;
+          return (
+            `${node.name} ${qualified} ${node.kind} ${c.name} ` +
+            `${node.database ?? ""} ${node.schema ?? ""}`
+          ).toLowerCase();
+        },
       );
-    }
-    for (const node of tree.relationsOf(st.roots)) {
-      const qualified = node.schema ? `${node.schema}.${node.name}` : node.name;
-      const hay =
-        `${node.name} ${qualified} ${node.kind} ${c.name} ` +
-        `${node.database ?? ""} ${node.schema ?? ""}`.toLowerCase();
       if (!matches(hay)) continue;
       out.push({
         kind: node.kind as Hit["kind"],

@@ -15,6 +15,9 @@ jobs:
   # in the `rest` section.
   test-sections:
     name: Tests (${{ matrix.section }})
+    permissions:
+      contents: read
+      packages: read # GHCR's mirror-mysql pull (docker/login-action)
     timeout-minutes: 30
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
@@ -74,22 +77,72 @@ jobs:
       # A second native-password server
       # on 3307 keeps the plaintext path covered end to end — it is
       # what the pre-#2269 container proved (#2365 review).
+      - name: Log in to GHCR (the mysql mirror)
+        if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
-        timeout-minutes: 5
+        # 15, not 5: THREE sources can each spend ~4 min of backoff in a
+        # long 429 window (~11 min) PLUS the container-readiness probe
+        # (up to 2 min) — both budgets must fit the cap.
+        timeout-minutes: 15
         run: |
+          # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
+          # mirror-mysql.yml) — Docker Hub's anonymous rate limit held a 429
+          # window longer than any backoff (runs 49894740022 →
+          # 49897785877). The retry loop stays as cheap insurance. BOTH
+          # containers share the image — one pull covers mysql-live and
+          # mysql-plain.
+          # The permanent/transient pull classification lives in ONE place
+          # (the four-way duplicated list had already drifted — review).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
+          # Pull the GHCR mirror; when it is missing (image-not-found is
+          # not transient — 5 attempts cannot fix a 404) or the pull flakes,
+          # fall back to docker.io with the same backoff. MIRROR_IMAGE is
+          # what the containers below run.
+          MIRROR_IMAGE=ghcr.io/queryahub/mirror-mysql:8.0
+          pulled=""
+          # Source hierarchy mirrors mirror-mysql.yml's own fallback chain:
+          # the GHCR mirror first, then Docker Hub, then Google's mirror
+          # (no Docker Hub auth at all). A PERMANENT failure (404 manifest
+          # unknown / denied — a missing mirror package cannot self-heal)
+          # skips the remaining backoff attempts and moves to the next
+          # source at once.
+          for src in "$MIRROR_IMAGE" docker.io/library/mysql:8.0 mirror.gcr.io/library/mysql:8.0; do
+            for i in 1 2 3 4 5; do
+              if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
+              echo "::warning::$src pull failed (attempt $i)"
+              echo "$out"
+              if pull_is_permanent "$out"; then
+                echo "::notice::$src is permanently unavailable; next source"
+                break
+              fi
+              if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+            done
+            if [ -n "$pulled" ]; then break; fi
+          done
+          if [ -z "$pulled" ]; then
+            echo "::error::neither the mirror nor docker.io yielded mysql:8.0"
+            exit 1
+          fi
+          echo "using $pulled"
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0
+            "$pulled"
           docker run -d --name mysql-plain -p 3307:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0 --default-authentication-plugin=mysql_native_password
+            "$pulled" --default-authentication-plugin=mysql_native_password
           # -h 127.0.0.1: the probe proves the TCP path the live test
           # connects through, not just the in-container socket (#2365 review).
           for _ in $(seq 1 60); do

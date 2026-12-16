@@ -7,15 +7,20 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 
-permissions:
-  issues: write
-  pull-requests: write
+# Per-JOB scopes (the reusable workflows' own permissions merge in); the
+# @main refs are the org's only pin — QueryaHub/.github carries no tags.
+permissions: {}
 
 jobs:
   triage:
     if: github.event_name == 'issues'
+    permissions:
+      issues: write
     uses: QueryaHub/.github/.github/workflows/reusable-triage.yml@main
 
   stale:
     if: github.event_name != 'issues'
+    permissions:
+      issues: write
+      pull-requests: write
     uses: QueryaHub/.github/.github/workflows/reusable-stale.yml@main
