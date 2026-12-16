@@ -7,6 +7,21 @@ use super::runtime;
 use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 
+/// #2651 — a bare focus resolved against the loaded table names: the tree
+/// selects by `name` while the catalog qualifies cross-schema names, and a
+/// bare focus that meets only qualified names must resolve to them or the
+/// neighbourhood filter empties the whole catalog.
+pub fn resolve_focus(tables: &[ErdTable], focus: &str) -> String {
+    if focus.contains('.') {
+        return focus.to_owned();
+    }
+    tables
+        .iter()
+        .find(|t| t.name == focus || t.name.ends_with(&format!(".{focus}")))
+        .map(|t| t.name.clone())
+        .unwrap_or_else(|| focus.to_owned())
+}
+
 /// Load tables of `schema`, or **all user schemas** when `schema` is `None`.
 ///
 /// When `focus` is set, only the neighbourhood within `depth` FK hops is kept.
@@ -24,9 +39,14 @@ pub fn load_schema(
     // Neighbourhood may pull tables from other schemas via qualified names.
     if let Some(focus) = focus {
         let all_rels = relations.clone();
-        let names = super::erd::neighbourhood(&all_rels, focus, depth);
+        // #2651: the tree hands the focus BARE while load_tables qualifies
+        // cross-schema names (metrics.daily_sales) — resolve the bare focus
+        // against the loaded tables first, else the neighbourhood misses and
+        // filter_tables empties the whole catalog.
+        let focus_key = resolve_focus(&tables, focus);
+        let names = super::erd::neighbourhood(&all_rels, &focus_key, depth);
         let mut names = names;
-        names.insert(focus.to_owned());
+        names.insert(focus_key.clone());
         // Also try bare name if focus was qualified and unused.
         if let Some((_, bare)) = focus.split_once('.') {
             if !all_rels
@@ -386,6 +406,30 @@ fn pg_err(e: impl ToString) -> ConnectionError {
 mod tests {
     use super::*;
     use crate::connection::postgres::{open_postgres, PostgresConnectParams, PostgresSession};
+
+    /// #2651 — the bare-vs-qualified focus resolution: the tree selects by
+    /// bare name, the catalog qualifies cross-schema names.
+    #[test]
+    fn bare_focus_resolves_to_the_qualified_table_name() {
+        fn table(name: &str) -> ErdTable {
+            ErdTable {
+                name: name.into(),
+                schema: None,
+                columns: vec![],
+                is_view: false,
+                comment: None,
+            }
+        }
+        let tables = vec![table("metrics.daily_sales"), table("public.users")];
+        assert_eq!(
+            resolve_focus(&tables, "daily_sales"),
+            "metrics.daily_sales"
+        );
+        assert_eq!(resolve_focus(&tables, "users"), "public.users");
+        // A qualified focus stays; an unknown bare focus stays bare.
+        assert_eq!(resolve_focus(&tables, "shop.orders"), "shop.orders");
+        assert_eq!(resolve_focus(&tables, "ghost"), "ghost");
+    }
 
     /// The PG live-test harness of the object-detail tests: QUERYA_SKIP_PG
     /// skips, a failed connect ECHOes its reason.
