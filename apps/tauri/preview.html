@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- #2655: dev-only screenshot harness page — see preview.ts. Not part
+     of the tauri bundle (vite builds index.html only). -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Querya — #2655 shots</title>
+  </head>
+  <!-- No #app: the e2e harness mounts the App straight onto document.body
+       (harness.ts mountE2eApp attachTo), the way the vitest DOM does. -->
+  <body>
+    <script type="module" src="/preview.ts"></script>
+  </body>
+</html>

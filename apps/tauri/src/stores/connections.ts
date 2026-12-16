@@ -31,6 +31,12 @@ import {
 import { connectionTypeLabel } from "../api/connectionUrl";
 import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
+import {
+  connectionErrorKey,
+  entryBelongsTo,
+  pushUnique,
+  type ConnectionErrorEntry,
+} from "./connectionErrorStack";
 import { useFoldersStore } from "./folders";
 import { useQueryResultStore } from "./queryResult";
 import { useShellNavStore } from "./shellNav";
@@ -415,6 +421,34 @@ export const useConnectionsStore = defineStore("connections", () => {
     credential: "db" | "ssh";
   } | null>(null);
 
+  /* #2655: the deduped connection-error stack. One entry per
+   * (connection, error) — a retry or refresh of the same failure pushes
+   * nothing; a successful connect dismisses the connection's entries.
+   * The key rides the NAME, not the id: a first-connect failure has no
+   * id yet, and keying that one by name while the reconnect keys by id
+   * would let the same failure sit on the stack twice (security review,
+   * stale-identity-mapping). clear() matches both identities. */
+  const errorStack = ref<readonly ConnectionErrorEntry[]>([]);
+
+  function pushConnectionError(
+    connectionId: string,
+    name: string,
+    message: string,
+  ) {
+    errorStack.value = pushUnique(errorStack.value, {
+      key: connectionErrorKey(name, message),
+      connectionId,
+      name,
+      message,
+    });
+  }
+
+  function clearConnectionError(connectionId: string, name: string) {
+    errorStack.value = errorStack.value.filter(
+      (e) => !entryBelongsTo(e, connectionId, name),
+    );
+  }
+
   /* #2109 review (security round): remove() bumps a per-id epoch —
    * byId alone cannot tell whether a connection was deleted during an
    * in-flight connect, because that connect's own upsert would refill
@@ -607,10 +641,17 @@ export const useConnectionsStore = defineStore("connections", () => {
   }
 
   function remove(id: string) {
+    const gone = byId.get(id);
     byId.delete(id);
     deleteEpoch.set(id, ++deleteCounter);
     sessionPasswords.delete(id);
     sessionSshForms.delete(id);
+    // #2655: a deleted connection must not keep its error card on the
+    // stack (security review, missing teardown cleanup). Both identities
+    // via entryBelongsTo — a same-named sibling keeps its own entries.
+    errorStack.value = errorStack.value.filter(
+      (e) => !entryBelongsTo(e, id, gone?.name ?? ""),
+    );
     // A dialog target must not outlive its connection (#2133 review).
     if (reauthTarget.value?.conn.id === id) reauthTarget.value = null;
     const list = items.value;
@@ -755,11 +796,13 @@ export const useConnectionsStore = defineStore("connections", () => {
       // C1: the read-only toggle finally lands — the status bar badge
       // follows the persisted flag.
       status.setReadOnly(profile.read_only);
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts?.id ?? name, name, msg);
       throw err;
     }
   }
@@ -930,12 +973,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1058,12 +1103,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1207,12 +1254,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1350,10 +1399,13 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(saved.id, opts.name);
       status.setDone(`Connected · ${saved.name}`);
       return saved;
     } catch (err) {
-      status.setError(formatConnectionError(err));
+      const msg = formatConnectionError(err);
+      status.setError(msg);
+      pushConnectionError(opts.id ?? opts.name, opts.name, msg);
       throw err;
     }
   }
@@ -1393,7 +1445,16 @@ export const useConnectionsStore = defineStore("connections", () => {
       if (cachedSecret != null) {
         await profilesSetPassword(conn.id, cachedSecret);
       }
-      await extDriverStart(conn.id);
+      // #2655: the extension branch's failure rides the error stack like
+      // every sibling connect path (security review, sibling-path-parity).
+      try {
+        await extDriverStart(conn.id);
+      } catch (err) {
+        const msg = formatConnectionError(err);
+        status.setError(msg);
+        pushConnectionError(conn.id, conn.name, msg);
+        throw err;
+      }
       // The row can be removed DURING the start await — a detached row
       // must not claim a live session; close it and let select()'s
       // tombstone see the vanish (the built-in tails gate the same
@@ -1403,6 +1464,7 @@ export const useConnectionsStore = defineStore("connections", () => {
         return null;
       }
       conn.connected = true;
+      clearConnectionError(conn.id, conn.name);
       return conn;
     }
     if (conn.driver === "sqlite") {
@@ -1814,6 +1876,7 @@ export const useConnectionsStore = defineStore("connections", () => {
   return {
     items,
     byId,
+    errorStack,
     hydrated,
     hydrate,
     lastUsedAt,

@@ -2075,3 +2075,63 @@ describe("connections store — removeConnection successor status (#2465)", () =
     expect(useShellStatusStore().statusMessage).toContain("No connection");
   });
 });
+
+/* #2655: the deduped connection-error stack — one entry per
+   (connection, error); a repeat attempt pushes nothing; a successful
+   connect dismisses the connection's entries. */
+describe("connections store — error stack (#2655)", () => {
+  const refused = new Error("Could not connect to localhost: Connection refused");
+  const pgOpts = {
+    name: "prod",
+    host: "db.example.com",
+    port: 5432,
+    database: "app",
+    user: "u",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+  });
+
+  it("a repeat failed connect keeps one entry per (connection, error)", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockRejectedValue(refused);
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    // The retry (same connection, same error) pushes nothing new.
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(1);
+    expect(store.errorStack[0].message).toBe(refused.message);
+  });
+
+  it("a different error on the same connection is its own entry", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(new Error("auth failed"));
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(2);
+  });
+
+  it("a successful connect dismisses the connection's entries", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(refused);
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(1);
+
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.connectPostgres({ ...pgOpts, id: "pg1" });
+    expect(store.errorStack).toHaveLength(0);
+  });
+});
