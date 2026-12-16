@@ -200,7 +200,11 @@ jobs:
           echo "sections: ${{ needs.test-sections.result }}"
           echo "coverage: ${{ needs.test-coverage.result }}"
           echo "dogfood: ${{ needs.test-extension-action.result }}"
-          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ]
+          TREE="${{ needs.test-extension-action.outputs.tauri_tree }}"
+          echo "tauri-tree: $TREE"
+          # `partial` fails the suite: the tree is supposed to be here, and
+          # a green dogfood over a skipped body would hide the drift.
+          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ] && [ "$TREE" != "partial" ]
 
   # Every test file must belong to exactly one section.
   test-coverage:
@@ -266,6 +270,11 @@ jobs:
   # external author.
   test-extension-action:
     name: Dogfood the test-extension action (hello-panel)
+    outputs:
+      # The suite gate reads this: a partial Tauri tree must not let
+      # Run Tests pass while the dogfood body skips (security review of
+      # 2a03216e — enforcement-visible drift, not annotation-only).
+      tauri_tree: ${{ steps.tauri_tree.outputs.present }}
     timeout-minutes: 40
     runs-on: ubuntu-latest
     steps:
@@ -290,10 +299,10 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             # Three-state on purpose: the tree is here but a consumed marker
-            # went missing (rename/partial sync) — that must not silently
-            # disable the check the way a single-file test would.
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but a dogfood marker is missing (src-tauri/Cargo.toml or extensions/hello-panel/manifest.json) — the body is skipped; restore both together."
+            # went missing (rename/partial sync) — `partial` fails the suite
+            # gate below, so the drift cannot stay annotation-only.
+            echo "present=partial" >> "$GITHUB_OUTPUT"
+            echo "::warning::apps/tauri exists but a dogfood marker is missing (src-tauri/Cargo.toml or extensions/hello-panel/manifest.json) — the body is skipped and Run Tests fails; restore both together."
           fi
 
       # The sidecar is a bin of the src-tauri package, so cargo builds the
