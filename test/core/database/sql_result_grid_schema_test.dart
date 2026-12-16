@@ -7,7 +7,6 @@ import 'package:querya_desktop/core/database/table_schema_meta.dart';
 import 'package:querya_desktop/core/database/sqlite_table_utils.dart';
 import 'package:querya_desktop/features/workspace/data_grid_staging_buffer.dart';
 import 'package:querya_desktop/core/database/sql_result_grid_schema.dart';
-import 'package:querya_desktop/features/workspace/table_view_staging.dart';
 
 void main() {
   setUpAll(sqfliteFfiInit);
