@@ -31,6 +31,11 @@ import {
 import { connectionTypeLabel } from "../api/connectionUrl";
 import { asEnvironment, type ConnectionEnvironment } from "../api/environment";
 import { DEMO_CONNECTION } from "../mock/demoCatalog";
+import {
+  connectionErrorKey,
+  pushUnique,
+  type ConnectionErrorEntry,
+} from "./connectionErrorStack";
 import { useFoldersStore } from "./folders";
 import { useQueryResultStore } from "./queryResult";
 import { useShellNavStore } from "./shellNav";
@@ -415,6 +420,32 @@ export const useConnectionsStore = defineStore("connections", () => {
     credential: "db" | "ssh";
   } | null>(null);
 
+  /* #2655: the deduped connection-error stack. One entry per
+   * (connection, error) — a retry or refresh of the same failure pushes
+   * nothing; a successful connect dismisses the connection's entries.
+   * The first-connect failure keys by name (no id yet), the reconnect by
+   * the profile id, hence clear's two identities. */
+  const errorStack = ref<readonly ConnectionErrorEntry[]>([]);
+
+  function pushConnectionError(
+    connectionId: string,
+    name: string,
+    message: string,
+  ) {
+    errorStack.value = pushUnique(errorStack.value, {
+      key: connectionErrorKey(connectionId, message),
+      connectionId,
+      name,
+      message,
+    });
+  }
+
+  function clearConnectionError(connectionId: string, name: string) {
+    errorStack.value = errorStack.value.filter(
+      (e) => e.connectionId !== connectionId && e.name !== name,
+    );
+  }
+
   /* #2109 review (security round): remove() bumps a per-id epoch —
    * byId alone cannot tell whether a connection was deleted during an
    * in-flight connect, because that connect's own upsert would refill
@@ -755,11 +786,13 @@ export const useConnectionsStore = defineStore("connections", () => {
       // C1: the read-only toggle finally lands — the status bar badge
       // follows the persisted flag.
       status.setReadOnly(profile.read_only);
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts?.id ?? name, name, msg);
       throw err;
     }
   }
@@ -930,12 +963,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1058,12 +1093,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1207,12 +1244,14 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(profile.id, name);
       status.setDone(`Connected · ${conn.name}`);
       return conn;
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
       status.setError(msg);
+      pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
   }
@@ -1350,10 +1389,13 @@ export const useConnectionsStore = defineStore("connections", () => {
       nav.setExpanded(conn.id, true);
       nav.selectConnection(conn.id);
       status.setConnection(conn.name, endpointLabel(conn));
+      clearConnectionError(saved.id, opts.name);
       status.setDone(`Connected · ${saved.name}`);
       return saved;
     } catch (err) {
-      status.setError(formatConnectionError(err));
+      const msg = formatConnectionError(err);
+      status.setError(msg);
+      pushConnectionError(opts.id ?? opts.name, opts.name, msg);
       throw err;
     }
   }
@@ -1814,6 +1856,7 @@ export const useConnectionsStore = defineStore("connections", () => {
   return {
     items,
     byId,
+    errorStack,
     hydrated,
     hydrate,
     lastUsedAt,
