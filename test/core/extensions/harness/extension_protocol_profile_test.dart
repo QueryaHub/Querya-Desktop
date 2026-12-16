@@ -25,6 +25,7 @@ void main() {
       final p = ExtensionProtocolProfile.forTarget('0.4.11');
       expect(p.supports('system.handshake'), isTrue);
       expect(p.supports('db.query'), isTrue);
+      expect(p.supports('system.injectCredentials'), isTrue);
       expect(p.supports('db.getTableSchema'), isFalse);
       expect(p.supports('commands.execute'), isFalse);
     });
@@ -37,7 +38,13 @@ void main() {
 
     test('0.5.0 speaks everything the current host sends', () {
       final p = ExtensionProtocolProfile.forTarget('0.5.0');
-      expect(p.methods.length, 11);
+      expect(p.methods.length, 16);
+      expect(p.supports('system.injectCredentials'), isTrue);
+      // #2307 D2: the four driver-session methods ride the profile too.
+      expect(p.supports('db.mutate'), isTrue);
+      expect(p.supports('db.cancelQuery'), isTrue);
+      expect(p.supports('db.expandTreeNode'), isTrue);
+      expect(p.supports('db.getObjectMetadata'), isTrue);
     });
 
     test('levels distinguish required from recommended methods', () {
