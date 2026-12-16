@@ -97,6 +97,9 @@ jobs:
           mirror_image redis 7-alpine
           mirror_image mongo 7
           mirror_image clickhouse/clickhouse-server 24.8
+          # The buildx builder image — setup-buildx-action@v3 booted it
+          # from docker.io and died on the same 429 wall (run 49902924095).
+          mirror_image moby/buildkit buildx-stable-1
 
       - name: Verify the mirrors
         env:
