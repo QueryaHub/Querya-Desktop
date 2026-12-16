@@ -287,8 +287,15 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     return [ui.pattern, ui.mode, ui.delimiter];
   }
 
-  async function expandNode(connId: string, node: TreeUiNode) {
-    node.expanded = true;
+  /** #2650 — `collapsed` preloads a node's children WITHOUT marking it
+   * expanded: the relations index needs the rows cached, the tree must
+   * still open step-by-step and one expand renders one level. */
+  async function expandNode(
+    connId: string,
+    node: TreeUiNode,
+    opts?: { collapsed?: boolean },
+  ) {
+    if (!opts?.collapsed) node.expanded = true;
     // Only the idle state fetches — loaded and error views are stable, the
     // Refresh button re-runs the whole tree.
     if (node.children.s !== "idle") return;
@@ -332,9 +339,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     }
   }
 
-  /** Expand a loaded subtree depth-first so relations of every schema —
+  /** Cache a loaded subtree depth-first so relations of every schema —
    * and of folder groups — are reachable without manual expansion
-   * (C14 / C118). Leaves are not expandable, so recursion terminates. */
+   * (C14 / C118). Leaves are not expandable, so recursion terminates.
+   * #2650: the preload stays COLLAPSED — the tree opens step-by-step. */
   async function loadSubtree(connId: string, nodes: TreeUiNode[]) {
     await Promise.all(
       nodes
@@ -343,12 +351,33 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
         // on demand (#2234 review).
         .filter((n) => n.expandable && !isRelationKind(n.kind))
         .map(async (n) => {
-          await expandNode(connId, n);
+          await expandNode(connId, n, { collapsed: true });
           if (n.children.s === "loaded") {
             await loadSubtree(connId, n.children.items);
           }
         }),
     );
+  }
+
+  /** #2650 — the relations index (ConnectionHome chips, QuickSwitcher
+   * search) needs every schema's relations cached (C14 / C118), but NOT
+   * on the connect frame: the sweep runs in idle time after the roots
+   * paint, so connect = root level only and expand = one level render. */
+  const sweeping = new Set<string>();
+  function scheduleSweep(connId: string) {
+    if (sweeping.has(connId)) return;
+    sweeping.add(connId);
+    const idle: (cb: () => void) => void =
+      typeof requestIdleCallback === "function"
+        ? (cb) => requestIdleCallback(cb)
+        : (cb) => setTimeout(cb, 0);
+    idle(() => {
+      const st = byConnection[connId];
+      const done = st
+        ? loadSubtree(connId, st.roots)
+        : Promise.resolve();
+      void done.finally(() => sweeping.delete(connId));
+    });
   }
 
   async function loadRoots(connId: string) {
@@ -358,11 +387,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     try {
       await useConnectionsStore().ensureConnected(connId);
       st.roots = toUi(await fetchChildren(connId, null));
-      // C14 / C118: relations and the switcher read *loaded* tree nodes, so
-      // the whole subtree loads here instead of waiting for manual
-      // expansion — single-schema and multi-schema alike.
-      await loadSubtree(connId, st.roots);
+      // #2650: connect loads the ROOT level only — children load on the
+      // node's expand; the relations index follows in idle time.
       st.loaded = true;
+      scheduleSweep(connId);
     } catch (err) {
       // #2587 family: a dead tunnel replaces the opaque driver error and
       // un-marks the row — the tree's error lane is a surfacing site.
