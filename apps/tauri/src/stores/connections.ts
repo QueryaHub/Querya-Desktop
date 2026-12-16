@@ -492,6 +492,14 @@ export const useConnectionsStore = defineStore("connections", () => {
     };
   }
 
+  /** #2684: the catch-tail mirror of connectTailGate's generation gate —
+   * a superseded select-driven run must not paint its failure over the
+   * winner's status bar (the error card still pushes: the failure is
+   * real). Generation-less runs (dialog/loadRoots) always paint. */
+  function tailOwnsStatusPaint(entry: { gen: number | undefined }): boolean {
+    return entry.gen === undefined || entry.gen === selectGen;
+  }
+
   /** #2448: the session a connect tail / teardown closes — a driver row's
    * session lives in the DriverSessionManager (ext_driver_stop, which
    * also evicts the tree cache), every other row's in the Connection
@@ -811,7 +819,8 @@ export const useConnectionsStore = defineStore("connections", () => {
       return conn;
     } catch (err) {
       const msg = formatConnectionError(err);
-      status.setError(msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
       pushConnectionError(opts?.id ?? name, name, msg);
       throw err;
     }
@@ -989,7 +998,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
       pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
@@ -1119,7 +1129,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
       pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
@@ -1270,7 +1281,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
       pushConnectionError(opts.id ?? name, name, msg);
       throw err;
     }
@@ -1414,7 +1426,8 @@ export const useConnectionsStore = defineStore("connections", () => {
       return saved;
     } catch (err) {
       const msg = formatConnectionError(err);
-      status.setError(msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
       pushConnectionError(opts.id ?? opts.name, opts.name, msg);
       throw err;
     }
