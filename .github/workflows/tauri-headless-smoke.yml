@@ -43,22 +43,28 @@ jobs:
       # is a step and every step below checks its output (same pattern as
       # ci.yml's dogfood gate): the mirror skips the whole body.
       # Four-state (#2727 + main-mirror deviation): tree absent → false
-      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
-      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json) →
-      # mirror (green skip — main carries no full app by design, so the
-      # body skips by shape, not by base_ref: a schedule run has none);
-      # markers present → true; tree present but a marker missing (partial
-      # sync, e.g. package.json without its lock) → partial — the body
-      # still skips, and the enforcement step below fails the job so the
-      # gap cannot stay green. Epic behaviour unchanged: full → run,
-      # partial → fail.
+      # (green skip); the fixtures-only mirror shape (#2720 — classified
+      # by .github/scripts/tauri_tree_shape.sh, ONE copy for all three
+      # gates) → mirror (green skip — main carries no full app by design,
+      # so the body skips by shape, not by base_ref: a schedule run has
+      # none); markers present → true; tree present but a marker missing
+      # (partial sync, e.g. package.json without its lock) → partial —
+      # the body still skips, and the enforcement step below fails the
+      # job so the gap cannot stay green. Epic behaviour unchanged:
+      # full → run, partial → fail.
       - name: Gate — does the full Tauri app exist?
         id: tauri_tree
         run: |
-          if [ ! -d apps/tauri ]; then
+          # ONE shape classification (.github/scripts/tauri_tree_shape.sh —
+          # the three gates' copies had already drifted); the true/partial
+          # split below stays gate-specific: the smoke needs the Vue
+          # workspace AND tauri.conf.json.
+          . "$GITHUB_WORKSPACE/.github/scripts/tauri_tree_shape.sh"
+          shape=$(tauri_tree_shape)
+          if [ "$shape" = absent ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the headless smoke body is skipped on this branch."
-          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ]; then
+          elif [ "$shape" = mirror ]; then
             echo "present=mirror" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri is the fixtures-only mirror (#2720): extensions/hello-panel + fixtures/themes + the sidecar crate — no Vue workspace / tauri.conf.json to smoke, so the body is skipped by design on this branch."
           elif [ -f apps/tauri/pnpm-lock.yaml ] && [ -f apps/tauri/src-tauri/tauri.conf.json ]; then
