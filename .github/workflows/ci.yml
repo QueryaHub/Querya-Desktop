@@ -146,11 +146,8 @@ jobs:
         run: |
           echo "sections: ${{ needs.test-sections.result }}"
           echo "coverage: ${{ needs.test-coverage.result }}"
-          DOGFOOD="${{ needs.test-extension-action.result }}"
-          echo "dogfood: $DOGFOOD"
-          # `skipped` is fine: the dogfood guard skips the job on branches
-          # without apps/ (see test-extension-action.if).
-          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && { [ "$DOGFOOD" = "success" ] || [ "$DOGFOOD" = "skipped" ]; }
+          echo "dogfood: ${{ needs.test-extension-action.result }}"
+          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ]
 
   # Every test file must belong to exactly one section.
   test-coverage:
@@ -216,21 +213,26 @@ jobs:
   # external author.
   test-extension-action:
     name: Dogfood the test-extension action (hello-panel)
-    # apps/ (the Tauri tree with the hello-panel sidecar) lives on dev/epic
-    # only — main has no apps/ yet, so the job died deterministically there
-    # on `cd apps/tauri/src-tauri` (run 49899627560). The guard runs the
-    # job wherever the tree exists and skips it elsewhere; the Run Tests
-    # gate accepts `skipped`.
-    if: hashFiles('apps/tauri/src-tauri/Cargo.toml') != ''
     timeout-minutes: 40
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # apps/ (the Tauri tree with the hello-panel sidecar) lives on dev/epic
+      # only — main has none, so the job died deterministically on
+      # `cd apps/tauri/src-tauri` there (run 49899627560). hashFiles is not
+      # available in a job-level if ("Unrecognized function"), so the gate
+      # is a step and every step below checks its output: without the tree
+      # the whole body skips and the job stays green.
+      - name: Gate — does the Tauri tree exist?
+        id: tauri_tree
+        run: echo "present=$([ -f apps/tauri/src-tauri/Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       # The sidecar is a bin of the src-tauri package, so cargo builds the
       # whole Tauri dep graph — glib-sys and friends need the same system
       # libs tauri-ci installs (the first dogfood run died on glib-sys).
       - name: Install Linux dependencies (Tauri graph)
+        if: steps.tauri_tree.outputs.present == 'true'
         # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
         timeout-minutes: 15
         run: |
@@ -250,14 +252,17 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.tauri_tree.outputs.present == 'true'
 
       # The repo's caching convention (tauri-ci parity): a cold build of
       # the sidecar must not gate the required check (#2307 review).
       - uses: Swatinem/rust-cache@v2
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           workspaces: apps/tauri/src-tauri -> target
 
       - name: Setup Flutter
+        if: steps.tauri_tree.outputs.present == 'true'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.7'
@@ -265,6 +270,7 @@ jobs:
           cache: true
 
       - name: Build the sample sidecar and the tester
+        if: steps.tauri_tree.outputs.present == 'true'
         id: version
         run: |
           set -euo pipefail
@@ -283,6 +289,7 @@ jobs:
           ./scripts/ci/build_ext_tester.sh build/ext-tester/querya-ext-tester
 
       - uses: ./.github/actions/test-extension
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           extension-dir: apps/tauri/extensions/hello-panel
           tester-bin: ${{ github.workspace }}/build/ext-tester/querya-ext-tester
