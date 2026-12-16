@@ -14,6 +14,8 @@ on:
       - scripts/dev/mcp_stdio_check.py
       - apps/tauri/src-tauri/**
       - apps/tauri/src-tauri/tauri.conf.json
+      # The gate sources .github/scripts/tauri_tree_shape.sh.
+      - .github/scripts/**
       - .github/workflows/tauri-headless-smoke.yml
   schedule:
     # Wednesday 04:00 — headless-smoke.yml (Flutter L2) owns Tuesday's slot.
@@ -71,7 +73,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=partial" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but the Vue workspace / tauri.conf.json markers are missing — the body is skipped and the enforcement step fails; restore them together."
+            echo "::warning::apps/tauri exists but the Vue workspace / tauri.conf.json markers are missing — the body is skipped and the enforcement step fails; restore them together. If this tree IS the #2720 fixtures-only mirror, the shape marker in .github/scripts/tauri_tree_shape.sh drifted (e.g. the dogfood package was renamed) — update the script, not the tree."
           fi
 
       - name: Install Linux dependencies
