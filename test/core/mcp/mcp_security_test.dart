@@ -14,7 +14,7 @@ import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/mysql/mysql_sql_workspace.dart';
 import 'package:querya_desktop/features/postgresql/postgres_sql_workspace.dart';
 import 'package:querya_desktop/features/sqlite/sqlite_sql_workspace.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import '../../support/fake_sql_execution_delegate.dart';

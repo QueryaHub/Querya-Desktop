@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_result_utils.dart';
+import 'package:querya_desktop/core/database/sqlite_result_utils.dart';
 
 void main() {
   group('sqliteResultCellToDisplayString', () {
