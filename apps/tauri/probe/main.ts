@@ -199,6 +199,21 @@ const probe = {
     return out;
   },
 
+  /** #2690: the boot recon storm — every saved dial fired AT ONCE (the
+   * field state: under `?fail=1` all five die and the #2655 stack fills
+   * in the same window). connectAll's sequential awaits would hide it. */
+  async storm(): Promise<number> {
+    const items = connections.items.slice();
+    await Promise.allSettled(items.map((c) => connections.ensureConnected(c.id)));
+    await settle();
+    return items.length;
+  },
+
+  /** The first saved connection's id — the expand-tree phase's target. */
+  conn0(): string {
+    return connections.items[0]?.id ?? "";
+  },
+
   /** Expand one connection's tree root, then every expandable node down.
    * ENSURES the row open — connect already expanded the selected rows, and
    * toggleExpanded would shut those back up. */
