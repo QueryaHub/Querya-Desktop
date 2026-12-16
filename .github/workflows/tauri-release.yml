@@ -313,16 +313,19 @@ jobs:
           body_path: release-notes.md
           prerelease: ${{ steps.kind.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.kind.outputs.prerelease == 'true' && 'false' || 'true' }}
+          # upload-artifact keeps the bundle subdirectories (appimage/, nsis/,
+          # msi/, dmg/, macos/) — the globs must cross them. The first tag
+          # proved it: single-star patterns uploaded only the flat manifests.
           files: |
-            artifacts/*.AppImage
-            artifacts/*.AppImage.tar.gz
-            artifacts/*.deb
-            artifacts/*.exe
-            artifacts/*.nsis.zip
-            artifacts/*.msi
-            artifacts/*.dmg
-            artifacts/*.app.tar.gz
-            artifacts/*.sig
+            artifacts/**/*.AppImage
+            artifacts/**/*.AppImage.tar.gz
+            artifacts/**/*.deb
+            artifacts/**/*.exe
+            artifacts/**/*.nsis.zip
+            artifacts/**/*.msi
+            artifacts/**/*.dmg
+            artifacts/**/*.app.tar.gz
+            artifacts/**/*.sig
             artifacts/querya-tauri-latest.json
             artifacts/querya-tauri-latest-dev.json
             artifacts/SHA256SUMS.txt
