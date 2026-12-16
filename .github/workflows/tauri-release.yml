@@ -309,6 +309,25 @@ jobs:
           set -euo pipefail
           (cd artifacts && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
 
+      # softprops finalizes by PATCHing the release it uploaded to, and the
+      # PATCH carries tag_name — GitHub rejects it (422 already_exists) while
+      # a second release still holds the tag (querya-tauri-v0.5.0-3 hit this:
+      # a draft shell + an empty published one). One release per tag: drop the
+      # drafts and empty shells first; softprops recreates/refills the rest.
+      - name: Delete the tag's draft and empty releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG}\" and (.draft or (.assets | length) == 0)) | .id" |
+          while read -r id; do
+            echo "deleting stale release ${id} for tag ${TAG}"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" > /dev/null
+          done
+
       - name: Release notes
         id: notes
         working-directory: ${{ github.workspace }}
