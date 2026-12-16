@@ -2,6 +2,7 @@ mod commands;
 mod connection;
 pub mod extensions;
 pub mod mcp;
+mod perf;
 mod portable;
 mod profiles;
 mod secrets;
@@ -126,6 +127,9 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // #2628: the cold-start clock starts here — every later mark (Rust and
+    // frontend) prints elapsed ms against this Instant.
+    perf::mark("boot");
     let registry = std::sync::Arc::new(ConnectionRegistry::new());
     // #2375: the driver-session runtime shares the extension host's Arc —
     // one child-process registry, two state layers.
@@ -157,6 +161,7 @@ pub fn run() {
             let store_task = std::thread::spawn(ProfileStore::open_default);
             open_main_window(app)
                 .map_err(|e| std::io::Error::other(format!("open main window: {e}")))?;
+            perf::mark("window_open");
             // #2107: a corrupt/locked querya.db no longer kills startup — the
             // store stays deferred and reports the saved open error to the
             // commands, which is what the frontend recovery screen detects
@@ -172,6 +177,7 @@ pub fn run() {
                     return Err(std::io::Error::other("profile store thread panicked").into());
                 }
             };
+            perf::mark("store_open");
             // #2098: the MCP activity log persists through the same
             // app-data SQLite — the controller (managed earlier) gets the
             // shared Arc, while Tauri commands keep `State<Arc<ProfileStore>>`.
@@ -208,6 +214,8 @@ pub fn run() {
             portable_info,
             host_platform,
             update_check,
+            perf::perf_mark,
+            perf::perf_flag,
             db_disconnect,
             db_test_connection,
             db_list_columns,

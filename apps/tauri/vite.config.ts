@@ -65,6 +65,12 @@ export default defineConfig(() => ({
     // single initial chunk. Vendor splitting keeps the boot surface small;
     // the async components (#2048) fetch their chunk only when a tab opens.
     rollupOptions: {
+      // #2628: QUERYA_PROBE=1 adds the perf-review probe entry (the real
+      // App.vue over the dogfood fixture backend) beside the app — the
+      // default build keeps the single index.html input.
+      input: process.env.QUERYA_PROBE
+        ? { index: "index.html", probe: "probe/index.html" }
+        : undefined,
       output: {
         // #2272: function form. With the object form the `__vitePreload`
         // helper (virtual module `\0vite/preload-helper.js`, imported by

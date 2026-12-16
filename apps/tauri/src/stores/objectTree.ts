@@ -7,9 +7,13 @@ import {
 } from "../api/connection";
 import { demoListChildren } from "../mock/demoCatalog";
 import { buildKeyTree, type KeyTreeFolder } from "../ui/redisKeyTree";
+import { mark } from "../perfMarks";
 import { useConnectionsStore } from "./connections";
 import { useRedisDbStore } from "./redisDb";
 import { isRelationObjectKind, useShellNavStore } from "./shellNav";
+
+// #2628 cold start: the first tree load is the mark, once.
+let firstTreeMarked = false;
 
 export type TreeUiNode = SqlObjectNode & {
   expanded: boolean;
@@ -325,6 +329,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     inflight.set(connId, job);
     try {
       await job;
+      if (!firstTreeMarked) {
+        firstTreeMarked = true;
+        mark("first_tree");
+      }
     } finally {
       // Compare-and-delete: a force load started mid-flight owns the entry
       // now, and the settled job must not drop it (#2234 review).
