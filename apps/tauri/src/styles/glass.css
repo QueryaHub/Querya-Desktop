@@ -18,6 +18,11 @@
   --q-glass-highlight: color-mix(in srgb, #ffffff 18%, transparent);
   --q-glass-bg: color-mix(in srgb, var(--q-card) 55%, transparent);
   --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 78%, transparent);
+  /* #2654: the 68% vibrancy fill let bright content (the welcome hero,
+     pane copy) read THROUGH the dialog card on dark. The stronger step
+     kills the bleed while the card's own backdrop-filter keeps the frost.
+     Light stays at 68% — the #2629 flat-sheet lesson. */
+  --q-vibrancy-card: color-mix(in srgb, var(--q-card) 86%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +31,7 @@
     --q-glass-highlight: color-mix(in srgb, #ffffff 18%, transparent);
     --q-glass-bg: color-mix(in srgb, var(--q-card) 55%, transparent);
     --q-glass-bg-strong: color-mix(in srgb, var(--q-card) 78%, transparent);
+    --q-vibrancy-card: color-mix(in srgb, var(--q-card) 86%, transparent);
   }
 }
 
