@@ -112,6 +112,21 @@
   box-shadow: none;
 }
 
+/* #2669 accent unity — two kit accents the palette remap cannot reach:
+   the toggle's on-state hardcodes --lg-green (iOS green; "on" is an ACTIVE
+   meaning, not success, so it rides the accent like every other active
+   state) and the count badge falls back to --lg-red (a count is not an
+   error — house primary tint, the ConnectionHome `.badge` language; red
+   stays for destructive roles). */
+.q-glass-kit .lg-toggle.is-on .lg-toggle__track {
+  background: var(--lg-accent);
+}
+
+.q-glass-kit .lg-badge {
+  background: color-mix(in srgb, var(--q-primary) 22%, transparent);
+  color: var(--q-primary);
+}
+
 /* Motion Off flattens the kit's spring transitions like the house ones
    (the glass.css lesson, #1845) — the kit declares its transitions on
    every lg-* node, so the duration-zero rides a class sweep. */
