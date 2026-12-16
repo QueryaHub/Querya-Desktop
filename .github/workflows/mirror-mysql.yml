@@ -83,7 +83,7 @@ jobs:
                 fi
                 echo "$out"
                 case "$out" in
-                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
                     echo "::notice::$src is permanently unavailable; next source"
                     break ;;
                 esac
