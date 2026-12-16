@@ -115,11 +115,17 @@ class QueryaDialogActions extends material.StatelessWidget {
     final row = material.Row(
       children: [
         if (leading != null) material.Flexible(child: leading!),
-        const material.Spacer(),
-        for (var i = 0; i < buttons.length; i++) ...[
-          if (i > 0) material.SizedBox(width: gap),
-          buttons[i],
-        ],
+        // Wrap, not Row: on a narrow card the buttons move to a second line
+        // instead of overflowing; right-aligned and `gap` apart either way.
+        material.Expanded(
+          child: material.Wrap(
+            alignment: material.WrapAlignment.end,
+            crossAxisAlignment: material.WrapCrossAlignment.center,
+            spacing: gap,
+            runSpacing: gap,
+            children: buttons,
+          ),
+        ),
       ],
     );
 
