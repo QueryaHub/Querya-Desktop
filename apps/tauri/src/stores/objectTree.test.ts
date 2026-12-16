@@ -5,7 +5,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlObjectNode } from "../api/connection";
-import { dbListChildren } from "../api/connection";
+import { dbListChildren, profilesDelete } from "../api/connection";
 import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "./connections";
 import { globToRegExp, useObjectTreeStore } from "./objectTree";
@@ -14,6 +14,22 @@ import { useRedisDbStore } from "./redisDb";
 vi.mock("../api/connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/connection")>()),
   dbListChildren: vi.fn(),
+  // #2685: the connections store's disconnect/remove tails run in these
+  // tests — the session/profile commands must not reach the unstubbed
+  // jsdom invoke.
+  dbDisconnect: vi.fn(async () => {}),
+  profilesDelete: vi.fn(async () => true),
+  // The drop forces loadRoots to re-connect before re-fetching — the
+  // postgres connect command joins the stub set for the same reason.
+  profilesConnectPostgres: vi.fn(async () => ({
+    id: "c1",
+    driver: "postgres",
+    name: "local pg",
+    host: "127.0.0.1",
+    port: 5432,
+    database_name: "shop",
+    username: "u",
+  })),
 }));
 
 vi.mock("../api/sshTunnel", async (importOriginal) => ({
@@ -302,5 +318,88 @@ describe("lazy step-by-step expansion (#2650)", () => {
     const db = tree.peek("c1")!.roots[0]!;
     expect(db.expanded).toBe(true);
     expect(db.children.s).toBe("loaded");
+  });
+});
+
+/* #2685 — the drop lives in the connections store's tails, so EVERY
+ * disconnect path (panel ctx, Connection menu, palette) re-fetches the
+ * roots on reconnect instead of serving stale children. */
+describe("store-tail tree drop (#2685)", () => {
+  beforeEach(() => {
+    pinia = createPinia();
+    setActivePinia(pinia);
+    useConnectionsStore().byId.set("c1", {
+      id: "c1",
+      name: "local pg",
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 5432,
+      database: "shop",
+      connected: true,
+    } as never);
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : [],
+    );
+  });
+
+  function rootFetches(): number {
+    return vi
+      .mocked(dbListChildren)
+      .mock.calls.filter((c) => c[1] === null).length;
+  }
+
+  it("menu disconnect + reconnect → the tree re-fetches its roots", async () => {
+    const tree = useObjectTreeStore();
+    const conns = useConnectionsStore();
+    await tree.ensureLoaded("c1");
+    const firstRoots = tree.peek("c1")!.roots;
+    const before = rootFetches();
+
+    // The menu/palette path — no call-site tree.drop anywhere.
+    await conns.disconnect("c1");
+    expect(tree.peek("c1")).toBeUndefined();
+
+    await tree.ensureLoaded("c1");
+    expect(tree.peek("c1")!.roots).not.toBe(firstRoots);
+    expect(rootFetches()).toBeGreaterThan(before);
+  });
+
+  it("removeConnection drops the cache through the same tail", async () => {
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await useConnectionsStore().removeConnection("c1");
+    expect(tree.peek("c1")).toBeUndefined();
+  });
+
+  /* Security review: profilesDelete can fail AFTER the session closed —
+     the row survives, but the cache must still die (otherwise the next
+     ensureConnected reconnects over stale children). */
+  it("a failed removeConnection still drops the cache", async () => {
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    vi.mocked(profilesDelete).mockRejectedValueOnce(new Error("disk on fire"));
+    await useConnectionsStore().removeConnection("c1");
+    expect(tree.peek("c1")).toBeUndefined();
+  });
+
+  /* Security review: drop() mid-load must also clear the in-flight job —
+     the orphaned loadRoots captured the DELETED state object, and
+     ensureLoaded's dedup would otherwise hand that orphan to the next
+     caller, leaving the fresh state unloaded. */
+  it("a drop during an in-flight load does not orphan the next ensureLoaded", async () => {
+    const tree = useObjectTreeStore();
+    const first = tree.ensureLoaded("c1");
+    tree.drop("c1");
+    // Mid-flight: the dedup must not hand this orphan to the next caller.
+    const second = tree.ensureLoaded("c1");
+    await Promise.all([first, second]);
+    expect(tree.peek("c1")!.loaded).toBe(true);
+    const rootFetches = vi
+      .mocked(dbListChildren)
+      .mock.calls.filter((c) => c[1] === null).length;
+    expect(rootFetches).toBeGreaterThanOrEqual(2);
   });
 });
