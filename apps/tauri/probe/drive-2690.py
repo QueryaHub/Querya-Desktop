@@ -204,7 +204,7 @@ loaded = False
 while not loaded:
     wait(200)
     loaded = js("window.__probe != null") is True
-print("probe loaded:", loaded, "| dmabuf off:", DMABUF_OFF)
+print("probe loaded:", loaded, "| dmabuf off:", DMABUF_PIN == "1")
 js_kick("window.__probe.ready().then(() => { window.__boot = true; })")
 js_poll("window.__boot === true")
 
@@ -286,7 +286,7 @@ js("window.__probe.setFrost(0)")
 measure("showcase-frost0", lambda: wait(5000))
 js("window.__probe.workload(false, '.showcase-surface, .showcase-body .row')")
 
-tag = "dmabuf0" if DMABUF_OFF else "dmabuf1"
+tag = "dmabuf1" if DMABUF_PIN == "1" else "dmabuf0"
 with open(f"{OUT}/stats-2690-{tag}.json", "w") as fh:
     json.dump(results, fh, indent=1)
 print("wrote", f"{OUT}/stats-2690-{tag}.json")
