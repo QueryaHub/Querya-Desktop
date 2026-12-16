@@ -301,25 +301,20 @@ class _SaveFailedDialogState extends material.State<_SaveFailedDialog> {
                   ),
                 ),
               ),
-            const Gap(18),
-            material.Row(
-              mainAxisAlignment: material.MainAxisAlignment.end,
-              children: [
+            QueryaDialogActions(
+              secondary: [
                 QueryaButton.secondary(
                   label: _copied ? 'Copied' : 'Copy details',
                   icon: _copied
                       ? material.Icons.check_rounded
                       : material.Icons.copy_rounded,
                   onPressed: _copy,
-                  size: QueryaControlSize.md,
-                ),
-                const Gap(8),
-                QueryaButton.primary(
-                  label: 'OK',
-                  onPressed: () => material.Navigator.of(context).pop(),
-                  size: QueryaControlSize.md,
                 ),
               ],
+              primary: QueryaButton.primary(
+                label: 'OK',
+                onPressed: () => material.Navigator.of(context).pop(),
+              ),
             ),
           ],
         ),
