@@ -1,6 +1,5 @@
 import 'package:querya_desktop/core/database/table_schema_meta.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_table_utils.dart';
-import 'package:querya_desktop/features/workspace/table_view_staging.dart';
+import 'package:querya_desktop/core/database/sqlite_table_utils.dart';
 
 /// Schema facts the SQL result grid needs to make a single-table SELECT
 /// editable, mirroring what Table Browser derives from `getTableSchema`.

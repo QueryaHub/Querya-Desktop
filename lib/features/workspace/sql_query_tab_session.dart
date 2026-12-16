@@ -5,7 +5,7 @@ import 'package:querya_desktop/core/database/table_mutation_engine.dart'
 import 'package:querya_desktop/core/database/table_schema_meta.dart';
 import 'package:querya_desktop/core/editor/querya_code_language.dart';
 import 'package:querya_desktop/core/editor/syntax_highlight_service.dart';
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 import 'package:querya_desktop/core/unsaved_work_registry.dart';
 import 'package:querya_desktop/features/workspace/data_grid_staging_buffer.dart';
 

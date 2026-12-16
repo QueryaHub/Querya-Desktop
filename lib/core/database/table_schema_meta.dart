@@ -90,3 +90,28 @@ class TableSchemaMeta {
             .toList(),
       );
 }
+
+/// Outcome of [loadTableViewSchema] (success vs swallowed getTableSchema error).
+class TableViewSchemaLoad {
+  const TableViewSchemaLoad._({this.schema, this.error});
+
+  const TableViewSchemaLoad.ok(TableSchemaMeta schema) : this._(schema: schema);
+
+  const TableViewSchemaLoad.failed(Object error) : this._(error: error);
+
+  final TableSchemaMeta? schema;
+  final Object? error;
+
+  bool get isOk => schema != null;
+}
+
+/// Runs [fetch] and captures a failure instead of treating it as “no PK”.
+Future<TableViewSchemaLoad> loadTableViewSchema(
+  Future<TableSchemaMeta> Function() fetch,
+) async {
+  try {
+    return TableViewSchemaLoad.ok(await fetch());
+  } catch (e) {
+    return TableViewSchemaLoad.failed(e);
+  }
+}

@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 import 'package:querya_desktop/core/database/sql_query_runner.dart';
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
-import 'package:querya_desktop/features/workspace/sql_result_grid_schema.dart';
+import 'package:querya_desktop/core/database/sql_result_grid_schema.dart';
 
 export 'package:querya_desktop/core/database/sql_query_runner.dart';
 
