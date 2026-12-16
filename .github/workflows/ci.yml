@@ -15,6 +15,9 @@ jobs:
   # in the `rest` section.
   test-sections:
     name: Tests (${{ matrix.section }})
+    permissions:
+      contents: read
+      packages: read # GHCR's mirror-mysql pull (docker/login-action)
     timeout-minutes: 30
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
