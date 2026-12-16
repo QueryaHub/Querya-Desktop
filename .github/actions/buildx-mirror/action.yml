@@ -1,0 +1,39 @@
+name: buildx-mirror builder
+description: >-
+  Create + use a docker-container buildx builder on the GHCR-mirrored
+  buildkit image. setup-buildx-action@v3 boots moby/buildkit from
+  docker.io and died on the anonymous-pull 429 wall (run 49902924095);
+  the mirror (mirror-mysql.yml's workflow) is tried first, then the Hub
+  default with backoff, then buildx's own last-resort pull.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        MIRROR=ghcr.io/queryahub/mirror-buildkit:buildx-stable-1
+        DEFAULT=moby/buildkit:buildx-stable-1
+        pulled=""
+        for i in 1 2 3; do
+          if docker pull "$MIRROR" >/dev/null 2>&1; then pulled="$MIRROR"; break; fi
+          echo "::warning::mirror buildkit pull failed (attempt $i)"
+          if [ "$i" -lt 3 ]; then sleep $((10 * 2 ** (i - 1))); fi
+        done
+        if [ -z "$pulled" ]; then
+          # Mirror unreachable (or the package is private and this run has
+          # no ghcr login) — the Hub default, same backoff family.
+          for i in 1 2 3 4 5; do
+            if docker pull "$DEFAULT" >/dev/null 2>&1; then pulled="$DEFAULT"; break; fi
+            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+          done
+        fi
+        docker buildx rm querya-buildx >/dev/null 2>&1 || true
+        args=(--driver docker-container)
+        if [ -n "$pulled" ]; then
+          args+=(--driver-opt "image=$pulled")
+        else
+          echo "::notice::neither source pulled; buildx create pulls the default itself"
+        fi
+        docker buildx create --name querya-buildx "${args[@]}" --bootstrap
+        docker buildx use querya-buildx
+        docker buildx inspect querya-buildx | head -3
