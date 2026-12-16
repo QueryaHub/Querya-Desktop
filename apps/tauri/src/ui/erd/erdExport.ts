@@ -112,6 +112,9 @@ function dbmlDefault(value: string): string {
 export type DbmlOptions = {
   /** `#rrggbb` header color per table name (the on-screen tint). */
   headerColors?: Record<string, string>;
+  /** The header colors the user picked per table (palette slot names) —
+   * resolved into `headerColors` when it is not given (#2703). */
+  headerColorsPicked?: Record<string, string>;
   /** The user's table groups — `TableGroup` blocks (#2093 parity). */
   groups?: ErdGroupDoc[];
   /** The sticky notes — `Note` blocks (#2093 parity). */
@@ -136,6 +139,8 @@ function dbmlString(s: string): string {
  * A foreign key on its own unique column is `-` (one-to-one), else `>`. */
 export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
   const names = new Set(schema.tables.map((t) => t.name));
+  const headerColors =
+    opts.headerColors ?? dbmlHeaderColors(schema, opts.headerColorsPicked);
   const b: string[] = ["// Exported from Querya"];
 
   // Enums by the name of their type; a type that is no plain word (MySQL's
@@ -163,7 +168,7 @@ export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
 
   for (const t of schema.tables) {
     const settings: string[] = [];
-    const hc = opts.headerColors?.[t.name];
+    const hc = headerColors[t.name];
     if (hc != null) settings.push(`headercolor: ${hc}`);
     if (t.comment != null) settings.push(`note: ${dbmlString(t.comment)}`);
     b.push(
@@ -311,31 +316,37 @@ export function mixColor(a: string, b: string, t: number): string {
   ]);
 }
 
-/** The header tint per table: the palette slot @ 0.10 over the card, or
- * the accent @ 0.10 for a table of the current schema (ErdTableNode's
- * headStyle) — the SVG `fill` and the DBML `headercolor` settings. */
+/** The header tint per table — the on-screen tint (ErdTableNode's
+ * headStyle): the picked slot's (or the per-schema one's) palette color
+ * @ 0.10 over the card, or the accent @ 0.10 for a table of the current
+ * schema — the SVG `fill` and the DBML `headercolor` settings. */
 export function headerFills(
   schema: ErdSchema,
   colors: ErdSvgColors,
+  picked?: Record<string, string>,
 ): Record<string, string> {
   const palette = chartPalette();
   const accent = readToken("--q-primary", "#0e7490");
   const out: Record<string, string> = {};
   for (const t of schema.tables) {
-    const slot = headerSlotFor(t.name);
+    const slot = headerSlotFor(t.name, picked);
     const base = slot == null ? accent : (palette[slot] ?? accent);
     out[t.name] = mixColor(base, colors.card, 0.1);
   }
   return out;
 }
 
-/** The DBML `headercolor` per tinted table: the palette slot itself
- * (ErdExporter.dbml — tables of the current schema keep no color). */
-export function dbmlHeaderColors(schema: ErdSchema): Record<string, string> {
+/** The DBML `headercolor` per tinted table: the picked slot's (or the
+ * per-schema one's) palette color itself (ErdExporter.dbml — tables of
+ * the current schema with no picked color keep none). */
+export function dbmlHeaderColors(
+  schema: ErdSchema,
+  picked?: Record<string, string>,
+): Record<string, string> {
   const palette = chartPalette();
   const out: Record<string, string> = {};
   for (const t of schema.tables) {
-    const slot = headerSlotFor(t.name);
+    const slot = headerSlotFor(t.name, picked);
     if (slot != null && palette[slot] != null) out[t.name] = palette[slot]!;
   }
   return out;
@@ -380,6 +391,9 @@ export type SvgOptions = {
   colors?: ErdSvgColors;
   /** Pre-resolved header tints; defaults to the current-theme blend. */
   headerFills?: Record<string, string>;
+  /** The header colors the user picked per table (palette slot names) —
+   * threaded into the default headerFills blend (#2703). */
+  headerColorsPicked?: Record<string, string>;
   /** The document's group frames (ErdSvgGroup parity, #1282). */
   groups?: ErdGroupDoc[];
   /** The document's sticky notes (ErdSvgNote parity, #1283). */
@@ -511,7 +525,8 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
  * — the screen's drawing, as text (ErdExport.toSvg parity). */
 export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
   const colors = opts.colors ?? svgExportColors();
-  const fills = opts.headerFills ?? headerFills(schema, colors);
+  const fills =
+    opts.headerFills ?? headerFills(schema, colors, opts.headerColorsPicked);
   const tables = new Map(schema.tables.map((t) => [t.name, t]));
 
   // Content bounds → the canvas and viewBox.

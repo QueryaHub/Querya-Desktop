@@ -1087,6 +1087,7 @@ const actions = createErdActions({
   getGroups: () => editor.groups,
   getFrameGroups: () => editor.allGroups(props.schema),
   getNotes: () => editor.notes,
+  getHeaderColors: () => Object.fromEntries(editor.headerColors),
   captureCanvas: async () => {
     const el = flowHost.value;
     if (el == null) return null;
