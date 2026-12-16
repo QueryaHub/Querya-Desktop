@@ -222,3 +222,71 @@ describe("globToRegExp — redis MATCH semantics", () => {
     expect(matches("[z-a]", "z-a")).toBe(false);
   });
 });
+
+describe("lazy step-by-step expansion (#2650)", () => {
+  beforeEach(() => {
+    pinia = createPinia();
+    setActivePinia(pinia);
+    const conns = useConnectionsStore();
+    conns.byId.set("c1", {
+      id: "c1",
+      name: "local pg",
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 5432,
+      database: "shop",
+      connected: true,
+    } as never);
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+  });
+
+  const SQL_TREE: [string | null, SqlObjectNode[]][] = [
+    [null, [node("db:shop", "shop", "database", { expandable: true })]],
+    [
+      "db:shop",
+      [node("db:shop:sch", "public", "schema", { expandable: true })],
+    ],
+    [
+      "db:shop:sch",
+      [node("db:shop:sch:t", "Tables", "folder", { expandable: true })],
+    ],
+    ["db:shop:sch:t", [node("db:shop:sch:t:users", "users", "table")]],
+  ];
+
+  function mockSqlTree() {
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) => {
+      const hit = SQL_TREE.find(([p]) => p === parentId);
+      return hit ? hit[1] : [];
+    });
+  }
+
+  it("connect loads the root level only — no subtree sweep on the frame", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    expect(tree.peek("c1")!.roots).toHaveLength(1);
+    expect(tree.peek("c1")!.roots[0]!.children.s).toBe("idle");
+  });
+
+  it("the relations index sweeps COLLAPSED — rows cached, nodes closed", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await new Promise((r) => setTimeout(r, 20));
+    const db = tree.peek("c1")!.roots[0]!;
+    expect(db.children.s).toBe("loaded");
+    expect(db.expanded).toBe(false);
+    const relations = tree.relationsOf(tree.peek("c1")!.roots);
+    expect(relations.map((n) => n.name)).toEqual(["users"]);
+  });
+
+  it("expand is on demand: toggleExpand fetches and opens that node", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await tree.toggleExpand("c1", "db:shop");
+    const db = tree.peek("c1")!.roots[0]!;
+    expect(db.expanded).toBe(true);
+    expect(db.children.s).toBe("loaded");
+  });
+});

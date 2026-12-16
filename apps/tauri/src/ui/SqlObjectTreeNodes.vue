@@ -227,6 +227,15 @@ function onNodeKey(e: KeyboardEvent, node: TreeUiNode) {
         focusables[idx - 1]!.focus();
       }
       break;
+    case "Enter":
+      // #2650 — folder/schema rows are not selectable (their main button
+      // is disabled, so a native Enter click never fires): Enter expands
+      // them. Selectable relations keep Enter = select.
+      if (node.expandable && !node.expanded && !isSelectable(node)) {
+        e.preventDefault();
+        chev?.click();
+      }
+      break;
     case "Home":
       e.preventDefault();
       focusables[0]?.focus();
