@@ -78,78 +78,83 @@ class QueryaModalDialog extends material.StatelessWidget {
       );
     }
 
+    final body = material.Padding(
+      padding: const material.EdgeInsets.all(20),
+      child: material.Column(
+        mainAxisSize: material.MainAxisSize.min,
+        crossAxisAlignment: material.CrossAxisAlignment.stretch,
+        children: [
+          // Header
+          material.Row(
+            crossAxisAlignment: material.CrossAxisAlignment.start,
+            children: [
+              if (leadingIcon != null) ...[
+                leadingIcon,
+                const material.SizedBox(width: 14),
+              ],
+              material.Expanded(
+                child: material.Column(
+                  crossAxisAlignment: material.CrossAxisAlignment.start,
+                  mainAxisSize: material.MainAxisSize.min,
+                  children: [
+                    material.DefaultTextStyle(
+                      style: material.TextStyle(
+                        fontSize: 16,
+                        fontWeight: material.FontWeight.w600,
+                        color: cs.foreground,
+                      ),
+                      child: title,
+                    ),
+                    if (description != null) ...[
+                      const material.SizedBox(height: 4),
+                      material.DefaultTextStyle(
+                        style: material.TextStyle(
+                          fontSize: 13,
+                          color:
+                              workbench?.mutedForeground ?? cs.mutedForeground,
+                        ),
+                        child: description!,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (showCloseButton || onClose != null)
+                material.Padding(
+                  padding: const material.EdgeInsets.only(left: 8),
+                  child: QueryaButton.icon(
+                    icon: material.Icons.close_rounded,
+                    tooltip: 'Close',
+                    size: QueryaControlSize.sm,
+                    onPressed:
+                        onClose ?? () => material.Navigator.of(context).pop(),
+                  ),
+                ),
+            ],
+          ),
+
+          // Content
+          if (content != null) ...[
+            const material.SizedBox(height: 16),
+            constraints.hasBoundedHeight
+                ? material.Flexible(child: content!)
+                : content!,
+          ],
+        ],
+      ),
+    );
+
     return QueryaDialogCard(
       constraints: constraints,
       child: material.Column(
         mainAxisSize: material.MainAxisSize.min,
         crossAxisAlignment: material.CrossAxisAlignment.stretch,
         children: [
-          material.Padding(
-            padding: const material.EdgeInsets.all(20),
-            child: material.Column(
-              mainAxisSize: material.MainAxisSize.min,
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              children: [
-                // Header
-                material.Row(
-                  crossAxisAlignment: material.CrossAxisAlignment.start,
-                  children: [
-                    if (leadingIcon != null) ...[
-                      leadingIcon,
-                      const material.SizedBox(width: 14),
-                    ],
-                    material.Expanded(
-                      child: material.Column(
-                        crossAxisAlignment: material.CrossAxisAlignment.start,
-                        mainAxisSize: material.MainAxisSize.min,
-                        children: [
-                          material.DefaultTextStyle(
-                            style: material.TextStyle(
-                              fontSize: 16,
-                              fontWeight: material.FontWeight.w600,
-                              color: cs.foreground,
-                            ),
-                            child: title,
-                          ),
-                          if (description != null) ...[
-                            const material.SizedBox(height: 4),
-                            material.DefaultTextStyle(
-                              style: material.TextStyle(
-                                fontSize: 13,
-                                color: workbench?.mutedForeground ??
-                                    cs.mutedForeground,
-                              ),
-                              child: description!,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (showCloseButton || onClose != null)
-                      material.Padding(
-                        padding: const material.EdgeInsets.only(left: 8),
-                        child: QueryaButton.icon(
-                          icon: material.Icons.close_rounded,
-                          tooltip: 'Close',
-                          size: QueryaControlSize.sm,
-                          onPressed: onClose ??
-                              () => material.Navigator.of(context).pop(),
-                        ),
-                      ),
-                  ],
-                ),
-
-                // Content
-                if (content != null) ...[
-                  const material.SizedBox(height: 16),
-                  constraints.hasBoundedHeight
-                      ? material.Flexible(child: content!)
-                      : content!,
-                ],
-              ],
-            ),
-          ),
-
+          // A bounded dialog shares its height with the footer (#1441).
+          if (constraints.hasBoundedHeight)
+            material.Flexible(child: body)
+          else
+            body,
           // Footer (#1441): one QueryaDialogActions per dialog.
           if (footer != null) footer!,
         ],
