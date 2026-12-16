@@ -36,6 +36,7 @@ jobs:
       - name: Copy the manifest list
         env:
           TAG: ${{ inputs.tag }}
+          DST: ghcr.io/queryahub/mirror-mysql
         run: |
           set -euo pipefail
           # The dispatch input rides through env, never interpolated into
@@ -43,9 +44,22 @@ jobs:
           # tag before it reaches the registry.
           [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
             echo "::error::'$TAG' is not a tag-shaped string"; exit 1; }
-          docker buildx imagetools create \
-            -t "ghcr.io/queryahub/mirror-mysql:$TAG" \
-            "docker.io/library/mysql:$TAG"
+          # Docker Hub's auth endpoint 429s just like the pulls do (the
+          # first mirror run, 49899093999, died on it) — same exponential
+          # backoff, and Google's library mirror (no Docker Hub auth at
+          # all) as the fallback source.
+          copied=0
+          for i in 1 2 3 4 5; do
+            if docker buildx imagetools create -t "$DST:$TAG" \
+                 "docker.io/library/mysql:$TAG"; then copied=1; break; fi
+            echo "::warning::copy attempt $i failed; retrying"
+            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+          done
+          if [ "$copied" != 1 ]; then
+            echo "::notice::docker.io still 429ing — copying from mirror.gcr.io"
+            docker buildx imagetools create -t "$DST:$TAG" \
+              "mirror.gcr.io/library/mysql:$TAG"
+          fi
 
       - name: Verify the mirror
         env:
