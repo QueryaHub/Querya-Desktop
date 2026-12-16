@@ -440,6 +440,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    # createUpdaterArtifacts makes the bundler sign (parity: tauri-release.yml) —
+    # without the key env the build dies on "A public key has been found, but no
+    # private key". The PASSWORD secret does not exist; an empty value is fine —
+    # the key is unencrypted.
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -517,6 +524,9 @@ jobs:
           find src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -print
           test -n "$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' 2>/dev/null)"
           test -n "$(find src-tauri/target/release/bundle/deb -name '*.deb' 2>/dev/null)"
+          # createUpdaterArtifacts signs each bundle (#2682) — the signatures
+          # must exist or the env above silently went away.
+          test -n "$(find src-tauri/target/release/bundle/appimage src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.sig' 2>/dev/null | head -1)"
 
       - name: Assert deb runtime metadata
         run: |
@@ -562,6 +572,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: windows-latest
     timeout-minutes: 45
+    env: # parity: package-linux — the bundler signs the updater artifacts
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -598,6 +611,8 @@ jobs:
           find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print
           test -n "$(find src-tauri/target/release/bundle/nsis -name '*-setup.exe' 2>/dev/null)"
           test -n "$(find src-tauri/target/release/bundle/msi -name '*.msi' 2>/dev/null)"
+          # createUpdaterArtifacts signs each bundle (#2682) — see package-linux.
+          test -n "$(find src-tauri/target/release/bundle/nsis src-tauri/target/release/bundle/msi -maxdepth 1 -name '*.sig' 2>/dev/null | head -1)"
 
       - name: Install smoke test (sidecars beside the main binary)
         shell: bash
@@ -699,6 +714,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: macos-latest
     timeout-minutes: 45
+    env: # parity: package-linux — the bundler signs the updater artifacts
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -735,6 +753,8 @@ jobs:
           find src-tauri/target/release/bundle -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.app' \) -print
           test -n "$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | head -1)"
           test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' 2>/dev/null | head -1)"
+          # createUpdaterArtifacts signs the updater archive (#2682) — see package-linux.
+          test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app.tar.gz.sig' 2>/dev/null | head -1)"
 
       - name: Inspect app bundle (sidecars beside the main binary)
         shell: bash
