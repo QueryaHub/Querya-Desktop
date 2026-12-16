@@ -32,6 +32,7 @@ import {
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
 import { bindGlassMotionBridge } from "./ui/glass/glassBridge";
+import { mark } from "./perfMarks";
 import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
@@ -86,9 +87,10 @@ const SduiSampleDialog = defineAsyncComponent(
 // #2593: the glass spike's demo surface — the DEV gate on BOTH the palette
 // command and this import keeps the bitoflab chunk out of the production
 // build entirely (the `false` branch tree-shakes before rollup sees it).
-const GlassSpikeDialog = import.meta.env.DEV
-  ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
-  : null;
+const GlassSpikeDialog =
+  import.meta.env.DEV || import.meta.env.VITE_GLASS_SPIKE === "1"
+    ? defineAsyncComponent(() => import("./ui/glass/GlassSpikeDialog.vue"))
+    : null;
 // #2612 wave 2b: the controls-showcase — same DEV gate; it is the first
 // consumer of the vue entry, so its async chunk carries the 257 kB sheet.
 const GlassControlsShowcase = import.meta.env.DEV
@@ -1006,6 +1008,7 @@ async function onRecovered() {
 onMounted(async () => {
   // #2293 H13: main.ts already ran initTheme() before the app mounts —
   // the second call re-read storage and re-applied the same theme.
+  mark("app_mounted");
   window.addEventListener("keydown", onKeydown);
   try {
     const info = await invoke<{
