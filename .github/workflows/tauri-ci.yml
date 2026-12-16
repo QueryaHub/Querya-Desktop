@@ -146,32 +146,59 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The Vue frontend workspace (package.json + pnpm-lock.yaml) lives on
+      # dev/epic only — main's apps/ mirror carries just the extensions and
+      # the sidecar crate, so setup-node dies on the unresolvable
+      # cache-dependency-path (run 49902823640). hashFiles is not available
+      # in a job-level if ("Unrecognized function"), so the gate is a step
+      # and every step below checks its output (same pattern as ci.yml's
+      # dogfood gate): without the workspace the whole body skips.
+      - name: Gate — does the frontend workspace exist?
+        id: tauri_tree
+        # Pinned to the workspace root: the workflow default would resolve
+        # this against apps/tauri (the previous fail-open bug, run 49909595070).
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f apps/tauri/pnpm-lock.yaml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri/pnpm-lock.yaml absent — the frontend body is skipped on this branch (no Vue workspace yet)."
+          fi
+
       - uses: pnpm/action-setup@v4
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           version: 10
 
       - uses: actions/setup-node@v4
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: apps/tauri/pnpm-lock.yaml
 
       - name: Install dependencies
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm typecheck
 
       - name: Lint (#2664)
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm lint
 
       - name: Unit / slice / UI e2e smoke (vitest)
         # The UI e2e suite (#2111) lives under src/e2e/ — it mounts the real
         # App.vue over the harness's fake Tauri backend, so `pnpm test` owns
         # it like every other frontend gate.
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm test
 
       - name: Production build
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm build
 
   rust:
@@ -475,6 +502,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The cargo TEST step needs the full crate's lib target plus the
+      # tests/ integration harnesses — main's apps/ mirror carries only the
+      # bin-only sidecar crate, so `cargo test --lib --test ...` dies on
+      # "no library targets found" (run 49902823640). hashFiles is not
+      # available in a job-level if ("Unrecognized function"), so the gate
+      # is a step (same pattern as ci.yml's dogfood gate): toolchain,
+      # cache, clippy and the sidecar build are bin-only-safe and run on
+      # the mirror too; only the lib/test step is gated.
+      - name: Gate — does the full Tauri crate exist?
+        id: tauri_tree
+        # The windows runner defaults to pwsh — `[ -f ]` is a ParserError
+        # there (run 49907647273); git-bash ships on the runner. Pinned to
+        # the workspace root so the path does not depend on the workflow's
+        # run.working-directory default.
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f apps/tauri/src-tauri/src/lib.rs ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri/src-tauri/src/lib.rs absent — the windows lib/test step is skipped on this branch (bin-only mirror)."
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -498,6 +549,7 @@ jobs:
       # No docker services on this job — the live-service tests skip
       # (the same escape hatches local runs without Docker use).
       - name: cargo test
+        if: steps.tauri_tree.outputs.present == 'true'
         working-directory: apps/tauri/src-tauri
         env:
           QUERYA_SKIP_CLICKHOUSE: "1"
