@@ -322,7 +322,7 @@ const resultSummary = computed(() =>
     <div class="result-pane" data-testid="sql-result-preview">
       <!-- C80: the error paragraph below owns the message; the meta bar
            no longer repeats it in 11px mono. -->
-      <div class="meta" v-if="showPane || affectedRows != null">
+      <div v-if="showPane || affectedRows != null" class="meta">
         <template v-if="hasGrid">
           <span class="summary">{{ resultSummary }}</span>
           <template v-if="elapsedMs != null"> · {{ elapsedMs }} ms</template>
