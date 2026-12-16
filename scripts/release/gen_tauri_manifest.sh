@@ -5,9 +5,13 @@
 #
 # Manifest = one entry per platform: {platform, url, signature}, where url is the
 # release asset URL of the signed artifact and signature is the .sig file content
-# (minisign, one base64 line). Tauri v2 updater artifact naming is bundler-side
-# (*.AppImage[.tar.gz], *-setup.nsis.zip, *.app.tar.gz); classification below is
-# name-based and the first querya-tauri-v* tag confirms it against real output.
+# (minisign, one base64 line). Classification is name-based; querya-tauri-v0.5.0-3
+# confirmed the real Tauri 2.13.1 output against it: the bundler signs the bundles
+# directly — .AppImage + .deb, *-setup.exe + *.msi — and names the macOS updater
+# archive Querya.app.tar.gz without an arch, which the macOS job stamps with
+# `uname -m` before upload so the arch check below has something to read. The
+# wrapper patterns (*.AppImage.tar.gz, *.nsis.zip) stay for bundlers that wrap
+# the installer again.
 #
 #   scripts/release/gen_tauri_manifest.sh <assets-dir> <tag> [out-dir]
 #
@@ -38,10 +42,13 @@ collect() {
       *.AppImage.tar.gz) plat=linux-x86_64; prio=0 ;;
       *.AppImage)        plat=linux-x86_64; prio=1 ;;
       *.deb)             plat=linux-x86_64; prio=2 ;;
-      # Windows: the NSIS updater zip first, MSI as fallback.
+      # Windows: the NSIS updater artifact first, MSI as fallback. 2.13.1 signs
+      # the installer directly (*-setup.exe); the zip patterns stay for wrapped ones.
       *nsis.zip|*-setup.nsis.zip) plat=windows-x86_64; prio=0 ;;
+      *-setup.exe)       plat=windows-x86_64; prio=0 ;;
       *.msi)             plat=windows-x86_64; prio=1 ;;
-      # macOS: .app.tar.gz is the updater artifact; the arch is in its name.
+      # macOS: .app.tar.gz is the updater artifact; the arch is in its name
+      # (the macOS job stamps `uname -m` — 2.13.1 names it Querya.app.tar.gz).
       *.app.tar.gz)
         case "$asset" in
           *aarch64*|*arm64*) plat=darwin-aarch64 ;;
