@@ -162,7 +162,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         aria-controls="palette-listbox"
         :aria-activedescendant="activeDescendant"
       />
-      <ul class="list" role="listbox" id="palette-listbox">
+      <ul id="palette-listbox" class="list" role="listbox">
         <li
           v-if="prefixRest !== null"
           class="item hint"
@@ -176,8 +176,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <template v-else>
           <li
             v-for="(cmd, i) in hits"
-            :key="cmd.id"
             :id="`palette-opt-${cmd.id}`"
+            :key="cmd.id"
             :data-idx="i"
             role="option"
             class="item"

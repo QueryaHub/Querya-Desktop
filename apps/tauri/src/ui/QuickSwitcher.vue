@@ -342,7 +342,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         aria-controls="switcher-listbox"
         :aria-activedescendant="activeDescendant"
       />
-      <ul class="list" role="listbox" id="switcher-listbox">
+      <ul id="switcher-listbox" class="list" role="listbox">
         <li v-if="!hits.length" class="empty">
           {{
             connections.items.length
@@ -352,8 +352,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </li>
         <li
           v-for="(hit, i) in hits"
-          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
           :id="`switcher-opt-${i}`"
+          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
           :data-idx="i"
           role="option"
           class="item"
