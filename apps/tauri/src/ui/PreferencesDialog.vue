@@ -1800,6 +1800,15 @@ onUnmounted(() => {
     border-color var(--q-motion-fast) var(--q-motion-ease-enter);
 }
 
+/* #2654: the open option list inherits the trigger's translucent glass
+   fill, so options bled onto the pane copy behind the dialog. Opaque card
+   rows keep the list readable; light parity — the popup is its own
+   surface, the dialog card keeps its vibrancy (#2629). */
+.field-control select option {
+  background: var(--q-card);
+  color: var(--q-foreground);
+}
+
 .field-control select:hover {
   border-color: var(--q-border-strong);
 }
