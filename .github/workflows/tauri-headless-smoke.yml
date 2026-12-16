@@ -41,15 +41,22 @@ jobs:
       # frontendDist (runs 49902823685/49905845543). hashFiles is not
       # available in a job-level if ("Unrecognized function"), so the gate
       # is a step and every step below checks its output (same pattern as
-      # ci.yml's dogfood gate): the mirror skips the whole body green.
+      # ci.yml's dogfood gate): the mirror skips the whole body.
+      # Three-state (#2727, ci.yml parity): tree absent → false (green
+      # skip); markers present → true; tree present but a marker missing
+      # (partial sync) → partial — the body still skips, and the
+      # enforcement step below fails the job so the gap cannot stay green.
       - name: Gate — does the full Tauri app exist?
         id: tauri_tree
         run: |
-          if [ -f apps/tauri/pnpm-lock.yaml ] && [ -f apps/tauri/src-tauri/tauri.conf.json ]; then
+          if [ ! -d apps/tauri ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri tree absent — the headless smoke body is skipped on this branch."
+          elif [ -f apps/tauri/pnpm-lock.yaml ] && [ -f apps/tauri/src-tauri/tauri.conf.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::apps/tauri lacks the Vue workspace / tauri.conf.json — the headless smoke body is skipped on this branch."
+            echo "present=partial" >> "$GITHUB_OUTPUT"
+            echo "::warning::apps/tauri exists but the Vue workspace / tauri.conf.json markers are missing — the body is skipped and the enforcement step fails; restore them together."
           fi
 
       - name: Install Linux dependencies
@@ -136,3 +143,12 @@ jobs:
           path: build/tauri-headless/
           if-no-files-found: ignore
           retention-days: 14
+
+      # Enforcement (#2727 F1): last, so the artifact step above still runs
+      # — a partial tree must not read as a passing suite. Same shape as
+      # ci.yml's Run Tests aggregator.
+      - name: Enforcement — partial tree fails the job
+        if: steps.tauri_tree.outputs.present == 'partial'
+        run: |
+          echo "::error::apps/tauri exists but the smoke markers (pnpm-lock.yaml / src-tauri/tauri.conf.json) are missing (partial sync) — the headless smoke body skipped and nothing was checked; restore the Vue workspace and tauri.conf.json together."
+          exit 1
