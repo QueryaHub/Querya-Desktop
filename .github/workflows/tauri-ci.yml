@@ -217,9 +217,9 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
-        # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
-        # window before the container-readiness loop starts.
-        timeout-minutes: 8
+        # 12, not 5: THREE sources can each spend ~4 min of backoff in a
+        # long 429 window before the container-readiness loop starts.
+        timeout-minutes: 12
         run: |
           # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
           # mirror-mysql.yml) — the 429 windows outlasted every backoff
@@ -231,10 +231,23 @@ jobs:
           # what the containers below run.
           MIRROR_IMAGE=ghcr.io/queryahub/mirror-mysql:8.0
           pulled=""
-          for src in "$MIRROR_IMAGE" docker.io/library/mysql:8.0; do
+          # Source hierarchy mirrors mirror-mysql.yml's own fallback chain:
+          # the GHCR mirror first, then Docker Hub, then Google's mirror
+          # (no Docker Hub auth at all). A PERMANENT failure (404 manifest
+          # unknown / denied — a missing mirror package cannot self-heal)
+          # skips the remaining backoff attempts and moves to the next
+          # source at once.
+          for src in "$MIRROR_IMAGE" docker.io/library/mysql:8.0 mirror.gcr.io/library/mysql:8.0; do
             for i in 1 2 3 4 5; do
-              if docker pull "$src"; then pulled="$src"; break; fi
-              echo "::warning::$src pull failed (attempt $i); retrying"
+              if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
+              echo "::warning::$src pull failed (attempt $i)"
+              echo "$out"
+              case "$out" in
+                *"not found"*|*"manifest unknown"*|*"denied"*|*"unauthorized"*)
+                  echo "::notice::$src is permanently unavailable; next source"
+                  break
+                  ;;
+              esac
               if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
             done
             if [ -n "$pulled" ]; then break; fi
