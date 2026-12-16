@@ -8,7 +8,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { ErdSchema } from "../../api/connection";
 import type { Node } from "@vue-flow/core";
+import { chartPalette } from "../../charts/toEchartsOption";
 import { createErdActions, type ErdActionDeps } from "./erdActions";
+import { mixColor } from "./erdExport";
 import { schemaToFlow } from "./layout";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -95,6 +97,7 @@ function harness(overrides: Partial<ErdActionDeps> = {}) {
     getGroups: () => [],
     getFrameGroups: () => [],
     getNotes: () => [],
+    getHeaderColors: () => ({}),
     ...overrides,
   };
   return { ...createErdActions(deps), relayout, refit, captureCanvas, deps };
@@ -200,6 +203,28 @@ describe("export flows (#2094)", () => {
     expect(svg).toContain(">Core</text>");
     expect(svg).toContain('class="erd-note"');
     expect(svg).toContain("check the FK");
+  });
+
+  it("the picked header color rides SVG and DBML (#2703)", async () => {
+    const palette = chartPalette();
+    const h = harness({ getHeaderColors: () => ({ orders: "type3" }) });
+    await h.run("dbml");
+    expect(String(writeCalls()[0]![1].contents)).toContain(
+      `headercolor: ${palette[2]}`,
+    );
+
+    vi.mocked(invoke).mockClear();
+    await h.run("svg");
+    const svg = String(writeCalls()[0]![1].contents);
+    // The orders card's header blends the picked slot over the card —
+    // the tint an unthreaded export (accent default) never contained.
+    const pickedTint = mixColor(palette[2]!, "#ffffff", 0.1);
+    expect(svg).toContain(pickedTint);
+
+    vi.mocked(invoke).mockClear();
+    const plain = harness();
+    await plain.run("svg");
+    expect(String(writeCalls()[0]![1].contents)).not.toContain(pickedTint);
   });
 
   it("PNG snapshots the canvas into bytes", async () => {

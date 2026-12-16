@@ -15,7 +15,6 @@ import {
   PDF_A3,
   PDF_A4,
   buildJpegPdf,
-  dbmlHeaderColors,
   jpegBytesFromDataUrl,
   pdfPagePlanFit,
   toDbml,
@@ -51,6 +50,9 @@ export type ErdActionDeps = {
   getFrameGroups(): ErdGroupDoc[];
   /** The document's sticky notes — DBML `Note` + SVG sticky notes. */
   getNotes(): ErdNoteDoc[];
+  /** The header colors picked per table (palette slot names) — the export
+   * shows the same tint as the cards (#2703). */
+  getHeaderColors(): Record<string, string>;
   /** Fit → snapshot the canvas → restore the viewport (#2094 PNG/PDF). */
   captureCanvas(): Promise<HTMLCanvasElement | null>;
   /** Replace the flow with a fresh layout (the auto-layout re-run). */
@@ -141,7 +143,7 @@ export function createErdActions(deps: ErdActionDeps) {
             "DBML",
             "dbml",
             toDbml(schema, {
-              headerColors: dbmlHeaderColors(schema),
+              headerColorsPicked: deps.getHeaderColors(),
               groups: deps.getGroups(),
               notes: deps.getNotes(),
             }),
@@ -156,6 +158,7 @@ export function createErdActions(deps: ErdActionDeps) {
             "svg",
             toSvg(schema, {
               positions: deps.getPositions(),
+              headerColorsPicked: deps.getHeaderColors(),
               groups: deps.getFrameGroups(),
               notes: deps.getNotes(),
             }),
@@ -191,7 +194,7 @@ export function createErdActions(deps: ErdActionDeps) {
             action === "copyMermaid"
               ? toMermaid(schema)
               : toDbml(schema, {
-                  headerColors: dbmlHeaderColors(schema),
+                  headerColorsPicked: deps.getHeaderColors(),
                   groups: deps.getGroups(),
                   notes: deps.getNotes(),
                 });
