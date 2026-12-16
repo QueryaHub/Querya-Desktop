@@ -331,9 +331,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
                 @input="onSwatch(f, $event)"
               />
               <input
+                :id="`studio-hex-${g.id}-${f.key}`"
                 type="text"
                 class="hex"
-                :id="`studio-hex-${g.id}-${f.key}`"
                 :value="studioFieldHex(draft, f) ?? ''"
                 :placeholder="'—'"
                 :data-testid="`studio-hex-${g.id}-${f.key}`"

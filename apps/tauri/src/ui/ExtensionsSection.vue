@@ -423,7 +423,7 @@ defineExpose({ loadInstalled, loadCatalog });
           <div class="card-copy">
             <p class="card-title">
               {{ entry.name || entry.id }}
-              <span class="ver" v-if="installed.find((e) => e.id === entry.id)?.version">
+              <span v-if="installed.find((e) => e.id === entry.id)?.version" class="ver">
                 v{{ installed.find((e) => e.id === entry.id)?.version }} →
                 v{{ entry.version }}
               </span>

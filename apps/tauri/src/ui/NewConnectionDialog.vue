@@ -1385,7 +1385,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </label>
         <label class="field">
           <span>SSL mode</span>
-          <select class="q-select" v-model="sslMode" data-testid="ssl-mode">
+          <select v-model="sslMode" class="q-select" data-testid="ssl-mode">
             <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
             <option value="require">Require — encrypt; does not verify the certificate</option>
             <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
@@ -1502,7 +1502,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </label>
         <label class="field">
           <span>SSL mode</span>
-          <select class="q-select" v-model="sslMode" data-testid="ssl-mode">
+          <select v-model="sslMode" class="q-select" data-testid="ssl-mode">
             <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
             <option value="require">Require — encrypt; does not verify the certificate</option>
             <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
