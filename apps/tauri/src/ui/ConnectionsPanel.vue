@@ -706,6 +706,10 @@ onUnmounted(() => {
                 <!-- #2630 — row-level memo: drag-hover / rename re-renders
                      of the panel re-patch only the row whose conn object
                      or drag state actually changed. -->
+                <!-- Nested v-for: the rule latches the outer folder loop and
+                     false-positives this element's own v-for+v-memo (Vue
+                     memoizes it per iteration). -->
+                <!-- eslint-disable vue/valid-v-memo -->
                 <ConnectionRow
                   v-for="c in row.children"
                   :key="c.id"
@@ -716,6 +720,7 @@ onUnmounted(() => {
                   @dragend="clearDrag"
                   @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
                 />
+                <!-- eslint-enable vue/valid-v-memo -->
             </ul>
           </li>
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { EditorView, keymap, lineNumbers, placeholder } from "@codemirror/view";
+// `placeholder` is also a prop name — the alias keeps vue/no-dupe-keys quiet.
+import { EditorView, keymap, lineNumbers, placeholder as cmPlaceholder } from "@codemirror/view";
 import { Compartment, EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
@@ -159,7 +160,7 @@ onMounted(() => {
         // once the editor has content, so the label carries the hint too
         // (#2146).
         EditorView.contentAttributes.of({ "aria-label": props.ariaLabel }),
-        placeholder(props.placeholder),
+        cmPlaceholder(props.placeholder),
         editable.of(EditorView.editable.of(!props.disabled)),
         keymap.of([
           {
