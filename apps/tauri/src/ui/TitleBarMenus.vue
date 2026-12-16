@@ -177,6 +177,7 @@ onUnmounted(() => {
       >
         File
       </button>
+      <Transition name="q-menu">
       <QueryaMenuSurface v-if="openMenu === 'file'" class="drop">
         <button
           type="button"
@@ -190,6 +191,7 @@ onUnmounted(() => {
           <span class="q-menu-item__label">Open Recent</span>
         </button>
       </QueryaMenuSurface>
+      </Transition>
     </div>
 
     <div class="slot">
@@ -202,6 +204,7 @@ onUnmounted(() => {
       >
         Edit
       </button>
+      <Transition name="q-menu">
       <QueryaMenuSurface v-if="openMenu === 'edit'" class="drop">
         <button
           type="button"
@@ -223,6 +226,7 @@ onUnmounted(() => {
           <span class="q-menu-kbd">{{ KBD.preferences }}</span>
         </button>
       </QueryaMenuSurface>
+      </Transition>
     </div>
 
     <div class="slot">
@@ -235,6 +239,7 @@ onUnmounted(() => {
       >
         View
       </button>
+      <Transition name="q-menu">
       <QueryaMenuSurface v-if="openMenu === 'view'" class="drop">
         <button
           type="button"
@@ -255,6 +260,7 @@ onUnmounted(() => {
           <span class="q-menu-kbd">{{ KBD.sidebar }}</span>
         </button>
       </QueryaMenuSurface>
+      </Transition>
     </div>
 
     <div class="slot">
@@ -267,6 +273,7 @@ onUnmounted(() => {
       >
         Connection
       </button>
+      <Transition name="q-menu">
       <QueryaMenuSurface v-if="openMenu === 'connection'" class="drop">
         <button
           type="button"
@@ -340,6 +347,7 @@ onUnmounted(() => {
           <span class="q-menu-item__label">Disconnect</span>
         </button>
       </QueryaMenuSurface>
+      </Transition>
     </div>
 
     <div class="slot">
@@ -352,6 +360,7 @@ onUnmounted(() => {
       >
         Help
       </button>
+      <Transition name="q-menu">
       <QueryaMenuSurface v-if="openMenu === 'help'" class="drop">
         <button
           type="button"
@@ -378,6 +387,7 @@ onUnmounted(() => {
           <span class="q-menu-item__label">About Querya</span>
         </button>
       </QueryaMenuSurface>
+      </Transition>
     </div>
   </nav>
 </template>

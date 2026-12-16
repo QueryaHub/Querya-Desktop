@@ -188,6 +188,7 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
+  <Transition name="q-menu">
   <div
     v-if="open"
     ref="root"
@@ -255,6 +256,7 @@ onUnmounted(() => {
     </template>
     </QueryaMenuSurface>
   </div>
+  </Transition>
   </Teleport>
 </template>
 

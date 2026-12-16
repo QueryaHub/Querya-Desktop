@@ -93,3 +93,28 @@
   outline: var(--q-focus-ring);
   outline-offset: -2px;
 }
+
+/**
+ * Menu enter/exit (#2632) — the shared q-menu Transition. The surface pops
+ * from 96% on the spring token, anchored at its top-left corner (menus
+ * open downward/rightward from the trigger). Covers both host shapes: the
+ * transition target IS the surface (title-bar drops) and the target is the
+ * surface's positioning wrapper (context menu's fixed .ctx div).
+ */
+.q-menu-enter-active.q-menu-surface,
+.q-menu-enter-active > .q-menu-surface,
+.q-menu-leave-active.q-menu-surface,
+.q-menu-leave-active > .q-menu-surface {
+  transition:
+    opacity var(--q-motion-fast) var(--q-motion-ease),
+    transform var(--q-motion-fast) var(--q-motion-spring);
+  transform-origin: top left;
+}
+
+.q-menu-enter-from.q-menu-surface,
+.q-menu-enter-from > .q-menu-surface,
+.q-menu-leave-to.q-menu-surface,
+.q-menu-leave-to > .q-menu-surface {
+  opacity: 0;
+  transform: scale(0.96);
+}
