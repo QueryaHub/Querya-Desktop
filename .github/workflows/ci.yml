@@ -74,25 +74,34 @@ jobs:
       # A second native-password server
       # on 3307 keeps the plaintext path covered end to end — it is
       # what the pre-#2269 container proved (#2365 review).
+      - name: Log in to GHCR (the mysql mirror)
+        if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
         # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
         # window before the container-readiness loop starts.
         timeout-minutes: 8
         run: |
-          # Docker Hub's anonymous pull flaked (429 "Too Many Requests" /
-          # "authentication required" — runs 49894740022, 49896998293):
-          # exponential backoff (15/30/60/120s) before the runs, and the
-          # exhaustion fails the step explicitly. BOTH containers share the
-          # mysql:8.0 image — one pull covers mysql-live and mysql-plain.
+          # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
+          # mirror-mysql.yml) — Docker Hub's anonymous rate limit held a 429
+          # window longer than any backoff (runs 49894740022 →
+          # 49897785877). The retry loop stays as cheap insurance. BOTH
+          # containers share the image — one pull covers mysql-live and
+          # mysql-plain.
           pulled=0
           for i in 1 2 3 4 5; do
-            if docker pull mysql:8.0; then pulled=1; break; fi
-            echo "::warning::mysql:8.0 pull failed (attempt $i); retrying"
+            if docker pull ghcr.io/queryahub/mirror-mysql:8.0; then pulled=1; break; fi
+            echo "::warning::mirror-mysql:8.0 pull failed (attempt $i); retrying"
             if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
           done
           if [ "$pulled" != 1 ]; then
-            echo "::error::mysql:8.0 pull still failing after 5 attempts"
+            echo "::error::mirror-mysql:8.0 pull still failing after 5 attempts"
             exit 1
           fi
           docker run -d --name mysql-live -p 3306:3306 \
@@ -100,13 +109,13 @@ jobs:
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0
+            ghcr.io/queryahub/mirror-mysql:8.0
           docker run -d --name mysql-plain -p 3307:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0 --default-authentication-plugin=mysql_native_password
+            ghcr.io/queryahub/mirror-mysql:8.0 --default-authentication-plugin=mysql_native_password
           # -h 127.0.0.1: the probe proves the TCP path the live test
           # connects through, not just the in-container socket (#2365 review).
           for _ in $(seq 1 60); do

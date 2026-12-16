@@ -1,0 +1,54 @@
+name: Mirror mysql image
+
+# Plan-B of the CI pull triage (#2705): docker.io's ANONYMOUS pull rate
+# limit kept the mysql live steps out of a 429 window longer than any
+# backoff (runs 49894740022 / 49896998293 / 49897785877 — the last one
+# lost all five backoff attempts across a 4-minute window). ci.yml and
+# tauri-ci.yml therefore pull the mirror below instead; this workflow
+# (re)creates it manually when the tag moves.
+#
+# `docker buildx imagetools create` copies the FULL multi-arch manifest
+# list without a local pull — the mirror serves whatever arch the runner
+# has. The retry loop in the consuming steps stays as cheap insurance.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream mysql tag to mirror (e.g. 8.0)
+        required: true
+        default: "8.0"
+
+permissions:
+  packages: write
+
+jobs:
+  copy:
+    name: Copy mysql:${{ inputs.tag }} to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy the manifest list
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # The dispatch input rides through env, never interpolated into
+          # the script body (injection hygiene) — and it must look like a
+          # tag before it reaches the registry.
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "::error::'$TAG' is not a tag-shaped string"; exit 1; }
+          docker buildx imagetools create \
+            -t "ghcr.io/queryahub/mirror-mysql:$TAG" \
+            "docker.io/library/mysql:$TAG"
+
+      - name: Verify the mirror
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          docker buildx imagetools inspect "ghcr.io/queryahub/mirror-mysql:$TAG" | head -8
