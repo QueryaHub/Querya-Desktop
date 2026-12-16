@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart' as material;
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 
 /// The plan as a tree, top-down. The node with the largest own cost is
