@@ -718,4 +718,43 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// #2724 f1 magnitude — `scan()` rediscovers both directories and
+    /// re-parses every manifest per call (palette open, extension-host
+    /// start, executable resolution, driver ensure_connected). Prints the
+    /// per-call cost on the machine's real extension tree (install dir +
+    /// catalog); the mtime-keyed cache turns repeat calls into O(1) stats.
+    #[test]
+    fn perf_2724_registry_scan_magnitude() {
+        use std::time::Instant;
+
+        const RUNS: usize = 30;
+        let mut per_call_ms = Vec::with_capacity(RUNS);
+        let mut exts = 0usize;
+        for _ in 0..RUNS {
+            let t = Instant::now();
+            let scanned = scan("0.4.0");
+            per_call_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            exts = scanned.installed.len();
+        }
+        per_call_ms.sort_by(f64::total_cmp);
+        let median = per_call_ms[RUNS / 2];
+        // The denominator of the per-call cost: every manifest directory
+        // read_dir reaches is parsed, and the id-dedup in scan() only
+        // shrinks the INSTALLED set (fixture dirs share ids).
+        let scanned = [install_directory(), catalog_directory()]
+            .into_iter()
+            .flatten()
+            .map(|dir| scan_directory(&dir, Source::Install, "0.4.0").0.len())
+            .sum::<usize>();
+        eprintln!(
+            "[2724 f1] registry::scan — {scanned} manifests parsed/call ({exts} installed after id-dedup, {} skipped), {median:.3} ms/call ({:.1} µs per manifest), min {:.3} ms",
+            scan("0.4.0").skipped.len(),
+            median * 1000.0 / scanned.max(1) as f64,
+            per_call_ms[0],
+        );
+        // The catalog directory always resolves from the test exe's
+        // ancestors; the install dir may be empty on a clean machine.
+        assert!(exts > 0, "the catalog always ships hello-panel");
+    }
 }

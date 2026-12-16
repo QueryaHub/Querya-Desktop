@@ -826,4 +826,76 @@ mod tests {
         assert_eq!(json["kind"], "needs_confirmation");
         assert_eq!(json["danger"], "drop");
     }
+
+    /// #2724 f2 magnitude — the hot execute path parses the full AST per
+    /// call (`parse_statements`, twice on a first execute and again on the
+    /// GenericDialect fallback), and only THEN consults PARSE_CACHE: the
+    /// cache saves the second parse, never the first. Prints cold parse vs
+    /// first-execute gate vs cache hit vs the foreign-dialect double parse.
+    #[test]
+    fn perf_2724_sql_parse_magnitude() {
+        use std::time::Instant;
+
+        const SQL: &str = "SELECT o.id, o.total, c.name, c.email FROM orders o \
+             JOIN customers c ON c.id = o.customer_id \
+             WHERE o.total > 10.0 AND c.name IS NOT NULL \
+             ORDER BY o.total DESC LIMIT 50";
+        /// The same query with backticks: PG dialect misses (postgresql.rs
+        /// — "Postgres does not support backticks") → the GenericDialect
+        /// fallback pays a SECOND full parse of the same SQL.
+        const FOREIGN: &str = "SELECT `o`.`id`, `o`.`total`, `c`.`name`, `c`.`email` \
+             FROM orders `o` JOIN customers `c` ON `c`.`id` = `o`.`customer_id` \
+             WHERE `o`.`total` > 10.0 AND `c`.`name` IS NOT NULL \
+             ORDER BY `o`.`total` DESC LIMIT 50";
+
+        fn median_us(f: impl Fn()) -> f64 {
+            const RUNS: usize = 200;
+            let mut xs = Vec::with_capacity(RUNS);
+            for _ in 0..RUNS {
+                let t = Instant::now();
+                f();
+                xs.push(t.elapsed().as_micros() as f64);
+            }
+            xs.sort_by(f64::total_cmp);
+            xs[RUNS / 2]
+        }
+        fn once_us(f: impl Fn()) -> f64 {
+            let t = Instant::now();
+            f();
+            t.elapsed().as_micros() as f64
+        }
+
+        // The uncached parse every execute pays, whatever the cache state.
+        let parse_cold = median_us(|| {
+            parse_statements(SQL, DriverKind::Postgres).expect("parse");
+        });
+        let foreign = median_us(|| {
+            parse_statements(FOREIGN, DriverKind::Postgres).expect("fallback parse");
+        });
+
+        // First execute of a statement: parse_statements AND the strict
+        // gate's own parse (cache miss) — two full parses before any hit.
+        PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let first_execute = once_us(|| {
+            assert_statements_allowed(SQL, DriverKind::Postgres, true).expect("gate");
+        });
+
+        // Repeat executes: the gate's parse_statements stays, the strict
+        // gate's second parse rides the cache.
+        let gate_warm = median_us(|| {
+            assert_statements_allowed(SQL, DriverKind::Postgres, true).expect("gate");
+        });
+        let cache_hit = median_us(|| {
+            parse_single_statement_cached(SQL, DriverKind::Postgres).expect("hit");
+        });
+
+        eprintln!(
+            "[2724 f2] sql parse — cold {parse_cold:.1} µs, first execute {first_execute:.1} µs (2 parses), warm gate {gate_warm:.1} µs, cache hit {cache_hit:.1} µs, foreign dialect {foreign:.1} µs (2 parses)",
+        );
+        assert!(parse_cold > 0.0);
+        assert!(
+            cache_hit < parse_cold,
+            "the cache hit ({cache_hit:.1} µs) must beat a fresh parse ({parse_cold:.1} µs)"
+        );
+    }
 }
