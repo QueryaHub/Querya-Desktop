@@ -217,9 +217,10 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
-        # 12, not 5: THREE sources can each spend ~4 min of backoff in a
-        # long 429 window before the container-readiness loop starts.
-        timeout-minutes: 12
+        # 15, not 5: THREE sources can each spend ~4 min of backoff in a
+        # long 429 window (~11 min) PLUS the container-readiness probe
+        # (up to 2 min) — both budgets must fit the cap.
+        timeout-minutes: 15
         run: |
           # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
           # mirror-mysql.yml) — the 429 windows outlasted every backoff
@@ -243,7 +244,9 @@ jobs:
               echo "::warning::$src pull failed (attempt $i)"
               echo "$out"
               case "$out" in
-                *"not found"*|*"manifest unknown"*|*"denied"*|*"unauthorized"*)
+                # Permanent failure strings ONLY — a transient 429/401 token
+                # blip ("failed to fetch oauth token") must keep retrying.
+                *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
                   echo "::notice::$src is permanently unavailable; next source"
                   break
                   ;;

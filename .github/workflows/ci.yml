@@ -87,9 +87,10 @@ jobs:
 
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
-        # 12, not 5: THREE sources can each spend ~4 min of backoff in a
-        # long 429 window before the container-readiness loop starts.
-        timeout-minutes: 12
+        # 15, not 5: THREE sources can each spend ~4 min of backoff in a
+        # long 429 window (~11 min) PLUS the container-readiness probe
+        # (up to 2 min) — both budgets must fit the cap.
+        timeout-minutes: 15
         run: |
           # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
           # mirror-mysql.yml) — Docker Hub's anonymous rate limit held a 429
@@ -115,7 +116,9 @@ jobs:
               echo "::warning::$src pull failed (attempt $i)"
               echo "$out"
               case "$out" in
-                *"not found"*|*"manifest unknown"*|*"denied"*|*"unauthorized"*)
+                # Permanent failure strings ONLY — a transient 429/401 token
+                # blip ("failed to fetch oauth token") must keep retrying.
+                *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
                   echo "::notice::$src is permanently unavailable; next source"
                   break
                   ;;
