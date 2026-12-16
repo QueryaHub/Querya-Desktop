@@ -34,6 +34,21 @@ inputs:
     description: Run the plugin inside the OS sandbox when available ("true" / "false").
     required: false
     default: 'false'
+  strict:
+    description: >-
+      Fail on warnings too ("true" / "false"), for example when the OS sandbox
+      could not be applied. Needs a tester newer than 0.4.19; with an older
+      one the run fails because it does not know --strict.
+    required: false
+    default: 'false'
+  tester-bin:
+    description: >-
+      Path to a prebuilt querya-ext-tester executable — when set, the
+      release download is SKIPPED. Dogfooding: the action runs against
+      the current checkout's own harness instead of the latest release
+      (#2307 E5).
+    required: false
+    default: ''
   junit-path:
     description: Where to write the JUnit XML report.
     required: false
@@ -52,6 +67,7 @@ runs:
   using: composite
   steps:
     - name: Download querya-ext-tester
+      if: inputs.tester-bin == ''
       id: fetch
       shell: bash
       env:
@@ -105,23 +121,40 @@ runs:
       shell: bash
       env:
         TESTER_DIR: ${{ steps.fetch.outputs.dir }}
+        TESTER_BIN: ${{ inputs.tester-bin }}
         TARGET_VERSION: ${{ inputs.target-version != '' && inputs.target-version || steps.fetch.outputs.version }}
         EXTENSION_DIR: ${{ inputs.extension-dir }}
         CONNECT: ${{ inputs.connect }}
         QUERY: ${{ inputs.query }}
         TABLE: ${{ inputs.table }}
         SANDBOX: ${{ inputs.sandbox }}
+        STRICT: ${{ inputs.strict }}
         JUNIT_PATH: ${{ inputs.junit-path }}
         TAP_PATH: ${{ inputs.tap-path }}
       run: |
         set -euo pipefail
-        EXE="${TESTER_DIR}/querya-ext-tester"
-        if [ "${RUNNER_OS}" = "Windows" ]; then EXE="${EXE}.exe"; fi
+        if [ -z "$TARGET_VERSION" ]; then
+          # Dogfood mode skips the release fetch — without an explicit
+          # target-version the tester would get an empty one (#2307 E5).
+          echo "::error::no target version: set target-version (or querya-version for the release download)"
+          exit 2
+        fi
+        if [ -n "$TESTER_BIN" ]; then
+          # Dogfood mode: a tester built from THIS checkout (#2307 E5).
+          # The release-download outputs do not apply — say so instead
+          # of drifting silently (#2307 review).
+          echo "::notice::dogfood mode — tester-version output is not applicable (the tester is built from this checkout)"
+          EXE="$TESTER_BIN"
+        else
+          EXE="${TESTER_DIR}/querya-ext-tester"
+          if [ "${RUNNER_OS}" = "Windows" ]; then EXE="${EXE}.exe"; fi
+        fi
 
         ARGS=("$EXTENSION_DIR" --target-version "$TARGET_VERSION" --query "$QUERY" --no-color)
         if [ -n "$CONNECT" ]; then ARGS+=(--connect "$CONNECT"); fi
         if [ -n "$TABLE" ]; then ARGS+=(--table "$TABLE"); fi
         if [ "$SANDBOX" = "true" ]; then ARGS+=(--sandbox); fi
+        if [ "$STRICT" = "true" ]; then ARGS+=(--strict); fi
         if [ -n "$JUNIT_PATH" ]; then ARGS+=(--junit "$JUNIT_PATH"); fi
         if [ -n "$TAP_PATH" ]; then ARGS+=(--tap "$TAP_PATH"); fi
 

@@ -49,3 +49,6 @@ Querya-Desktop-*.rpm
 Querya-Desktop-*.flatpak
 Querya-Desktop-*.AppImage
 Querya-Desktop-*.zip
+
+# Cargo build output of the hello-panel sidecar crate (apps/tauri/src-tauri)
+apps/tauri/src-tauri/target/

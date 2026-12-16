@@ -6,8 +6,8 @@ final class HostVersion implements Comparable<HostVersion> {
   /// Parses `x.y.z`, optionally prefixed with `v` and followed by `+build` or
   /// `-pre`. Throws [FormatException] otherwise.
   factory HostVersion.parse(String input) {
-    final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)(?:[+-].*)?$')
-        .firstMatch(input.trim());
+    final match =
+        RegExp(r'^v?(\d+)\.(\d+)\.(\d+)(?:[+-].*)?$').firstMatch(input.trim());
     if (match == null) {
       throw FormatException('Not a version (expected x.y.z)', input);
     }
@@ -29,8 +29,10 @@ final class HostVersion implements Comparable<HostVersion> {
     return patch.compareTo(other.patch);
   }
 
+  bool operator >(HostVersion other) => compareTo(other) > 0;
   bool operator >=(HostVersion other) => compareTo(other) >= 0;
   bool operator <(HostVersion other) => compareTo(other) < 0;
+  bool operator <=(HostVersion other) => compareTo(other) <= 0;
 
   @override
   bool operator ==(Object other) =>
@@ -68,7 +70,11 @@ final class HarnessProtocolMethod {
 /// `since` values come from the first release tag whose sources contain the
 /// method. The protocol did not exist before 0.4.11.
 final class ExtensionProtocolProfile {
-  ExtensionProtocolProfile._(this.targetVersion, this.methods);
+  ExtensionProtocolProfile._(
+    this.targetVersion,
+    this.methods,
+    this.manifestVersion,
+  );
 
   /// Oldest host version with the extension RPC protocol.
   static const minSupported = HostVersion(0, 4, 11);
@@ -80,6 +86,8 @@ final class ExtensionProtocolProfile {
         'system.shutdown', minSupported, HarnessMethodLevel.required),
     HarnessProtocolMethod(
         'system.ping', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('system.injectCredentials', minSupported,
+        HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
         'db.connect', minSupported, HarnessMethodLevel.required),
     HarnessProtocolMethod(
@@ -92,14 +100,36 @@ final class ExtensionProtocolProfile {
         'db.getCapabilities', minSupported, HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
         'db.getServerStats', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('db.getTableSchema', HostVersion(0, 4, 14),
+        HarnessMethodLevel.recommended),
+    HarnessProtocolMethod('commands.execute', HostVersion(0, 4, 16),
+        HarnessMethodLevel.recommended),
+    // The four driver-session methods (#2307 D2): the app sends them from
+    // ExtensionDriverSession, the Mutation Standard of Block D rides
+    // db.mutate — the tester covers all sixteen wire methods now.
     HarnessProtocolMethod(
-        'db.getTableSchema', HostVersion(0, 4, 14), HarnessMethodLevel.recommended),
+        'db.mutate', minSupported, HarnessMethodLevel.recommended),
     HarnessProtocolMethod(
-        'commands.execute', HostVersion(0, 4, 16), HarnessMethodLevel.recommended),
+        'db.cancelQuery', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod(
+        'db.expandTreeNode', minSupported, HarnessMethodLevel.recommended),
+    HarnessProtocolMethod(
+        'db.getObjectMetadata', minSupported, HarnessMethodLevel.recommended),
+  ];
+
+  /// `manifest.json` formats and the first Querya Desktop release that reads
+  /// each. Format 1 is the original; a manifest without `manifestVersion` is
+  /// format 1. Add an entry here when a release starts reading a new format, and
+  /// raise `ExtensionManifest.currentManifestVersion` in the same change.
+  static const _manifestFormats = <(int, HostVersion)>[
+    (1, minSupported),
   ];
 
   /// Host version this profile emulates.
   final HostVersion targetVersion;
+
+  /// Newest `manifestVersion` that host reads.
+  final int manifestVersion;
 
   /// Methods that host version may send.
   final List<HarnessProtocolMethod> methods;
@@ -115,10 +145,17 @@ final class ExtensionProtocolProfile {
         'Extensions are not supported before Querya Desktop $minSupported',
       );
     }
-    return ExtensionProtocolProfile._(version, [
-      for (final m in _all)
-        if (version >= m.since) m,
-    ]);
+    return ExtensionProtocolProfile._(
+      version,
+      [
+        for (final m in _all)
+          if (version >= m.since) m,
+      ],
+      [
+        for (final (format, since) in _manifestFormats)
+          if (version >= since) format,
+      ].fold(1, (a, b) => b > a ? b : a),
+    );
   }
 
   bool supports(String method) => methods.any((m) => m.name == method);
