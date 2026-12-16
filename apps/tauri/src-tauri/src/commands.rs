@@ -1894,11 +1894,14 @@ pub async fn db_sqlite_overview(
 /// id routes the catalog load to that object's PG database — the
 /// connection-level call (no object id) keeps the connection's own
 /// database, matching the Flutter workspace-scoped ERD parity.
+/// `focus_schema` (#2702): the focused tree node's schema — disambiguates
+/// a bare focus name that exists in several schemas (PG only).
 #[tauri::command]
 pub async fn db_erd_schema(
     id: ConnectionId,
     schema: Option<String>,
     focus: Option<String>,
+    focus_schema: Option<String>,
     depth: Option<u32>,
     object_id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1911,6 +1914,7 @@ pub async fn db_erd_schema(
         &id,
         schema.as_deref(),
         focus.as_deref(),
+        focus_schema.as_deref(),
         depth,
         database.as_deref(),
     )

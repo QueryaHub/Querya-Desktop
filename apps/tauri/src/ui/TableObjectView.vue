@@ -521,6 +521,7 @@ watch(
         v-if="conn"
         :connection-id="conn.id"
         :focus="selectedObject.name"
+        :focus-schema="selectedObject.schema ?? null"
         :depth="1"
         :mock="!!conn.mock"
         :schema="selectedObject.schema"
