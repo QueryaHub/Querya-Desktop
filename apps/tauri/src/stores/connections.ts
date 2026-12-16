@@ -1,4 +1,4 @@
-import { defineStore } from "pinia";
+import { defineStore, getActivePinia } from "pinia";
 import { reactive, ref } from "vue";
 import {
   dbDisconnect,
@@ -406,6 +406,18 @@ export function toProfile(conn: LiveConnection): ConnectionProfile {
         ssl_mode: conn.sslMode ?? null,
       };
   }
+}
+
+/** #2685: the object tree's cache drop, reached through the pinia
+ * registry instead of `useObjectTreeStore()` — lazily creating the tree
+ * store inside a disconnect tail would fire its selection watchers
+ * (ensureLoaded → a re-connect) from the tail, and a store that was
+ * never created has no cache to drop anyway. */
+function dropTreeCache(id: string) {
+  const pinia = getActivePinia() as unknown as
+    | { _s?: Map<string, { drop(connId: string): void }> }
+    | undefined;
+  pinia?._s?.get("objectTree")?.drop(id);
 }
 
 /** Saved / live sessions shown in SERVERS (Flutter connections list). */
@@ -1597,6 +1609,11 @@ export const useConnectionsStore = defineStore("connections", () => {
       } else {
         remove(id);
       }
+      /* #2685: the single drop-site — the tree cache dies WITH the
+         session on every disconnect path (panel ctx, menu, palette), so a
+         reconnect re-fetches the roots instead of serving stale children;
+         call-sites no longer carry their own tree.drop. */
+      dropTreeCache(id);
       if (nav.selectedConnectionId === id) {
         /* #2462: the workspace must not stay live over the dead session —
            clear the object (its staging Apply could only fail) and the
@@ -1650,6 +1667,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     }
     if (!deleted) return;
     remove(id);
+    // #2685: the single drop-site — same contract as disconnect()'s tail.
+    dropTreeCache(id);
     if (nav.selectedConnectionId === id) {
       const next = items.value[0] ?? null;
       if (next) nav.selectConnection(next.id);
