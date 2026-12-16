@@ -217,30 +217,55 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
-        # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
-        # window before the container-readiness loop starts.
-        timeout-minutes: 8
+        # 15, not 5: THREE sources can each spend ~4 min of backoff in a
+        # long 429 window (~11 min) PLUS the container-readiness probe
+        # (up to 2 min) — both budgets must fit the cap.
+        timeout-minutes: 15
         run: |
           # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
           # mirror-mysql.yml) — the 429 windows outlasted every backoff
           # (runs 49896681668/49896998293/49897785877). The retry loop
           # stays as cheap insurance; exhaustion fails the step explicitly.
-          pulled=0
-          for i in 1 2 3 4 5; do
-            if docker pull ghcr.io/queryahub/mirror-mysql:8.0; then pulled=1; break; fi
-            echo "::warning::mirror-mysql:8.0 pull failed (attempt $i); retrying"
-            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+          # Pull the GHCR mirror; when it is missing (image-not-found is
+          # not transient — 5 attempts cannot fix a 404) or the pull flakes,
+          # fall back to docker.io with the same backoff. MIRROR_IMAGE is
+          # what the containers below run.
+          MIRROR_IMAGE=ghcr.io/queryahub/mirror-mysql:8.0
+          pulled=""
+          # Source hierarchy mirrors mirror-mysql.yml's own fallback chain:
+          # the GHCR mirror first, then Docker Hub, then Google's mirror
+          # (no Docker Hub auth at all). A PERMANENT failure (404 manifest
+          # unknown / denied — a missing mirror package cannot self-heal)
+          # skips the remaining backoff attempts and moves to the next
+          # source at once.
+          for src in "$MIRROR_IMAGE" docker.io/library/mysql:8.0 mirror.gcr.io/library/mysql:8.0; do
+            for i in 1 2 3 4 5; do
+              if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
+              echo "::warning::$src pull failed (attempt $i)"
+              echo "$out"
+              case "$out" in
+                # Permanent failure strings ONLY — a transient 429/401 token
+                # blip ("failed to fetch oauth token") must keep retrying.
+                *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                  echo "::notice::$src is permanently unavailable; next source"
+                  break
+                  ;;
+              esac
+              if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+            done
+            if [ -n "$pulled" ]; then break; fi
           done
-          if [ "$pulled" != 1 ]; then
-            echo "::error::mirror-mysql:8.0 pull still failing after 5 attempts"
+          if [ -z "$pulled" ]; then
+            echo "::error::neither the mirror nor docker.io yielded mysql:8.0"
             exit 1
           fi
+          echo "using $pulled"
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            ghcr.io/queryahub/mirror-mysql:8.0
+            "$pulled"
           for _ in $(seq 1 60); do
             if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
