@@ -440,13 +440,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: ubuntu-22.04
     timeout-minutes: 45
-    # createUpdaterArtifacts makes the bundler sign (parity: tauri-release.yml) —
-    # without the key env the build dies on "A public key has been found, but no
-    # private key". The PASSWORD secret does not exist; an empty value is fine —
-    # the key is unencrypted.
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -483,6 +476,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build AppImage + deb
+        # createUpdaterArtifacts makes the bundler sign (parity: tauri-release.yml) —
+        # without the key env the build dies on "A public key has been found, but no
+        # private key". The PASSWORD secret does not exist; an empty value is fine —
+        # the key is unencrypted.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifact is provably the one just built (and the one uploaded).
@@ -572,9 +572,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: windows-latest
     timeout-minutes: 45
-    env: # parity: package-linux — the bundler signs the updater artifacts
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -599,6 +596,9 @@ jobs:
 
       - name: Build NSIS + MSI
         shell: bash
+        env: # parity: package-linux — the bundler signs the updater artifacts
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifacts are provably the ones just built (parity: package-linux).
@@ -714,9 +714,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
     runs-on: macos-latest
     timeout-minutes: 45
-    env: # parity: package-linux — the bundler signs the updater artifacts
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -741,6 +738,9 @@ jobs:
 
       - name: Build app + dmg
         shell: bash
+        env: # parity: package-linux — the bundler signs the updater artifacts
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifacts are provably the ones just built (parity: package-linux).
