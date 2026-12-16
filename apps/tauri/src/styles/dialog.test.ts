@@ -92,8 +92,14 @@ describe("scrim blur policy (#2656)", () => {
     // layer unblurred. Per-selector negation: a lone `.q-overlay-enter-from`
     // rule with transparent must fail the gate, not just the old combined
     // enter-from+leave-to form.
-    const enterFrom = css.match(/\.q-overlay-enter-from\s*\{[^}]*\}/);
-    expect(enterFrom?.[0] ?? "").not.toMatch(/background-color:\s*transparent/);
+    // Every rule that mentions the enter-from frame (lone or combined with
+    // .q-overlay-leave-to) must keep the tint — a transparent body on any
+    // of those shapes fails the gate.
+    const enterFromRules =
+      css.match(/\.q-overlay-enter-from[^{]*\{[^}]*\}/g) ?? [];
+    for (const rule of enterFromRules) {
+      expect(rule).not.toMatch(/background-color:\s*transparent/);
+    }
     const scrimRoot = css.match(/\.q-overlay-leave-to\s*\{[^}]*\}/);
     expect(scrimRoot?.[0]).not.toMatch(/opacity:\s*0/);
   });
@@ -103,8 +109,12 @@ describe("scrim blur policy (#2656)", () => {
     // declaration here nests a second filter in the scrim's, which kills
     // the scrim's blur on WebKitGTK's DMABUF-off raster path. Positive
     // shape: zero declarations, so a new one fails by default, not by
-    // regex luck over one selector.
-    expect(css.match(/^\s*(?:-webkit-)?backdrop-filter\s*:/m) ?? []).toEqual([]);
+    // regex luck over one selector. The (?:^|[;{\s]) prefix keeps the
+    // @supports prelude probes (preceded by "(") out of the count while
+    // still catching inline mid-line declarations.
+    const decls =
+      css.match(/(?:^|[;{\s])(?:-webkit-)?backdrop-filter\s*:/gm) ?? [];
+    expect(decls).toEqual([]);
   });
 });
 
