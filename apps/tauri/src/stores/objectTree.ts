@@ -290,10 +290,12 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   /** #2650 — `collapsed` preloads a node's children WITHOUT marking it
    * expanded: the relations index needs the rows cached, the tree must
    * still open step-by-step and one expand renders one level. */
-  /** #2650 review — the in-flight fetch per node: a concurrent user
+  /** #2650 review — the in-flight fetch per NODE OBJECT: a concurrent user
    * expand and the relations sweep share ONE run, so the sweep can never
-   * skip a branch just because the node was mid-loading. */
-  const loadingNodes = new Map<string, Promise<void>>();
+   * skip a branch just because the node was mid-loading. The key is the
+   * node identity (#2651 review: an id key collides across connections and
+   * a superseded roots generation; a WeakMap scopes both). */
+  const loadingNodes = new WeakMap<TreeUiNode, Promise<void>>();
 
   async function expandNode(
     connId: string,
@@ -301,17 +303,17 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     opts?: { collapsed?: boolean },
   ) {
     if (!opts?.collapsed) node.expanded = true;
-    const running = loadingNodes.get(node.id);
+    const running = loadingNodes.get(node);
     if (running) return running;
     // Only the idle state fetches — loaded and error views are stable, the
     // Refresh button re-runs the whole tree.
     if (node.children.s !== "idle") return;
     const job = fetchIntoNode(connId, node);
-    loadingNodes.set(node.id, job);
+    loadingNodes.set(node, job);
     try {
       await job;
     } finally {
-      if (loadingNodes.get(node.id) === job) loadingNodes.delete(node.id);
+      loadingNodes.delete(node);
     }
   }
 
