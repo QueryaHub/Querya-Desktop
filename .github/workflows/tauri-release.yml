@@ -205,6 +205,22 @@ jobs:
           rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
           pnpm tauri:build:macos
 
+      # Tauri 2.13.1 names the updater archive Querya.app.tar.gz — no arch — and
+      # gen_tauri_manifest.sh reads darwin-aarch64/darwin-x64 from the name (it
+      # warn-skips otherwise). Stamp the runner arch (arm64/x86_64; the script
+      # reads both) into the archive and its signature before upload.
+      - name: Stamp the target arch into the updater archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/release/bundle/macos
+          arch="$(uname -m)"
+          for f in *.app.tar.gz; do
+            base="${f%.app.tar.gz}"
+            mv "$f" "${base}_${arch}.app.tar.gz"
+            if [[ -f "$f.sig" ]]; then mv "$f.sig" "${base}_${arch}.app.tar.gz.sig"; fi
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: querya-tauri-macos-packages
