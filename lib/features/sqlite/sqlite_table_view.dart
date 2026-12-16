@@ -344,13 +344,10 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
                     ),
                   ),
                 ),
-                const Gap(16),
-                material.Align(
-                  alignment: material.Alignment.centerRight,
-                  child: QueryaButton.ghost(
+                QueryaDialogActions(
+                  cancel: QueryaButton.ghost(
                     label: 'Close',
                     onPressed: () => material.Navigator.of(ctx).pop(),
-                    size: QueryaControlSize.md,
                   ),
                 ),
               ],
@@ -363,7 +360,8 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: failureMessage('Failed to fetch DDL', e, where: 'SqliteTableView', stack: st, driver: DatabaseDriver.sqlite),
+        message: failureMessage('Failed to fetch DDL', e,
+            where: 'SqliteTableView', stack: st, driver: DatabaseDriver.sqlite),
         variant: AppToastVariant.error,
       );
     }
@@ -489,9 +487,10 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
                             QueryaButton.secondary(
                               label: 'Prev',
                               icon: material.Icons.chevron_left_rounded,
-                              onPressed: (!state.canGoPrevious || state.isLoading)
-                                  ? null
-                                  : state.goToPreviousPage,
+                              onPressed:
+                                  (!state.canGoPrevious || state.isLoading)
+                                      ? null
+                                      : state.goToPreviousPage,
                               size: QueryaControlSize.sm,
                             ),
                             const Gap(4),

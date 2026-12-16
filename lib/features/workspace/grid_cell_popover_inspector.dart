@@ -424,8 +424,8 @@ class _GridCellInspectorDialogState
                   QueryaButton.ghost(
                     label: _wordWrap ? 'Wrap' : 'No Wrap',
                     icon: _wordWrap
-                          ? material.Icons.wrap_text_rounded
-                          : material.Icons.notes_rounded,
+                        ? material.Icons.wrap_text_rounded
+                        : material.Icons.notes_rounded,
                     onPressed: () => setState(() => _wordWrap = !_wordWrap),
                     size: QueryaControlSize.sm,
                   ),
@@ -536,39 +536,36 @@ class _GridCellInspectorDialogState
                         ),
                     ],
                   ),
-                  const Gap(8),
-                  material.Wrap(
-                    alignment: material.WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      QueryaButton.ghost(
-                        label: 'Cancel',
-                        onPressed: _savingToDb
-                            ? null
-                            : () => material.Navigator.of(context).pop(null),
-                        size: QueryaControlSize.sm,
-                      ),
-                      if (widget.onSaveToDatabase != null) ...[
-                        QueryaButton.primary(
-                          label: _savingToDb ? 'Saving…' : 'Save to DB',
-                          icon: material.Icons.save_rounded,
-                          loading: _savingToDb,
-                          onPressed: _savingToDb ? null : _saveToDatabase,
-                          size: QueryaControlSize.sm,
-                        ),
+                  QueryaDialogActions(
+                    showDivider: false,
+                    cancel: QueryaButton.ghost(
+                      label: 'Cancel',
+                      onPressed: _savingToDb
+                          ? null
+                          : () => material.Navigator.of(context).pop(null),
+                      size: QueryaControlSize.sm,
+                    ),
+                    secondary: [
+                      if (widget.onSaveToDatabase != null)
                         QueryaButton.secondary(
                           label: 'Apply',
                           onPressed: _savingToDb ? null : _apply,
                           size: QueryaControlSize.sm,
                         ),
-                      ] else
-                        QueryaButton.primary(
-                          label: 'Apply',
-                          onPressed: _apply,
-                          size: QueryaControlSize.sm,
-                        ),
                     ],
+                    primary: widget.onSaveToDatabase != null
+                        ? QueryaButton.primary(
+                            label: _savingToDb ? 'Saving…' : 'Save to DB',
+                            icon: material.Icons.save_rounded,
+                            loading: _savingToDb,
+                            onPressed: _savingToDb ? null : _saveToDatabase,
+                            size: QueryaControlSize.sm,
+                          )
+                        : QueryaButton.primary(
+                            label: 'Apply',
+                            onPressed: _apply,
+                            size: QueryaControlSize.sm,
+                          ),
                   ),
                 ],
               ),

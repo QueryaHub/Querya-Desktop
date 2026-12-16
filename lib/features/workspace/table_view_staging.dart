@@ -97,41 +97,36 @@ Future<bool?> showDiscardTableEditsDialog({
     builder: (ctx) {
       return QueryaDialogCard(
         constraints: const material.BoxConstraints(maxWidth: 420),
-        child: material.Padding(
-          padding: const material.EdgeInsets.all(20),
-          child: material.Column(
-            mainAxisSize: material.MainAxisSize.min,
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            children: [
-              Text('Unsaved changes in "$tableTitle"').semiBold().large(),
-              const Gap(8),
-              Text(
-                'This table has $n pending $noun that have not been saved. '
-                'Continuing will discard them.',
-              ).muted().small(),
-              const Gap(20),
-              material.Align(
-                alignment: material.Alignment.centerRight,
-                child: material.Wrap(
-                  alignment: material.WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Cancel',
-                      onPressed: () => material.Navigator.of(ctx).pop(false),
-                      size: QueryaControlSize.md,
-                    ),
-                    QueryaButton.destructive(
-                      label: 'Discard',
-                      onPressed: () => material.Navigator.of(ctx).pop(true),
-                      size: QueryaControlSize.md,
-                    ),
-                  ],
-                ),
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
+                children: [
+                  Text('Unsaved changes in "$tableTitle"').semiBold().large(),
+                  const Gap(8),
+                  Text(
+                    'This table has $n pending $noun that have not been saved. '
+                    'Continuing will discard them.',
+                  ).muted().small(),
+                ],
               ),
-            ],
-          ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(false),
+              ),
+              destructive: QueryaButton.destructive(
+                label: 'Discard',
+                onPressed: () => material.Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
         ),
       );
     },
@@ -306,25 +301,20 @@ class _SaveFailedDialogState extends material.State<_SaveFailedDialog> {
                   ),
                 ),
               ),
-            const Gap(18),
-            material.Row(
-              mainAxisAlignment: material.MainAxisAlignment.end,
-              children: [
+            QueryaDialogActions(
+              secondary: [
                 QueryaButton.secondary(
                   label: _copied ? 'Copied' : 'Copy details',
                   icon: _copied
                       ? material.Icons.check_rounded
                       : material.Icons.copy_rounded,
                   onPressed: _copy,
-                  size: QueryaControlSize.md,
-                ),
-                const Gap(8),
-                QueryaButton.primary(
-                  label: 'OK',
-                  onPressed: () => material.Navigator.of(context).pop(),
-                  size: QueryaControlSize.md,
                 ),
               ],
+              primary: QueryaButton.primary(
+                label: 'OK',
+                onPressed: () => material.Navigator.of(context).pop(),
+              ),
             ),
           ],
         ),
