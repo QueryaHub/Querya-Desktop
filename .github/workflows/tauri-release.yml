@@ -321,11 +321,16 @@ jobs:
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
+          # Compare in bash, not inside the jq program: TAG interpolated into
+          # a jq string literal is an escaping footgun (quotes/backslashes).
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"${TAG}\" and (.draft or (.assets | length) == 0)) | .id" |
-          while read -r id; do
+              --jq '.[] | [.id, .tag_name, .draft, (.assets | length)] | @tsv' |
+          while IFS=$'\t' read -r id tag draft nassets; do
+            [[ "$tag" = "$TAG" ]] || continue
+            [[ "$draft" = "true" || "$nassets" = "0" ]] || continue
             echo "deleting stale release ${id} for tag ${TAG}"
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" > /dev/null
+            # Tolerate 404: a concurrent editor may have removed it already.
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" > /dev/null || true
           done
 
       - name: Release notes
