@@ -31,7 +31,7 @@ import {
   withThemeFade,
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
-import { bindGlassMotionBridge } from "./ui/glass/glassBridge";
+import { bindGlassMotionBridge, glassLensSupported } from "./ui/glass/glassBridge";
 import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
@@ -287,6 +287,17 @@ const motion = provideQueryaMotion();
 // #2612 wave 1: the app-level glass bridge — the package's frost sink
 // follows the motion level (Reduced/Off → frost 0, glass.css lesson).
 bindGlassMotionBridge(motion.level);
+
+// #2667: the lens's WebGL2 context + shader programs compile lazily on
+// the first draw — the one-time cost (~50 ms of the 63.5 ms worst connect
+// frame, measured by probe/diagnose-2667.mjs) used to ride the first
+// glass surface's mount frame. Warm it in boot idle so the first surface
+// pays its draw only (same idle idiom as the objectTree relations sweep).
+const idle: (cb: () => void) => void =
+  typeof requestIdleCallback === "function"
+    ? (cb) => requestIdleCallback(cb)
+    : (cb) => setTimeout(cb, 0);
+idle(() => void glassLensSupported());
 
 const showEmpty = computed(() => surface.value === "empty");
 const showHome = computed(() => surface.value === "connectionHome");
