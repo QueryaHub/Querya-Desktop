@@ -728,6 +728,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -1506,6 +1507,7 @@ onUnmounted(() => {
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>

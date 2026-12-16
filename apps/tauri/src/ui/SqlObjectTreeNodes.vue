@@ -359,6 +359,8 @@ function settleKids(html: HTMLElement, done: () => void) {
         leaf: isLeafKind(node.kind),
         selected: isSelected(node, connectionId, selectedObject),
       }"
+      :data-tip="node.name.length >= 28 ? node.name : undefined"
+      data-tip-pos="bottom-start"
     >
       <button
         v-if="node.expandable"
@@ -381,7 +383,7 @@ function settleKids(html: HTMLElement, done: () => void) {
         <QueryaIcon class="glyph" :name="glyphName(node)" :size="glyphSize(node)" />
         <!-- Tooltip when the label is long enough to truncate
              (querya_connection_tree_row.dart:30,40 — _tooltipMinLength 28). -->
-        <span class="name" :title="node.name.length >= 28 ? node.name : undefined">{{ node.name }}</span>
+        <span class="name">{{ node.name }}</span>
         <!-- #2624 — the driver's metadata badge (key type, doc count,
              key count): data on the node, never a per-driver row fork. -->
         <span v-if="node.badge" class="badge">{{ node.badge }}</span>
@@ -461,6 +463,14 @@ function settleKids(html: HTMLElement, done: () => void) {
 
 .node {
   list-style: none;
+}
+
+/* #2632: rows carrying the house tooltip shed paint containment
+   (#2293 H11) — the bubble hangs below the 28px row and must not be
+   clipped; layout containment (the half that matters for row hover
+   repaints) stays. */
+.node-row[data-tip] {
+  contain: layout;
 }
 
 .node-row {

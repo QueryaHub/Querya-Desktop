@@ -89,7 +89,8 @@ const updateChip = computed(() => {
         data-testid="status-sidebar-toggle"
         :aria-pressed="shell.sidebarOpen"
         :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
-        :title="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
+        :data-tip="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
+        data-tip-pos="top"
         @click="shell.toggleSidebar()"
       >
         <QueryaIcon name="sidebar" :size="14" />
@@ -114,7 +115,8 @@ const updateChip = computed(() => {
         <span
           v-if="isReadOnly"
           class="ro-badge"
-          title="Read-only connection mode active"
+          data-tip="Read-only connection mode active"
+          data-tip-pos="top"
         >
           <QueryaIcon name="lock" :size="12" />
           <span>Read-only</span>
@@ -154,7 +156,8 @@ const updateChip = computed(() => {
         type="button"
         class="update-chip"
         data-testid="status-update-chip"
-        :title="`${updateChip} — open About`"
+        :data-tip="`${updateChip} — open About`"
+        data-tip-pos="top-end"
         @click="emit('openAbout')"
       >
         <QueryaIcon name="refresh" :size="12" />
@@ -164,7 +167,8 @@ const updateChip = computed(() => {
         type="button"
         class="icon-btn"
         data-testid="status-preferences"
-        title="Preferences (Ctrl+,)"
+        data-tip="Preferences (Ctrl+,)"
+        data-tip-pos="top-end"
         aria-label="Preferences"
         @click="emit('openPreferences')"
       >

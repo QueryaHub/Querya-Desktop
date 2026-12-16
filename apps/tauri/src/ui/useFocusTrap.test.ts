@@ -65,6 +65,26 @@ describe("useFocusTrap (#2543)", () => {
     expect(anyTrapOpen()).toBe(false);
   });
 
+  it("restores focus to the opener on close (return-focus)", async () => {
+    // #2632: the trap half of the esc/return-focus contract — Escape lives
+    // in each dialog, but the focus restore belongs to the trap.
+    const opener = document.createElement("button");
+    opener.className = "opener";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    wrapper = mount(Harness, { props: { open: false }, attachTo: document.body });
+    await wrapper.setProps({ open: true });
+    await nextTick(); // the trap focuses its first item
+    expect(
+      (document.activeElement as HTMLElement | null)?.closest(".overlay"),
+    ).not.toBeNull();
+
+    await wrapper.setProps({ open: false });
+    await nextTick();
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("Ctrl+Tab passes through — a plain Tab still traps", async () => {
     wrapper = mount(Harness, { props: { open: true }, attachTo: document.body });
     await nextTick(); // the trap focuses its first item

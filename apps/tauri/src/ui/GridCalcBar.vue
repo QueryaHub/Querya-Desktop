@@ -101,6 +101,13 @@ async function copy(text: string) {
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
+  /* The global thin scrollbar (#2632) styles ::-webkit-scrollbar
+     too — without this the row grows a 10px webkit gutter. */
+}
+
+.badges::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .badge,

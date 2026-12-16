@@ -108,6 +108,7 @@ const KIND_LABEL: Record<CellKind, string> = {
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -164,6 +165,7 @@ const KIND_LABEL: Record<CellKind, string> = {
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>
