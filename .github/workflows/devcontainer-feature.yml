@@ -27,6 +27,10 @@ jobs:
   test:
     name: Test querya-ext-tester Feature (${{ matrix.base }})
     runs-on: ubuntu-latest
+    # The whole matrix job used to take ~1 minute; a hung container start
+    # (CLI 0.80.0 on Docker v29) sat in the default 360-minute timeout
+    # instead. Fail fast rather than burn 6 hours on a silent hang.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -38,8 +42,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # 0.80.2 fixes the feature-test hang on the runners' Docker v29
+      # ("container start event dropped deprecated fields") — 0.80.0 sat
+      # silently after "Container started" for the 6-hour job timeout on
+      # dev and main (runs 49593283072 / 49905178837). 0.80.3 adds the
+      # syntax-injection skip for newer engines.
       - name: Install the Dev Containers CLI
-        run: npm install -g @devcontainers/cli@0.80.0
+        run: npm install -g @devcontainers/cli@0.80.3
       - name: Pre-pull the Dockerfile frontend image
         run: |
           set -euo pipefail
