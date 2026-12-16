@@ -9,6 +9,7 @@
 //! measurement run.
 import { createBackend, type Backend } from "../src/e2e/harness";
 import fixtures from "./fixtures.json";
+import { enc } from "./encSegment";
 
 type FixtureNode = {
   id: string;
@@ -43,9 +44,6 @@ type Profile = {
   connection_string?: string | null;
   ssl_mode?: string | null;
 };
-
-/** Rust enc_segment (object_tree.rs): '%' → %25, ':' → %3A. */
-const enc = (s: string) => s.replaceAll("%", "%25").replaceAll(":", "%3A");
 
 const trees = fixtures.trees as unknown as Record<string, FixtureTree>;
 const profiles = fixtures.profiles as unknown as Profile[];

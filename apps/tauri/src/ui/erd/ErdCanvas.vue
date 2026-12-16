@@ -263,6 +263,15 @@ function rebuild(saved: Record<string, ErdPoint> | null) {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let restoring = false;
 
+/** #2704 M3/m15: a pending save fires against the CURRENT editor + nodes,
+ * so cancel it when the scope switches (watch below) or the canvas unmounts. */
+function cancelSave() {
+  if (saveTimer != null) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
+
 function currentSnapshot(): ErdSavedLayoutDoc {
   syncNotesFromNodes();
   const vp = getViewport();
@@ -342,6 +351,9 @@ watch(
       return;
     }
     const gen = ++loadGen;
+    // #2704 M3: the debounced save from the PREVIOUS scope must not fire
+    // against the new editor mid-switch.
+    cancelSave();
     // The stored document, pruned to the catalog that just loaded: a broken
     // saved layout must not keep the diagram away.
     let restored: ErdSavedLayoutDoc | null = null;
@@ -525,7 +537,10 @@ function onKey(e: KeyboardEvent) {
   }
 }
 onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey);
+  cancelSave(); // #2704 m15: the timer must not fire after the unmount
+});
 
 // ---- Group frame handlers (the title's gestures) ------------------------------------
 
@@ -1088,6 +1103,15 @@ const actions = createErdActions({
   getFrameGroups: () => editor.allGroups(props.schema),
   getNotes: () => editor.notes,
   getHeaderColors: () => Object.fromEntries(editor.headerColors),
+  // #2704 M2: the SVG writer draws what the canvas draws.
+  visibleSchema: () =>
+    props.schema == null
+      ? null
+      : visibleOf(props.schema, {
+          hidden: editor.hidden,
+          collapsed: editor.collapsed,
+          detail: editor.detail,
+        }),
   captureCanvas: async () => {
     const el = flowHost.value;
     if (el == null) return null;

@@ -5,7 +5,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick } from "vue";
+import { defineComponent, h, nextTick, ref, type Ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import type { ErdSchema } from "../../api/connection";
 import { provideQueryaMotion } from "../../motion";
@@ -111,6 +111,17 @@ function host(schema: ErdSchema | null, layoutKey: typeof KEY | null) {
     setup() {
       provideQueryaMotion("off");
       return () => h(ErdCanvas, { schema, layoutKey });
+    },
+  });
+}
+
+/** #2704 M3: the schema behind a reactive ref — flipping the ref re-renders
+ * the host (the setProps route types against a host that declares no props). */
+function hostRef(schema: Ref<ErdSchema | null>, layoutKey: typeof KEY | null) {
+  return defineComponent({
+    setup() {
+      provideQueryaMotion("off");
+      return () => h(ErdCanvas, { schema: schema.value, layoutKey });
     },
   });
 }
@@ -341,6 +352,37 @@ describe("search (#2093)", () => {
 });
 
 describe("persistence (#2093)", () => {
+  it("#2704 M3: a schema switch cancels the pending debounced save", async () => {
+    // A mutation arms the 600 ms timer; switching the schema within the
+    // window must NOT let it fire the old scope's snapshot against the
+    // new editor (the old layout would re-read as the user's).
+    const live = ref<ErdSchema | null>(fixture);
+    const wrapper = mount(hostRef(live, KEY));
+    await flushPromises();
+    await wrapper.get("[data-testid='erd-detail-keys']").trigger("click");
+    await flushPromises();
+    vi.mocked(invoke).mockClear(); // drop the detail change's write
+    // Re-arm the debounce, then switch the schema BEFORE it fires.
+    await wrapper.get("[data-testid='erd-detail-all']").trigger("click");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(300); // 300 of the 600 ms elapsed
+    vi.mocked(invoke).mockClear();
+    live.value = null;
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("#2704 m15: unmounting cancels the pending debounced save", async () => {
+    const wrapper = await canvas();
+    await wrapper.get("[data-testid='erd-detail-keys']").trigger("click");
+    await vi.advanceTimersByTimeAsync(300); // 300 of the 600 ms debounce
+    vi.mocked(invoke).mockClear(); // the pending save, not yet fired
+    wrapper.unmount();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(writes()).toHaveLength(0);
+  });
+
   it("a stored document loads: the active view's state applies", async () => {
     const doc = {
       v: 1,

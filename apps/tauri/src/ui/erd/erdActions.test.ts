@@ -98,6 +98,9 @@ function harness(overrides: Partial<ErdActionDeps> = {}) {
     getFrameGroups: () => [],
     getNotes: () => [],
     getHeaderColors: () => ({}),
+    // #2704 M2: the canvas hands the writer the drawn schema; tests use
+    // the full catalog unless they override it.
+    visibleSchema: () => fixture,
     ...overrides,
   };
   return { ...createErdActions(deps), relayout, refit, captureCanvas, deps };
@@ -169,6 +172,24 @@ describe("export flows (#2094)", () => {
     expect(svg.startsWith("<svg")).toBe(true);
     expect(svg).toContain(">users</text>");
     expect(svg).toContain('class="erd-edge"');
+  });
+
+  it("SVG exports the DRAWN schema, not the full catalog (#2704 M2)", async () => {
+    // names detail: every card is header-only on screen — the export must
+    // agree (no column rows, no edge for a hidden table).
+    const drawn: ErdSchema = {
+      tables: [
+        { name: "users", columns: [] },
+        { name: "orders", columns: [] },
+      ],
+      relations: [],
+    };
+    const h = harness({ visibleSchema: () => drawn });
+    await h.run("svg");
+    const svg = String(writeCalls()[0]![1].contents);
+    expect(svg).toContain(">users</text>");
+    expect(svg).not.toContain(">PK</text>");
+    expect(svg).not.toContain("erd-edge");
   });
 
   it("DBML carries the refs", async () => {
