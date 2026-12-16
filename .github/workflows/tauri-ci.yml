@@ -276,7 +276,7 @@ jobs:
                 echo "::warning::$src pull failed (attempt $i)" >&2
                 echo "$out" >&2
                 case "$out" in
-                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
                     echo "::notice::$src is permanently unavailable; next source" >&2
                     break ;;
                 esac
