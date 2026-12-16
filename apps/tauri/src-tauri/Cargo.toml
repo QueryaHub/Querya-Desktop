@@ -1,0 +1,17 @@
+# Minimal cargo package for main — ci.yml's test-extension-action builds
+# the hello-panel sidecar from here (`cargo build --release --bin
+# querya-ext-hello-panel`). On epic/tauri-migration this directory is the
+# full Tauri crate; on main only this one bin is needed.
+[package]
+name = "querya_ext_hello_panel_pkg"
+version = "0.1.0"
+description = "Hello-panel extension sidecar (CI dogfood build on main)"
+edition = "2021"
+
+[[bin]]
+name = "querya-ext-hello-panel"
+path = "src/bin/querya_ext_hello_panel.rs"
+
+[dependencies]
+# #2092 (epic parity): preserve_order keeps compound index key order.
+serde_json = { version = "1", features = ["preserve_order"] }

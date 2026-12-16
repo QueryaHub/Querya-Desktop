@@ -227,6 +227,61 @@ void main() {
     expect(tableParams, containsPair('tableName', 'orders'));
   });
 
+  group('credentials', () {
+    test('a password is injected before connect and is not in its payload',
+        () async {
+      writeExtension(manifest());
+      Map<String, dynamic>? injected;
+      Map<String, dynamic>? connectParams;
+      final handlers = _healthy()
+        ..['system.injectCredentials'] = (p) {
+          injected = p;
+          return {'ok': true};
+        }
+        ..['db.connect'] = (p) {
+          connectParams = p;
+          return {'serverVersion': '1'};
+        };
+      final (report, plugin) = await run(
+        handlers,
+        connection: const HarnessConnectionOptions(
+          params: {'host': 'db', 'username': 'u', 'password': 's3cret'},
+        ),
+      );
+      expect(report.isSuccess, isTrue, reason: report.toConsole());
+      expect(injected, {'connectionId': 1, 'password': 's3cret'});
+      expect(connectParams, containsPair('username', 'u'));
+      expect(connectParams, isNot(contains('password')));
+      expect(plugin!.calls.indexOf('system.injectCredentials'),
+          lessThan(plugin.calls.indexOf('db.connect')));
+      expect(check(report, 'system.injectCredentials').status,
+          HarnessCheckStatus.passed);
+    });
+
+    test('without a password nothing is injected', () async {
+      writeExtension(manifest());
+      final (report, plugin) = await run(
+        _healthy(),
+        connection: const HarnessConnectionOptions(params: {'host': 'db'}),
+      );
+      expect(report.isSuccess, isTrue, reason: report.toConsole());
+      expect(plugin!.calls, isNot(contains('system.injectCredentials')));
+      expect(report.checks.any((c) => c.name == 'system.injectCredentials'),
+          isFalse);
+    });
+
+    test('a plugin without injectCredentials only warns', () async {
+      writeExtension(manifest());
+      final (report, _) = await run(
+        _healthy(),
+        connection: const HarnessConnectionOptions(params: {'password': 'p'}),
+      );
+      expect(check(report, 'system.injectCredentials').status,
+          HarnessCheckStatus.warning);
+      expect(check(report, 'db.connect').status, HarnessCheckStatus.passed);
+    });
+  });
+
   test('methods newer than the target host are skipped', () async {
     writeExtension(manifest());
     final (report, plugin) = await run(
@@ -238,6 +293,45 @@ void main() {
     expect(check(report, 'db.getTableSchema').status,
         HarnessCheckStatus.skipped);
     expect(plugin!.calls, isNot(contains('db.getTableSchema')));
+  });
+
+  group('manifest only', () {
+    Future<HarnessReport> manifestOnly(String target) {
+      var launched = false;
+      final harness = QueryaExtensionHarness(
+        launcher: (request) async {
+          launched = true;
+          throw StateError('must not start the plugin');
+        },
+      );
+      return harness
+          .run(
+            extensionRoot: root.path,
+            targetVersion: target,
+            manifestOnly: true,
+          )
+          .whenComplete(() => expect(launched, isFalse));
+    }
+
+    test('checks the manifest and starts nothing', () async {
+      writeExtension(manifest(), entry: false); // no executable at all
+      final report = await manifestOnly('0.5.0');
+      expect(report.checks.map((c) => c.name), ['manifest']);
+      expect(report.isSuccess, isTrue, reason: report.toConsole());
+    });
+
+    test('still fails on a manifest the emulated host cannot read', () async {
+      writeExtension(manifest()..['manifestVersion'] = 2, entry: false);
+      final report = await manifestOnly('0.5.0');
+      expect(report.isSuccess, isFalse);
+      expect(check(report, 'manifest').message, contains('manifestVersion'));
+    });
+
+    test('a missing manifest.json is a failure', () async {
+      final report = await manifestOnly('0.5.0');
+      expect(report.isSuccess, isFalse);
+      expect(check(report, 'manifest').status, HarnessCheckStatus.failed);
+    });
   });
 
   test('a missing recommended method is only a warning', () async {
@@ -340,5 +434,70 @@ void main() {
       ),
       throwsArgumentError,
     );
+  });
+
+  group('RPC trace', () {
+    test('records every call with timing, sizes and a bounded view of the data',
+        () async {
+      writeExtension(manifest());
+      final handlers = _healthy()
+        ..['db.query'] = (_) => {
+              'columns': ['id', 'note'],
+              'rows': [
+                for (var i = 0; i < 12; i++) [i, 'x' * 300],
+              ],
+            };
+
+      final (report, _) = await run(handlers);
+
+      final methods = [for (final c in report.rpc) c.method];
+      expect(methods, contains('system.handshake'));
+      expect(methods, contains('db.query'));
+      expect(report.rpc.every((c) => c.ok), isTrue);
+
+      final query = report.rpc.firstWhere((c) => c.method == 'db.query');
+      final rows = (query.response! as Map)['rows'] as List;
+      // 5 rows and a marker for the other 7; long strings are cut.
+      expect(rows, hasLength(6));
+      expect(rows.last, '… (+7 more)');
+      expect(((rows.first as List)[1] as String).length, lessThan(200));
+      expect(query.responseBytes, greaterThan(3000));
+    });
+
+    test('redacts secrets in the request params', () async {
+      writeExtension(manifest());
+
+      final (report, _) = await run(
+        _healthy(),
+        connection: const HarnessConnectionOptions(
+          params: {'host': 'db', 'password': 's3cret', 'ssh': {'passphrase': 'p'}},
+        ),
+      );
+
+      // The password travels in system.injectCredentials, not in db.connect.
+      final inject =
+          report.rpc.firstWhere((c) => c.method == 'system.injectCredentials');
+      expect((inject.request! as Map)['password'], '***');
+
+      final connect = report.rpc.firstWhere((c) => c.method == 'db.connect');
+      final request = connect.request! as Map;
+      expect(request, isNot(contains('password')));
+      expect((request['ssh'] as Map)['passphrase'], '***');
+      expect(request['host'], 'db');
+      expect(report.toTraceJson(), isNot(contains('s3cret')));
+    });
+
+    test('a failing call is recorded with its error', () async {
+      writeExtension(manifest());
+      final handlers = _healthy()
+        ..['db.query'] = (_) => throw _RpcError(-32000, 'table missing');
+
+      final (report, _) = await run(handlers);
+
+      final query = report.rpc.firstWhere((c) => c.method == 'db.query');
+      expect(query.ok, isFalse);
+      expect(query.error, contains('table missing'));
+      expect(report.toTraceJson(), contains('"success": false'));
+    });
   });
 }
