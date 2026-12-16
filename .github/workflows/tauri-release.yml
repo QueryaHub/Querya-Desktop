@@ -229,6 +229,17 @@ jobs:
           pattern: querya-tauri-*-packages
           merge-multiple: true
 
+      # upload-artifact@v4 keeps each bundler's subdirectory (appimage/, deb/,
+      # nsis/, msi/, dmg/, macos/); the release globs and the checksums below
+      # are flat, so collapse the files one level up (maxdepth 2 — the macOS
+      # .app directory stays intact).
+      - name: Flatten bundler subdirectories
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          find artifacts -mindepth 2 -maxdepth 2 -type f -exec mv -t artifacts -- {} +
+
       - name: Resolve the version
         id: ver
         shell: bash
