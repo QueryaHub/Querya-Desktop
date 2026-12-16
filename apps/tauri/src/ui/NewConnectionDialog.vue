@@ -1101,6 +1101,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <!-- Teleport outside #app zoom so backdrop-filter (bokeh) can sample the UI. -->
   <Teleport to="body">
   <div
@@ -1808,6 +1809,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
   </div>
   </Teleport>
+  </Transition>
 </template>
 
 <style scoped>

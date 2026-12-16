@@ -109,6 +109,7 @@ const radioOptions = [
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -259,6 +260,7 @@ const radioOptions = [
       </div>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>

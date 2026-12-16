@@ -1,0 +1,106 @@
+/**
+ * The house tooltip (#2632) — one style for title-bar, status-bar and tree
+ * where the native `title` attribute was retired: CSS-only, driven by the
+ * `data-tip` attribute, with a show delay and edge placements.
+ *
+ * Placement variants (attribute `data-tip-pos`):
+ *   (default)  below the host, centred   — top-edge hosts (title bar)
+ *   top        above the host, centred   — bottom-edge hosts (status bar)
+ *   right      beside the host           — inline rows with room to spare
+ *   bottom-start / top-start — the variants anchored to the host's inline
+ *   start edge instead of its centre (long tree labels must not overflow
+ *   the sidebar on their centred side).
+ *
+ * The delay is a token, not a literal: Off collapses it to 0ms below, and
+ * the fade rides --q-motion-fast so Reduced/Off flatten with the rest of
+ * the motion language (motion.css). Hiding is instant — the delay applies
+ * to the shown state only, so a pointer sweep never leaves a trail.
+ */
+
+:root {
+  --q-tip-delay: 400ms;
+  --q-tip-bg: color-mix(in srgb, var(--q-foreground) 92%, transparent);
+  --q-tip-fg: var(--q-background);
+  --q-tip-max-w: 320px;
+}
+
+:root[data-motion="off"] {
+  --q-tip-delay: 0ms;
+}
+
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 3000;
+  padding: 3px 8px;
+  border-radius: var(--q-radius-control);
+  background: var(--q-tip-bg);
+  color: var(--q-tip-fg);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  max-width: var(--q-tip-max-w);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--q-shadow-sm);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--q-motion-fast) var(--q-motion-ease);
+  transition-delay: 0s;
+  /* Default placement: below, centred. */
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  opacity: 1;
+  transition-delay: var(--q-tip-delay);
+}
+
+/* Top edge — above the host, centred. */
+[data-tip-pos="top"]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* Right edge — beside the host, vertically centred. */
+[data-tip-pos="right"]::after {
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+}
+
+/* Start-aligned variants — anchored to the inline-start edge. */
+[data-tip-pos="bottom-start"]::after {
+  left: 0;
+  transform: none;
+}
+
+[data-tip-pos="top-start"]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  transform: none;
+}
+/* End-aligned variants — anchored to the inline-END edge: controls near
+   the window's right edge (status bar, caption buttons) must not let the
+   bubble overflow the viewport. */
+[data-tip-pos="top-end"]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+[data-tip-pos="bottom-end"]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}

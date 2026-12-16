@@ -111,6 +111,7 @@ onUnmounted(unsubTheme);
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -160,6 +161,7 @@ onUnmounted(unsubTheme);
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>

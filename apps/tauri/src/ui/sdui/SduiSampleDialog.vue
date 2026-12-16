@@ -44,6 +44,7 @@ watch(
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -67,6 +68,7 @@ watch(
       </div>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>

@@ -130,6 +130,7 @@ watch(
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open && plan"
     ref="overlayRef"
@@ -227,6 +228,7 @@ watch(
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>

@@ -971,6 +971,13 @@ watch(showCli, (open) => {
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  /* The global thin scrollbar (#2632) styles ::-webkit-scrollbar
+     too — without this the row grows a 10px webkit gutter. */
+}
+
+.crumb-list::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .crumb-sep {

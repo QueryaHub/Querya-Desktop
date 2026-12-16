@@ -139,6 +139,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
+  <Transition name="q-overlay">
   <div
     v-if="open"
     ref="overlayRef"
@@ -242,6 +243,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </form>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>
