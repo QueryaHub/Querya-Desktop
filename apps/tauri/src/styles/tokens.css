@@ -28,6 +28,10 @@
   --q-mac-traffic-inset: 72px;
   --q-statusbar-h: 26px;
   --q-split-handle: 6px;
+  /* #2655: the fixed toast scale — one width for every toast/stack card
+     (ConnectionErrorStack); messages wrap inside instead of the card
+     content-sizing per instance. */
+  --q-toast-w: 320px;
   /* Sidebar widths are owned by stores/shell.ts (SIDEBAR_*); this is the
    * CSS floor ConnectionsPanel clamps to (#2058). */
   --q-sidebar-min: 180px;

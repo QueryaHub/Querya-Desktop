@@ -52,6 +52,7 @@ import StatusBar from "./ui/StatusBar.vue";
 import WorkspaceEmptyHero from "./ui/WorkspaceEmptyHero.vue";
 import QueryaDivider from "./ui/QueryaDivider.vue";
 import ConnectionHome from "./ui/ConnectionHome.vue";
+import ConnectionErrorStack from "./ui/ConnectionErrorStack.vue";
 // #2290 H3/B4: the ten dialogs render on action, not on boot — async
 // them out of the entry chunk (the defineAsyncComponent pattern already
 // used by TableObjectView/ConnectionHome). Type-only imports stay: they
@@ -1109,6 +1110,9 @@ onUnmounted(() => {
       @pick="onPickConnection"
       @close="pickerOpen = false"
     />
+    <!-- #2655: the deduped connection-error stack — one anchored surface
+         for failed connects (bottom-right), cap + «+N» fold inside. -->
+    <ConnectionErrorStack />
     <!-- #2379: the flutter toast equivalent — command-result feedback. -->
     <div
       v-if="toasts.length"
@@ -1240,6 +1244,9 @@ onUnmounted(() => {
 }
 
 .toast {
+  /* #2655: the fixed toast scale — the one token width every popup card
+     rides; long messages wrap inside instead of resizing per instance. */
+  width: var(--q-toast-w, 320px);
   max-width: min(480px, 90vw);
   padding: 10px 14px;
   border-radius: 8px;
