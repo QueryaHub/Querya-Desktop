@@ -280,7 +280,15 @@ jobs:
       # the whole body skips and the job stays green.
       - name: Gate — does the Tauri tree exist?
         id: tauri_tree
-        run: echo "present=$([ -f apps/tauri/src-tauri/Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ -f apps/tauri/src-tauri/Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            # Make the no-op visible: a green dogfood job whose body
+            # skipped must not read as a passing suite in the logs.
+            echo "::notice::apps/tauri/src-tauri/Cargo.toml absent — the dogfood body is skipped on this branch (no Tauri tree yet)."
+          fi
 
       # The sidecar is a bin of the src-tauri package, so cargo builds the
       # whole Tauri dep graph — glib-sys and friends need the same system
