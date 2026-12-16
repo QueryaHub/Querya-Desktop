@@ -98,6 +98,9 @@ jobs:
           # 49897785877). The retry loop stays as cheap insurance. BOTH
           # containers share the image — one pull covers mysql-live and
           # mysql-plain.
+          # The permanent/transient pull classification lives in ONE place
+          # (the four-way duplicated list had already drifted — review).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
           # Pull the GHCR mirror; when it is missing (image-not-found is
           # not transient — 5 attempts cannot fix a 404) or the pull flakes,
           # fall back to docker.io with the same backoff. MIRROR_IMAGE is
@@ -115,14 +118,10 @@ jobs:
               if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
               echo "::warning::$src pull failed (attempt $i)"
               echo "$out"
-              case "$out" in
-                # Permanent failure strings ONLY — a transient 429/401 token
-                # blip ("failed to fetch oauth token") must keep retrying.
-                *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
-                  echo "::notice::$src is permanently unavailable; next source"
-                  break
-                  ;;
-              esac
+              if pull_is_permanent "$out"; then
+                echo "::notice::$src is permanently unavailable; next source"
+                break
+              fi
               if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
             done
             if [ -n "$pulled" ]; then break; fi
@@ -272,29 +271,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # apps/ (the Tauri tree with the hello-panel sidecar) lives on dev/epic
-      # only — main has none, so the job died deterministically on
-      # `cd apps/tauri/src-tauri` there (run 49899627560). hashFiles is not
-      # available in a job-level if ("Unrecognized function"), so the gate
-      # is a step and every step below checks its output: without the tree
-      # the whole body skips and the job stays green.
-      - name: Gate — does the Tauri tree exist?
-        id: tauri_tree
-        run: |
-          if [ -f apps/tauri/src-tauri/Cargo.toml ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            # Make the no-op visible: a green dogfood job whose body
-            # skipped must not read as a passing suite in the logs.
-            echo "::notice::apps/tauri/src-tauri/Cargo.toml absent — the dogfood body is skipped on this branch (no Tauri tree yet)."
-          fi
-
       # The sidecar is a bin of the src-tauri package, so cargo builds the
       # whole Tauri dep graph — glib-sys and friends need the same system
       # libs tauri-ci installs (the first dogfood run died on glib-sys).
       - name: Install Linux dependencies (Tauri graph)
-        if: steps.tauri_tree.outputs.present == 'true'
         # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
         timeout-minutes: 15
         run: |
@@ -314,17 +294,14 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.tauri_tree.outputs.present == 'true'
 
       # The repo's caching convention (tauri-ci parity): a cold build of
       # the sidecar must not gate the required check (#2307 review).
       - uses: Swatinem/rust-cache@v2
-        if: steps.tauri_tree.outputs.present == 'true'
         with:
           workspaces: apps/tauri/src-tauri -> target
 
       - name: Setup Flutter
-        if: steps.tauri_tree.outputs.present == 'true'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.7'
@@ -332,7 +309,6 @@ jobs:
           cache: true
 
       - name: Build the sample sidecar and the tester
-        if: steps.tauri_tree.outputs.present == 'true'
         id: version
         run: |
           set -euo pipefail
@@ -351,7 +327,6 @@ jobs:
           ./scripts/ci/build_ext_tester.sh build/ext-tester/querya-ext-tester
 
       - uses: ./.github/actions/test-extension
-        if: steps.tauri_tree.outputs.present == 'true'
         with:
           extension-dir: apps/tauri/extensions/hello-panel
           tester-bin: ${{ github.workspace }}/build/ext-tester/querya-ext-tester

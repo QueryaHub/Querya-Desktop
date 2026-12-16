@@ -49,6 +49,9 @@ jobs:
           # The copy step records what it pushed; the verify step consumes
           # the SAME list — the verifier can never check a tag the copier
           # did not just push.
+          # One shared permanent/transient classification for all the
+          # pull-backoff loops (review: the list had drifted once).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
           MIRROR_LIST="$RUNNER_TEMP/mirrored-images.txt"
           : > "$MIRROR_LIST"
           echo "list=$MIRROR_LIST" >> "$GITHUB_OUTPUT"
@@ -82,11 +85,10 @@ jobs:
                   return 0
                 fi
                 echo "$out"
-                case "$out" in
-                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
-                    echo "::notice::$src is permanently unavailable; next source"
-                    break ;;
-                esac
+                if pull_is_permanent "$out"; then
+                  echo "::notice::$src is permanently unavailable; next source"
+                  break
+                fi
                 if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
               done
             done
