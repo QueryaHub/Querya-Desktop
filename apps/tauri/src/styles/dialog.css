@@ -102,15 +102,20 @@
  * Reduced/Off flattening is the tokens' own job (motion.css): Reduced
  * collapses the spring to the standard curve and halves the durations, Off
  * zeroes them — no data-motion rule needed here.
+ *
+ * #2656: the scrim root fades its TINT (background-color), never its
+ * opacity — backdrop-filter stays fixed across enter/exit, so the bokeh
+ * blur (#1341: blur constant, tint fades) never ramps from 0 and the
+ * background reads frosted the whole time.
  */
 .q-overlay-enter-active,
 .q-overlay-leave-active {
-  transition: opacity var(--q-motion-fast) var(--q-motion-ease);
+  transition: background-color var(--q-motion-fast) var(--q-motion-ease);
 }
 
 .q-overlay-enter-from,
 .q-overlay-leave-to {
-  opacity: 0;
+  background-color: transparent;
 }
 
 .q-overlay-enter-active > * {
