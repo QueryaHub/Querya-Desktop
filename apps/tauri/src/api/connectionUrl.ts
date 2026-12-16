@@ -114,7 +114,7 @@ type StrictUri = {
   query: Map<string, string>;
 };
 
-const SCHEME_RE = /^([A-Za-z][A-Za-z0-9+.\-]*):\/\//;
+const SCHEME_RE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
 
 /** Decode a component, keeping the raw text when it is not valid UTF-8 %XX. */
 function decodeOnce(v: string): string {
@@ -304,7 +304,7 @@ function encodeOnce(v: string): string {
 }
 
 function percentEncodeUserInfo(input: string): string | null {
-  const m = /^([A-Za-z][A-Za-z0-9+.\-]*:\/\/)([\s\S]*)$/.exec(input);
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([\s\S]*)$/.exec(input);
   if (!m) return null;
   const rest = m[2];
   const at = rest.lastIndexOf("@");
@@ -453,13 +453,12 @@ export function parseConnectionUrlInput(input: string): ParseResult {
     const recovered = percentEncodeUserInfo(url);
     if (recovered) {
       uri = parseStrict(recovered);
-      url = recovered;
     }
   }
 
   // `sqlite:foo.db` carries no `//` — the scheme regex owns it, Dart's
   // Uri parses the same string.
-  const bareScheme = /^([A-Za-z][A-Za-z0-9+.\-]*):/.exec(trimmed)?.[1];
+  const bareScheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(trimmed)?.[1];
   const scheme = uri?.scheme ?? bareScheme?.toLowerCase() ?? "";
   if (!scheme) {
     return {

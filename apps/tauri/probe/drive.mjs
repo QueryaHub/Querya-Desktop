@@ -57,7 +57,7 @@ async function phase(label, action, recordMs = 3000, { gc = false } = {}) {
   const t0 = Date.now();
   await action();
   await sleep(recordMs);
-  const idx1 = await page.evaluate(() => window.__probe.frameCount());
+  const _idx1 = await page.evaluate(() => window.__probe.frameCount());
   const after = await metrics();
   const stats = await page.evaluate(
     (i) => window.__probe.frameStats(i),
@@ -356,12 +356,12 @@ for (const [w, h] of [
   await sleep(350);
   await openSpike();
   await page.evaluate(() => window.__probe.workload(true));
-  const cssIdx = await page.evaluate(() => window.__probe.frameCount());
+  const _cssIdx = await page.evaluate(() => window.__probe.frameCount());
   await phase(`glass CSS fallback @${tag}`, async () => {}, 4000);
   if (w === 1280) await shot("06-glass-css-1280");
   // (c) frost 0 — motion-flat state through the same sink
   await page.evaluate(() => window.__probe.setFrost(0));
-  const frostIdx = await page.evaluate(() => window.__probe.frameCount());
+  const _frostIdx = await page.evaluate(() => window.__probe.frameCount());
   await phase(`glass frost-0 @${tag}`, async () => {}, 4000);
   if (w === 1280) await shot("07-glass-frost0-1280");
   await page.evaluate(() => window.__probe.setFrost(0.35));

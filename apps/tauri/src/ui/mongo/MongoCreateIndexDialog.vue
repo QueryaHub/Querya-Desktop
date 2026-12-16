@@ -165,14 +165,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           :data-testid="`mongo-index-key-row-${index}`"
         >
           <input
+            :ref="index === 0 ? (el) => (firstInput = el as HTMLInputElement) : undefined"
             v-model="row.field"
             type="text"
             spellcheck="false"
             placeholder="Field name (e.g. email)"
             :data-testid="`mongo-index-field-${index}`"
-            :ref="index === 0 ? (el) => (firstInput = el as HTMLInputElement) : undefined"
           />
-          <select class="q-select" v-model="row.direction" :data-testid="`mongo-index-direction-${index}`">
+          <select v-model="row.direction" class="q-select" :data-testid="`mongo-index-direction-${index}`">
             <option value="1">1 (Asc)</option>
             <option value="-1">-1 (Desc)</option>
             <option value="text">text</option>

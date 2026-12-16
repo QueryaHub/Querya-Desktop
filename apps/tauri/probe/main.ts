@@ -59,18 +59,17 @@ type FrameStats = {
 
 const deltas: number[] = [];
 const longTasks: number[] = [];
-let recording = false;
+const recording = false;
 let lastTs = 0;
-let rafId = 0;
 let bootTs = 0;
 let workloadRaf = 0;
 
 function tick(ts: number) {
   if (lastTs !== 0) deltas.push(ts - lastTs);
   lastTs = ts;
-  if (recording || deltas.length < 100000) rafId = requestAnimationFrame(tick);
+  if (recording || deltas.length < 100000) requestAnimationFrame(tick);
 }
-rafId = requestAnimationFrame(tick);
+requestAnimationFrame(tick);
 
 try {
   new PerformanceObserver((list) => {

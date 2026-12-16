@@ -820,7 +820,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-update-channel">Release channel</label>
               <div class="field-control">
-                <select class="q-select" id="pref-update-channel" v-model="prefs.state.updateChannel">
+                <select id="pref-update-channel" v-model="prefs.state.updateChannel" class="q-select">
                   <option value="stable">Stable (Recommended)</option>
                   <option value="dev">Beta / Early Access</option>
                 </select>
@@ -838,7 +838,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-theme-mode">Theme mode</label>
               <div class="field-control">
-                <select class="q-select" id="pref-theme-mode" :value="themeMode" @change="onThemeChange">
+                <select id="pref-theme-mode" class="q-select" :value="themeMode" @change="onThemeChange">
                   <option value="system">System (match OS)</option>
                   <option value="dark">Dark</option>
                   <option value="light">Light</option>
@@ -923,7 +923,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-motion">Motion</label>
               <div class="field-control">
-                <select class="q-select" id="pref-motion" :value="motion.level.value" @change="onMotionChange">
+                <select id="pref-motion" class="q-select" :value="motion.level.value" @change="onMotionChange">
                   <option value="full">Full</option>
                   <option value="reduced">Reduced</option>
                   <option value="off">Off</option>
@@ -1107,7 +1107,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-editor-font-size">Editor font size</label>
               <div class="field-control">
-                <select class="q-select" id="pref-editor-font-size" v-model.number="prefs.state.editorFontSize">
+                <select id="pref-editor-font-size" v-model.number="prefs.state.editorFontSize" class="q-select">
                   <option :value="11">11 pt</option>
                   <option :value="12">12 pt</option>
                   <option :value="13">13 pt (Default)</option>
@@ -1120,7 +1120,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-pg-timeout">PostgreSQL timeout</label>
               <div class="field-control">
-                <select class="q-select" id="pref-pg-timeout" v-model="pgTimeout">
+                <select id="pref-pg-timeout" v-model="pgTimeout" class="q-select">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1137,7 +1137,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-mysql-timeout">MySQL timeout</label>
               <div class="field-control">
-                <select class="q-select" id="pref-mysql-timeout" v-model="mysqlTimeout">
+                <select id="pref-mysql-timeout" v-model="mysqlTimeout" class="q-select">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1155,7 +1155,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-sqlite-timeout">SQLite timeout</label>
               <div class="field-control">
-                <select class="q-select" id="pref-sqlite-timeout" v-model="sqliteTimeout">
+                <select id="pref-sqlite-timeout" v-model="sqliteTimeout" class="q-select">
                   <option
                     v-for="o in TIMEOUT_OPTS"
                     :key="o.label"
@@ -1173,7 +1173,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-history-limit">Query history limit</label>
               <div class="field-control">
-                <select class="q-select" id="pref-history-limit" v-model.number="prefs.state.historyMax">
+                <select id="pref-history-limit" v-model.number="prefs.state.historyMax" class="q-select">
                   <option v-for="n in HISTORY_OPTS" :key="n" :value="n">
                     {{ n }} entries
                   </option>
@@ -1202,7 +1202,7 @@ onUnmounted(() => {
             <div class="field-row">
               <label class="field-label" for="pref-max-rows">Max rows in results</label>
               <div class="field-control">
-                <select class="q-select" id="pref-max-rows" v-model.number="prefs.state.maxResultRows">
+                <select id="pref-max-rows" v-model.number="prefs.state.maxResultRows" class="q-select">
                   <option v-for="n in ROWS_OPTS" :key="n" :value="n">
                     {{ n }} rows
                   </option>

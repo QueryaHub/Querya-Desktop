@@ -41,7 +41,7 @@ interface PersistedSelection {
 }
 
 function readPersistedSelection(): PersistedSelection | null {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = localStorage.getItem(SELECTED_KEY);
   } catch {
