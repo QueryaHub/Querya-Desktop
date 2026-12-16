@@ -44,11 +44,11 @@ env QUERYA_PERF=1 \
   "$BIN" >"$LOG" 2>&1 &
 PID=$!
 
-# Wait for the window, then read its (logical) geometry.
-GEO=""
-for _ in $(seq 1 40); do
-  sleep 0.5
-  GEO=$(hyprctl clients -j 2>/dev/null | python3 -c "
+# Wait for the window, then read its (logical) geometry. The window springs
+# open (#2632 motion wave), so the map-time rect can lie — the shot block
+# re-reads it once the page has settled.
+read_geo() {
+  hyprctl clients -j 2>/dev/null | python3 -c "
 import json, sys
 try:
     cs = json.load(sys.stdin)
@@ -62,7 +62,12 @@ for c in cs:
         x, y = c['at']
         print(x, y, c['size'][0], c['size'][1])
         break
-" 2>/dev/null)
+" 2>/dev/null
+}
+GEO=""
+for _ in $(seq 1 40); do
+  sleep 0.5
+  GEO=$(read_geo)
   [ -n "$GEO" ] && break
 done
 if [ -z "$GEO" ]; then
@@ -92,9 +97,14 @@ fi
 [ "${SKIP_CLICKS:-0}" = "1" ] || sleep 2
 if [ -n "$SHOTS" ]; then
   mkdir -p "$SHOTS"
+  # Re-read: the map-time rect can catch the tiler mid-spring (#2632).
+  GEO=$(read_geo)
+  [ -n "$GEO" ] && read -r WX WY WW WH <<<"$GEO"
   # A margin around the window: the frame-chart overlay hugs the page's top
-  # edge and a zero-margin crop clips its stats line.
-  grim -g "$((WX * 4 / 3 - 12)),$((WY * 4 / 3 - 12)) $((WW * 4 / 3 + 24))x$((WH * 4 / 3 + 24))" \
+  # edge and a zero-margin crop clips its stats line. Geometry stays logical —
+  # grim under Hyprland applies the panel scale itself (the manual ×4/3 doubled
+  # the crop and dragged neighbouring windows into frame).
+  grim -g "$((WX - 8)),$((WY - 8)) $((WW + 16))x$((WH + 16))" \
     "$SHOTS/${SHOT_PREFIX}-${TAG}.png" 2>/dev/null \
     || grim "$SHOTS/${SHOT_PREFIX}-${TAG}.png" 2>/dev/null
 fi
