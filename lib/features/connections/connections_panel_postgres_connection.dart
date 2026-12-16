@@ -1,13 +1,16 @@
 part of 'package:querya_desktop/features/connections/connections_panel.dart';
 
-// ─── PostgreSQL connection tile with expandable database tree ────────────────
+// ─── PostgreSQL connection tile (#1505) ──────────────────────────────────────
+//
+// Thin wrapper: the tile shell (context menu, chevron, lazy databases
+// folder) lives in SqlConnectionTile.
 
-class _PostgresConnectionTile extends StatefulWidget {
+class _PostgresConnectionTile extends StatelessWidget {
   const _PostgresConnectionTile({
     required this.connection,
     this.isSelected = false,
     required this.icon,
-    this.iconAsset,
+    required this.iconAsset,
     required this.onRemove,
     required this.onEdit,
     this.moveItems = const [],
@@ -40,238 +43,42 @@ class _PostgresConnectionTile extends StatefulWidget {
   final ValueChanged<bool>? onExpandedChanged;
 
   @override
-  State<_PostgresConnectionTile> createState() =>
-      _PostgresConnectionTileState();
-}
-
-class _PostgresConnectionTileState extends State<_PostgresConnectionTile> {
-  bool get _expanded => widget.isExpanded;
-  bool _loading = false;
-  String? _error;
-  List<String> _databases = [];
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isExpanded) {
-      _loadDatabases();
-    }
-  }
-
-  @override
-  void didUpdateWidget(_PostgresConnectionTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isExpanded && !oldWidget.isExpanded) {
-      if (_databases.isEmpty && !_loading) {
-        _loadDatabases();
-      }
-    } else if (!widget.isExpanded && oldWidget.isExpanded) {
-      setState(() {
-        _databases = [];
-        _loading = false;
-        _error = null;
-      });
-    }
-  }
-
-  void _toggle() {
-    widget.onExpandedChanged?.call(!widget.isExpanded);
-  }
-
-  Future<void> _loadDatabases() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    PgLease? lease;
-    try {
-      final c = widget.connection;
-      lease = await PostgresService.instance.acquire(
-        c,
-        database: c.databaseName ?? 'postgres',
-        mode: PgSessionMode.readOnly,
-      );
-      final dbs = await lease.connection.listDatabases();
-
-      if (!mounted) return;
-      setState(() {
-        _databases = dbs;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    } finally {
-      lease?.release();
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
-    final iconWidget = widget.iconAsset != null
-        ? material.Image.asset(
-            widget.iconAsset!,
-            width: QueryaIconSizes.sidebarConnectionIcon,
-            height: QueryaIconSizes.sidebarConnectionIcon,
-            cacheWidth: (QueryaIconSizes.sidebarConnectionIcon * MediaQuery.devicePixelRatioOf(context)).toInt(),
-            cacheHeight: (QueryaIconSizes.sidebarConnectionIcon * MediaQuery.devicePixelRatioOf(context)).toInt(),
-            fit: material.BoxFit.contain,
-            errorBuilder: (_, __, ___) => material.Icon(
-              widget.icon,
-              size: QueryaIconSizes.sidebarConnectionIcon,
-              color: colors.primary,
-            ),
-          )
-        : material.Icon(widget.icon,
-            size: QueryaIconSizes.sidebarConnectionIcon,
-            color: colors.primary);
-
-    return QueryaContextMenu(
-      items: [
-        QueryaMenuItem(
-          leading: material.Icon(material.Icons.refresh_rounded,
-              size: 18, color: colors.mutedForeground),
-          onPressed: (_) {
-            _databases = [];
-            _loadDatabases();
-          },
-          child: const Text('Refresh databases'),
-        ),
-        QueryaMenuItem(
-          leading: material.Icon(material.Icons.edit_outlined,
-              size: 18, color: colors.mutedForeground),
-          onPressed: (_) => widget.onEdit(),
-          child: const Text('Edit connection…'),
-        ),
-        ...widget.moveItems,
-        QueryaMenuItem(
-          leading: material.Icon(material.Icons.delete_outline_rounded,
-              size: 18, color: colors.destructive),
-          onPressed: (_) => widget.onRemove(),
-          child: Text(
-            'Remove connection',
-            style: material.TextStyle(color: colors.destructive),
-          ),
-        ),
-      ],
-      child: material.Padding(
-        padding: const material.EdgeInsets.only(bottom: 2),
-        child: material.Column(
-          crossAxisAlignment: material.CrossAxisAlignment.start,
-          mainAxisSize: material.MainAxisSize.min,
-          children: [
-            material.Row(
-              children: [
-                material.MouseRegion(
-                  cursor: material.SystemMouseCursors.click,
-                  child: material.Semantics(
-                    button: true,
-                    expanded: _expanded,
-                    child: material.InkWell(
-                      onTap: _toggle,
-                      borderRadius: material.BorderRadius.circular(4),
-                      child: material.Padding(
-                        padding: const material.EdgeInsets.all(2),
-                        child: material.AnimatedRotation(
-                          turns: _expanded ? 0.25 : 0,
-                          duration:
-                              context.motionDuration(QueryaMotion.treeExpand),
-                          curve:
-                              context.motionCurve(QueryaMotion.treeExpandCurve),
-                          child: material.Icon(
-                            QueryaIcons.expandClosed,
-                            size: QueryaIconSizes.sidebarExpand,
-                            color: colors.mutedForeground,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                material.Expanded(
-                  child: _sidebarConnectionShell(
-                    context: context,
-                    isSelected: widget.isSelected,
-                    onTap: widget.onTap,
-                    child: material.Padding(
-                      padding: const material.EdgeInsets.symmetric(
-                          horizontal: 4, vertical: 6),
-                      child: material.Row(
-                        children: [
-                          iconWidget,
-                          const Gap(8),
-                          material.Expanded(
-                            child: material.Column(
-                              crossAxisAlignment:
-                                  material.CrossAxisAlignment.start,
-                              mainAxisSize: material.MainAxisSize.min,
-                              children: [
-                                material.Text(
-                                  widget.connection.name,
-                                  overflow: material.TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                  style: material.TextStyle(
-                                    fontSize: 13,
-                                    color: colors.foreground,
-                                  ),
-                                ),
-                                if (widget.connection.host != null)
-                                  material.Text(
-                                    '${widget.connection.host}:${widget.connection.port ?? ''}',
-                                    overflow: material.TextOverflow.ellipsis,
-                                    maxLines: 1,
-                                    style: material.TextStyle(
-                                      fontSize: 11,
-                                      color: colors.mutedForeground,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            QueryaAnimatedExpand(
-              expanded: _expanded,
-              estimatedChildCount: _databases.length,
-              child: material.Column(
-                mainAxisSize: material.MainAxisSize.min,
-                crossAxisAlignment: material.CrossAxisAlignment.stretch,
-                children: [
-                  if (_loading)
-                    const ConnectionTreeLoadingRow.connection(),
-                  if (_error != null)
-                    TreeLoadError(
-                      title: 'Could not load databases',
-                      message: _error!,
-                      padding: QueryaTreeTokens.errorPaddingConnection,
-                      onRetry: _loadDatabases,
-                    ),
-                  if (_databases.isNotEmpty)
-                    _PgDatabasesNode(
-                      connection: widget.connection,
-                      databases: _databases,
-                      onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                      onPostgresOpenSqlWorkspace:
-                          widget.onPostgresOpenSqlWorkspace,
-                      onRefreshDatabases: () {
-                        setState(() => _databases = []);
-                        _loadDatabases();
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
+    return SqlConnectionTile(
+      connection: connection,
+      isSelected: isSelected,
+      icon: icon,
+      iconAsset: iconAsset,
+      onRemove: onRemove,
+      onEdit: onEdit,
+      moveItems: moveItems,
+      onTap: onTap,
+      isExpanded: isExpanded,
+      onExpandedChanged: onExpandedChanged,
+      loadDatabases: () async {
+        PgLease? lease;
+        try {
+          lease = await PostgresService.instance.acquire(
+            connection,
+            database: connection.databaseName ?? 'postgres',
+            mode: PgSessionMode.readOnly,
+          );
+          return await lease.connection.listDatabases();
+        } finally {
+          lease?.release();
+        }
+      },
+      buildDatabases: (conn, databases, refresh) => SchemaTreeDatabasesFolder(
+        connection: conn,
+        databases: databases,
+        onRefreshDatabases: refresh,
+        onOpenSql: onPostgresOpenSqlWorkspace,
+        itemBuilder: (db) => _PgDatabaseNode(
+          key: material.ValueKey('pg-db-${conn.id ?? 0}-$db'),
+          connection: conn,
+          databaseName: db,
+          onPostgresObjectSelected: onPostgresObjectSelected,
+          onPostgresOpenSqlWorkspace: onPostgresOpenSqlWorkspace,
         ),
       ),
     );
