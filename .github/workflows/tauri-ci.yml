@@ -145,33 +145,76 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The Vue frontend workspace (package.json + pnpm-lock.yaml) lives on
+      # dev/epic only — main's apps/ mirror carries just the extensions and
+      # the sidecar crate, so setup-node dies on the unresolvable
+      # cache-dependency-path (run 49902823640). hashFiles is not available
+      # in a job-level if ("Unrecognized function"), so the gate is a step
+      # and every step below checks its output (same pattern as ci.yml's
+      # dogfood gate): without the workspace the whole body skips.
+      # Three-state (#2727, ci.yml parity): tree absent → false (green
+      # skip); marker present → true; tree present but the marker missing
+      # (partial sync) → partial — the body still skips, and the
+      # enforcement step below fails the job so the gap cannot stay green.
+      - name: Gate — does the frontend workspace exist?
+        id: tauri_tree
+        # Pinned to the workspace root: the workflow default would resolve
+        # this against apps/tauri (the previous fail-open bug, run 49909595070).
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ ! -d apps/tauri ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri tree absent — the frontend body is skipped on this branch (no Tauri tree yet)."
+          elif [ -f apps/tauri/pnpm-lock.yaml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=partial" >> "$GITHUB_OUTPUT"
+            echo "::warning::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing — the body is skipped and the enforcement step fails; restore the workspace."
+          fi
+
       - uses: pnpm/action-setup@v4
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           version: 10
 
       - uses: actions/setup-node@v4
+        if: steps.tauri_tree.outputs.present == 'true'
         with:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: apps/tauri/pnpm-lock.yaml
 
       - name: Install dependencies
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm typecheck
 
       - name: Lint (#2664)
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm lint
 
       - name: Unit / slice / UI e2e smoke (vitest)
         # The UI e2e suite (#2111) lives under src/e2e/ — it mounts the real
         # App.vue over the harness's fake Tauri backend, so `pnpm test` owns
         # it like every other frontend gate.
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm test
 
       - name: Production build
+        if: steps.tauri_tree.outputs.present == 'true'
         run: pnpm build
+
+      # Enforcement (#2727 F1): a partial tree must not read as a passing
+      # suite — the two-state gate skipped the whole body green while
+      # nothing was checked. Same shape as ci.yml's Run Tests aggregator.
+      - name: Enforcement — partial frontend tree fails the job
+        if: steps.tauri_tree.outputs.present == 'partial'
+        run: |
+          echo "::error::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing (partial sync) — the frontend body skipped and nothing was checked; restore apps/tauri/pnpm-lock.yaml (and the Vue workspace) or the tree."
+          exit 1
 
   rust:
     name: Rust (check + test)
@@ -342,6 +385,28 @@ jobs:
         working-directory: apps/tauri/src-tauri
         run: cargo build --locked --bins
 
+      # Marker gate (#2727 F2): the drift check below compares the tracked
+      # ELF against the fresh sidecar build — on branches whose mirror
+      # carries neither (or a partial sync) it would die on the missing
+      # file or diff against a stale one. Same three-state shape as the
+      # other gates: tree absent → false; both binaries present → true;
+      # otherwise partial → the check skips and the enforcement step
+      # below fails the job instead of hiding the gap. Runs AFTER the
+      # sidecar build so the fresh binary is on disk to probe.
+      - name: Gate — does the tracked hello-panel binary exist?
+        id: hello_panel
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ ! -d apps/tauri ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri tree absent — the hello-panel drift check is skipped on this branch."
+          elif [ -f apps/tauri/extensions/hello-panel/querya-ext-hello-panel ] && [ -f apps/tauri/src-tauri/target/debug/querya-ext-hello-panel ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=partial" >> "$GITHUB_OUTPUT"
+            echo "::warning::the tracked hello-panel ELF or the fresh sidecar build is missing — the drift check is skipped and the enforcement step fails; restore the mirror content or rebuild."
+          fi
+
       - name: Drift-check the tracked hello-panel binary
         # The registry's dev-catalog scan (extensions/registry.rs) trusts
         # the COMMITTED ELF in extensions/hello-panel/ as the sample
@@ -352,6 +417,7 @@ jobs:
         # variants) and diff the NDJSON. Behavioural, not byte-level —
         # rustc/profile differences pass; a changed descriptor, method or
         # id fails until the binary is rebuilt and committed.
+        if: steps.hello_panel.outputs.present == 'true'
         working-directory: apps/tauri
         run: |
           set -euo pipefail
@@ -382,6 +448,14 @@ jobs:
           run_pair broken-line-before --broken-line-before
           run_pair panel-error --panel-error
 
+      # Enforcement (#2727 F2): fails here, before the cargo-test spend,
+      # so a partial hello-panel tree cannot read as a passing job.
+      - name: Enforcement — partial hello-panel tree fails the job
+        if: steps.hello_panel.outputs.present == 'partial'
+        run: |
+          echo "::error::apps/tauri exists but the hello-panel drift-check markers are missing (tracked ELF or fresh build) — the drift check skipped and nothing was compared; restore apps/tauri/extensions/hello-panel/querya-ext-hello-panel and the sidecar build, or rebuild and commit the ELF (cargo build --release --bin querya-ext-hello-panel → cp into extensions/hello-panel/)."
+          exit 1
+
       - name: cargo test
         working-directory: apps/tauri/src-tauri
         run: cargo test --locked
@@ -397,6 +471,37 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # The cargo TEST step needs the full crate's lib target plus the
+      # tests/ integration harnesses — main's apps/ mirror carries only the
+      # bin-only sidecar crate, so `cargo test --lib --test ...` dies on
+      # "no library targets found" (run 49902823640). hashFiles is not
+      # available in a job-level if ("Unrecognized function"), so the gate
+      # is a step (same pattern as ci.yml's dogfood gate): toolchain,
+      # cache, clippy and the sidecar build are bin-only-safe and run on
+      # the mirror too; only the lib/test step is gated.
+      # Three-state (#2727, ci.yml parity): tree absent → false (green
+      # skip); lib.rs present → true; tree present but lib.rs missing
+      # (partial sync) → partial — the body still skips, and the
+      # enforcement step below fails the job so the gap cannot stay green.
+      - name: Gate — does the full Tauri crate exist?
+        id: tauri_tree
+        # The windows runner defaults to pwsh — `[ -f ]` is a ParserError
+        # there (run 49907647273); git-bash ships on the runner. Pinned to
+        # the workspace root so the path does not depend on the workflow's
+        # run.working-directory default.
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ ! -d apps/tauri ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri tree absent — the windows lib/test step is skipped on this branch."
+          elif [ -f apps/tauri/src-tauri/src/lib.rs ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=partial" >> "$GITHUB_OUTPUT"
+            echo "::warning::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test step is skipped and the enforcement step fails; restore the full crate."
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -421,6 +526,7 @@ jobs:
       # No docker services on this job — the live-service tests skip
       # (the same escape hatches local runs without Docker use).
       - name: cargo test
+        if: steps.tauri_tree.outputs.present == 'true'
         working-directory: apps/tauri/src-tauri
         env:
           QUERYA_SKIP_CLICKHOUSE: "1"
@@ -432,6 +538,16 @@ jobs:
           QUERYA_SKIP_REDIS: "1"
           QUERYA_SKIP_SSH: "1"
         run: cargo test --locked --lib --test extension_host_rpc --test extension_hello_panel
+
+      # Enforcement (#2727 F1): a partial crate must not read as a passing
+      # suite — the two-state gate skipped the test body green while
+      # nothing was checked. Same shape as ci.yml's Run Tests aggregator.
+      - name: Enforcement — partial crate fails the job
+        if: steps.tauri_tree.outputs.present == 'partial'
+        shell: bash
+        run: |
+          echo "::error::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test body skipped and nothing was checked; restore apps/tauri/src-tauri/src/lib.rs (and the tests/ harnesses) or the tree."
+          exit 1
 
   package-linux:
     name: Linux packages (AppImage + deb)
