@@ -48,6 +48,9 @@ export default tseslint.config(
       "vue/html-self-closing": "off",
       "vue/html-closing-bracket-newline": "off",
       "vue/html-quotes": "off",
+      // #2664 checklist: every SFC style block is scoped today (77/77) —
+      // keep it that way. (vue/scoped-styles → enforce-style-attribute in v10.)
+      "vue/enforce-style-attribute": ["error", { allow: ["scoped"] }],
     },
   },
   {
