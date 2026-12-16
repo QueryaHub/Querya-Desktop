@@ -221,17 +221,29 @@ jobs:
         timeout-minutes: 45
         run: |
           set -euo pipefail
+          # A SHARED deadline bounds the TOTAL backoff against the step
+          # cap — per-source budgets (3 sources × 225s × 5 images) alone
+          # could outrun it. Assignment-first (never echo "x=$(resolve..)"):
+          # set -e must see resolve's exit status, or a failed image would
+          # write an empty output and fail open into `docker run ""`.
+          DEADLINE=$((SECONDS + 2100))
           resolve() {
             local name=$1 tag=$2 src out
             local short=${name##*/}
             local -a refs=("ghcr.io/queryahub/mirror-${short}:${tag}")
             if [[ "$name" == */* ]]; then
-              refs+=("docker.io/$name:$tag")   # namespaced: no gcr tier
+              # Namespaced: the gcr library mirror usually 404s these —
+              # the permanent fast-path costs one round-trip.
+              refs+=("docker.io/$name:$tag" "mirror.gcr.io/$name:$tag")
             else
               refs+=("docker.io/library/$name:$tag"
                     "mirror.gcr.io/library/$name:$tag")
             fi
             for src in "${refs[@]}"; do
+              if [ "$SECONDS" -ge "$DEADLINE" ]; then
+                echo "::error::resolve budget exhausted before $name:$tag" >&2
+                return 1
+              fi
               for i in 1 2 3 4 5; do
                 if out=$(docker pull "$src" 2>&1); then
                   echo "$src"
@@ -244,18 +256,21 @@ jobs:
                     echo "::notice::$src is permanently unavailable; next source" >&2
                     break ;;
                 esac
-                if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+                if [ "$i" -lt 5 ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
+                  sleep $((15 * 2 ** (i - 1)))
+                fi
               done
             done
             echo "::error::no source yielded $name:$tag" >&2
             return 1
           }
           {
-            echo "mysql=$(resolve mysql 8.0)"
-            echo "postgres=$(resolve postgres 16-alpine)"
-            echo "redis=$(resolve redis 7-alpine)"
-            echo "mongo=$(resolve mongo 7)"
-            echo "clickhouse=$(resolve clickhouse/clickhouse-server 24.8)"
+            mysql=$(resolve mysql 8.0);            echo "mysql=$mysql"
+            postgres=$(resolve postgres 16-alpine); echo "postgres=$postgres"
+            redis=$(resolve redis 7-alpine);       echo "redis=$redis"
+            mongo=$(resolve mongo 7);              echo "mongo=$mongo"
+            clickhouse=$(resolve clickhouse/clickhouse-server 24.8)
+            echo "clickhouse=$clickhouse"
           } >> "$GITHUB_OUTPUT"
 
       - name: Start MySQL for the live introspection tests
