@@ -102,9 +102,19 @@ async function openSwitcher(initialQuery?: string) {
   });
   current = wrapper;
   await wrapper.setProps({ open: true });
-  // The open watcher → ensureLoaded → loadCounts chains resolve here.
-  await flushPromises();
-  await flushPromises();
+  // The open watcher → ensureLoaded → loadCounts chains resolve here. A
+  // fixed flush count loses the race on a slow runner (the #2673 CI
+  // flake) — settle until the live tree AND its bridge count are in.
+  for (let i = 0; i < 12; i++) {
+    await flushPromises();
+    const rows = items(wrapper);
+    if (
+      rows.some((el) => el.text().includes("t12")) &&
+      rows.some((el) => el.findAll(".meta").some((m) => m.text().includes("42")))
+    ) {
+      break;
+    }
+  }
   return wrapper;
 }
 
