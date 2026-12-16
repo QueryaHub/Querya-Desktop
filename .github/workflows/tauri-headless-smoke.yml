@@ -42,16 +42,25 @@ jobs:
       # available in a job-level if ("Unrecognized function"), so the gate
       # is a step and every step below checks its output (same pattern as
       # ci.yml's dogfood gate): the mirror skips the whole body.
-      # Three-state (#2727, ci.yml parity): tree absent → false (green
-      # skip); markers present → true; tree present but a marker missing
-      # (partial sync) → partial — the body still skips, and the
-      # enforcement step below fails the job so the gap cannot stay green.
+      # Four-state (#2727 + main-mirror deviation): tree absent → false
+      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
+      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json) →
+      # mirror (green skip — main carries no full app by design, so the
+      # body skips by shape, not by base_ref: a schedule run has none);
+      # markers present → true; tree present but a marker missing (partial
+      # sync, e.g. package.json without its lock) → partial — the body
+      # still skips, and the enforcement step below fails the job so the
+      # gap cannot stay green. Epic behaviour unchanged: full → run,
+      # partial → fail.
       - name: Gate — does the full Tauri app exist?
         id: tauri_tree
         run: |
           if [ ! -d apps/tauri ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the headless smoke body is skipped on this branch."
+          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ]; then
+            echo "present=mirror" >> "$GITHUB_OUTPUT"
+            echo "::notice::apps/tauri is the fixtures-only mirror (#2720): extensions/hello-panel + fixtures/themes + the sidecar crate — no Vue workspace / tauri.conf.json to smoke, so the body is skipped by design on this branch."
           elif [ -f apps/tauri/pnpm-lock.yaml ] && [ -f apps/tauri/src-tauri/tauri.conf.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
