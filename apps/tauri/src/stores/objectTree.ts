@@ -459,6 +459,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   function drop(connId: string) {
     delete byConnection[connId];
+    // #2685 review: an in-flight loadRoots captured the DELETED state
+    // object — keeping its job in `inflight` would make the next
+    // ensureLoaded return the orphan and leave the fresh state unloaded.
+    inflight.delete(connId);
   }
 
   /** #2624 — re-shape every loaded redis db's key tree from the cached

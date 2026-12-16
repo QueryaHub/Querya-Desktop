@@ -1665,10 +1665,13 @@ export const useConnectionsStore = defineStore("connections", () => {
         status.setError(formatConnectionError(err));
       }
     }
+    // #2685: the single drop-site — same contract as disconnect()'s
+    // finally: the session died even when profilesDelete failed, so the
+    // cache must die with it (the row survives, the next ensureConnected
+    // re-opens and the tree re-fetches).
+    dropTreeCache(id);
     if (!deleted) return;
     remove(id);
-    // #2685: the single drop-site — same contract as disconnect()'s tail.
-    dropTreeCache(id);
     if (nav.selectedConnectionId === id) {
       const next = items.value[0] ?? null;
       if (next) nav.selectConnection(next.id);
