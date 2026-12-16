@@ -165,6 +165,7 @@ onUnmounted(() => {
         data-testid="sidebar-toggle"
         :aria-pressed="shell.sidebarOpen"
         :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
+        :data-tip="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
         @click="shell.toggleSidebar()"
       >
         <QueryaIcon name="sidebar" :size="16" />
@@ -206,6 +207,7 @@ onUnmounted(() => {
           type="button"
           class="caption minimize"
           aria-label="Minimize"
+          data-tip="Minimize"
           @click="onMinimize"
         >
           <svg class="glyph" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
@@ -216,6 +218,7 @@ onUnmounted(() => {
           type="button"
           class="caption maximize"
           :aria-label="maximized ? 'Restore' : 'Maximize'"
+          :data-tip="maximized ? 'Restore' : 'Maximize'"
           @click="onToggleMaximize"
         >
           <!-- Restore: overlapping squares (Win 10/11). Maximize: single square. -->
@@ -244,6 +247,8 @@ onUnmounted(() => {
           type="button"
           class="caption close"
           aria-label="Close"
+          data-tip="Close"
+          data-tip-pos="bottom-end"
           @click="onClose"
         >
           <svg

@@ -94,3 +94,43 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--q-muted-foreground);
 }
+
+/**
+ * Overlay enter/exit (#2632) — the shared q-overlay Transition: the scrim
+ * fades on the standard curve while the card pops in on the spring token
+ * (--q-motion-spring, #2626) and settles out on the standard ease. The
+ * Reduced/Off flattening is the tokens' own job (motion.css): Reduced
+ * collapses the spring to the standard curve and halves the durations, Off
+ * zeroes them — no data-motion rule needed here.
+ */
+.q-overlay-enter-active,
+.q-overlay-leave-active {
+  transition: opacity var(--q-motion-fast) var(--q-motion-ease);
+}
+
+.q-overlay-enter-from,
+.q-overlay-leave-to {
+  opacity: 0;
+}
+
+.q-overlay-enter-active > * {
+  transition:
+    transform var(--q-motion-standard) var(--q-motion-spring),
+    opacity var(--q-motion-standard) var(--q-motion-ease);
+}
+
+.q-overlay-enter-from > * {
+  opacity: 0;
+  transform: scale(0.96) translateY(6px);
+}
+
+.q-overlay-leave-active > * {
+  transition:
+    transform var(--q-motion-fast) var(--q-motion-ease),
+    opacity var(--q-motion-fast) var(--q-motion-ease);
+}
+
+.q-overlay-leave-to > * {
+  opacity: 0;
+  transform: scale(0.985);
+}
