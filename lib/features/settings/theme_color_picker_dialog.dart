@@ -23,19 +23,18 @@ Future<Color?> showThemeColorPickerDialog({
             onChanged: (value) => picked = value,
           ),
         ),
-        actions: [
-          QueryaButton.ghost(
+        footer: QueryaDialogActions(
+          cancel: QueryaButton.ghost(
             label: 'Cancel',
             onPressed: () => material.Navigator.pop(dialogContext),
             size: QueryaControlSize.lg,
           ),
-          QueryaButton.primary(
+          primary: QueryaButton.primary(
             label: 'Apply',
-            onPressed: () =>
-                material.Navigator.pop(dialogContext, picked),
+            onPressed: () => material.Navigator.pop(dialogContext, picked),
             size: QueryaControlSize.lg,
           ),
-        ],
+        ),
       );
     },
   );

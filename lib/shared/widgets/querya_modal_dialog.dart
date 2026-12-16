@@ -4,6 +4,7 @@ import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 import 'app_dialog.dart';
 import 'querya_button.dart';
+import 'querya_dialog_actions.dart';
 import 'querya_dialog_card.dart';
 
 /// Standard modal dialog shell with title, optional description, icon, content, and actions.
@@ -16,7 +17,7 @@ class QueryaModalDialog extends material.StatelessWidget {
     this.iconColor,
     this.iconBackgroundColor,
     this.content,
-    this.actions,
+    this.footer,
     this.constraints = const material.BoxConstraints(maxWidth: 480),
     this.onClose,
     this.showCloseButton = false,
@@ -40,8 +41,9 @@ class QueryaModalDialog extends material.StatelessWidget {
   /// Main dialog body content.
   final material.Widget? content;
 
-  /// Bottom action buttons (e.g. Cancel, Submit).
-  final List<material.Widget>? actions;
+  /// Bottom action footer. A [QueryaDialogActions]: Cancel / Close ghost,
+  /// at most one main action (primary / destructive).
+  final QueryaDialogActions? footer;
 
   /// Card sizing constraints. Defaults to max width of 480px.
   final material.BoxConstraints constraints;
@@ -59,10 +61,9 @@ class QueryaModalDialog extends material.StatelessWidget {
 
     material.Widget? leadingIcon = icon;
     if (leadingIcon != null) {
-      final effectiveIconColor =
-          iconColor ?? workbench?.accent ?? cs.primary;
-      final effectiveBgColor = iconBackgroundColor ??
-          effectiveIconColor.withValues(alpha: 0.14);
+      final effectiveIconColor = iconColor ?? workbench?.accent ?? cs.primary;
+      final effectiveBgColor =
+          iconBackgroundColor ?? effectiveIconColor.withValues(alpha: 0.14);
 
       leadingIcon = material.Container(
         padding: const material.EdgeInsets.all(8),
@@ -71,10 +72,7 @@ class QueryaModalDialog extends material.StatelessWidget {
           borderRadius: material.BorderRadius.circular(8),
         ),
         child: material.IconTheme(
-          data: material.IconThemeData(
-            color: effectiveIconColor,
-            size: 22,
-          ),
+          data: material.IconThemeData(color: effectiveIconColor, size: 22),
           child: leadingIcon,
         ),
       );
@@ -82,88 +80,79 @@ class QueryaModalDialog extends material.StatelessWidget {
 
     return QueryaDialogCard(
       constraints: constraints,
-      child: material.Padding(
-        padding: const material.EdgeInsets.all(20),
-        child: material.Column(
-          mainAxisSize: material.MainAxisSize.min,
-          crossAxisAlignment: material.CrossAxisAlignment.stretch,
-          children: [
-            // Header
-            material.Row(
-              crossAxisAlignment: material.CrossAxisAlignment.start,
+      child: material.Column(
+        mainAxisSize: material.MainAxisSize.min,
+        crossAxisAlignment: material.CrossAxisAlignment.stretch,
+        children: [
+          material.Padding(
+            padding: const material.EdgeInsets.all(20),
+            child: material.Column(
+              mainAxisSize: material.MainAxisSize.min,
+              crossAxisAlignment: material.CrossAxisAlignment.stretch,
               children: [
-                if (leadingIcon != null) ...[
-                  leadingIcon,
-                  const material.SizedBox(width: 14),
-                ],
-                material.Expanded(
-                  child: material.Column(
-                    crossAxisAlignment: material.CrossAxisAlignment.start,
-                    mainAxisSize: material.MainAxisSize.min,
-                    children: [
-                      material.DefaultTextStyle(
-                        style: material.TextStyle(
-                          fontSize: 16,
-                          fontWeight: material.FontWeight.w600,
-                          color: cs.foreground,
-                        ),
-                        child: title,
-                      ),
-                      if (description != null) ...[
-                        const material.SizedBox(height: 4),
-                        material.DefaultTextStyle(
-                          style: material.TextStyle(
-                            fontSize: 13,
-                            color: workbench?.mutedForeground ?? cs.mutedForeground,
-                          ),
-                          child: description!,
-                        ),
-                      ],
+                // Header
+                material.Row(
+                  crossAxisAlignment: material.CrossAxisAlignment.start,
+                  children: [
+                    if (leadingIcon != null) ...[
+                      leadingIcon,
+                      const material.SizedBox(width: 14),
                     ],
-                  ),
-                ),
-                if (showCloseButton || onClose != null)
-                  material.Padding(
-                    padding: const material.EdgeInsets.only(left: 8),
-                    child: QueryaButton.icon(
-                      icon: material.Icons.close_rounded,
-                      tooltip: 'Close',
-                      size: QueryaControlSize.sm,
-                      onPressed:
-                          onClose ?? () => material.Navigator.of(context).pop(),
+                    material.Expanded(
+                      child: material.Column(
+                        crossAxisAlignment: material.CrossAxisAlignment.start,
+                        mainAxisSize: material.MainAxisSize.min,
+                        children: [
+                          material.DefaultTextStyle(
+                            style: material.TextStyle(
+                              fontSize: 16,
+                              fontWeight: material.FontWeight.w600,
+                              color: cs.foreground,
+                            ),
+                            child: title,
+                          ),
+                          if (description != null) ...[
+                            const material.SizedBox(height: 4),
+                            material.DefaultTextStyle(
+                              style: material.TextStyle(
+                                fontSize: 13,
+                                color: workbench?.mutedForeground ??
+                                    cs.mutedForeground,
+                              ),
+                              child: description!,
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
-                  ),
+                    if (showCloseButton || onClose != null)
+                      material.Padding(
+                        padding: const material.EdgeInsets.only(left: 8),
+                        child: QueryaButton.icon(
+                          icon: material.Icons.close_rounded,
+                          tooltip: 'Close',
+                          size: QueryaControlSize.sm,
+                          onPressed: onClose ??
+                              () => material.Navigator.of(context).pop(),
+                        ),
+                      ),
+                  ],
+                ),
+
+                // Content
+                if (content != null) ...[
+                  const material.SizedBox(height: 16),
+                  constraints.hasBoundedHeight
+                      ? material.Flexible(child: content!)
+                      : content!,
+                ],
               ],
             ),
+          ),
 
-            // Content
-            if (content != null) ...[
-              const material.SizedBox(height: 16),
-              constraints.hasBoundedHeight
-                  ? material.Flexible(child: content!)
-                  : content!,
-            ],
-
-            // Actions
-            if (actions != null && actions!.isNotEmpty) ...[
-              const material.SizedBox(height: 20),
-              material.Align(
-                alignment: material.Alignment.centerRight,
-                // Buttons of the footer without an explicit size are `lg`.
-                child: QueryaControlScope(
-                  size: QueryaControlSize.lg,
-                  child: material.Wrap(
-                    alignment: material.WrapAlignment.end,
-                    crossAxisAlignment: material.WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: actions!,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+          // Footer (#1441): one QueryaDialogActions per dialog.
+          if (footer != null) footer!,
+        ],
       ),
     );
   }
@@ -238,28 +227,30 @@ class QueryaConfirmDialog extends material.StatelessWidget {
       description: material.Text(message),
       icon: material.Icon(effectiveIconData),
       iconColor: iconColor,
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: cancelLabel,
           size: QueryaControlSize.lg,
           onPressed:
               onCancel ?? () => material.Navigator.of(context).pop(false),
         ),
-        if (isDestructive)
-          QueryaButton.destructive(
-            label: confirmLabel,
-            size: QueryaControlSize.lg,
-            onPressed:
-                onConfirm ?? () => material.Navigator.of(context).pop(true),
-          )
-        else
-          QueryaButton.primary(
-            label: confirmLabel,
-            size: QueryaControlSize.lg,
-            onPressed:
-                onConfirm ?? () => material.Navigator.of(context).pop(true),
-          ),
-      ],
+        primary: isDestructive
+            ? null
+            : QueryaButton.primary(
+                label: confirmLabel,
+                size: QueryaControlSize.lg,
+                onPressed:
+                    onConfirm ?? () => material.Navigator.of(context).pop(true),
+              ),
+        destructive: isDestructive
+            ? QueryaButton.destructive(
+                label: confirmLabel,
+                size: QueryaControlSize.lg,
+                onPressed:
+                    onConfirm ?? () => material.Navigator.of(context).pop(true),
+              )
+            : null,
+      ),
     );
   }
 }

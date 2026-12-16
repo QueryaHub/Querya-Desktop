@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
 import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Opens the DML Preview and Confirmation dialog before executing staged changes.
 ///
@@ -62,7 +61,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
 
   @override
   material.Widget build(material.BuildContext context) {
-        final cs = context.colors;
+    final cs = context.colors;
     final wb = context.workbench;
     final isDark = context.colors.brightness == Brightness.dark;
     final sql = widget.plan.toTransactionSql();
@@ -75,7 +74,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
         maxHeight: 580,
       ),
       child: material.FocusTraversalGroup(
-          child: material.Padding(
+        child: material.Padding(
           padding: const material.EdgeInsets.all(18),
           child: material.Column(
             mainAxisSize: material.MainAxisSize.min,
@@ -246,9 +245,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                                 ? material.Icons.check_rounded
                                 : material.Icons.copy_rounded,
                             size: 13,
-                            color: _copied
-                                ? wb.success
-                                : cs.mutedForeground,
+                            color: _copied ? wb.success : cs.mutedForeground,
                           ),
                           const Gap(4),
                           Text(_copied ? 'Copied' : 'Copy SQL').xSmall(),
@@ -314,25 +311,17 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                   ],
                 ),
               ),
-              const Gap(16),
-
               // Actions
-              material.Row(
-                mainAxisAlignment: material.MainAxisAlignment.end,
-                children: [
-                  QueryaButton.ghost(
-                    label: 'Cancel',
-                    onPressed: () => material.Navigator.of(context).pop(false),
-                    size: QueryaControlSize.lg,
-                  ),
-                  const Gap(8),
-                  QueryaButton.primary(
-                    label: 'Apply Changes',
-                    icon: material.Icons.save_outlined,
-                    onPressed: () => material.Navigator.of(context).pop(true),
-                    size: QueryaControlSize.lg,
-                  ),
-                ],
+              QueryaDialogActions(
+                cancel: QueryaButton.ghost(
+                  label: 'Cancel',
+                  onPressed: () => material.Navigator.of(context).pop(false),
+                ),
+                primary: QueryaButton.primary(
+                  label: 'Apply Changes',
+                  icon: material.Icons.save_outlined,
+                  onPressed: () => material.Navigator.of(context).pop(true),
+                ),
               ),
             ],
           ),

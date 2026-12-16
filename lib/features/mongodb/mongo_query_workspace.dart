@@ -228,7 +228,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
         return QueryaModalDialog(
           title: const Text('MQL Query History'),
           description: Text('${widget.database} — recent queries'),
-          constraints: const material.BoxConstraints(maxWidth: 600, maxHeight: 500),
+          constraints:
+              const material.BoxConstraints(maxWidth: 600, maxHeight: 500),
           content: history.isEmpty
               ? const material.Padding(
                   padding: material.EdgeInsets.all(24),
@@ -275,13 +276,13 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
                     );
                   },
                 ),
-          actions: [
-            QueryaButton.ghost(
+          footer: QueryaDialogActions(
+            cancel: QueryaButton.ghost(
               label: 'Close',
               onPressed: () => material.Navigator.of(ctx).pop(),
-              size: QueryaControlSize.md,
+              size: QueryaControlSize.lg,
             ),
-          ],
+          ),
         );
       },
     );
@@ -376,9 +377,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
               color: cs.primary,
             ),
             const Gap(8),
-            Text('MQL Console — ${widget.database}')
-                .semiBold()
-                .medium(),
+            Text('MQL Console — ${widget.database}').semiBold().medium(),
             const Gap(16),
             // History button
             QueryaIconButton(
@@ -486,7 +485,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
         decoration: material.BoxDecoration(
           color: cs.destructive.withValues(alpha: 0.08),
           borderRadius: material.BorderRadius.circular(8),
-          border: material.Border.all(color: cs.destructive.withValues(alpha: 0.3)),
+          border:
+              material.Border.all(color: cs.destructive.withValues(alpha: 0.3)),
         ),
         child: material.Column(
           crossAxisAlignment: material.CrossAxisAlignment.start,
@@ -504,7 +504,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
               ],
             ),
             const Gap(8),
-            QueryErrorView(error: QueryErrorText.parse(tab.error!), inline: true),
+            QueryErrorView(
+                error: QueryErrorText.parse(tab.error!), inline: true),
           ],
         ),
       );

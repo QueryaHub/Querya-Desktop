@@ -77,19 +77,19 @@ class _SafeModeUnlockDialogState extends material.State<SafeModeUnlockDialog> {
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.of(context).pop(false),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.destructive(
+        destructive: QueryaButton.destructive(
           key: const material.Key('safe_mode_unlock_confirm'),
           label: 'Unlock for $minutes minutes',
           onPressed: _valid ? _confirm : null,
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

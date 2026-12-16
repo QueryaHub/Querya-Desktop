@@ -6,7 +6,6 @@ import 'package:querya_desktop/core/layout/ui_scale.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Opens a confirmation dialog when destructive SQL statements (DROP, TRUNCATE, etc.)
 /// are detected before execution.
@@ -103,7 +102,7 @@ class _DestructiveQueryDialogState
 
   @override
   material.Widget build(material.BuildContext context) {
-        final cs = context.colors;
+    final cs = context.colors;
     final isDark = context.colors.brightness == Brightness.dark;
     final isCritical = widget.result.maxRiskLevel == 'CRITICAL';
 
@@ -326,32 +325,22 @@ class _DestructiveQueryDialogState
                       ),
                     ],
                   ),
-                  const Gap(16),
-
                   // Action buttons
                   material.FocusTraversalGroup(
                     policy: material.WidgetOrderTraversalPolicy(),
-                    child: material.Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      alignment: material.WrapAlignment.end,
-                      crossAxisAlignment: material.WrapCrossAlignment.center,
-                      children: [
-                        QueryaButton.ghost(
-                          label: 'Cancel',
-                          onPressed: () =>
-                              material.Navigator.of(context).pop(false),
-                          size: QueryaControlSize.lg,
-                        ),
-                        QueryaButton.destructive(
-                          label: 'Execute Destructive Statement',
-                          icon: material.Icons.delete_forever_rounded,
-                          onPressed: _acknowledged
-                              ? () => material.Navigator.of(context).pop(true)
-                              : null,
-                          size: QueryaControlSize.lg,
-                        ),
-                      ],
+                    child: QueryaDialogActions(
+                      cancel: QueryaButton.ghost(
+                        label: 'Cancel',
+                        onPressed: () =>
+                            material.Navigator.of(context).pop(false),
+                      ),
+                      destructive: QueryaButton.destructive(
+                        label: 'Execute Destructive Statement',
+                        icon: material.Icons.delete_forever_rounded,
+                        onPressed: _acknowledged
+                            ? () => material.Navigator.of(context).pop(true)
+                            : null,
+                      ),
                     ),
                   ),
                 ],

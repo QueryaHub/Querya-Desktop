@@ -228,7 +228,8 @@ class _MongoAggregationWorkspaceState
                     children: [
                       // Left pane: Stages builder
                       material.SizedBox(
-                        width: (constraints.maxWidth * 0.45).clamp(380.0, 560.0),
+                        width:
+                            (constraints.maxWidth * 0.45).clamp(380.0, 560.0),
                         child: _buildStagesPane(cs),
                       ),
                       const QueryaDivider.vertical(width: 1),
@@ -398,7 +399,8 @@ class _MongoAggregationWorkspaceState
       children: [
         // Results header
         material.Container(
-          padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding:
+              const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           color: cs.card,
           child: material.Row(
             children: [
@@ -546,7 +548,8 @@ class _StageCardState extends material.State<_StageCard> {
   @override
   void initState() {
     super.initState();
-    _textController = material.TextEditingController(text: widget.stage.queryText);
+    _textController =
+        material.TextEditingController(text: widget.stage.queryText);
   }
 
   @override
@@ -608,8 +611,7 @@ class _StageCardState extends material.State<_StageCard> {
                     value: stage.isEnabled,
                     onChanged: widget.onToggleEnabled,
                   ),
-                  if (!stage.isEnabled)
-                    const Text('Disabled').muted().small(),
+                  if (!stage.isEnabled) const Text('Disabled').muted().small(),
                   const Gap(8),
                   if (stage.executionDurationMs != null) ...[
                     QueryaBadge.status(
@@ -619,19 +621,22 @@ class _StageCardState extends material.State<_StageCard> {
                     const Gap(6),
                   ],
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.arrow_upward_rounded),
+                    icon: const material.Icon(
+                        material.Icons.arrow_upward_rounded),
                     tooltip: 'Move Up',
                     size: QueryaControlSize.sm,
                     onPressed: widget.isFirst ? null : widget.onMoveUp,
                   ),
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.arrow_downward_rounded),
+                    icon: const material.Icon(
+                        material.Icons.arrow_downward_rounded),
                     tooltip: 'Move Down',
                     size: QueryaControlSize.sm,
                     onPressed: widget.isLast ? null : widget.onMoveDown,
                   ),
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.delete_outline_rounded),
+                    icon: const material.Icon(
+                        material.Icons.delete_outline_rounded),
                     tooltip: 'Delete Stage',
                     size: QueryaControlSize.sm,
                     isDestructive: true,
@@ -767,7 +772,8 @@ class _ExportDialogState extends material.State<_ExportDialog> {
 
     return QueryaModalDialog(
       title: const Text('Export Aggregation Pipeline'),
-      description: const Text('Copy ready-to-run driver code for your pipeline'),
+      description:
+          const Text('Copy ready-to-run driver code for your pipeline'),
       constraints: const material.BoxConstraints(maxWidth: 680),
       content: material.Column(
         mainAxisSize: material.MainAxisSize.min,
@@ -823,13 +829,13 @@ class _ExportDialogState extends material.State<_ExportDialog> {
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Close',
           onPressed: () => material.Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Copy to Clipboard',
           icon: material.Icons.copy_rounded,
           onPressed: () async {
@@ -843,9 +849,9 @@ class _ExportDialogState extends material.State<_ExportDialog> {
               material.Navigator.of(context).pop();
             }
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

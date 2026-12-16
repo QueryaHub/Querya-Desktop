@@ -429,7 +429,9 @@ class _ResultsTabState extends material.State<ResultsTab> {
       );
     }
 
-    if (widget.columns.isEmpty && widget.rows.isEmpty && widget.stagingBuffer == null) {
+    if (widget.columns.isEmpty &&
+        widget.rows.isEmpty &&
+        widget.stagingBuffer == null) {
       if (widget.statusLine != null) {
         return material.Padding(
           key: const material.ValueKey('results_mode_status'),
@@ -460,32 +462,34 @@ class _ResultsTabState extends material.State<ResultsTab> {
 
     return material.CallbackShortcuts(
       bindings: {
-        const material.SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
-            setState(() => _showFilterBar = !_showFilterBar),
-        const material.SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            setState(() => _showFilterBar = !_showFilterBar),
-        const material.SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+        const material.SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+            () => setState(() => _showFilterBar = !_showFilterBar),
+        const material.SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            () => setState(() => _showFilterBar = !_showFilterBar),
+        const material.SingleActivator(LogicalKeyboardKey.keyS, meta: true):
+            () {
           if (widget.stagingBuffer?.isDirty == true && !widget.isSaving) {
             widget.onApplyChanges?.call();
           }
         },
-        const material.SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+        const material.SingleActivator(LogicalKeyboardKey.keyS, control: true):
+            () {
           if (widget.stagingBuffer?.isDirty == true && !widget.isSaving) {
             widget.onApplyChanges?.call();
           }
         },
-        const material.SingleActivator(LogicalKeyboardKey.keyG, meta: true): () =>
-            setState(() {
-          _viewMode = _viewMode == ResultViewMode.grid
-              ? ResultViewMode.groupings
-              : ResultViewMode.grid;
-        }),
-        const material.SingleActivator(LogicalKeyboardKey.keyG, control: true): () =>
-            setState(() {
-          _viewMode = _viewMode == ResultViewMode.grid
-              ? ResultViewMode.groupings
-              : ResultViewMode.grid;
-        }),
+        const material.SingleActivator(LogicalKeyboardKey.keyG, meta: true):
+            () => setState(() {
+                  _viewMode = _viewMode == ResultViewMode.grid
+                      ? ResultViewMode.groupings
+                      : ResultViewMode.grid;
+                }),
+        const material.SingleActivator(LogicalKeyboardKey.keyG, control: true):
+            () => setState(() {
+                  _viewMode = _viewMode == ResultViewMode.grid
+                      ? ResultViewMode.groupings
+                      : ResultViewMode.grid;
+                }),
       },
       child: material.Column(
         key: const material.ValueKey('results_mode_grid'),
@@ -516,8 +520,7 @@ class _ResultsTabState extends material.State<ResultsTab> {
                 color: context.colors.card,
                 border: material.Border(
                   bottom: material.BorderSide(
-                    color: context.colors.border
-                        .withValues(alpha: 0.35),
+                    color: context.colors.border.withValues(alpha: 0.35),
                   ),
                 ),
               ),
@@ -526,236 +529,248 @@ class _ResultsTabState extends material.State<ResultsTab> {
                 child: QueryaControlScope(
                   size: QueryaControlSize.sm,
                   child: material.Row(
-                  mainAxisSize: material.MainAxisSize.min,
-                  children: [
-                    // Grid / Groupings View Selector
-                    // Sized by its labels: a fixed box clipped the tabs and
-                    // let "Groupings" run into its neighbours at larger UI
-                    // scales.
-                    QueryaTabStrip(
-                      labels: const ['Grid', 'Groupings', 'Charts'],
-                      selectedIndex: ResultViewMode.values.indexOf(_viewMode),
-                      onSelected: (i) =>
-                          setState(() => _viewMode = ResultViewMode.values[i]),
-                    ),
-                    const Gap(10),
-                    if (_barSummary(filteredRows.length, effectiveRows.length)
-                        case final summary?)
-                      Text(summary).small().semiBold(),
-                    if (widget.elapsed != null) ...[
+                    mainAxisSize: material.MainAxisSize.min,
+                    children: [
+                      // Grid / Groupings View Selector
+                      // Sized by its labels: a fixed box clipped the tabs and
+                      // let "Groupings" run into its neighbours at larger UI
+                      // scales.
+                      QueryaTabStrip(
+                        labels: const ['Grid', 'Groupings', 'Charts'],
+                        selectedIndex: ResultViewMode.values.indexOf(_viewMode),
+                        onSelected: (i) => setState(
+                            () => _viewMode = ResultViewMode.values[i]),
+                      ),
+                      const Gap(10),
+                      if (_barSummary(filteredRows.length, effectiveRows.length)
+                          case final summary?)
+                        Text(summary).small().semiBold(),
+                      if (widget.elapsed != null) ...[
+                        const Gap(8),
+                        QueryaBadge(
+                          key: const material.ValueKey('result_elapsed'),
+                          label: formatResultElapsed(widget.elapsed!),
+                          isMonospace: true,
+                        ),
+                      ],
+
+                      const Gap(16),
+
+                      // Toggle Quick Filter
+                      QueryaIconButton(
+                        icon: material.Icon(
+                          _showFilterBar
+                              ? material.Icons.filter_alt
+                              : material.Icons.filter_alt_outlined,
+                          size: 15,
+                        ),
+                        tooltip: 'Toggle Quick Filter',
+                        isActive: _showFilterBar || _filterText.isNotEmpty,
+                        onPressed: () {
+                          setState(() => _showFilterBar = !_showFilterBar);
+                        },
+                      ),
+                      const Gap(4),
+
+                      // Mask sensitive data (passwords, tokens, emails, phones, cards)
+                      material.ListenableBuilder(
+                        listenable: PiiMaskingController.instance,
+                        builder: (context, _) {
+                          final masked = PiiMaskingController.instance.enabled;
+                          return QueryaIconButton(
+                            key: const material.Key(
+                                'results_mask_sensitive_toggle'),
+                            icon: material.Icon(
+                              masked
+                                  ? material.Icons.visibility_off_rounded
+                                  : material.Icons.visibility_outlined,
+                              size: 15,
+                            ),
+                            tooltip: masked
+                                ? 'Sensitive data is masked — click to show'
+                                : 'Mask sensitive data',
+                            isActive: masked,
+                            onPressed: PiiMaskingController.instance.toggle,
+                          );
+                        },
+                      ),
+                      const Gap(4),
+
+                      // Toggle Value Side Panel
+                      QueryaIconButton(
+                        icon: material.Icon(
+                          _showValuePanel
+                              ? material.Icons.dock
+                              : material.Icons.data_object_rounded,
+                          size: 15,
+                        ),
+                        tooltip: 'Inspect Cell Panel',
+                        isActive: _showValuePanel,
+                        onPressed: () {
+                          setState(() => _showValuePanel = !_showValuePanel);
+                        },
+                      ),
                       const Gap(8),
-                      QueryaBadge(
-                        key: const material.ValueKey('result_elapsed'),
-                        label: formatResultElapsed(widget.elapsed!),
-                        isMonospace: true,
+
+                      ExportMenuButton(
+                        label: 'Export',
+                        icon: material.Icons.copy_rounded,
+                        isSave: false,
+                        onSelected: (format) => unawaited(_copyAs(format)),
+                      ),
+                      const Gap(6),
+                      ExportMenuButton(
+                        label: 'Save File',
+                        icon: material.Icons.download_rounded,
+                        isSave: true,
+                        onSelected: (format) {
+                          unawaited(() async {
+                            final rows = _exportRows();
+                            final outcome = await DataExportService.saveToFile(
+                              format,
+                              columns: widget.columns,
+                              rows: rows,
+                            );
+                            if (context.mounted) {
+                              if (outcome == SaveExportOutcome.written) {
+                                showAppToast(
+                                  context: context,
+                                  message: 'Exported ${rows.length} rows',
+                                  variant: AppToastVariant.success,
+                                );
+                              } else if (outcome == SaveExportOutcome.error) {
+                                await _showSaveFileErrorDialog(context);
+                              }
+                            }
+                          }());
+                        },
                       ),
                     ],
-
-                    const Gap(16),
-
-                    // Toggle Quick Filter
-                    QueryaIconButton(
-                      icon: material.Icon(
-                        _showFilterBar ? material.Icons.filter_alt : material.Icons.filter_alt_outlined,
-                        size: 15,
-                      ),
-                      tooltip: 'Toggle Quick Filter',
-                      isActive: _showFilterBar || _filterText.isNotEmpty,
-                      onPressed: () {
-                        setState(() => _showFilterBar = !_showFilterBar);
-                      },
-                    ),
-                    const Gap(4),
-
-                    // Mask sensitive data (passwords, tokens, emails, phones, cards)
-                    material.ListenableBuilder(
-                      listenable: PiiMaskingController.instance,
-                      builder: (context, _) {
-                        final masked = PiiMaskingController.instance.enabled;
-                        return QueryaIconButton(
-                          key: const material.Key(
-                              'results_mask_sensitive_toggle'),
-                          icon: material.Icon(
-                            masked
-                                ? material.Icons.visibility_off_rounded
-                                : material.Icons.visibility_outlined,
-                            size: 15,
-                          ),
-                          tooltip: masked
-                              ? 'Sensitive data is masked — click to show'
-                              : 'Mask sensitive data',
-                          isActive: masked,
-                          onPressed: PiiMaskingController.instance.toggle,
-                        );
-                      },
-                    ),
-                    const Gap(4),
-
-                    // Toggle Value Side Panel
-                    QueryaIconButton(
-                      icon: material.Icon(
-                        _showValuePanel ? material.Icons.dock : material.Icons.data_object_rounded,
-                        size: 15,
-                      ),
-                      tooltip: 'Inspect Cell Panel',
-                      isActive: _showValuePanel,
-                      onPressed: () {
-                        setState(() => _showValuePanel = !_showValuePanel);
-                      },
-                    ),
-                    const Gap(8),
-
-                    ExportMenuButton(
-                      label: 'Export',
-                      icon: material.Icons.copy_rounded,
-                      isSave: false,
-                      onSelected: (format) => unawaited(_copyAs(format)),
-                    ),
-                    const Gap(6),
-                    ExportMenuButton(
-                      label: 'Save File',
-                      icon: material.Icons.download_rounded,
-                      isSave: true,
-                      onSelected: (format) {
-                        unawaited(() async {
-                          final rows = _exportRows();
-                          final outcome = await DataExportService.saveToFile(
-                            format,
-                            columns: widget.columns,
-                            rows: rows,
-                          );
-                          if (context.mounted) {
-                            if (outcome == SaveExportOutcome.written) {
-                              showAppToast(
-                                context: context,
-                                message: 'Exported ${rows.length} rows',
-                                variant: AppToastVariant.success,
-                              );
-                            } else if (outcome == SaveExportOutcome.error) {
-                              await _showSaveFileErrorDialog(context);
-                            }
-                          }
-                        }());
-                      },
-                    ),
-                  ],
                   ),
                 ),
               ),
             ),
           ),
 
-        // Quick Filter Bar
-        QueryaAnimatedExpand(
-          expanded: _showFilterBar || _filterText.isNotEmpty,
-          child: DataGridFilterBar(
-            filterText: _filterText,
-            onFilterChanged: _onFilterChanged,
-            totalRowCount: effectiveRows.length,
-            filteredRowCount: filteredRows.length,
-            columns: widget.columns,
-            onClose: _onFilterClosed,
+          // Quick Filter Bar
+          QueryaAnimatedExpand(
+            expanded: _showFilterBar || _filterText.isNotEmpty,
+            child: DataGridFilterBar(
+              filterText: _filterText,
+              onFilterChanged: _onFilterChanged,
+              totalRowCount: effectiveRows.length,
+              filteredRowCount: filteredRows.length,
+              columns: widget.columns,
+              onClose: _onFilterClosed,
+            ),
           ),
-        ),
 
-        // Main Grid Body / Groupings View + Side Panel
-        material.Expanded(
-          child: QueryaFadeSlide(
-            key: material.ValueKey(_viewMode),
-            child: _viewMode == ResultViewMode.charts
-                ? QuickChartView(
-                    columns: widget.columns,
-                    rows: filteredRows,
-                  )
-                : _viewMode == ResultViewMode.groupings
-                ? DataGridGroupingsView(
-                    columns: widget.columns,
-                    rows: filteredRows,
-                  )
-                : material.Row(
-                    crossAxisAlignment: material.CrossAxisAlignment.stretch,
-                    children: [
-                      material.Expanded(
-                        child: VirtualResultGrid(
+          // Main Grid Body / Groupings View + Side Panel
+          material.Expanded(
+            child: QueryaFadeSlide(
+              key: material.ValueKey(_viewMode),
+              child: _viewMode == ResultViewMode.charts
+                  ? QuickChartView(
+                      columns: widget.columns,
+                      rows: filteredRows,
+                    )
+                  : _viewMode == ResultViewMode.groupings
+                      ? DataGridGroupingsView(
                           columns: widget.columns,
                           rows: filteredRows,
-                          stagingBuffer: widget.stagingBuffer,
-                          columnDataTypes: widget.columnDataTypes,
-                          rowIndicesMapping: _cachedFilteredIndices,
-                          onRowSelected: (row) => _selectedRowIndex.value = row,
-                          onSelectionValuesChanged: _onSelectionValues,
-                          onCellFocused: (colName, cellVal, rowIdx) {
-                            _focusedCell.value = _FocusedCell(
-                              columnName: colName,
-                              value: cellVal,
-                              rowIndex: rowIdx,
-                            );
-                          },
-                          onFilterRequested: (filterExpr) {
-                            setState(() {
-                              _showFilterBar = true;
-                              if (_filterText.trim().isEmpty) {
-                                _filterText = filterExpr;
-                              } else if (_filterText.contains(' OR ') || _filterText.contains(' or ')) {
-                                _filterText = '($_filterText) AND $filterExpr';
-                              } else {
-                                _filterText = '$_filterText AND $filterExpr';
-                              }
-                            });
-                          },
-                        ),
-                      ),
+                        )
+                      : material.Row(
+                          crossAxisAlignment:
+                              material.CrossAxisAlignment.stretch,
+                          children: [
+                            material.Expanded(
+                              child: VirtualResultGrid(
+                                columns: widget.columns,
+                                rows: filteredRows,
+                                stagingBuffer: widget.stagingBuffer,
+                                columnDataTypes: widget.columnDataTypes,
+                                rowIndicesMapping: _cachedFilteredIndices,
+                                onRowSelected: (row) =>
+                                    _selectedRowIndex.value = row,
+                                onSelectionValuesChanged: _onSelectionValues,
+                                onCellFocused: (colName, cellVal, rowIdx) {
+                                  _focusedCell.value = _FocusedCell(
+                                    columnName: colName,
+                                    value: cellVal,
+                                    rowIndex: rowIdx,
+                                  );
+                                },
+                                onFilterRequested: (filterExpr) {
+                                  setState(() {
+                                    _showFilterBar = true;
+                                    if (_filterText.trim().isEmpty) {
+                                      _filterText = filterExpr;
+                                    } else if (_filterText.contains(' OR ') ||
+                                        _filterText.contains(' or ')) {
+                                      _filterText =
+                                          '($_filterText) AND $filterExpr';
+                                    } else {
+                                      _filterText =
+                                          '$_filterText AND $filterExpr';
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
 
-                      // Value Inspector Panel
-                      material.ValueListenableBuilder<_FocusedCell?>(
-                        valueListenable: _focusedCell,
-                        builder: (context, focused, _) => material.AnimatedSize(
-                          duration:
-                              context.motionDuration(QueryaMotion.standard),
-                          curve: context.motionCurve(QueryaMotion.enter),
-                          alignment: material.Alignment.centerRight,
-                          child: (_showValuePanel && focused != null)
-                              ? DataGridValuePanel(
-                                  columnName: focused.columnName,
-                                  cellValue: focused.value,
-                                  rowIndex: focused.rowIndex,
-                                  onClose: () =>
-                                      setState(() => _showValuePanel = false),
-                                  onUpdateValue: widget.stagingBuffer != null &&
-                                          focused.rowIndex != null
-                                      ? (newVal) {
-                                          final colIdx = widget.columns
-                                              .indexOf(focused.columnName);
-                                          if (colIdx != -1) {
-                                            widget.stagingBuffer!.setCell(
-                                              focused.rowIndex!,
-                                              colIdx,
-                                              newVal,
-                                            );
-                                          }
-                                        }
-                                      : null,
-                                )
-                              : const material.SizedBox(
-                                  width: 0,
-                                  height: double.infinity,
-                                ),
+                            // Value Inspector Panel
+                            material.ValueListenableBuilder<_FocusedCell?>(
+                              valueListenable: _focusedCell,
+                              builder: (context, focused, _) =>
+                                  material.AnimatedSize(
+                                duration: context
+                                    .motionDuration(QueryaMotion.standard),
+                                curve: context.motionCurve(QueryaMotion.enter),
+                                alignment: material.Alignment.centerRight,
+                                child: (_showValuePanel && focused != null)
+                                    ? DataGridValuePanel(
+                                        columnName: focused.columnName,
+                                        cellValue: focused.value,
+                                        rowIndex: focused.rowIndex,
+                                        onClose: () => setState(
+                                            () => _showValuePanel = false),
+                                        onUpdateValue: widget.stagingBuffer !=
+                                                    null &&
+                                                focused.rowIndex != null
+                                            ? (newVal) {
+                                                final colIdx = widget.columns
+                                                    .indexOf(
+                                                        focused.columnName);
+                                                if (colIdx != -1) {
+                                                  widget.stagingBuffer!.setCell(
+                                                    focused.rowIndex!,
+                                                    colIdx,
+                                                    newVal,
+                                                  );
+                                                }
+                                              }
+                                            : null,
+                                      )
+                                    : const material.SizedBox(
+                                        width: 0,
+                                        height: double.infinity,
+                                      ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
+            ),
           ),
-        ),
 
-        // Calc Bar Footer
-        if (_viewMode == ResultViewMode.grid)
-          material.ValueListenableBuilder<GridCalcStats>(
-            valueListenable: _selectionStats,
-            builder: (_, stats, __) => DataGridCalcBar(stats: stats),
-          ),
-      ],
-    ),
-  );
+          // Calc Bar Footer
+          if (_viewMode == ResultViewMode.grid)
+            material.ValueListenableBuilder<GridCalcStats>(
+              valueListenable: _selectionStats,
+              builder: (_, stats, __) => DataGridCalcBar(stats: stats),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -771,14 +786,13 @@ Future<void> _showSaveFileErrorDialog(material.BuildContext context) {
           children: [
             const Text('Could not save file').semiBold().large(),
             const Gap(8),
-            const Text('Check folder permissions or disk space.').muted().small(),
-            const Gap(20),
-            material.Align(
-              alignment: material.Alignment.centerRight,
-              child: QueryaButton.primary(
+            const Text('Check folder permissions or disk space.')
+                .muted()
+                .small(),
+            QueryaDialogActions(
+              primary: QueryaButton.primary(
                 label: 'OK',
                 onPressed: () => material.Navigator.of(ctx).pop(),
-                size: QueryaControlSize.md,
               ),
             ),
           ],

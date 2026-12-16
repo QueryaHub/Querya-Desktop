@@ -290,7 +290,8 @@ class _MongoCreateIndexDialogState
                 onTap: () => setState(() => _isUnique = !_isUnique),
                 borderRadius: material.BorderRadius.circular(4),
                 child: material.Padding(
-                  padding: const material.EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  padding: const material.EdgeInsets.symmetric(
+                      vertical: 4, horizontal: 4),
                   child: material.Row(
                     mainAxisSize: material.MainAxisSize.min,
                     children: [
@@ -310,7 +311,8 @@ class _MongoCreateIndexDialogState
                 onTap: () => setState(() => _isSparse = !_isSparse),
                 borderRadius: material.BorderRadius.circular(4),
                 child: material.Padding(
-                  padding: const material.EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  padding: const material.EdgeInsets.symmetric(
+                      vertical: 4, horizontal: 4),
                   child: material.Row(
                     mainAxisSize: material.MainAxisSize.min,
                     children: [
@@ -346,20 +348,20 @@ class _MongoCreateIndexDialogState
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.of(context).pop(),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: _submitting ? 'Creating...' : 'Create Index',
           icon: material.Icons.check_rounded,
           loading: _submitting,
           size: QueryaControlSize.lg,
           onPressed: _submitting ? null : _submit,
         ),
-      ],
+      ),
     );
   }
 }
