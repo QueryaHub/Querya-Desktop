@@ -40,12 +40,18 @@ COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/docker-compose /
 ARG NODE_MAJOR=22
 ARG PNPM_MAJOR=10
 
+# The setup script is fetched to a file, not piped into bash: a pipe hides
+# curl's failure (bash on empty input exits 0) and the build would silently
+# fall back to Ubuntu's older nodejs. The version assert at the end makes a
+# wrong-major install fail the image, not a developer's terminal later.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gpg \
- && curl --proto '=https' --tlsv1.2 -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
+ && curl --proto '=https' --tlsv1.2 -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesource.sh \
+ && bash /tmp/nodesource.sh \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g "pnpm@${PNPM_MAJOR}"
+ && npm install -g "pnpm@${PNPM_MAJOR}" \
+ && node --version | grep -q "^v${NODE_MAJOR}\."
 
 # RUSTUP_HOME/CARGO_HOME under /opt: the registry cache survives in the image
 # layer; a workspace target volume is the documented speed tweak (docs).
