@@ -899,6 +899,45 @@ describe("connections store — select ordering gates (#2109 review)", () => {
     expect(useShellStatusStore().statusMessage).toContain("Disconnected");
   });
 
+  it("a superseded connect failure does not repaint the winner's status bar (#2684)", async () => {
+    // Slow-fail A + fast-success B: the catch tail gates by generation —
+    // status.setError skips the superseded run, the error card still
+    // pushes (the failure is real).
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres)
+      .mockResolvedValueOnce({ ...pgProfile })
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    const pgOpts = {
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    };
+    await store.connectPostgres(pgOpts);
+    await store.connectPostgres({ ...pgOpts, name: "second" });
+    await store.disconnect("pg1");
+    await store.disconnect("pg2");
+
+    const first = deferred<PgProfile>();
+    vi.mocked(profilesConnectPostgres)
+      .mockReturnValueOnce(first.promise) // pg1: slow, will fail
+      .mockResolvedValueOnce({ ...pgProfile, id: "pg2", name: "second" });
+    const run1 = store.select("pg1"); // gen 1 — parks on the deferred
+    const run2 = store.select("pg2"); // gen 2 — wins
+    expect(await run2).toBe(true);
+    first.reject(new Error("stale failure"));
+    expect(await run1).toBe(false);
+
+    const status = useShellStatusStore();
+    expect(status.statusMessage).toContain("Connected · second");
+    expect(status.statusMessage).not.toContain("stale failure");
+    expect(store.errorStack.some((e) => e.message === "stale failure")).toBe(
+      true,
+    );
+  });
+
   it("a dialog connect that loses the workspace race still goes live", async () => {
     // Round 5 finding 1: generation-less runs keep their row, but the
     // NAVIGATION stays with the newer select() — no workspace steal.
