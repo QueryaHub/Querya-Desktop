@@ -170,12 +170,13 @@ jobs:
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      # Optional — the bundler stays unsigned without them (apps/tauri/README.md).
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # The APPLE_* vars stay OFF until #2627: defining them with empty
+      # secrets still starts the codesign path, and `security import -f
+      # pkcs12` fails on an empty certificate. tauri-ci.yml builds the very
+      # same bundles unsigned without these vars. Re-add when the Apple
+      # secrets exist (apps/tauri/README.md):
+      #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_ID /
+      #   APPLE_PASSWORD / APPLE_TEAM_ID
     steps:
       - uses: actions/checkout@v4
 
