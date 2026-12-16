@@ -870,6 +870,9 @@ const dialogView = computed<{
   action: string;
   hint?: string;
   fields: ErdPromptField[];
+  // The switch below is exhaustive over DialogState (all six kinds return);
+  // the rule cannot see union exhaustiveness.
+  // eslint-disable-next-line vue/return-in-computed-property
 } | null>(() => {
   void version.value;
   const d = dialog.value;
