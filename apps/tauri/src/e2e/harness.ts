@@ -160,13 +160,18 @@ const STREAM_BATCH = 2;
 /* ------------------------------------------------------------------ */
 
 function lit(v: string): string {
-  if (v === "NULL") return "NULL";
+  // #2704 m10: the bare words NULL / true / false are SQLite literals —
+  // without the branch the string "NULL" round-tripped as the bare
+  // literal NULL and came back null.
+  if (v === "NULL" || v === "true" || v === "false") return v;
   if (/^-?\d+(\.\d+)?$/.test(v)) return v;
   return `'${v.replace(/'/g, "''")}'`;
 }
 
 function decodeLit(s: string): unknown {
   if (s === "NULL") return null;
+  if (s === "true") return 1;
+  if (s === "false") return 0;
   if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
   if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
   return s;
@@ -302,7 +307,11 @@ export function createBackend(overrides?: BackendOverrides) {
   const catalog = fixtureCatalog();
 
   function tableOf(name: string): FixtureTable | undefined {
-    return catalog.find((t) => t.name === name);
+    // #2704 m7: a qualified "main.customers" (or any schema prefix)
+    // resolves to its last segment — the fixture is one schema.
+    const dot = name.lastIndexOf(".");
+    const bare = dot >= 0 ? name.slice(dot + 1) : name;
+    return catalog.find((t) => t.name === bare);
   }
 
   async function invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> {
@@ -420,17 +429,23 @@ export function createBackend(overrides?: BackendOverrides) {
           return undefined;
         }
         // Any SELECT … FROM <table>: `*` projects every column, a column
-        // list projects those. Identifiers may be quoted (sqlIdent).
-        const select = /^select\s+(.+?)\s+from\s+["`]?(\w+)["`]?/i.exec(sql);
+        // list projects those. Identifiers may be quoted (sqlIdent), and
+        // qualified ("main"."customers" / main.customers) — m7: the
+        // regex used to miss quoted ids with spaces and schema prefixes.
+        const select =
+          /^select\s+(.+?)\s+from\s+(?:"([^"]+)"|`([^`]+)`|([\w.]+))/i.exec(sql);
         if (select) {
-          const t = tableOf(select[2]!);
+          // A quoted id keeps its dots; the bare form may be qualified
+          // ("main.customers" resolves through tableOf).
+          const rawName = select[2] ?? select[3] ?? select[4]!;
+          const t = tableOf(rawName);
           if (!t) {
             emit({
               type: "error",
               error: {
                 kind: "driver",
                 driver: "sqlite",
-                message: `no such table: ${select[2]}`,
+                message: `no such table: ${rawName}`,
               },
             });
             return undefined;
@@ -721,12 +736,34 @@ export function installDomStubs() {
   }
   // #2612 wave 2b: the bitoflab lens (attachGlass) gates its canvas on
   // IntersectionObserver — jsdom ships neither, so the tab strip's lens
-  // attach threw on every home surface. Stubbed: the canvas stays
-  // "visible" (isIntersecting true), which is the only path the lens
-  // takes when it is ready to paint.
+  // attach threw on every home surface. Stubbed FUNCTIONAL (#2704 m9: a
+  // never-firing observe() left every IO-gated path untested in e2e):
+  // it reports the canvas "visible" (isIntersecting true) on the next
+  // microtask, the only path the lens takes when it is ready to paint.
   if (typeof window.IntersectionObserver !== "function") {
     window.IntersectionObserver = class {
-      observe() {}
+      callback: (entries: IntersectionObserverEntry[], observer: unknown) => void;
+      constructor(callback: (entries: IntersectionObserverEntry[], observer: unknown) => void) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        queueMicrotask(() =>
+          this.callback(
+            [
+              {
+                target,
+                isIntersecting: true,
+                intersectionRatio: 1,
+                boundingClientRect: target.getBoundingClientRect(),
+                intersectionRect: target.getBoundingClientRect(),
+                rootBounds: null,
+                time: 0,
+              } as IntersectionObserverEntry,
+            ],
+            this,
+          ),
+        );
+      }
       unobserve() {}
       disconnect() {}
       takeRecords() {
@@ -828,8 +865,14 @@ export async function mountE2eApp(
       let ok: boolean;
       try {
         ok = Boolean(cond());
-      } catch {
-        ok = false;
+      } catch (e) {
+        // #2704 m8: a broken condition (a TypeError inside it) used to
+        // masquerade as "timed out" — rethrow so the test says what broke.
+        throw new Error(
+          `e2e: condition for ${what} threw: ${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        );
       }
       if (ok) return;
       if (Date.now() > deadline) throw new Error(`e2e: timed out waiting for ${what}`);

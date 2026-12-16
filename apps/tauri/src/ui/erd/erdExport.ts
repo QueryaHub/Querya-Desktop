@@ -30,6 +30,8 @@ import {
   columnBadges,
   estimateTableHeight,
   frameOf,
+  glyphUnits,
+  glyphWidth,
   headerSlotFor,
   tableSizes,
   widthOf,
@@ -37,9 +39,12 @@ import {
 
 /* ── Mermaid ─────────────────────────────────────────────────────────── */
 
-/** Mermaid identifiers: anything but [A-Za-z0-9_] collapses to `_`. */
+/** Mermaid identifiers: anything but [A-Za-z0-9_] collapses to `_`.
+ * #2704 m5: non-ASCII collapses PER CODE POINT, not per code unit — a
+ * CJK name's 2-unit surrogate pairs used to become "___" per half, so
+ * two different 2-CJK-character names collided on the same id. */
 function id(s: string): string {
-  const r = s.replace(/[^A-Za-z0-9_]/g, "_");
+  const r = [...s].map((ch) => (/^[A-Za-z0-9_]$/.test(ch) ? ch : "_")).join("");
   return r.length === 0 ? "_" : r;
 }
 
@@ -377,12 +382,32 @@ function esc(s: string): string {
 
 const n1 = (v: number): string => v.toFixed(1);
 
-/** Shortens `s` with an ellipsis so it fits `avail` px at `charPx` per glyph. */
+/** #2704 m5: display width in px — glyphUnits (layout.ts) counts CJK /
+ * fullwidth / emoji as TWO (a Latin px estimate is ~2× on those scripts);
+ * the surrogate-safe iteration never slices a lone surrogate in half. */
+function textWidth(s: string, charPx: number): number {
+  return glyphUnits(s) * charPx;
+}
+
+/** Shortens `s` with an ellipsis so it fits `avail` px at `charPx` per
+ * glyph. m5: width is measured in code points (a lone surrogate is never
+ * sliced in half — slice() by code unit used to emit one), and CJK /
+ * fullwidth glyphs count as two (the 7.5 px estimate is a Latin width;
+ * they render at ~15 px). */
 function fit(s: string, avail: number, charPx: number): string {
-  if (s.length * charPx <= avail) return s;
-  const keep = Math.floor(avail / charPx) - 1;
+  if (textWidth(s, charPx) <= avail) return s;
+  // One glyph of slack for the ellipsis; budget in glyph units.
+  const budget = avail / charPx - 1;
+  let used = 0;
+  let keep = 0;
+  for (const ch of s) {
+    const w = glyphWidth(ch);
+    if (used + w > budget) break;
+    used += w;
+    keep += 1;
+  }
   if (keep < 1) return "…";
-  return `${s.slice(0, keep)}…`;
+  return `${[...s].slice(0, keep).join("")}…`;
 }
 
 export type SvgOptions = {
@@ -478,7 +503,7 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
   for (const line of parseErdNote(r.text)) {
     const prefix = line.bullet ? "•  " : "";
     const body = line.runs.map((run) => run.text).join("");
-    if (`${prefix}${body}`.length * NOTE_CHAR_PX <= avail) {
+    if (textWidth(`${prefix}${body}`, NOTE_CHAR_PX) <= avail) {
       const runs = line.runs
         .map((run) =>
           run.bold
@@ -505,7 +530,10 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
         current.length === 0 || current === prefix
           ? `${current}${word}`
           : `${current} ${word}`;
-      if (next.length * NOTE_CHAR_PX > avail && current.trim().length > 0) {
+      if (
+        textWidth(next, NOTE_CHAR_PX) > avail &&
+        current.trim().length > 0
+      ) {
         flush();
         current = word;
       } else {
@@ -637,7 +665,7 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
     }
     const slot = pills * PILL_STEP;
     const count = `${t.columns.length}`;
-    const countWidth = count.length * TYPE_CHAR_PX + 8;
+    const countWidth = textWidth(count, TYPE_CHAR_PX) + 8;
     b.push(
       `<clipPath id="${clip}"><rect x="${n1(p.x)}" y="${n1(p.y)}" width="${n1(cw)}" height="${n1(ch)}" rx="${CARD_RADIUS}"/></clipPath>`,
       `<rect x="${n1(p.x)}" y="${n1(p.y)}" width="${n1(cw)}" height="${n1(ch)}" rx="${CARD_RADIUS}" fill="${colors.card}" stroke="${colors.border}"/>`,
@@ -664,7 +692,7 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
         `${c.dataType}${c.isNullable ? "?" : ""}`,
         ...columnBadges(c),
       ].join(" ");
-      const typeWidth = Math.min(type.length * TYPE_CHAR_PX, typeAvail);
+      const typeWidth = Math.min(textWidth(type, TYPE_CHAR_PX), typeAvail);
       const nameAvail = inner - slot - typeWidth - 6;
       b.push(
         `<text x="${n1(nameX)}" y="${n1(baseline)}"${c.isPrimaryKey ? ' font-weight="bold"' : ""}>${esc(fit(c.name, nameAvail, NAME_CHAR_PX))}</text>`,

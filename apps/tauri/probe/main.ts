@@ -59,7 +59,6 @@ type FrameStats = {
 
 const deltas: number[] = [];
 const longTasks: number[] = [];
-const recording = false;
 let lastTs = 0;
 let bootTs = 0;
 let workloadRaf = 0;
@@ -67,7 +66,12 @@ let workloadRaf = 0;
 function tick(ts: number) {
   if (lastTs !== 0) deltas.push(ts - lastTs);
   lastTs = ts;
-  if (recording || deltas.length < 100000) requestAnimationFrame(tick);
+  // #2704 m4: the 100k cap keeps the array bounded, but the rAF loop
+  // STAYED alive — before, one long session froze the recorder at the cap
+  // and every later phase measured frames: 0. Keep the loop running; the
+  // array is capped in place (drop the oldest delta past 100k).
+  if (deltas.length > 100000) deltas.shift();
+  requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
 
