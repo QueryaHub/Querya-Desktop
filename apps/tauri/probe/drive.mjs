@@ -87,69 +87,15 @@ async function phase(label, action, recordMs = 3000, { gc = false } = {}) {
   return row;
 }
 
-/** In-page frame-time chart → element screenshot (the report's graphs). */
+/** In-page frame-time chart → element screenshot (the report's graphs).
+ * #2704 M4: one copy of the drawing — the probe's __probe.chart, which
+ * also survives a zero-frame phase (the driver's old copy crashed on
+ * `s[0].toFixed` when a phase recorded no frames). */
 async function chart(name, fromIdx, toIdx) {
-  await page.evaluate(
-    async ([f, t]) => {
-      const deltas = window.__probe.timeline(f, t).filter((d) => d > 0);
-      let host = document.getElementById("probe-chart");
-      if (!host) {
-        host = document.createElement("div");
-        host.id = "probe-chart";
-        host.style.cssText =
-          "position:fixed;inset:0;z-index:99999;background:#101418;display:flex;align-items:center;justify-content:center";
-        document.body.append(host);
-      }
-      host.innerHTML = "";
-      const c = document.createElement("canvas");
-      c.width = 1240;
-      c.height = 420;
-      host.append(c);
-      const g = c.getContext("2d");
-      g.fillStyle = "#101418";
-      g.fillRect(0, 0, c.width, c.height);
-      const maxMs = Math.min(40, Math.max(12, ...deltas) * 1.1);
-      // budget lines: 8.3 (120 Hz) and 16.6 (60 Hz)
-      for (const [ms, col, lab] of [
-        [8.3, "#3fb950", "8.3 ms (120 Hz budget)"],
-        [16.6, "#d29922", "16.6 ms (60 Hz)"],
-      ]) {
-        const y = c.height - (ms / maxMs) * c.height;
-        g.strokeStyle = col;
-        g.setLineDash([6, 6]);
-        g.beginPath();
-        g.moveTo(0, y);
-        g.lineTo(c.width, y);
-        g.stroke();
-        g.setLineDash([]);
-        g.fillStyle = col;
-        g.font = "16px sans-serif";
-        g.fillText(lab, 10, y - 6);
-      }
-      g.strokeStyle = "#58a6ff";
-      g.lineWidth = 1.5;
-      g.beginPath();
-      const step = c.width / deltas.length;
-      deltas.forEach((d, i) => {
-        const y = c.height - (Math.min(d, maxMs) / maxMs) * c.height;
-        if (i === 0) g.moveTo(0, y);
-        else g.lineTo(i * step, y);
-      });
-      g.stroke();
-      g.fillStyle = "#c9d1d9";
-      g.font = "18px sans-serif";
-      const s = [...deltas].sort((a, b) => a - b);
-      g.fillText(
-        `${deltas.length} frames · p50 ${s[(s.length / 2) | 0].toFixed(2)} · p95 ${s[(s.length * 0.95) | 0].toFixed(2)} · max ${s[s.length - 1].toFixed(2)} ms`,
-        10,
-        24,
-      );
-    },
-    [fromIdx, toIdx],
-  );
+  await page.evaluate(([f, t]) => window.__probe.chart(f, t), [fromIdx, toIdx]);
   await sleep(150);
   await page.locator("#probe-chart").screenshot({ path: `${OUT}/shots/${name}.png` });
-  await page.evaluate(() => document.getElementById("probe-chart")?.remove());
+  await page.evaluate(() => window.__probe.chartOff());
 }
 
 const shot = (name, opts = {}) =>

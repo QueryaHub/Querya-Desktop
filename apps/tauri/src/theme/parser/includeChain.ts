@@ -68,9 +68,15 @@ export async function resolveThemeIncludes(
 
   // layers[0] is the including theme; later entries are deeper bases.
   const layers: Record<string, unknown>[] = [root.root];
-  const visited = new Set<string>([normalizePath(path)]);
+  // m3: the cycle key is case-insensitive on a drive path — "C:/a" and
+  // "c:/a" name the same file on Windows.
+  const visited = new Set<string>([keyOf(normalizePath(path))]);
   let currentPath = path;
   let depth = 0;
+  // m1: per-entry skip reasons — one broken include no longer kills the
+  // whole chain (VS Code loads what it can); the theme fails only when
+  // NOTHING readable is found.
+  const skips: string[] = [];
 
   while (depth < maxDepth) {
     const includes = includeList(layers[layers.length - 1]);
@@ -84,19 +90,27 @@ export async function resolveThemeIncludes(
       const resolved = joinIncludePath(rootBoundary, baseDir, inc);
       if (resolved === null) {
         // #2441 containment: outside the themes root — never read.
-        return {
-          ok: false,
-          reason: `Include outside themes root: "${inc}"`,
-        };
+        // m1: with other includes readable the theme still loads; the
+        // reason rides as a skip, the chain dies only when nothing reads.
+        skips.push(`Include outside themes root: "${inc}"`);
+        continue;
       }
-      if (visited.has(resolved)) continue; // cycle guard: revisit ends it
+      // m3: the cycle key folds the case of a drive path.
+      // m3: the cycle key folds the case of a drive path — a root
+      // seeded under "C:/…" and an include that spells it "c:/…" (or
+      // re-includes itself) must hit the same guard entry.
+      if (visited.has(keyOf(resolved))) continue; // cycle guard: revisit ends it
       const content = await readFile(resolved).catch(() => null);
       if (content === null) {
-        return { ok: false, reason: `Include not found: "${resolved}"` };
+        skips.push(`Include not found: "${resolved}"`);
+        continue;
       }
       const layer = decodeLayer(resolved, content);
-      if (!layer.ok) return layer;
-      visited.add(resolved);
+      if (!layer.ok) {
+        skips.push(layer.reason);
+        continue;
+      }
+      visited.add(keyOf(resolved));
       layers.push(layer.root);
       currentPath = resolved;
       stepped = true;
@@ -105,6 +119,14 @@ export async function resolveThemeIncludes(
     // the layers merged so far — the chain is finite, the theme loads.
     if (!stepped) break;
     depth += 1;
+  }
+
+  if (layers.length === 1 && skips.length > 0) {
+    // m1: every include skipped and nothing loaded below the root — the
+    // chain carries the LAST skip reason: includes resolve in reverse and
+    // merge deeper-first, so the last entry is the one the user lists on
+    // top (the M5 drop-reason culture).
+    return { ok: false, reason: skips[skips.length - 1]! };
   }
 
   let merged: Record<string, unknown> = {};
@@ -180,6 +202,14 @@ function joinIncludePath(
   return resolved.startsWith(rootBoundary) ? resolved : null;
 }
 
+/** m3: the cycle-guard key — a drive path folds its case (on Windows
+ * "C:/Themes/a.json" and "c:/themes/A.json" name the same file, so the
+ * key lower-cases the whole drive path; fine on a case-insensitive fs,
+ * and the read path itself keeps its original case). */
+function keyOf(path: string): string {
+  return /^[A-Za-z]:[\\/]/.test(path) ? path.toLowerCase() : path;
+}
+
 function dirOf(path: string): string {
   const norm = path.replace(/\\/g, "/");
   const i = norm.lastIndexOf("/");
@@ -188,10 +218,13 @@ function dirOf(path: string): string {
 
 function normalizePath(path: string): string {
   const norm = path.replace(/\\/g, "/");
-  const drive = /^[A-Za-z]:/.test(norm);
-  const leadingSlash = norm.startsWith("/") && !drive;
+  // m3: the drive letter is a PREFIX, not a path segment — a ".." walk
+  // used to pop "C:" off "C:/a/../../b".
+  const drive = /^[A-Za-z]:/.test(norm) ? norm.slice(0, 2) : null;
+  const rest = drive != null ? norm.slice(2) : norm;
+  const leadingSlash = rest.startsWith("/");
   const out: string[] = [];
-  for (const seg of norm.split("/")) {
+  for (const seg of rest.split("/")) {
     if (seg === "" || seg === ".") continue;
     if (seg === "..") {
       out.pop();
@@ -199,9 +232,9 @@ function normalizePath(path: string): string {
     }
     out.push(seg);
   }
-  const body = out.join("/");
-  if (drive) return body; // "C:/…" keeps its drive form
-  return leadingSlash ? `/${body}` : body;
+  const joined = out.join("/");
+  if (drive != null) return `${drive}/${joined}`; // "C:/…" keeps its drive form
+  return leadingSlash ? `/${joined}` : joined;
 }
 
 /** Per-key object merge; arrays and scalars replace (`over` wins). */

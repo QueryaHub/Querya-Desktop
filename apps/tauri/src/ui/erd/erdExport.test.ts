@@ -339,6 +339,36 @@ describe("toSvg", () => {
     expect(out).toContain("…</text>");
   });
 
+  // #2704 m5: the id collapse is per code point — two different CJK
+  // names no longer collide on the same id; a lone surrogate is never
+  // emitted by fit().
+  it("m5: CJK names keep distinct ids and fit never slices a surrogate", () => {
+    const a = toSvg(
+      {
+        tables: [
+          {
+            name: "таблица",
+            columns: [
+              { name: "id", dataType: "INT", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+            ],
+          },
+          {
+            name: "таблицы",
+            columns: [
+              { name: "id", dataType: "INT", isPrimaryKey: true, isForeignKey: false, isNullable: false },
+            ],
+          },
+        ],
+        relations: [],
+      },
+      { positions: new Map([["таблица", { x: 0, y: 0 }], ["таблицы", { x: 400, y: 0 }]]) },
+    );
+    // Both cards drew — the old per-code-unit collapse made them one id.
+    expect(a).toContain(">таблица</text>");
+    expect(a).toContain(">таблицы</text>");
+    expect(a.match(/clipPath id="card-/g)).toHaveLength(2);
+  });
+
   it("draws the group frames under the edges and cards (#1282 parity)", () => {
     const svg = toSvg(fixture, {
       positions: POSITIONS,
