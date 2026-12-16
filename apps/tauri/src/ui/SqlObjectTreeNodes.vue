@@ -322,6 +322,17 @@ function scheduleMorphFlush() {
     const heights = jobs.map((j) =>
       j.enter ? j.el.scrollHeight : j.el.offsetHeight,
     );
+    // A fresh leave starts from `auto` (settleKids cleared the inline
+    // height), and auto→0 does not interpolate — pin the MEASURED height
+    // transition-off first so the collapse animates H→0 instead of
+    // snapping. One reflow between the pin and the animated write.
+    jobs.forEach((j, i) => {
+      if (!j.enter) {
+        j.el.style.transition = "none";
+        j.el.style.height = `${heights[i]}px`;
+      }
+    });
+    void document.documentElement.offsetHeight;
     jobs.forEach((j, i) => {
       j.el.style.transition =
         "height var(--q-motion-standard) var(--q-motion-ease-enter)";

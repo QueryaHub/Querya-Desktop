@@ -70,11 +70,6 @@ const tint = computed(() => {
   void theme.value;
   return readTokenColor("--q-primary", "#22d3ee");
 });
-const successTint = computed(() => {
-  void theme.value;
-  return readTokenColor("--q-success", "#16a34a");
-});
-
 const lensWebgl = glassLensSupported();
 
 /* Control state — every control gets a real value so both themes render
@@ -171,6 +166,7 @@ const radioOptions = [
             <GlassCheckbox
               v-model="checkOn"
               :indeterminate="checkMixed"
+              :tint="tint"
               label="SSL mode"
             >
               Require SSL
@@ -205,7 +201,7 @@ const radioOptions = [
               label="Timeout range"
               :min="0"
               :max="100"
-              :tint="successTint"
+              :tint="tint"
             />
           </section>
 

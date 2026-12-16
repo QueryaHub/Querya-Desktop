@@ -60,7 +60,7 @@ const pgQ = (db, sql) =>
     sql,
   ]).trim();
 
-function pgTree(connId) {
+function pgTree(_connId) {
   const roots = [];
   const byParent = {};
   const push = (parentId, n) => {
@@ -248,7 +248,7 @@ const MY = (sql) =>
     `mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e "${sql.replaceAll('"', '\\"')}"`,
   ]);
 
-function mysqlTree(connId) {
+function mysqlTree(_connId) {
   const roots = [];
   const byParent = {};
   const push = (parentId, n) => {
@@ -318,7 +318,7 @@ function mysqlTree(connId) {
 
 /* ---------------- mongo ---------------- */
 
-function mongoTree(connId) {
+function mongoTree(_connId) {
   const roots = [];
   const byParent = {};
   const push = (parentId, n) => {
@@ -385,7 +385,7 @@ function mongoTree(connId) {
 
 /* ---------------- redis ---------------- */
 
-function redisTree(connId) {
+function redisTree(_connId) {
   const roots = [];
   const byParent = {};
   const push = (parentId, n) => {
@@ -439,7 +439,7 @@ function redisTree(connId) {
 
 /* ---------------- clickhouse (extension driver wire) ---------------- */
 
-function clickhouseTree(connId) {
+function clickhouseTree(_connId) {
   const roots = [];
   const byParent = {};
   const push = (parentId, n) => {

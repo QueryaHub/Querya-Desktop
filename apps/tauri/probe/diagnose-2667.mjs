@@ -53,7 +53,7 @@ async function profiled(label, action, recordMs = 2500) {
   const idx0 = await page.evaluate(() => window.__probe.frameCount());
   await action();
   await sleep(recordMs);
-  const idx1 = await page.evaluate(() => window.__probe.frameCount());
+  const _idx1 = await page.evaluate(() => window.__probe.frameCount());
   const { profile } = await cdp.send("Profiler.stop");
   const done = new Promise((r) => cdp.once("Tracing.tracingComplete", r));
   await cdp.send("Tracing.end");
@@ -76,7 +76,7 @@ async function profiled(label, action, recordMs = 2500) {
       cf.lineNumber;
     self.set(key, (self.get(key) ?? 0) + 1);
   }
-  const msPerSample = total > 0 ? (profile.endTime - profile.startTime) / 1e6 / total : 0;
+  const _msPerSample = total > 0 ? (profile.endTime - profile.startTime) / 1e6 / total : 0;
   const topJs = [...self.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 18)
