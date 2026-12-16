@@ -92,14 +92,15 @@ jobs:
             return 1
           }
 
+          # buildkit FIRST — it is small and the buildx-mirror builder
+          # action blocks on it (the devcontainer job died waiting); the
+          # db images can keep 429-ing in parallel runs behind it.
+          mirror_image moby/buildkit buildx-stable-1
           mirror_image mysql "$TAG"
           mirror_image postgres 16-alpine
           mirror_image redis 7-alpine
           mirror_image mongo 7
           mirror_image clickhouse/clickhouse-server 24.8
-          # The buildx builder image — setup-buildx-action@v3 booted it
-          # from docker.io and died on the same 429 wall (run 49902924095).
-          mirror_image moby/buildkit buildx-stable-1
 
       - name: Verify the mirrors
         env:
