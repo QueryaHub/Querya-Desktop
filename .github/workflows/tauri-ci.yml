@@ -209,6 +209,55 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The live-db images all go through ONE source hierarchy (#2705 pull
+      # triage): the GHCR mirror (mirror-mysql.yml keeps it fresh), then
+      # docker.io, then Google's library mirror (no Docker Hub auth at all).
+      # Docker Hub's anonymous 429 windows outlasted every backoff (runs
+      # 49894740022 → 49897785877, and postgres on 49901194786); a missing
+      # mirror package (404) is permanent and skips the backoff at once.
+      # The resolved refs land in step outputs the Start-* steps consume.
+      - name: Resolve the live-db images (GHCR mirror first)
+        id: images
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          resolve() {
+            local name=$1 tag=$2 src out
+            local short=${name##*/}
+            local -a refs=("ghcr.io/queryahub/mirror-${short}:${tag}")
+            if [[ "$name" == */* ]]; then
+              refs+=("docker.io/$name:$tag")   # namespaced: no gcr tier
+            else
+              refs+=("docker.io/library/$name:$tag"
+                    "mirror.gcr.io/library/$name:$tag")
+            fi
+            for src in "${refs[@]}"; do
+              for i in 1 2 3 4 5; do
+                if out=$(docker pull "$src" 2>&1); then
+                  echo "$src"
+                  return 0
+                fi
+                echo "::warning::$src pull failed (attempt $i)" >&2
+                echo "$out" >&2
+                case "$out" in
+                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                    echo "::notice::$src is permanently unavailable; next source" >&2
+                    break ;;
+                esac
+                if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+              done
+            done
+            echo "::error::no source yielded $name:$tag" >&2
+            return 1
+          }
+          {
+            echo "mysql=$(resolve mysql 8.0)"
+            echo "postgres=$(resolve postgres 16-alpine)"
+            echo "redis=$(resolve redis 7-alpine)"
+            echo "mongo=$(resolve mongo 7)"
+            echo "clickhouse=$(resolve clickhouse/clickhouse-server 24.8)"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Start MySQL for the live introspection tests
         # #2268: the tree decode is only proven against a real MySQL 8 —
         # information_schema strings arrive as VARBINARY there, and without
@@ -217,55 +266,16 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
-        # 15, not 5: THREE sources can each spend ~4 min of backoff in a
-        # long 429 window (~11 min) PLUS the container-readiness probe
-        # (up to 2 min) — both budgets must fit the cap.
-        timeout-minutes: 15
+        # 5: the image pull budget lives in the resolve step — this step
+        # is container start + readiness probe.
+        timeout-minutes: 5
         run: |
-          # Plan-B of the pull triage: the GHCR MIRROR of mysql:8.0 (see
-          # mirror-mysql.yml) — the 429 windows outlasted every backoff
-          # (runs 49896681668/49896998293/49897785877). The retry loop
-          # stays as cheap insurance; exhaustion fails the step explicitly.
-          # Pull the GHCR mirror; when it is missing (image-not-found is
-          # not transient — 5 attempts cannot fix a 404) or the pull flakes,
-          # fall back to docker.io with the same backoff. MIRROR_IMAGE is
-          # what the containers below run.
-          MIRROR_IMAGE=ghcr.io/queryahub/mirror-mysql:8.0
-          pulled=""
-          # Source hierarchy mirrors mirror-mysql.yml's own fallback chain:
-          # the GHCR mirror first, then Docker Hub, then Google's mirror
-          # (no Docker Hub auth at all). A PERMANENT failure (404 manifest
-          # unknown / denied — a missing mirror package cannot self-heal)
-          # skips the remaining backoff attempts and moves to the next
-          # source at once.
-          for src in "$MIRROR_IMAGE" docker.io/library/mysql:8.0 mirror.gcr.io/library/mysql:8.0; do
-            for i in 1 2 3 4 5; do
-              if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
-              echo "::warning::$src pull failed (attempt $i)"
-              echo "$out"
-              case "$out" in
-                # Permanent failure strings ONLY — a transient 429/401 token
-                # blip ("failed to fetch oauth token") must keep retrying.
-                *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
-                  echo "::notice::$src is permanently unavailable; next source"
-                  break
-                  ;;
-              esac
-              if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
-            done
-            if [ -n "$pulled" ]; then break; fi
-          done
-          if [ -z "$pulled" ]; then
-            echo "::error::neither the mirror nor docker.io yielded mysql:8.0"
-            exit 1
-          fi
-          echo "using $pulled"
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            "$pulled"
+            "${{ steps.images.outputs.mysql }}"
           for _ in $(seq 1 60); do
             if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
@@ -291,7 +301,7 @@ jobs:
             -e POSTGRES_PASSWORD=querya \
             -e POSTGRES_DB=querya \
             -v "$GITHUB_WORKSPACE/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
-            postgres:16-alpine
+            "${{ steps.images.outputs.postgres }}"
           for _ in $(seq 1 60); do
             if (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; then
               if docker exec pg-live psql -U querya -d querya \
@@ -312,7 +322,8 @@ jobs:
         # own keys.
         timeout-minutes: 3
         run: |
-          docker run -d --name redis-live -p 6379:6379 redis:7-alpine
+          docker run -d --name redis-live -p 6379:6379 \
+            "${{ steps.images.outputs.redis }}"
           for _ in $(seq 1 30); do
             if docker exec redis-live redis-cli ping 2>/dev/null | grep -q PONG; then
               echo "Redis is up"
@@ -339,7 +350,7 @@ jobs:
             -e MONGO_INITDB_ROOT_USERNAME=querya \
             -e MONGO_INITDB_ROOT_PASSWORD=querya \
             -v "$GITHUB_WORKSPACE/docker/mongo/init:/docker-entrypoint-initdb.d:ro" \
-            mongo:7
+            "${{ steps.images.outputs.mongo }}"
           for _ in $(seq 1 60); do
             if docker exec mongo-live mongosh --quiet -u querya -p querya \
                  --authenticationDatabase admin \
@@ -364,7 +375,7 @@ jobs:
           docker run -d --name clickhouse-live -p 8123:8123 \
             -e CLICKHOUSE_USER=querya \
             -e CLICKHOUSE_PASSWORD=querya \
-            clickhouse/clickhouse-server:24.8
+            "${{ steps.images.outputs.clickhouse }}"
           for _ in $(seq 1 60); do
             if curl -sf http://127.0.0.1:8123/ping >/dev/null 2>&1; then
               echo "ClickHouse is up"
