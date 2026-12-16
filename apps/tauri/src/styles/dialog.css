@@ -25,9 +25,9 @@
 /* #2692: NO backdrop-filter on the card itself. The card sits on the scrim,
  * which already carries the bokeh blur; a SECOND backdrop-filter nested in
  * the first one kills it on WebKitGTK's DMABUF-off raster path (the path
- * main.rs forces on every Wayland session, #2624/#2690) — the modal lost
- * its bokeh entirely there while Chromium painted both. One filter (the
- * scrim's) is the whole material; the card's frost is its fill + edge. */
+ * #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) — the modal
+ * lost its bokeh entirely there while Chromium painted both. One filter
+ * (the scrim's) is the whole material; the card's frost is fill + edge. */
 
 .q-dialog-title {
   font-size: 16px;
@@ -110,7 +110,7 @@
 
 /* #2692: only the EXIT frame fades to transparent. The enter-from frame
  * must already carry the tint: WebKitGTK's DMABUF-off raster path (the
- * path main.rs forces on every Wayland session, #2624/#2690) builds a
+ * path #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) builds a
  * backdrop-filter layer on the element's FIRST paint, and a transparent
  * first frame leaves that layer without the blur — the modal's bokeh never
  * appears there. Chromium re-rasters and tolerates either frame. The tint

@@ -18,9 +18,27 @@ fn main() {
     // of the frost; QUERYA_DMABUF=0 keeps the #2624/#2690 path as the
     // escape hatch for the blank-window/hover-flicker family.
     let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
-    let dmabuf_off = std::env::var("QUERYA_DMABUF").is_ok_and(|v| v == "0");
-    if wayland && dmabuf_off {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    // Symmetric gate: QUERYA_DMABUF=0 opts INTO the raster path, =1 (or
+    // on/true) overrides an inherited WEBKIT_DISABLE_DMABUF_RENDERER pin,
+    // unset keeps whatever the environment already exports.
+    match std::env::var("QUERYA_DMABUF").ok().as_deref() {
+        Some("0") | Some("off") | Some("false") => {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        Some("1") | Some("on") | Some("true") => {
+            std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+        }
+        _ => {}
+    }
+    if wayland {
+        eprintln!(
+            "[querya] webkit renderer: {}",
+            if std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").is_ok() {
+                "dmabuf-off (raster escape hatch)"
+            } else {
+                "dmabuf-on (default; paints the modal bokeh)"
+            },
+        );
     }
     querya_desktop_tauri_lib::run()
 }

@@ -41,13 +41,18 @@ from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
 
 URL = "http://localhost:8228/probe/index.html"
 OUT = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "/tmp/probe-2690"
-DMABUF_OFF = "--dmabuf" in sys.argv and sys.argv[sys.argv.index("--dmabuf") + 1] == "0"
+DMABUF_PIN = (
+    sys.argv[sys.argv.index("--dmabuf") + 1]
+    if "--dmabuf" in sys.argv and sys.argv.index("--dmabuf") + 1 < len(sys.argv)
+    else None
+)
 WM_CLASS = "querya_probe_2690"
 
 os.makedirs(f"{OUT}/shots", exist_ok=True)
-# main.rs sets this under Wayland+Hyprland (#2624); the harness pins it too.
-if not DMABUF_OFF:
-    os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+# #2692: the shipped default is DMABUF-ON; --dmabuf 1 pins the raster
+# escape hatch main.rs sets under QUERYA_DMABUF=0.
+if DMABUF_PIN == "1":
+    os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
 else:
     os.environ.pop("WEBKIT_DISABLE_DMABUF_RENDERER", None)
 
