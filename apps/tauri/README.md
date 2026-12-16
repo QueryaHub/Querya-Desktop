@@ -217,6 +217,30 @@ narrowed to `updater:allow-check`; download + install land with the real feed.
   machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
   when bundles get signed (see the dual-ship doc, #1910).
 
+## CSS bundle budget (#2631)
+
+Measured on a fresh `pnpm build` (dist, gzip -9):
+
+| Chunk | Raw | Gzip | What rides it |
+|-------|-----|------|---------------|
+| `index-*.css` (entry) | 54.01 kB | 9.79 kB | house styles only — base.css chain, tokens, scoped component CSS. **Zero `@bitoflab` rules**: the only kit-adjacent selectors are the 18 `.q-glass-kit` remap rules in `glassShowcase.css` (house layer that re-paints the package's `--lg-*` tokens) |
+| `liquid-glass-vue-*.css` (lazy) | 256.45 kB | 45.02 kB | the full 257 kB kit sheet — rides the HomeTabStrip async chunk (#2612 wave 2b), fetched only when the home surface opens |
+
+**Verdict:** the critical extract is already a fact of wave 2b — the sheet never
+enters the entry CSS, and everything in the entry is used house CSS. No trim
+needed; re-measure (this table) whenever the kit version or the house layer
+moves, and keep new global CSS out of `src/main.ts`'s import chain if it only
+serves a lazy surface.
+
+Weight-flat contracts this issue guards:
+
+- **Apple pass (#2626):** `--q-radius-*`, `--q-space-5`, `--q-weight-*`,
+  `--q-hairline-alpha`, `--q-motion-spring` are defined in house `tokens.css` /
+  `motion.css` — pure CSS on our tokens, zero package CSS pulled in.
+- **Fallback (WebKitGTK / WebView2):** `glass.css` carries the platform
+  blur-reduction (`--q-glass-blur: 14px` off macOS) and the `@supports not`
+  solid-card path — token/media-query variants, no extra CSS payload.
+
 ## Window chrome
 
 - **Windows / Linux:** undecorated; HTML title bar draws Fluent-style SVG caption buttons (min / max-restore / close).
