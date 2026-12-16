@@ -134,16 +134,19 @@ pub async fn download(client: &reqwest::Client, url: &str) -> Result<Downloaded,
             Ok(response) if response.status().is_success() => {
                 let final_url = response.url().clone();
                 let remote_addr = response.remote_addr();
-                let bytes = response
-                    .bytes()
-                    .await
-                    .map(|bytes| bytes.to_vec())
-                    .map_err(|e| format!("GET {url}: {e}"))?;
-                return Ok(Downloaded {
-                    bytes,
-                    final_url,
-                    remote_addr,
-                });
+                // #2702: the body-read joins the retry — a blip mid-body
+                // used to fail the install with no second attempt while an
+                // HTTP 500 got one.
+                match response.bytes().await {
+                    Ok(bytes) => {
+                        return Ok(Downloaded {
+                            bytes: bytes.to_vec(),
+                            final_url,
+                            remote_addr,
+                        })
+                    }
+                    Err(e) => last = format!("GET {url}: {e}"),
+                }
             }
             Ok(response) => last = format!("GET {url}: HTTP {}", response.status()),
             Err(e) => last = format!("GET {url}: {e}"),

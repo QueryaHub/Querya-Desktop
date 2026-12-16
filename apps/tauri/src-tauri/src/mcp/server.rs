@@ -426,7 +426,7 @@ impl QueryaMcpServer {
     /// without an ER loader (redis) and the catalog-error path fall back
     /// to the object tree's describe — columns, keys, defaults.
     fn schema_overview(&self, id: &ConnectionId) -> Result<serde_json::Value, String> {
-        if let Ok(erd) = self.registry.erd_schema(id, None, None, None, None) {
+        if let Ok(erd) = self.registry.erd_schema(id, None, None, None, None, None) {
             let references: HashMap<(&str, &str), String> = erd
                 .relations
                 .iter()

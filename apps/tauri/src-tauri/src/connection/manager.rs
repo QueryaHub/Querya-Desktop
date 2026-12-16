@@ -939,6 +939,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         schema: Option<&str>,
         focus: Option<&str>,
+        focus_schema: Option<&str>,
         depth: Option<u32>,
         database: Option<&str>,
     ) -> ConnectionResult<super::erd::ErdSchema> {
@@ -958,6 +959,9 @@ impl ConnectionRegistry {
                 let database = database.map(str::to_owned);
                 let schema = schema.map(str::to_owned);
                 let focus = focus.map(str::to_owned);
+                // #2702: the tree node's schema — a bare focus name that
+                // exists in several schemas resolves to this one.
+                let focus_schema = focus_schema.map(str::to_owned);
                 runtime::block_on_handed_off(async move {
                     let pool = match database.as_deref() {
                         Some(db) => session.pool_for(db).await?,
@@ -967,6 +971,7 @@ impl ConnectionRegistry {
                         &pool,
                         schema.as_deref(),
                         focus.as_deref(),
+                        focus_schema.as_deref(),
                         depth,
                     )
                 })

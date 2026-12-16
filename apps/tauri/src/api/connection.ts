@@ -725,6 +725,9 @@ export async function dbErdSchema(
   opts?: {
     schema?: string | null;
     focus?: string | null;
+    /** #2702: the schema the focused tree node lives in — a bare focus
+     * name existing in several schemas (PG) resolves to this one. */
+    focusSchema?: string | null;
     depth?: number | null;
     /** #2109: the focused object's tree id — loads that object's PG
      * database catalog. Absent → the connection's own database
@@ -736,6 +739,7 @@ export async function dbErdSchema(
     id,
     schema: opts?.schema ?? null,
     focus: opts?.focus ?? null,
+    focusSchema: opts?.focusSchema ?? null,
     depth: opts?.depth ?? null,
     objectId: opts?.objectId ?? null,
   });
