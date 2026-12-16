@@ -1139,7 +1139,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <div class="filters">
           <label class="filter">
             <span>Category</span>
-            <select :value="category" @change="onCategoryChange(($event.target as HTMLSelectElement).value)">
+            <select class="q-select" :value="category" @change="onCategoryChange(($event.target as HTMLSelectElement).value)">
               <option
                 v-for="c in CATEGORY_ITEMS"
                 :key="c.id"
@@ -1152,6 +1152,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           <label class="filter">
             <span>Database type</span>
             <select
+              class="q-select"
               :value="selectedId ?? ''"
               :disabled="filteredDrivers.length === 0"
               @change="onTypeChange(($event.target as HTMLSelectElement).value)"
@@ -1384,7 +1385,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </label>
         <label class="field">
           <span>SSL mode</span>
-          <select v-model="sslMode" data-testid="ssl-mode">
+          <select class="q-select" v-model="sslMode" data-testid="ssl-mode">
             <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
             <option value="require">Require — encrypt; does not verify the certificate</option>
             <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
@@ -1501,7 +1502,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         </label>
         <label class="field">
           <span>SSL mode</span>
-          <select v-model="sslMode" data-testid="ssl-mode">
+          <select class="q-select" v-model="sslMode" data-testid="ssl-mode">
             <option value="prefer">Prefer — TLS when the server offers it, plaintext otherwise</option>
             <option value="require">Require — encrypt; does not verify the certificate</option>
             <option value="verify-ca">Verify CA — encrypt and verify the CA chain</option>
@@ -1926,11 +1927,8 @@ h2 {
 
 .filter select {
   height: var(--q-control-h-lg);
-  border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border-strong);
-  background: var(--q-sidebar-bg);
-  color: var(--q-foreground);
-  padding: 0 12px;
+  /* Material (glass card + chevron) rides .q-select (#2660). */
+  padding: 0 32px 0 12px;
   font: inherit;
   font-size: 14px;
 }
@@ -2097,15 +2095,22 @@ h2 {
 }
 
 .field input,
-.field select,
-.form-body label input,
-.form-body label select {
+.form-body label input {
   height: 36px;
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   padding: 0 12px;
+  font: inherit;
+  font-weight: 400;
+}
+
+/* Selects take their material from .q-select (#2660); geometry stays. */
+.field select,
+.form-body label select {
+  height: 36px;
+  padding: 0 32px 0 12px;
   font: inherit;
   font-weight: 400;
 }

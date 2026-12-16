@@ -142,12 +142,15 @@ onUnmounted(() => {
   --fill-at: calc(
     (var(--thumb) / 2) + (100% - var(--thumb)) * var(--scale-fill, 0)
   );
+  /* Glass rail (#2660): the hairline step carries the unfilled rail
+     (#2635 one border language), the filled part stays the accent; the
+     thumb is a glass knob — card fill + hairline + highlight edge. */
   --scale-track: linear-gradient(
     to right,
     var(--q-primary) 0,
     var(--q-primary) var(--fill-at),
-    color-mix(in srgb, var(--q-muted-foreground) 22%, transparent) var(--fill-at),
-    color-mix(in srgb, var(--q-muted-foreground) 22%, transparent) 100%
+    var(--q-border-hairline) var(--fill-at),
+    var(--q-border-hairline) 100%
   );
 }
 
@@ -167,9 +170,11 @@ onUnmounted(() => {
   height: 16px;
   margin-top: -6px;
   border-radius: 999px;
-  border: 2px solid color-mix(in srgb, var(--q-surface) 70%, transparent);
-  background: var(--q-primary);
-  box-shadow: 0 1px 3px color-mix(in srgb, #000 18%, transparent);
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-card);
+  box-shadow:
+    var(--q-vibrancy-edge),
+    0 1px 3px color-mix(in srgb, #000 18%, transparent);
   transition:
     transform var(--q-motion-fast) var(--q-motion-ease),
     box-shadow var(--q-motion-standard) var(--q-motion-ease);
@@ -205,9 +210,11 @@ onUnmounted(() => {
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  border: 2px solid color-mix(in srgb, var(--q-surface) 70%, transparent);
-  background: var(--q-primary);
-  box-shadow: 0 1px 3px color-mix(in srgb, #000 18%, transparent);
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-card);
+  box-shadow:
+    var(--q-vibrancy-edge),
+    0 1px 3px color-mix(in srgb, #000 18%, transparent);
   transition:
     transform var(--q-motion-fast) var(--q-motion-ease),
     box-shadow var(--q-motion-standard) var(--q-motion-ease);

@@ -777,13 +777,17 @@ describe("PreferencesDialog glass controls (#2652)", () => {
   });
 
   it("the select trigger is a glass card with a chevron, not a flat fill", () => {
-    expect(dialogVue).toMatch(
-      /\.field-control select\s*\{[^}]*background:[^}]*var\(--q-glass-bg\)/,
+    // #2660: the material moved to the shared `.q-select` kit class —
+    // every surface's <select> carries it, the scoped rule keeps geometry.
+    const selectCss = read("src/styles/select.css");
+    expect(selectCss).toMatch(/\.q-select\s*\{[^}]*background:[^}]*var\(--q-glass-bg\)/);
+    expect(selectCss).toMatch(
+      /\.q-select\s*\{[^}]*border:\s*1px solid var\(--q-glass-border\)/,
     );
-    expect(dialogVue).toMatch(
-      /\.field-control select\s*\{[^}]*border:\s*1px solid var\(--q-glass-border\)/,
-    );
-    expect(dialogVue).toMatch(/\.field-control select\s*\{[^}]*appearance:\s*none/);
+    expect(selectCss).toMatch(/\.q-select\s*\{[^}]*appearance:\s*none/);
+    const fieldSelects = dialogVue.match(/<select\b[^>]*>/g) ?? [];
+    expect(fieldSelects.length).toBeGreaterThan(0);
+    expect(fieldSelects.every((tag) => tag.includes("q-select"))).toBe(true);
   });
 
   it("the filter input carries an explicit placeholder contrast token", () => {
