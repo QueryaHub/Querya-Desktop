@@ -48,6 +48,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gpg \
  && curl --proto '=https' --tlsv1.2 -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesource.sh \
  && bash /tmp/nodesource.sh \
+ && rm -f /tmp/nodesource.sh \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g "pnpm@${PNPM_MAJOR}" \
