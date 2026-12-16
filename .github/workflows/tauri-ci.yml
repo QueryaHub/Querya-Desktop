@@ -221,6 +221,9 @@ jobs:
         timeout-minutes: 45
         run: |
           set -euo pipefail
+          # One shared permanent/transient classification for all the
+          # pull-backoff loops (review: the list had drifted once).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
           # A SHARED deadline bounds the TOTAL backoff against the step
           # cap — per-source budgets (3 sources × 225s × 5 images) alone
           # could outrun it. Assignment-first (never echo "x=$(resolve..)"):
@@ -251,11 +254,10 @@ jobs:
                 fi
                 echo "::warning::$src pull failed (attempt $i)" >&2
                 echo "$out" >&2
-                case "$out" in
-                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
-                    echo "::notice::$src is permanently unavailable; next source" >&2
-                    break ;;
-                esac
+                if pull_is_permanent "$out"; then
+                  echo "::notice::$src is permanently unavailable; next source" >&2
+                  break
+                fi
                 if [ "$i" -lt 5 ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
                   sleep $((15 * 2 ** (i - 1)))
                 fi

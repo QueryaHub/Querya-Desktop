@@ -7,12 +7,22 @@ description: >-
   then the Hub default with backoff, then the daemon (docker) driver —
   which needs no buildkit image at all, so the wall drops out of the
   boot path.
+outputs:
+  driver:
+    description: >-
+      The builder driver selected: docker-container (a buildkit image
+      landed) or docker (the daemon fallback — a silent capability
+      downgrade, published runs are distinguishable by the ::warning::
+      annotation below).
+    value: ${{ steps.builder.outputs.driver }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: builder
+      shell: bash
       run: |
         set -euo pipefail
+        . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
         MIRROR=ghcr.io/queryahub/mirror-buildkit:buildx-stable-1
         DEFAULT=moby/buildkit:buildx-stable-1
         pulled=""
@@ -26,11 +36,10 @@ runs:
             if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
             echo "::warning::$src pull failed (attempt $i)"
             echo "$out"
-            case "$out" in
-              *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
-                echo "::notice::$src is permanently unavailable; next source"
-                break ;;
-            esac
+            if pull_is_permanent "$out"; then
+              echo "::notice::$src is permanently unavailable; next source"
+              break
+            fi
             if [ "$i" -lt "$attempts" ]; then sleep $((15 * 2 ** (i - 1))); fi
           done
           if [ -n "$pulled" ]; then break; fi
@@ -39,13 +48,17 @@ runs:
         if [ -n "$pulled" ]; then
           docker buildx create --name querya-buildx \
             --driver docker-container --driver-opt "image=$pulled" --bootstrap
+          echo "driver=docker-container" >> "$GITHUB_OUTPUT"
         else
           # Last tier: NO source image survived the Hub wall — the daemon
           # builder needs no buildkit image at all, so the 401/429 family
           # drops out of the boot path. load:true and type=gha cache still
           # work on it; the build just loses cache-image reuse.
-          echo "::notice::neither source pulled — falling back to the docker (daemon) driver"
+          # ::warning:: (not ::notice::) — the daemon driver is a silent
+          # capability downgrade; a run published under it must stand out.
+          echo "::warning::neither source pulled — the builder fell back to the docker (daemon) driver"
           docker buildx create --name querya-buildx --driver docker --bootstrap
+          echo "driver=docker" >> "$GITHUB_OUTPUT"
         fi
         docker buildx use querya-buildx
         # Capture first — with pipefail, `inspect | head` fails on head's
