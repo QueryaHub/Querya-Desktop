@@ -11,6 +11,12 @@
 # "design" (the #2720 fixtures-only mirror) stays distinguishable from
 # "deletion".
 #
+# The marker grep has NO end anchor and allows cargo-equivalent spacing:
+# the rust-windows gate runs this on a windows runner (git-bash), and a
+# CRLF checkout would leave a stray \r before `$`. If the tree IS the
+# #2720 mirror but the package name was renamed, the gates report partial
+# (not mirror) — update this script's marker instead of restoring markers.
+#
 # Usage:  . "$GITHUB_WORKSPACE/.github/scripts/tauri_tree_shape.sh"
 #         case "$(tauri_tree_shape)" in absent|mirror|other) …
 # Prints: absent  — no apps/tauri tree (green skip)
@@ -21,7 +27,7 @@ tauri_tree_shape() {
   if [ ! -d apps/tauri ]; then
     echo absent
   elif [ -f apps/tauri/src-tauri/Cargo.toml ] \
-    && grep -q '^name = "querya_ext_hello_panel_pkg"$' apps/tauri/src-tauri/Cargo.toml \
+    && grep -Eq '^[[:space:]]*name[[:space:]]*=[[:space:]]*"querya_ext_hello_panel_pkg"' apps/tauri/src-tauri/Cargo.toml \
     && [ ! -f apps/tauri/package.json ] \
     && [ ! -f apps/tauri/pnpm-lock.yaml ] \
     && [ ! -f apps/tauri/src-tauri/tauri.conf.json ] \

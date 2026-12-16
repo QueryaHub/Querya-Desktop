@@ -9,6 +9,9 @@ on:
       - apps/tauri/**
       - test/fixtures/themes/**
       - .github/actions/test-extension/**
+      # The tree gates source .github/scripts/tauri_tree_shape.sh — a
+      # script-only edit must run the gates that consume it.
+      - .github/scripts/**
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
@@ -16,6 +19,7 @@ on:
       - apps/tauri/**
       - test/fixtures/themes/**
       - .github/actions/test-extension/**
+      - .github/scripts/**
       - .github/workflows/tauri-ci.yml
   workflow_dispatch:
 
@@ -181,7 +185,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=partial" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing — the body is skipped and the enforcement step fails; restore the workspace."
+            echo "::warning::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing — the body is skipped and the enforcement step fails; restore the workspace. If this tree IS the #2720 fixtures-only mirror, the shape marker in .github/scripts/tauri_tree_shape.sh drifted (e.g. the dogfood package was renamed) — update the script, not the tree."
           fi
 
       - uses: pnpm/action-setup@v4
@@ -598,7 +602,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=partial" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test step is skipped and the enforcement step fails; restore the full crate."
+            echo "::warning::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test step is skipped and the enforcement step fails; restore the full crate. If this tree IS the #2720 fixtures-only mirror, the shape marker in .github/scripts/tauri_tree_shape.sh drifted (e.g. the dogfood package was renamed) — update the script, not the tree."
           fi
 
       - uses: dtolnay/rust-toolchain@stable
