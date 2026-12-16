@@ -1501,7 +1501,9 @@ onUnmounted(() => {
         <p class="hint foot-hint">
           Changes apply immediately and persist locally.
         </p>
-        <QueryaButton variant="secondary" size="md" @click="emit('close')">
+        <!-- The dialog's only dismiss action is a ghost Cancel role —
+             the ToSDialog pattern (#2629): one ghost, no competing fill. -->
+        <QueryaButton variant="ghost" size="md" @click="emit('close')">
           Close
         </QueryaButton>
       </footer>
@@ -1587,6 +1589,15 @@ onUnmounted(() => {
   outline: none;
 }
 
+/* Placeholder contrast (#2652, the #2629 finding): the muted-foreground
+   step — the same token GridFilterBar's filter input rides — clears 4.5:1
+   on the search-wrap fill in both themes, unlike the UA's faded text. */
+.search::placeholder,
+.search::-webkit-input-placeholder {
+  color: var(--q-muted-foreground);
+  opacity: 1;
+}
+
 .search-clear,
 .hdr-close {
   appearance: none;
@@ -1637,12 +1648,17 @@ onUnmounted(() => {
   text-align: left;
 }
 
+/* Glass pill on hover/active (#2652): the hover step rides the glass
+   material tokens (waves 1/2a) instead of a flat accent fill; the selected
+   state keeps the primary tint + a hairline so it reads as a frosted pill. */
 .rail-tile:hover {
-  background: var(--q-accent);
+  background: var(--q-glass-bg);
+  border-radius: var(--q-radius-control);
 }
 
 .rail-tile.on {
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-primary);
 }
 
@@ -1759,17 +1775,38 @@ onUnmounted(() => {
 }
 
 /* Dropdown trigger = Flutter QueryaDropdownTokens: lg height, fontLg,
-   h-pad 12, control radius. */
+   h-pad 12, control radius. Glass card (#2652): the vibrancy fill +
+   hairline/glass-border step + the frost highlight edge, like the dialog
+   card itself (#2629 pattern — .q-glass-card waves 1/2a); the kit chevron
+   rides as an appearance-none background glyph on the muted-foreground
+   step, matching QueryaDropdown's trailing arrow. */
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  border: 1px solid var(--q-border-strong);
+  appearance: none;
+  border: 1px solid var(--q-glass-border);
   border-radius: var(--q-radius-control);
-  background: var(--q-sidebar-bg);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='%2394a3b8'%3E%3Cpath d='M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E")
+      no-repeat right 10px center,
+    var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
-  padding: 0 12px;
+  padding: 0 32px 0 12px;
   font: inherit;
   font-size: 14px;
+  transition:
+    background-color var(--q-motion-fast) var(--q-motion-ease-enter),
+    border-color var(--q-motion-fast) var(--q-motion-ease-enter);
+}
+
+.field-control select:hover {
+  border-color: var(--q-border-strong);
+}
+
+.field-control select:focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
 }
 
 .field-hint {
