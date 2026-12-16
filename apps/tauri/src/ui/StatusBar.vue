@@ -1,0 +1,344 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { storeToRefs } from "pinia";
+import { useShellStore } from "../stores/shell";
+import { useShellNavStore } from "../stores/shellNav";
+import { useConnectionsStore } from "../stores/connections";
+import { useShellStatusStore } from "../stores/shellStatus";
+import { useUpdatesStore } from "../stores/updates";
+import { environmentChromeTint } from "../api/environment";
+import QueryaDivider from "./QueryaDivider.vue";
+import EnvironmentBadge from "./EnvironmentBadge.vue";
+import { QueryaIcon } from "./icons";
+
+const emit = defineEmits<{
+  openPreferences: [];
+  openAbout: [];
+}>();
+
+const shell = useShellStore();
+const nav = useShellNavStore();
+const connections = useConnectionsStore();
+const status = useShellStatusStore();
+const updates = useUpdatesStore();
+const {
+  connectionName,
+  connectionHost,
+  isBusy,
+  statusMessage,
+  rowCount,
+  columnCount,
+  lastQueryMs,
+  isReadOnly,
+} = storeToRefs(status);
+
+/* #2462: the selected connection must be LIVE — a disconnected row keeps
+   its name selected, but the dot and the name block belong to a session
+   that actually exists. */
+const connected = computed(() => {
+  const id = nav.selectedConnectionId;
+  return !!id && (connections.byId.get(id)?.connected ?? false);
+});
+
+/** #2105: the selected connection's environment tag — the compact badge
+ * and the chrome tint read it (the Flutter status-bar parity,
+ * querya_status_bar.dart:46). */
+const activeEnvironment = computed(() => {
+  const id = nav.selectedConnectionId;
+  return id ? (connections.byId.get(id)?.environment ?? null) : null;
+});
+
+/** #2105: the chrome tint — production blends its accent @0.2 into the
+ * surface, staging @0.1 (the `environmentChromeColor` parity); development
+ * and untagged keep the bar as-is. */
+const tintStyle = computed(() => {
+  const tint = environmentChromeTint(activeEnvironment.value, "var(--q-glass-bg)");
+  return tint ? { backgroundColor: tint } : {};
+});
+
+const durationLabel = computed(() => {
+  if (lastQueryMs.value == null) return null;
+  if (lastQueryMs.value < 1000) return `${lastQueryMs.value} ms`;
+  return `${(lastQueryMs.value / 1000).toFixed(2)} s`;
+});
+
+/** Worded, like Flutter's `'$rowCount rows, $columnCount cols'` — the
+ * visible text carries the verbal context the bare «R × C» lacked
+ * (#2143), so no sr-only duplicate is needed. */
+const countsLabel = computed(() => {
+  const r = rowCount.value;
+  const c = columnCount.value;
+  if (r == null && c == null) return null;
+  const cols = c == null ? "" : `, ${c} col${c === 1 ? "" : "s"}`;
+  if (r == null) return `${c} col${c === 1 ? "" : "s"}`;
+  return `${r} row${r === 1 ? "" : "s"}${cols}`;
+});
+
+const updateChip = computed(() => {
+  const result = updates.lastCheck;
+  return result && result.kind === "available" ? `Update ${result.version}` : null;
+});
+</script>
+
+<template>
+  <footer class="status-bar q-glass-bar" data-testid="status-bar" :style="tintStyle">
+    <div class="left">
+      <button
+        type="button"
+        class="icon-btn"
+        data-testid="status-sidebar-toggle"
+        :aria-pressed="shell.sidebarOpen"
+        :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
+        :data-tip="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
+        data-tip-pos="top"
+        @click="shell.toggleSidebar()"
+      >
+        <QueryaIcon name="sidebar" :size="14" />
+      </button>
+      <QueryaDivider vertical />
+      <span
+        class="dot"
+        :class="{ on: connected }"
+        aria-hidden="true"
+      />
+      <template v-if="connected">
+        <span class="name">{{ connectionName }}</span>
+        <!-- #2105: the compact environment badge rides the connection
+             name (the Flutter status bar, querya_status_bar.dart:121-126
+             — name, Gap(6), badge, host). -->
+        <EnvironmentBadge
+          v-if="activeEnvironment"
+          :environment="activeEnvironment"
+          compact
+        />
+        <span v-if="connectionHost" class="host">{{ connectionHost }}</span>
+        <span
+          v-if="isReadOnly"
+          class="ro-badge"
+          data-tip="Read-only connection mode active"
+          data-tip-pos="top"
+        >
+          <QueryaIcon name="lock" :size="12" />
+          <span>Read-only</span>
+        </span>
+      </template>
+      <span v-else class="muted">No connection</span>
+      <!-- Persistent live region: the Working…/message swap replaces the
+           node instead of mounting a new live region, so screen readers
+           hear the transition (#2143). -->
+      <span class="status-live" role="status" aria-live="polite">
+        <!-- Flutter shows a 10px accent spinner while busy, not text; the
+             sr-only copy keeps the #2143 live-region announcement. -->
+        <template v-if="isBusy">
+          <span class="spinner" aria-hidden="true" />
+          <span class="sr-only">Working…</span>
+        </template>
+        <span v-else-if="statusMessage" class="msg">{{ statusMessage }}</span>
+      </span>
+    </div>
+    <div class="right">
+      <span
+        v-if="durationLabel || countsLabel"
+        class="metrics"
+        aria-live="polite"
+      >
+        <span v-if="durationLabel" class="metric">
+          <QueryaIcon name="timer" :size="12" />
+          <span class="mono">{{ durationLabel }}</span>
+        </span>
+        <span v-if="countsLabel" class="metric">
+          <QueryaIcon name="rows" :size="12" />
+          <span class="mono">{{ countsLabel }}</span>
+        </span>
+      </span>
+      <button
+        v-if="updateChip"
+        type="button"
+        class="update-chip"
+        data-testid="status-update-chip"
+        :data-tip="`${updateChip} — open About`"
+        data-tip-pos="top-end"
+        @click="emit('openAbout')"
+      >
+        <QueryaIcon name="refresh" :size="12" />
+        <span>{{ updateChip }}</span>
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        data-testid="status-preferences"
+        data-tip="Preferences (Ctrl+,)"
+        data-tip-pos="top-end"
+        aria-label="Preferences"
+        @click="emit('openPreferences')"
+      >
+        <QueryaIcon name="settings" :size="14" />
+      </button>
+    </div>
+  </footer>
+</template>
+
+<style scoped>
+.status-bar {
+  flex: 0 0 var(--q-statusbar-h);
+  height: var(--q-statusbar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-3);
+  padding: 0 10px;
+  /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`; the
+     environment tint (#2105) paints over it inline, as on the title bar. */
+  border-top: 1px solid var(--q-border-hairline);
+  font-size: 11px;
+  color: var(--q-foreground);
+  user-select: none;
+  z-index: 15;
+}
+
+.left,
+.right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 24px minimum hit target (#2143); the bar is 26px tall. */
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  color: var(--q-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.update-chip:hover {
+  background: color-mix(in srgb, var(--q-primary) 20%, transparent);
+}
+
+.left {
+  flex: 1;
+}
+
+.right {
+  flex: 0 0 auto;
+}
+
+.icon-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--q-muted-foreground);
+  /* 24px minimum hit target — the 18px box was below the desktop floor
+     (#2143); the 14px icon keeps its size inside the larger box. */
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+}
+
+.icon-btn[aria-pressed="true"] {
+  color: var(--q-primary);
+}
+
+.icon-btn:hover {
+  background: var(--q-accent);
+  color: var(--q-foreground);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--q-muted-foreground) 40%, transparent);
+  flex: 0 0 auto;
+}
+
+.dot.on {
+  background: var(--q-success);
+}
+
+.name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 10rem;
+}
+
+.host,
+.muted,
+.msg {
+  color: var(--q-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Read-only badge — Flutter `lock_outline` 12px + «Read-only» 10px w600
+   in the warning colour, no chip (querya_status_bar.dart). */
+.ro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--q-warning);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* QueryaSpinner parity — querya_spinner.dart:57-66: accent arc on a faint
+   track, stroke 1.5; the status bar draws it at 10px while busy. */
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-top-color: var(--q-primary);
+  border-radius: 999px;
+  animation: q-status-spin 0.7s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes q-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--q-muted-foreground);
+}
+
+.mono {
+  font-family: var(--q-font-mono);
+  font-size: 10px;
+  color: var(--q-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live-region wrapper: generates no box so the busy/message spans stay
+   direct flex children of .left (layout unchanged, announcement gained). */
+.status-live {
+  display: contents;
+}
+
+/* Metrics cluster keeps the 8px rhythm the old .right gap provided. */
+.metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>

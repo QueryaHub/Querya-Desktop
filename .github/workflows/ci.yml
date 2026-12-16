@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [ main, dev, '**-connector', '**-connection-pull' ]
+    branches: [ main, dev, epic/tauri-migration, '**-connector', '**-connection-pull' ]
     tags:
       - '*.*.*'
       - 'v*'
   pull_request:
-    branches: [ main, dev ]
+    branches: [ main, dev, epic/tauri-migration ]
 
 jobs:
   # The suite is split into independent sections (scripts/ci/test_sections.sh)
@@ -45,10 +45,20 @@ jobs:
       - name: Install Linux dependencies (plugins)
         if: runner.environment == 'github-hosted'
         # A stuck package mirror used to hold a job for tens of minutes.
-        timeout-minutes: 8
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
         run: |
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-          sudo apt-get $APT update
+          # A fresh runner image 403'd the base image's Microsoft repo
+          # (#2364 dogfood run) — a flaky third-party list must not fail
+          # the gate; the packages below come from the Ubuntu archives, and
+          # a genuinely missing list fails the install anyway.
+          # Retry once for the genuinely transient; the second failure is
+          # still tolerated — the install step below is the real gate.
+          sudo apt-get $APT update || {
+            echo "::warning::apt-get update failed once; retrying"
+            sudo apt-get $APT update || true
+          }
           # bubblewrap runs the extension sandbox tests; without it they skip.
           sudo apt-get $APT install -y libsecret-1-dev bubblewrap
           # Ubuntu 24.04 blocks unprivileged user namespaces for bwrap ("setting
@@ -61,6 +71,9 @@ jobs:
       # path exercises #2269's RSA exchange: the vendored client completes
       # the full-authentication public-key handshake over plaintext, the way
       # sqlx does in Tauri.
+      # A second native-password server
+      # on 3307 keeps the plaintext path covered end to end — it is
+      # what the pre-#2269 container proved (#2365 review).
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
         timeout-minutes: 5
@@ -71,14 +84,24 @@ jobs:
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
             mysql:8.0
+          docker run -d --name mysql-plain -p 3307:3306 \
+            -e MYSQL_ROOT_PASSWORD=root \
+            -e MYSQL_DATABASE=querya \
+            -e MYSQL_USER=querya \
+            -e MYSQL_PASSWORD=querya \
+            mysql:8.0 --default-authentication-plugin=mysql_native_password
+          # -h 127.0.0.1: the probe proves the TCP path the live test
+          # connects through, not just the in-container socket (#2365 review).
           for _ in $(seq 1 60); do
-            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+            if docker exec mysql-live mysqladmin -h 127.0.0.1 -uquerya -pquerya --silent ping 2>/dev/null &&
+               docker exec mysql-plain mysqladmin -h 127.0.0.1 -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
               exit 0
             fi
             sleep 2
           done
           docker logs mysql-live
+          docker logs mysql-plain
           exit 1
 
       - name: Get dependencies
@@ -98,18 +121,33 @@ jobs:
             --concurrency="${{ runner.environment == 'self-hosted' && '2' || '4' }}" \
             "${paths[@]}"
 
+      # The live-test gate (#2365 review): the section run above may skip
+      # when no server answers; this step runs the live test against BOTH
+      # auth servers with MYSQL_REQUIRE_LIVE=1, so a dead container fails
+      # the job instead of silently no-opping. 3306 = caching_sha2 (the
+      # escalation path), 3307 = native (the plaintext path the pre-#2269
+      # container proved — the escalation must not swallow a plain connect).
+      - name: Run the live database test against both auth servers
+        if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
+        run: |
+          MYSQL_PORT=3306 MYSQL_REQUIRE_LIVE=1 flutter test test/core/database/stream_take_drain_test.dart
+          MYSQL_PORT=3307 MYSQL_REQUIRE_LIVE=1 flutter test test/core/database/stream_take_drain_test.dart
+
   # Single required check for the whole suite: passes only when every section did.
+  # The dogfood job joins the gate (#2307 review): an action step that
+  # breaks must fail the suite, not merely report beside it.
   test:
     name: Run Tests
     if: always()
-    needs: [test-sections, test-coverage]
+    needs: [test-sections, test-coverage, test-extension-action]
     runs-on: ubuntu-latest
     steps:
       - name: All test sections passed
         run: |
           echo "sections: ${{ needs.test-sections.result }}"
           echo "coverage: ${{ needs.test-coverage.result }}"
-          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ]
+          echo "dogfood: ${{ needs.test-extension-action.result }}"
+          [ "${{ needs.test-sections.result }}" = "success" ] && [ "${{ needs.test-coverage.result }}" = "success" ] && [ "${{ needs.test-extension-action.result }}" = "success" ]
 
   # Every test file must belong to exactly one section.
   test-coverage:
@@ -169,12 +207,87 @@ jobs:
           dart compile exe bin/querya_mcp.dart -o "$RUNNER_TEMP/querya-mcp"
           "$RUNNER_TEMP/querya-mcp" --help | grep -q "Usage: querya-mcp"
 
+  # #2307 E5: the composite action dogfoodes itself — the hello-panel
+  # sample (type "script") runs through querya-ext-tester built from
+  # THIS checkout, so a broken action step fails here, not at an
+  # external author.
+  test-extension-action:
+    name: Dogfood the test-extension action (hello-panel)
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The sidecar is a bin of the src-tauri package, so cargo builds the
+      # whole Tauri dep graph — glib-sys and friends need the same system
+      # libs tauri-ci installs (the first dogfood run died on glib-sys).
+      - name: Install Linux dependencies (Tauri graph)
+        # Raised to 15: 8 killed the unpack on a slow mirror (run 49350287845, 25.7 MB webkit ~4 min).
+        timeout-minutes: 15
+        run: |
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          # A fresh runner image 403'd the base image's Microsoft repo
+          # (#2364 dogfood run) — a flaky third-party list must not fail
+          # the gate; the packages below come from the Ubuntu archives, and
+          # a genuinely missing list fails the install anyway.
+          # Retry once for the genuinely transient; the second failure is
+          # still tolerated — the install step below is the real gate.
+          sudo apt-get $APT update || {
+            echo "::warning::apt-get update failed once; retrying"
+            sudo apt-get $APT update || true
+          }
+          sudo apt-get $APT install -y \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The repo's caching convention (tauri-ci parity): a cold build of
+      # the sidecar must not gate the required check (#2307 review).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Build the sample sidecar and the tester
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//; s/+.*//')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cd apps/tauri/src-tauri
+          cargo build --release --bin querya-ext-hello-panel
+          cp target/release/querya-ext-hello-panel ../extensions/hello-panel/
+          # Back to the repo root — src-tauri is THREE levels down, and
+          # `$GITHUB_WORKSPACE` beats counting (`cd ../..` landed in apps/
+          # and the tester script "did not exist", #2361 dogfood run).
+          cd "$GITHUB_WORKSPACE"
+          # The repo's tester build — `dart compile exe` refuses the app's
+          # build-hook graph, so the script builds from a throwaway package
+          # (#2307 review).
+          ./scripts/ci/build_ext_tester.sh build/ext-tester/querya-ext-tester
+
+      - uses: ./.github/actions/test-extension
+        with:
+          extension-dir: apps/tauri/extensions/hello-panel
+          tester-bin: ${{ github.workspace }}/build/ext-tester/querya-ext-tester
+          target-version: ${{ steps.version.outputs.version }}
+          junit-path: hello-panel-junit.xml
+
   # Release smoke build: runs after tests + analyze only when the workflow was
   # triggered by a version tag (semver X.Y.Z or legacy v*), not on branch/PR pushes.
   build-linux-release:
     name: Build Linux (release)
     needs: [test, analyze]
-    if: startsWith(github.ref, 'refs/tags/')
+    # `*.*.*` also matches querya-tauri-vX.Y.Z — the Tauri smoke lives in
+    # tauri-headless-smoke.yml / tauri-release.yml, not here (#2501).
+    if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/querya-tauri')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

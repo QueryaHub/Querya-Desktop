@@ -294,6 +294,12 @@ To convert a VS Code theme manually, map keys using
 [theme-import.md](theme-import.md) and place workbench values into `editor_colors`;
 derive shadcn tokens from your palette or leave `{}` to use preset defaults.
 
+VS Code themes that inherit via `"include"` (zero own colors, like Dark+)
+resolve their chain in the Tauri app — depth cap, cycle guard and
+base-merged-first documented under
+[Include chains](theme-import.md#include-chains-tauri). Flutter has no
+include handling and imports such themes nearly empty (the Tauri deviation).
+
 ## Installing custom themes
 
 1. Create a `.json` file with `"schema": "querya.theme.v1"` (see examples above).
@@ -309,12 +315,32 @@ Invalid files are skipped (logged in debug builds). Required fields: `schema`, `
 Built-in bundled themes (under `assets/themes/`) ship with the app and do not require
 manual installation.
 
-## Visual editor (Preferences)
+## Visual editor — Theme Studio (Preferences)
 
-Use **Edit theme colors…** in **Preferences → Appearance** to tweak MVP color tokens
-with live preview, then **Export theme…** to save a `querya.theme.v1` JSON file.
-Built-in themes are exported as copies with a new `id`; import the file via
-**Import theme…** or copy into the themes folder.
+Use **Edit theme colors…** in **Preferences → Appearance** to open the **Theme Studio**:
+every color token of `querya.theme.v1` (all `shadcn_colors`, the editor and the
+workbench keys of `editor_colors`) edits live — each change previews through the
+app without persisting, **Done** returns the previous theme, **Reset from current**
+reloads the draft.
+
+**Export theme…** saves a `querya.theme.v1` JSON file through the save dialog:
+
+- **The export writes the full token set** — every key the schema can express
+  (the Flutter editor's 10-field MVP re-export wart is not carried over).
+- **Round-trip**: export → import → identical palette. Values write as `#RRGGBB`,
+  or `#AARRGGBB` for translucent colors (alpha FIRST — the order
+  `parseQueryaThemeColor` reads; VS Code's alpha-last order would flip channels).
+- A theme with no `querya.theme.v1` file behind it (a preset or a VS Code
+  import) exports as an edited copy: `"<id>-edited"` / `"<name> (edited)"`.
+  A scanned custom-theme file keeps its identity — save it back into the
+  themes folder and **Refresh themes**.
+- `tokenColors` ride along untouched; `widgetBorder` stays absent while the
+  theme has none (the parser keeps it `null`); `workbench.shadow` has no v1
+  key and re-imports from the preset.
+- A theme-source export writes `type` `dark` or `light` — the model only knows
+  brightness, so an `hc` theme exports as `dark`.
+
+Import the file via **Import theme…** or copy it into the themes folder.
 
 ## Troubleshooting
 

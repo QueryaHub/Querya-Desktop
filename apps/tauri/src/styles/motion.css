@@ -1,0 +1,40 @@
+/**
+ * Fluid Motion CSS hooks. `data-motion` on <html> is set by provideQueryaMotion.
+ * Components should prefer the composable for JS; use these vars for CSS transitions.
+ *
+ * Values mirror `src/motion/tokens.ts` (QueryaMotionMs / QueryaMotionEasing) —
+ * the JS composable owns animation timings, these vars own CSS transitions.
+ * Change one side, change the other (#2058).
+ */
+
+:root,
+:root[data-motion="full"] {
+  --q-motion-fast: 120ms;
+  --q-motion-standard: 200ms;
+  --q-motion-slow: 320ms;
+  --q-motion-ease: cubic-bezier(0.65, 0, 0.35, 1);
+  /* QueryaMotionEasing.enter — Flutter QueryaMotion.treeExpandCurve: the
+   * chevron-rotation / height-morph curve (#2063). */
+  --q-motion-ease-enter: cubic-bezier(0.33, 1, 0.68, 1);
+  /* Apple spring overshoot (#2626) — the CSS counterpart of QueryaSpring;
+   * springsEnabled() is Full-only, so Reduced/Off flatten it below. */
+  --q-motion-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+:root[data-motion="reduced"] {
+  --q-motion-fast: 60ms;
+  --q-motion-standard: 100ms;
+  --q-motion-slow: 160ms;
+  /* No overshoot on Reduced — the spring collapses to the standard curve. */
+  --q-motion-spring: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+:root[data-motion="off"] {
+  --q-motion-fast: 0ms;
+  --q-motion-standard: 0ms;
+  --q-motion-slow: 0ms;
+  --q-motion-ease: linear;
+  /* Flutter effectiveCurve → linear when motion is off (#2063). */
+  --q-motion-ease-enter: linear;
+  --q-motion-spring: linear;
+}

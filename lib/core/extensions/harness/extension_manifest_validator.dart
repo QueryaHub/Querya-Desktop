@@ -25,8 +25,8 @@ List<HarnessDiagnostic> validateExtensionManifest(
   ExtensionProtocolProfile profile,
 ) {
   final out = <HarnessDiagnostic>[];
-  void error(String path, String message) =>
-      out.add(HarnessDiagnostic(HarnessDiagnosticSeverity.error, path, message));
+  void error(String path, String message) => out
+      .add(HarnessDiagnostic(HarnessDiagnosticSeverity.error, path, message));
   void warning(String path, String message) => out
       .add(HarnessDiagnostic(HarnessDiagnosticSeverity.warning, path, message));
 
@@ -54,7 +54,8 @@ List<HarnessDiagnostic> validateExtensionManifest(
   final format = manifest['manifestVersion'];
   if (format != null) {
     if (format is! int || format < 1) {
-      error('manifestVersion', 'must be a whole number, 1 or more, got "$format"');
+      error('manifestVersion',
+          'must be a whole number, 1 or more, got "$format"');
     } else if (format > profile.manifestVersion) {
       error(
         'manifestVersion',
@@ -73,11 +74,11 @@ List<HarnessDiagnostic> validateExtensionManifest(
   }
 
   final type = manifest['type'];
-  if (type != 'database_driver') {
+  if (type != 'database_driver' && type != 'script') {
     error(
       'type',
-      'must be "database_driver" to be tested by this harness, got '
-          '${type == null ? 'nothing' : '"$type"'}',
+      'must be "database_driver" or "script" to be tested by this harness, '
+          'got ${type == null ? 'nothing' : '"$type"'}',
     );
   }
 
@@ -94,13 +95,15 @@ List<HarnessDiagnostic> validateExtensionManifest(
   } else {
     final range = engines['querya_desktop'];
     if (range is! String) {
-      warning('engines.querya_desktop', 'no Querya Desktop constraint declared');
+      warning(
+          'engines.querya_desktop', 'no Querya Desktop constraint declared');
     } else {
       final ok = engineRangeAllows(profile.targetVersion, range);
       if (ok == null) {
-        warning('engines.querya_desktop',
+        warning(
+            'engines.querya_desktop',
             'unsupported range "$range"; use ^x.y.z, or comparators such as '
-            '">=x.y.z <y.0.0" (>=, >, <=, <, =, all must hold)');
+                '">=x.y.z <y.0.0" (>=, >, <=, <, =, all must hold)');
       } else if (!ok) {
         warning(
           'engines.querya_desktop',
@@ -124,10 +127,12 @@ List<HarnessDiagnostic> validateExtensionManifest(
     error(contributionsKey, 'must be an object');
   } else {
     final drivers = contributions is Map ? contributions['drivers'] : null;
-    if (drivers is! List || drivers.isEmpty) {
+    // #2307 E5: the driver contribution belongs to database drivers — a
+    // script extension (the hello-panel sample) has none and must pass.
+    if (type == 'database_driver' && (drivers is! List || drivers.isEmpty)) {
       error('$contributionsKey.drivers',
           'a database driver must contribute at least one driver');
-    } else {
+    } else if (drivers is List) {
       for (var i = 0; i < drivers.length; i++) {
         final d = drivers[i];
         if (d is! Map) {
@@ -137,8 +142,8 @@ List<HarnessDiagnostic> validateExtensionManifest(
         for (final key in const ['driverId', 'displayName']) {
           final v = d[key];
           if (v is! String || v.trim().isEmpty) {
-            error('$contributionsKey.drivers[$i].$key',
-                'missing required field');
+            error(
+                '$contributionsKey.drivers[$i].$key', 'missing required field');
           }
         }
       }

@@ -1,0 +1,555 @@
+import { defineStore } from "pinia";
+import { computed, reactive, watch } from "vue";
+import {
+  dbListChildren,
+  formatConnectionError,
+  type SqlObjectNode,
+} from "../api/connection";
+import { demoListChildren } from "../mock/demoCatalog";
+import { buildKeyTree, type KeyTreeFolder } from "../ui/redisKeyTree";
+import { useConnectionsStore } from "./connections";
+import { useRedisDbStore } from "./redisDb";
+import { isRelationObjectKind, useShellNavStore } from "./shellNav";
+
+export type TreeUiNode = SqlObjectNode & {
+  expanded: boolean;
+  /** #2624 — the driver's raw nodes behind a redis db's shaped folder
+   * tree: pattern / mode / delimiter edits re-shape these instead of
+   * re-scanning the server. Absent on every other node. */
+  raw?: SqlObjectNode[];
+  /**
+   * One field, four states (#2117): the old `loading` + `children: T[]|null`
+   * + `error` pile made loading∧error, expanded∧¬children and the null-vs-[]
+   * convention representable at once.
+   */
+  children:
+    | { s: "idle" }
+    | { s: "loading" }
+    | { s: "loaded"; items: TreeUiNode[] }
+    | { s: "error"; message: string };
+};
+
+type ConnTreeState = {
+  roots: TreeUiNode[];
+  loading: boolean;
+  error: string | null;
+  loaded: boolean;
+};
+
+function emptyState(): ConnTreeState {
+  return {
+    roots: [],
+    loading: false,
+    error: null,
+    loaded: false,
+  };
+}
+
+function toUi(nodes: SqlObjectNode[]): TreeUiNode[] {
+  return nodes.map((n) => ({
+    ...n,
+    expanded: false,
+    children: n.expandable ? ({ s: "idle" } as const) : { s: "loaded" as const, items: [] },
+  }));
+}
+
+/* #2624 — redis MATCH glob as a whole-name regex, faithful to the
+ * server's SCAN MATCH semantics: `*`, `?`, `[...]` classes (with `^`
+ * negation and ranges) and `\x` escapes. Security review: escaping the
+ * class brackets as literals made `q[a-z]:*` match nothing the server
+ * would have matched. */
+const GLOB_META = /[.*+?^${}()|[\]\\]/;
+
+function globEscape(ch: string): string {
+  return GLOB_META.test(ch) ? `\\${ch}` : ch;
+}
+
+export function globToRegExp(pattern: string): RegExp {
+  let body = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      body += ".*";
+    } else if (ch === "?") {
+      body += ".";
+    } else if (ch === "\\" && i + 1 < pattern.length) {
+      body += globEscape(pattern[++i]);
+    } else if (ch === "[") {
+      // A class runs to its `]`; an unterminated `[` is a literal.
+      let j = i + 1;
+      const neg = pattern[j] === "^" ? "^" : "";
+      if (neg) j++;
+      let cls = "";
+      let closed = false;
+      for (; j < pattern.length; j++) {
+        if (pattern[j] === "\\" && j + 1 < pattern.length) {
+          cls += globEscape(pattern[++j]);
+        } else if (pattern[j] === "]") {
+          closed = true;
+          break;
+        } else {
+          cls += pattern[j];
+        }
+      }
+      // An empty class (`[]`, `[^]`) stays a literal: JS reads `[]` as
+      // never-matching and `[^]` as any-char — neither is SCAN MATCH.
+      if (closed && cls !== "") {
+        body += `[${neg}${cls}]`;
+        i = j;
+      } else {
+        body += "\\[";
+      }
+    } else {
+      body += globEscape(ch);
+    }
+  }
+  try {
+    return new RegExp(`^${body}$`);
+  } catch {
+    // A bad class range (`[z-a]`) throws RangeError — the server's MATCH
+    // would reject it too, so the reshape degrades to never-matching
+    // instead of throwing out of the toolbar's v-model setter.
+    return /(?!)/;
+  }
+}
+
+/** #2624 — one redis key row: the full key is the label (selection and
+ * the value pane address it), its type rides the badge. */
+function redisLeafNode(
+  db: string,
+  key: string,
+  keyType: string,
+): TreeUiNode {
+  return {
+    id: `redis:db:${db}:key:${key}`,
+    name: key,
+    kind: "key",
+    parent_id: `redis:db:${db}`,
+    expandable: false,
+    badge: keyType,
+    expanded: false,
+    children: { s: "loaded", items: [] },
+  };
+}
+
+/** #2624 — a delimiter folder over shaped leaves: the count badge is the
+ * subtree's key total, children preloaded (the engine groups in memory —
+ * the server was scanned once by the parent expand). */
+function redisFolderNode(
+  db: string,
+  parentId: string,
+  folder: KeyTreeFolder,
+): TreeUiNode {
+  const items: TreeUiNode[] = [];
+  for (const sub of folder.folders) {
+    items.push(redisFolderNode(db, folder.fullPrefix, sub));
+  }
+  for (const leaf of folder.leaves) {
+    items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+  }
+  const total = folder.totalKeyCount;
+  return {
+    id: `redis:db:${db}:folder:${folder.fullPrefix}`,
+    name: folder.name,
+    kind: "folder",
+    parent_id: parentId,
+    expandable: true,
+    badge: `${total} ${total === 1 ? "key" : "keys"}`,
+    expanded: false,
+    children: { s: "loaded", items },
+  };
+}
+
+function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    if (n.children.s === "loaded") {
+      const hit = findNode(n.children.items, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/* C50: the relation-kind set lives in shellNav — one spelling. */
+const isRelationKind = isRelationObjectKind;
+
+/** Collect tables/views wherever they hang — under schemas, folder groups
+ * or (PG #2109) database → schema branches. The walk follows loaded
+ * children, so the extra database level needs no special case. */
+function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
+  const out: TreeUiNode[] = [];
+  function walk(nodes: TreeUiNode[]) {
+    for (const n of nodes) {
+      if (isRelationKind(n.kind)) out.push(n);
+      if (n.children.s === "loaded") walk(n.children.items);
+    }
+  }
+  walk(roots);
+  return out;
+}
+
+/**
+ * Per-connection object tree cache so multiple SERVERS rows can stay expanded
+ * (Flutter `_expandedConnections` behavior).
+ */
+export const useObjectTreeStore = defineStore("objectTree", () => {
+  const byConnection = reactive<Record<string, ConnTreeState>>({});
+
+  function stateOf(connId: string): ConnTreeState {
+    if (!byConnection[connId]) byConnection[connId] = emptyState();
+    return byConnection[connId]!;
+  }
+
+  /** #2286 S9: read-only lookup for computeds — `stateOf` writes a key
+   * during evaluation, which made every computed that touched it a
+   * side-effecting computed. */
+  function peek(connId: string): ConnTreeState | undefined {
+    return byConnection[connId];
+  }
+
+  function isMock(id: string): boolean {
+    return Boolean(useConnectionsStore().byId.get(id)?.mock);
+  }
+
+  function isRedis(id: string): boolean {
+    return useConnectionsStore().byId.get(id)?.driver === "redis";
+  }
+
+  /**
+   * #2109 review: does this connection's tree expose MORE THAN ONE root
+   * branch — PG databases (roots of kind "database") or MySQL schemas
+   * (roots of kind "schema")? relationsOf spans every branch, so on a
+   * multi-root server same-named relations are ambiguous — the
+   * ConnectionHome chips and the QuickSwitcher rows append the node's
+   * database/schema as a qualifier. Cheap: a roots-kind count, and a
+   * plain read (no stateOf write, #2286 S9).
+   */
+  function hasMultipleRootBranches(connId: string): boolean {
+    const st = byConnection[connId];
+    if (!st) return false;
+    return st.roots.filter(
+      (r) => r.kind === "database" || r.kind === "schema",
+    ).length > 1;
+  }
+
+  async function fetchChildren(
+    connId: string,
+    parentId: string | null,
+  ): Promise<SqlObjectNode[]> {
+    if (isMock(connId)) return demoListChildren(parentId);
+    return dbListChildren(connId, parentId);
+  }
+
+  function shapeRedisFor(
+    db: string,
+    raw: SqlObjectNode[],
+    pattern: string,
+    mode: "flat" | "tree",
+    delimiter: string,
+  ): TreeUiNode[] {
+    const re = globToRegExp(pattern.trim() || "*");
+    const matched = raw.filter((n) => re.test(n.name));
+    if (mode !== "tree") {
+      return matched.map((n) =>
+        redisLeafNode(db, n.name, n.badge ?? ""),
+      );
+    }
+    const tree = buildKeyTree(
+      matched.map((n) => ({
+        key: n.name,
+        keyType: n.badge ?? "",
+        ttl: { kind: "noExpiry" } as const,
+      })),
+      delimiter,
+    );
+    const items: TreeUiNode[] = [];
+    for (const folder of tree.rootFolders) {
+      items.push(redisFolderNode(db, `redis:db:${db}`, folder));
+    }
+    for (const leaf of tree.rootLeaves) {
+      items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+    }
+    return items;
+  }
+
+  /** `redis:db:<n>` → the db index (shapeRedis's id namespace). */
+  function dbIndexOf(node: { id: string }): number {
+    const tail = node.id.split(":").pop() ?? "0";
+    const n = Number(tail);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function uiTriple(
+    connId: string,
+  ): [string, "flat" | "tree", string] {
+    const ui = useRedisDbStore().uiFor(connId);
+    return [ui.pattern, ui.mode, ui.delimiter];
+  }
+
+  /** #2650 — `collapsed` preloads a node's children WITHOUT marking it
+   * expanded: the relations index needs the rows cached, the tree must
+   * still open step-by-step and one expand renders one level. */
+  /** #2650 review — the in-flight fetch per NODE OBJECT: a concurrent user
+   * expand and the relations sweep share ONE run, so the sweep can never
+   * skip a branch just because the node was mid-loading. The key is the
+   * node identity (#2651 review: an id key collides across connections and
+   * a superseded roots generation; a WeakMap scopes both). */
+  const loadingNodes = new WeakMap<TreeUiNode, Promise<void>>();
+
+  async function expandNode(
+    connId: string,
+    node: TreeUiNode,
+    opts?: { collapsed?: boolean },
+  ) {
+    if (!opts?.collapsed) node.expanded = true;
+    const running = loadingNodes.get(node);
+    if (running) return running;
+    // Only the idle state fetches — loaded and error views are stable, the
+    // Refresh button re-runs the whole tree.
+    if (node.children.s !== "idle") return;
+    const job = fetchIntoNode(connId, node);
+    loadingNodes.set(node, job);
+    try {
+      await job;
+    } finally {
+      loadingNodes.delete(node);
+    }
+  }
+
+  async function fetchIntoNode(connId: string, node: TreeUiNode) {
+    node.children = { s: "loading" };
+    try {
+      const raw = await fetchChildren(connId, node.id);
+      if (isRedis(connId) && node.kind === "database") {
+        // #2624: the db row's children ARE the shaped key tree; `raw`
+        // keeps the unshaped rows for a toolbar re-shape.
+        node.raw = raw;
+        node.children = {
+          s: "loaded",
+          items: shapeRedisFor(String(dbIndexOf(node)), raw, ...uiTriple(connId)),
+        };
+      } else {
+        node.children = { s: "loaded", items: toUi(raw) };
+      }
+    } catch (err) {
+      node.children = { s: "error", message: formatConnectionError(err) };
+    }
+  }
+
+  /** In-flight runs per connection — the selection and expansion watchers
+   * can race the same load; they share one run instead of doubling the
+   * fetches (#2234 review). */
+  const inflight = new Map<string, Promise<void>>();
+
+  async function ensureLoaded(connId: string, force = false) {
+    const st = stateOf(connId);
+    if (st.loaded && !force) return;
+    const running = inflight.get(connId);
+    if (running && !force) return running;
+    const job = loadRoots(connId);
+    inflight.set(connId, job);
+    try {
+      await job;
+    } finally {
+      // Compare-and-delete: a force load started mid-flight owns the entry
+      // now, and the settled job must not drop it (#2234 review).
+      if (inflight.get(connId) === job) inflight.delete(connId);
+    }
+  }
+
+  /** Cache a loaded subtree depth-first so relations of every schema —
+   * and of folder groups — are reachable without manual expansion
+   * (C14 / C118). Leaves are not expandable, so recursion terminates.
+   * #2650: the preload stays COLLAPSED — the tree opens step-by-step. */
+  async function loadSubtree(connId: string, nodes: TreeUiNode[]) {
+    await Promise.all(
+      nodes
+        // Relation nodes stop the recursion: consumers need the table
+        // list, not its column list — clicking a row expands columns
+        // on demand (#2234 review).
+        .filter((n) => n.expandable && !isRelationKind(n.kind))
+        .map(async (n) => {
+          await expandNode(connId, n, { collapsed: true });
+          if (n.children.s === "loaded") {
+            await loadSubtree(connId, n.children.items);
+          }
+        }),
+    );
+  }
+
+  /** #2650 — the relations index (ConnectionHome chips, QuickSwitcher
+   * search) needs every schema's relations cached (C14 / C118), but NOT
+   * on the connect frame: the sweep runs in idle time after the roots
+   * paint, so connect = root level only and expand = one level render. */
+  /* #2650 review — the sweep is generation-aware: a refresh/drop between
+   * schedule and idle callback supersedes the stale run (the roots array
+   * identity is the proof), and a superseded schedule never leaves the
+   * guard stuck so the NEXT loadRoots can sweep again. */
+  const sweepGen = new Map<string, number>();
+  function scheduleSweep(connId: string) {
+    const gen = (sweepGen.get(connId) ?? 0) + 1;
+    sweepGen.set(connId, gen);
+    const rootsAtSchedule = byConnection[connId]?.roots;
+    const idle: (cb: () => void) => void =
+      typeof requestIdleCallback === "function"
+        ? (cb) => requestIdleCallback(cb)
+        : (cb) => setTimeout(cb, 0);
+    idle(() => {
+      if (sweepGen.get(connId) !== gen) return;
+      const st = byConnection[connId];
+      const done =
+        st && st.roots === rootsAtSchedule
+          ? loadSubtree(connId, st.roots)
+          : Promise.resolve();
+      void done
+        .catch(() => {})
+        .finally(() => {
+          if (sweepGen.get(connId) === gen) sweepGen.delete(connId);
+        });
+    });
+  }
+
+  async function loadRoots(connId: string) {
+    const st = stateOf(connId);
+    st.loading = true;
+    st.error = null;
+    try {
+      await useConnectionsStore().ensureConnected(connId);
+      st.roots = toUi(await fetchChildren(connId, null));
+      // #2650: connect loads the ROOT level only — children load on the
+      // node's expand; the relations index follows in idle time.
+      st.loaded = true;
+      scheduleSweep(connId);
+    } catch (err) {
+      // #2587 family: a dead tunnel replaces the opaque driver error and
+      // un-marks the row — the tree's error lane is a surfacing site.
+      st.error = await useConnectionsStore().surfaceDriverError(err, connId);
+      st.roots = [];
+      st.loaded = false;
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  async function loadFor(id: string | null, force = false) {
+    if (!id) return;
+    await ensureLoaded(id, force);
+  }
+
+  async function toggleExpand(connId: string, nodeId: string) {
+    const st = stateOf(connId);
+    const node = findNode(st.roots, nodeId);
+    if (!node || !node.expandable) return;
+    if (node.expanded) {
+      node.expanded = false;
+      return;
+    }
+    await expandNode(connId, node);
+  }
+
+  /** TreeLoadError Retry — reset the node to idle and re-fetch. Resolves
+   * the ORIGINAL by id like toggleExpand (#2063 review). */
+  async function retryNode(connId: string, nodeId: string) {
+    const node = findNode(stateOf(connId).roots, nodeId);
+    if (!node) return;
+    node.children = { s: "idle" };
+    await expandNode(connId, node);
+  }
+
+  function drop(connId: string) {
+    delete byConnection[connId];
+  }
+
+  /** #2624 — re-shape every loaded redis db's key tree from the cached
+   * raw rows: the toolbar's pattern / mode / delimiter edits land here.
+   * The db rows keep their expanded flag — only their items swap. */
+  function reshapeRedis(connId: string) {
+    const st = byConnection[connId];
+    if (!st?.loaded) return;
+    for (const root of st.roots) {
+      if (root.kind !== "database" || !root.raw) continue;
+      root.children = {
+        s: "loaded",
+        items: shapeRedisFor(
+          String(dbIndexOf(root)),
+          root.raw,
+          ...uiTriple(connId),
+        ),
+      };
+    }
+  }
+
+  /** #2624 — the tree section label is driver DATA, not a template fork:
+   * the NoSQL roots are databases, the SQL roots are objects. */
+  function treeSectionLabel(connId: string): string {
+    const driver = useConnectionsStore().byId.get(connId)?.driver;
+    return driver === "redis" || driver === "mongo" ? "DATABASES" : "OBJECTS";
+  }
+
+  function refresh(connId: string) {
+    return ensureLoaded(connId, true);
+  }
+
+  const nav = useShellNavStore();
+
+  /** Selected connection — for ConnectionHome / QuickSwitcher. */
+  const connectionId = computed(() => nav.selectedConnectionId);
+  // #2286 S9: plain reads — no state creation during computed evaluation.
+  const roots = computed(() => {
+    const id = nav.selectedConnectionId;
+    return (id ? byConnection[id]?.roots : undefined) ?? [];
+  });
+  const loading = computed(() => {
+    const id = nav.selectedConnectionId;
+    return (id ? byConnection[id]?.loading : undefined) ?? false;
+  });
+  const error = computed(() => {
+    const id = nav.selectedConnectionId;
+    return (id ? byConnection[id]?.error : undefined) ?? null;
+  });
+  const relations = computed(() => relationsOf(roots.value));
+
+  watch(
+    () => nav.selectedConnectionId,
+    (id) => {
+      if (id) void ensureLoaded(id);
+    },
+    { immediate: true },
+  );
+
+  watch(
+    () => nav.expandedConnectionIds,
+    (ids) => {
+      // #2293 S13: the watcher fires on ANY toggle and used to run
+      // ensureLoaded for every expanded id — peek first, load only the
+      // not-yet-loaded ones.
+      for (const id of ids) {
+        if (!peek(id)?.loaded) void ensureLoaded(id);
+      }
+    },
+    { immediate: true },
+  );
+
+  return {
+    byConnection,
+    connectionId,
+    roots,
+    relations,
+    loading,
+    error,
+    stateOf,
+    peek,
+    hasMultipleRootBranches,
+    ensureLoaded,
+    loadFor,
+    expandNode,
+    toggleExpand,
+    retryNode,
+    drop,
+    refresh,
+    relationsOf,
+    reshapeRedis,
+    treeSectionLabel,
+  };
+});
