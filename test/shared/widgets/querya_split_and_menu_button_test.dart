@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
+import 'package:querya_desktop/core/theme/querya_workbench_theme.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 import 'package:querya_desktop/shared/widgets/querya_action_menu.dart'
     show QueryaActionMenuItem;
@@ -16,10 +18,25 @@ const _items = [
 ];
 
 material.Widget _shell(material.Widget child) => queryaThemeTestShell(
-      child: material.Center(child: material.Row(
+      child: material.Center(
+          child: material.Row(
         mainAxisSize: material.MainAxisSize.min,
         children: [child],
       )),
+    );
+
+QueryaWorkbenchTheme? workbench;
+
+/// [_shell] with the active workbench tokens captured for the tests.
+material.Widget _captureShell(material.Widget child) => queryaThemeTestShell(
+      child: material.Center(
+        child: material.Builder(
+          builder: (context) {
+            workbench = context.workbench;
+            return child;
+          },
+        ),
+      ),
     );
 
 void main() {
@@ -222,6 +239,149 @@ void main() {
       final right = tester.getRect(halves.at(1));
 
       expect(right.left - left.right, 1);
+    });
+  });
+
+  group('one height and one border (#1340)', () {
+    testWidgets('a secondary split button draws one border around both halves',
+        (tester) async {
+      await tester.pumpWidget(
+        _captureShell(
+          QueryaSplitButton<String>(
+            label: 'Execute',
+            variant: QueryaButtonVariant.secondary,
+            size: QueryaControlSize.md,
+            onPressed: () {},
+            items: _items,
+            onSelected: (_) {},
+          ),
+        ),
+      );
+
+      // The control's one outline, in the workbench border colour.
+      final outline = tester.widget<material.DecoratedBox>(
+        find
+            .descendant(
+              of: find.byType(QueryaSplitButton<String>),
+              matching: find.byType(material.DecoratedBox),
+            )
+            .first,
+      );
+      final decoration = outline.decoration as material.BoxDecoration;
+      expect((decoration.border! as material.Border).top.color,
+          workbench!.borderSubtle);
+
+      // Neither half has its own radius or outline; the shared radius is the
+      // clip around the control.
+      final halves = find.descendant(
+        of: find.byType(QueryaSplitButton<String>),
+        matching: find.byType(material.AnimatedContainer),
+      );
+      expect(halves, findsNWidgets(2));
+      for (final element in halves.evaluate()) {
+        final half = element.widget as material.AnimatedContainer;
+        final halfDecoration = half.decoration! as material.BoxDecoration;
+        expect(halfDecoration.borderRadius, material.BorderRadius.zero);
+        expect(
+          (halfDecoration.border! as material.Border).top.color,
+          material.Colors.transparent,
+        );
+      }
+      final clip = tester.widget<material.ClipRRect>(
+        find.descendant(
+          of: find.byType(QueryaSplitButton<String>),
+          matching: find.byType(material.ClipRRect),
+        ),
+      );
+      expect(
+        clip.borderRadius,
+        material.BorderRadius.circular(QueryaControlSize.md.radius),
+      );
+    });
+
+    testWidgets('a menu button trigger has the same border as a secondary',
+        (tester) async {
+      await tester.pumpWidget(
+        _captureShell(
+          QueryaMenuButton<String>(
+            label: 'Export',
+            items: _items,
+            onSelected: (_) {},
+            size: QueryaControlSize.md,
+          ),
+        ),
+      );
+
+      final container = tester.widget<material.AnimatedContainer>(
+        find.descendant(
+          of: find.byType(QueryaButton),
+          matching: find.byType(material.AnimatedContainer),
+        ),
+      );
+      final decoration = container.decoration! as material.BoxDecoration;
+      expect((decoration.border! as material.Border).top.color,
+          workbench!.borderSubtle);
+      expect(
+        tester.getSize(find.byType(QueryaButton)).height,
+        QueryaControlSize.md.height,
+      );
+    });
+
+    testWidgets('the trigger reads as active while its menu is open',
+        (tester) async {
+      await tester.pumpWidget(
+        _shell(
+          QueryaMenuButton<String>(
+            label: 'Export',
+            items: _items,
+            onSelected: (_) {},
+          ),
+        ),
+      );
+
+      bool selected() => find
+          .byWidgetPredicate(
+            (w) =>
+                w is material.Semantics &&
+                w.properties.selected == true &&
+                w.properties.label == 'Export',
+          )
+          .evaluate()
+          .isNotEmpty;
+
+      expect(selected(), isFalse);
+
+      await tester.tap(find.text('Export'));
+      await tester.pumpAndSettle();
+      expect(selected(), isTrue);
+
+      await tester.tap(find.text('Export'));
+      await tester.pumpAndSettle();
+      expect(selected(), isFalse);
+    });
+
+    testWidgets('Tab reaches the chevron half and Enter opens its menu',
+        (tester) async {
+      await tester.pumpWidget(
+        _shell(
+          QueryaSplitButton<String>(
+            label: 'Execute',
+            onPressed: () {},
+            items: _items,
+            onSelected: (_) {},
+          ),
+        ),
+      );
+
+      // First Tab: the main half. Second Tab: the chevron.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('SVG'), findsOneWidget);
     });
   });
 }
