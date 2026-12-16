@@ -92,12 +92,14 @@ export default tseslint.config(
     },
   },
   {
-    // Node runs the build/test tooling; the tests read process.cwd() too.
+    // Node runs the build/test tooling; the tests read process.cwd() too;
+    // probe/ is the #2667 dogfood rig — node CLI scripts.
     files: [
       "vite.config.ts",
       "vitest.config.ts",
       "src/vitest.setup.ts",
       "src/**/*.test.ts",
+      "probe/**",
     ],
     languageOptions: { globals: globals.node },
   },
