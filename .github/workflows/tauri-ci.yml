@@ -232,7 +232,9 @@ jobs:
             local short=${name##*/}
             local -a refs=("ghcr.io/queryahub/mirror-${short}:${tag}")
             if [[ "$name" == */* ]]; then
-              refs+=("docker.io/$name:$tag")   # namespaced: no gcr tier
+              # Namespaced: the gcr library mirror usually 404s these —
+              # the permanent fast-path costs one round-trip.
+              refs+=("docker.io/$name:$tag" "mirror.gcr.io/$name:$tag")
             else
               refs+=("docker.io/library/$name:$tag"
                     "mirror.gcr.io/library/$name:$tag")
