@@ -49,12 +49,15 @@ function toggle() {
   width: 52px;
   height: 32px;
   padding: 0;
-  border: 1px solid
-    color-mix(in srgb, var(--q-muted-foreground) 45%, transparent);
+  /* Glass track (#2652): the hairline step of the border scale (#2635)
+     + a muted frost fill; the highlight inset gives the track its frosted
+     top edge, like the dialog card vibrancy (#2629). */
+  border: 1px solid var(--q-border-hairline);
   border-radius: 999px;
   position: relative;
   cursor: pointer;
-  background: var(--q-muted);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   transition:
     background-color var(--q-motion-fast) var(--q-motion-ease-enter),
     border-color var(--q-motion-fast) var(--q-motion-ease-enter);
@@ -63,6 +66,8 @@ function toggle() {
 .q-switch.on {
   background: var(--q-primary);
   border-color: transparent;
+  /* Accent track keeps the frost edge — the highlight reads on the accent. */
+  box-shadow: var(--q-vibrancy-edge);
 }
 
 .q-switch__thumb {

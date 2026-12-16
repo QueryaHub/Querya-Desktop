@@ -757,3 +757,62 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     expect(mcpListActivity).toHaveBeenCalledTimes(2);
   });
 });
+
+// ── Liquid-glass controls (#2652) ──────────────────────────────────────
+// The settings controls ride the glass tokens: the switch track is a
+// frost fill on the hairline step, the select trigger is a glass card
+// with a chevron, and the footer Close keeps the ghost Cancel role.
+describe("PreferencesDialog glass controls (#2652)", () => {
+  const read = (rel: string) => readFileSync(`${process.cwd()}/${rel}`, "utf8");
+  const dialogVue = read("src/ui/PreferencesDialog.vue");
+  const switchVue = read("src/ui/QueryaSwitch.vue");
+
+  it("QueryaSwitch paints the frost track on the hairline border scale", () => {
+    expect(switchVue).toMatch(/\.q-switch\s*\{[^}]*background:\s*var\(--q-glass-bg\)/);
+    expect(switchVue).toMatch(
+      /\.q-switch\s*\{[^}]*border:\s*1px solid var\(--q-border-hairline\)/,
+    );
+    // The focus ring stays the kit token (keyboard-only by :focus-visible).
+    expect(switchVue).toMatch(/\.q-switch:focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\)/);
+  });
+
+  it("the select trigger is a glass card with a chevron, not a flat fill", () => {
+    expect(dialogVue).toMatch(
+      /\.field-control select\s*\{[^}]*background:[^}]*var\(--q-glass-bg\)/,
+    );
+    expect(dialogVue).toMatch(
+      /\.field-control select\s*\{[^}]*border:\s*1px solid var\(--q-glass-border\)/,
+    );
+    expect(dialogVue).toMatch(/\.field-control select\s*\{[^}]*appearance:\s*none/);
+  });
+
+  it("the filter input carries an explicit placeholder contrast token", () => {
+    expect(dialogVue).toMatch(
+      /\.search::placeholder[^{]*\{[^}]*color:\s*var\(--q-muted-foreground\)/,
+    );
+  });
+
+  it("the footer Close is the ghost Cancel role (#2629 pattern)", () => {
+    expect(dialogVue).toMatch(
+      /<QueryaButton variant="ghost" size="md" @click="emit\('close'\)">/,
+    );
+  });
+
+  it("mounts with the glass switch and the ghost close wired", async () => {
+    const wrapper = mount(TestHost, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const general = wrapper
+      .findAll(".rail-tile")
+      .find((tile) => tile.text().includes("General"))!;
+    await general.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".q-switch").length).toBeGreaterThan(0);
+    const close = wrapper.get(".footer .q-btn");
+    expect(close.classes()).toContain("q-btn--ghost");
+    await close.trigger("click");
+    await flushPromises();
+    // The ghost Cancel rides the kit button; the ToSDialog role test
+    // covers the wiring, the mount test covers the render.
+    expect(close.classes()).toContain("q-btn--ghost");
+  });
+});
