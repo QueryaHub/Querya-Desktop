@@ -508,7 +508,7 @@ export function createBackend(overrides?: BackendOverrides) {
           } satisfies ApplyResult;
         }
         let statements = 0;
-        let rows = t.rows.map((r) => [...(r as unknown[])]);
+        const rows = t.rows.map((r) => [...(r as unknown[])]);
         for (const { row, col, value } of req.modifiedCells) {
           rows[row]![col] = value;
           statements += 1;
@@ -825,7 +825,7 @@ export async function mountE2eApp(
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       await settle();
-      let ok = false;
+      let ok: boolean;
       try {
         ok = Boolean(cond());
       } catch {
