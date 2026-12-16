@@ -14,35 +14,35 @@ void main() {
   late QueryaWorkbenchTheme workbench;
   late QueryaUiColors scheme;
 
-  void _noop() {}
+  void noop() {}
 
-  material.Widget _buttonSample() => material.Column(
+  material.Widget buttonSample() => material.Column(
         children: [
           QueryaButton.primary(
             key: const material.ValueKey('primary'),
             label: 'Save',
-            onPressed: _noop,
+            onPressed: noop,
           ),
           QueryaButton.secondary(
             key: const material.ValueKey('secondary'),
             label: 'Explain',
-            onPressed: _noop,
+            onPressed: noop,
           ),
           QueryaButton.ghost(
             key: const material.ValueKey('ghost'),
             label: 'Cancel',
-            onPressed: _noop,
+            onPressed: noop,
           ),
           QueryaButton.destructive(
             key: const material.ValueKey('destructive'),
             label: 'Delete',
-            onPressed: _noop,
+            onPressed: noop,
           ),
           QueryaButton.icon(
             key: const material.ValueKey('icon'),
             icon: material.Icons.refresh,
             tooltip: 'Refresh',
-            onPressed: _noop,
+            onPressed: noop,
           ),
         ],
       );
@@ -56,7 +56,7 @@ void main() {
             builder: (context) {
               workbench = context.workbench;
               scheme = context.colors;
-              return _buttonSample();
+              return buttonSample();
             },
           ),
         ),

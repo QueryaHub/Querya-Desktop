@@ -639,9 +639,9 @@ void main() {
       useMouseHighlight(tester);
       await tester.pumpWidget(
         _themedShell(
-          material.MediaQuery(
-            data: const material.MediaQueryData(disableAnimations: true),
-            child: const QueryaButton.primary(
+          const material.MediaQuery(
+            data: material.MediaQueryData(disableAnimations: true),
+            child: QueryaButton.primary(
               key: buttonKey,
               label: 'Save',
               onPressed: _noop,
