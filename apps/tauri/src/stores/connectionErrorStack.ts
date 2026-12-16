@@ -9,8 +9,11 @@
  */
 
 export type ConnectionErrorEntry = {
-  /** Dedup key: connection + message. A repeat attempt lands on the same
-   * key and is dropped instead of multiplying instances. */
+  /** Dedup key: name + message (the security review's stale-identity
+   * mapping: a first-connect failure keys by name because the profile id
+   * does not exist yet — re-keying by id instead would let the same
+   * failure sit twice, once per identity). A repeat attempt lands on the
+   * same key and is dropped instead of multiplying instances. */
   key: string;
   connectionId: string;
   name: string;
@@ -20,8 +23,8 @@ export type ConnectionErrorEntry = {
 /** Max entries rendered before the «+N» fold (#2655 checklist). */
 export const CONNECTION_ERROR_STACK_CAP = 3;
 
-export function connectionErrorKey(connectionId: string, message: string): string {
-  return `${connectionId} ${message}`;
+export function connectionErrorKey(name: string, message: string): string {
+  return `${name} ${message}`;
 }
 
 /** Push unless the (connection, error) key is already on the stack. */
@@ -38,6 +41,24 @@ export function withoutConnection(
   connectionId: string,
 ): readonly ConnectionErrorEntry[] {
   return list.filter((e) => e.connectionId !== connectionId);
+}
+
+/**
+ * The two identities a stack entry can carry: the profile id a reconnect
+ * failure pushed under, or the NAME a first-connect failure pushed under
+ * while no id existed (connectionId === name there). Matching either leg
+ * keeps a same-named sibling connection's entry on the stack — the
+ * security review's over-broad-clear.
+ */
+export function entryBelongsTo(
+  e: ConnectionErrorEntry,
+  connectionId: string,
+  name: string,
+): boolean {
+  return (
+    e.connectionId === connectionId ||
+    (e.connectionId === name && e.name === name)
+  );
 }
 
 /** The visible slice and the folded remainder for the «+N» chip. */
