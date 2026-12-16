@@ -197,13 +197,27 @@ function tableNames(): string[] {
 }
 
 /** The live positions of every table card (the store is the source during
- * drags — #2287). */
+ * drags — #2287).
+ * #2705: the record AND its point objects are mutated in place — a drag
+ * frame used to allocate a fresh Record + one {x,y} per table per event
+ * (100 tables × frames). Consumers copy before keeping (#2704's snapshot
+ * spread, withSavedPositions, the export's {...p}), so the shared record
+ * never escapes a synchronous read.
+ * shortcut: stale ids linger after a table is removed from the diagram;
+ * upgrade to a clear-on-rebuild pass if id churn ever shows up. */
+const livePositions: Record<string, ErdPoint> = {};
 function collectPositions(): Record<string, ErdPoint> {
-  const out: Record<string, ErdPoint> = {};
   for (const n of flow.nodes.value) {
-    if (n.type === "erdTable") out[n.id] = { x: n.position.x, y: n.position.y };
+    if (n.type !== "erdTable") continue;
+    const p = livePositions[n.id];
+    if (p === undefined) {
+      livePositions[n.id] = { x: n.position.x, y: n.position.y };
+    } else {
+      p.x = n.position.x;
+      p.y = n.position.y;
+    }
   }
-  return out;
+  return livePositions;
 }
 
 /** Note documents carry their position in the node — copy it back before a
@@ -474,7 +488,9 @@ function onNodeDrag(e: { node: { id: string; type?: string; position: ErdPoint }
   if (last == null) return;
   const dx = e.node.position.x - last.x;
   const dy = e.node.position.y - last.y;
-  dragLast.set(e.node.id, { x: e.node.position.x, y: e.node.position.y });
+  // #2705: mutate the drag-start copy in place — one fewer point per event.
+  last.x = e.node.position.x;
+  last.y = e.node.position.y;
   // The notes attached to the table move with it (followTables parity).
   for (const n of flow.nodes.value) {
     if (n.type !== "erdNote") continue;

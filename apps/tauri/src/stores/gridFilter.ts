@@ -38,14 +38,50 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
    * The staging-aware display rows — ResultGrid's `displayRows` parity.
    * `cellToText` coerces the raw (unknown) query cells the way the
    * staging buffer's `rowsToStrings` does, so the engine always sees text.
+   *
+   * #2705: tail-only materialization. `queryResult.feedEvent` bumps the
+   * revision per 256-row batch and the buffer appends in place, so a
+   * full re-stringify per batch made a 5k-row stream pay O(n²) cell
+   * conversions. The cache reuses the materialized prefix whenever the
+   * buffer is the SAME array grown at the tail (the `first` sentinel
+   * catches the reducer's `rows.length = 0` columns-reset, which keeps
+   * identity but swaps every row); anything else rematerializes whole.
    */
+  let displayCache: {
+    raw: unknown[][];
+    materialized: string[][];
+    length: number;
+    first: unknown[] | undefined;
+  } | null = null;
+
   const displayRows = computed<string[][]>(() => {
     void revision.value;
     void stagingRevision.value;
     if (isDirty.value && stagedRowCount.value > 0) {
       return staging.effectiveRows();
     }
-    return rows.value.map((row) => row.map((cell) => cellToText(cell)));
+    const raw = rows.value;
+    const cache = displayCache;
+    if (
+      cache != null &&
+      cache.raw === raw &&
+      raw.length >= cache.length &&
+      (raw.length === 0 || cache.first === raw[0])
+    ) {
+      for (let i = cache.length; i < raw.length; i++) {
+        cache.materialized.push(raw[i]!.map((cell) => cellToText(cell)));
+      }
+      cache.length = raw.length;
+      return cache.materialized;
+    }
+    const materialized = raw.map((row) => row.map((cell) => cellToText(cell)));
+    displayCache = {
+      raw,
+      materialized,
+      length: materialized.length,
+      first: raw[0],
+    };
+    return materialized;
   });
 
   const totalRowCount = computed(() => displayRows.value.length);

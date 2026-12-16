@@ -217,7 +217,12 @@ export class ErdEditor {
     translation: ErdPoint,
   ): ErdSavedLayoutDoc {
     return {
-      positions: { ...positions },
+      // #2705: deep-copy the POINTS, not just the record — the canvas hands
+      // this a live positions record whose points are mutated in place per
+      // drag frame, and the doc serializes asynchronously after the snapshot.
+      positions: Object.fromEntries(
+        Object.entries(positions).map(([k, p]) => [k, { ...p }]),
+      ),
       collapsed: [...this.collapsed],
       hidden: [...this.hidden],
       detail: this.detail,

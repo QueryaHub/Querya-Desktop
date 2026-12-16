@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import {
   dbListChildren,
   formatConnectionError,
@@ -174,9 +174,13 @@ function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
 /* C50: the relation-kind set lives in shellNav — one spelling. */
 const isRelationKind = isRelationObjectKind;
 
+/** Shared empty relation list — a fresh `[]` per read would retrigger
+ * every consumer's computed on each sweep step (#2286 S4 family). */
+const NO_RELATIONS: TreeUiNode[] = [];
+
 /** Collect tables/views wherever they hang — under schemas, folder groups
- * or (PG #2109) database → schema branches. The walk follows loaded
- * children, so the extra database level needs no special case. */
+ * or (PG #2109) database → schema branches. One-shot walk for the
+ * pre-index fallback below; the steady state is the incremental index. */
 function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
   const out: TreeUiNode[] = [];
   function walk(nodes: TreeUiNode[]) {
@@ -206,6 +210,62 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
    * side-effecting computed. */
   function peek(connId: string): ConnTreeState | undefined {
     return byConnection[connId];
+  }
+
+  /** #2705 — incremental relations index (tables/views wherever they hang:
+   * schemas, folder groups, PG database → schema branches). The old
+   * `relations` computed re-walked the whole tree on EVERY `fetchIntoNode`
+   * children assignment, so the #2650 idle sweep paid O(n²) walks. Instead
+   * each node collects the relation nodes under its freshly loaded subtree
+   * exactly once (id-deduped; a retry that swaps in fresh node objects
+   * keeps the first occurrence — same id/name, detached proxy), and the
+   * consumers read the index through `relRevision`. */
+  const relIndex = new Map<
+    string,
+    { nodes: TreeUiNode[]; seen: Set<string> }
+  >();
+  const relRevision = ref(0);
+
+  function collectRelations(connId: string, nodes: TreeUiNode[]) {
+    let idx = relIndex.get(connId);
+    if (idx == null) {
+      idx = { nodes: [], seen: new Set() };
+      relIndex.set(connId, idx);
+    }
+    let added = false;
+    const walk = (ns: TreeUiNode[]) => {
+      for (const n of ns) {
+        if (isRelationKind(n.kind)) {
+          // Only RELATION nodes are deduped — group nodes must stay
+          // walkable (the roots-seed visit marks a schema's id; the sweep's
+          // per-node collect still has to descend into it later).
+          if (idx!.seen.has(n.id)) continue;
+          idx!.seen.add(n.id);
+          idx!.nodes.push(n);
+          added = true;
+        } else if (n.children.s === "loaded") {
+          walk(n.children.items);
+        }
+      }
+    };
+    walk(nodes);
+    if (added) relRevision.value += 1;
+  }
+
+  /** #2705 — per-connection relations WITHOUT a tree walk (QuickSwitcher
+   * searches every connection, not just the selected one). Tracked on
+   * `relRevision`, so the consumer's computed re-runs only when the index
+   * actually gained something.
+   * The walk fallback covers a tree whose roots were installed WITHOUT a
+   * loadRoots/sweep run (an injected test state, a pre-sweep read): once
+   * any node of the connection loads, fetchIntoNode builds the index and
+   * the fallback stops firing. */
+  function relationsFor(connId: string): TreeUiNode[] {
+    void relRevision.value;
+    const idx = relIndex.get(connId);
+    if (idx != null) return idx.nodes;
+    const st = peek(connId);
+    return st?.loaded ? relationsOf(st.roots) : NO_RELATIONS;
   }
 
   function isMock(id: string): boolean {
@@ -332,8 +392,17 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       } else {
         node.children = { s: "loaded", items: toUi(raw) };
       }
+      // #2705 — index the freshly loaded subtree's relations now (the walk
+      // tests `node` itself first, then descends into its loaded children);
+      // the sweep's per-node assignment must not re-walk the whole tree.
+      collectRelations(connId, [node]);
     } catch (err) {
       node.children = { s: "error", message: formatConnectionError(err) };
+      // #2705 review — a retried RELATION node was evicted from the index
+      // before its re-fetch; when the re-fetch fails the node must come
+      // BACK, or the table silently leaves the chips/search until the next
+      // full refresh (the old full-tree walk always found it).
+      if (isRelationKind(node.kind)) collectRelations(connId, [node]);
     }
   }
 
@@ -420,6 +489,12 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       // #2650: connect loads the ROOT level only — children load on the
       // node's expand; the relations index follows in idle time.
       st.loaded = true;
+      // #2705 — a new roots generation owns the index: re-seed it from the
+      // roots (a sqlite-style tree whose ROOTS ARE tables must index them;
+      // the sweep's per-node collect only descends below each root).
+      relIndex.delete(connId);
+      collectRelations(connId, st.roots);
+      relRevision.value += 1;
       scheduleSweep(connId);
     } catch (err) {
       // #2587 family: a dead tunnel replaces the opaque driver error and
@@ -427,6 +502,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       st.error = await useConnectionsStore().surfaceDriverError(err, connId);
       st.roots = [];
       st.loaded = false;
+      // #2705 — a failed roots load owns no index either: the old
+      // generation's relations must not outlive the trees they came from.
+      if (relIndex.delete(connId)) relRevision.value += 1;
     } finally {
       st.loading = false;
     }
@@ -454,11 +532,23 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     const node = findNode(stateOf(connId).roots, nodeId);
     if (!node) return;
     node.children = { s: "idle" };
+    // #2705 — the re-fetch installs FRESH node objects under the same ids;
+    // evict the retried node from the index (seen + nodes) so the reload
+    // re-collects it with current names instead of keeping the stale entry.
+    const idx = relIndex.get(connId);
+    if (idx != null) {
+      idx.seen.delete(node.id);
+      const i = idx.nodes.findIndex((n) => n.id === node.id);
+      if (i >= 0) idx.nodes.splice(i, 1);
+      relRevision.value += 1;
+    }
     await expandNode(connId, node);
   }
 
   function drop(connId: string) {
     delete byConnection[connId];
+    // #2705 — the dropped connection's index must not outlive its tree.
+    if (relIndex.delete(connId)) relRevision.value += 1;
     // #2685 review: an in-flight loadRoots captured the DELETED state
     // object — keeping its job in `inflight` would make the next
     // ensureLoaded return the orphan and leave the fresh state unloaded.
@@ -512,7 +602,20 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     const id = nav.selectedConnectionId;
     return (id ? byConnection[id]?.error : undefined) ?? null;
   });
-  const relations = computed(() => relationsOf(roots.value));
+  /** #2705 — reads the incremental index instead of walking the tree;
+   * the revision is the only tracked dep, so a sweep step that loads no
+   * new relation does not invalidate the chips' computeds. */
+  const relations = computed(() => {
+    void relRevision.value;
+    const id = connectionId.value;
+    if (id == null) return NO_RELATIONS;
+    const idx = relIndex.get(id);
+    /* Review (#2705): the index array is MUTATED in place (collect pushes)
+       — a computed handing out the same reference looks "unchanged" to
+       Vue's value-equality check and the consumers' renders never re-run.
+       The copy is cheap: invalidations only happen when the index grows. */
+    return idx != null ? idx.nodes.slice() : relationsFor(id);
+  });
 
   watch(
     () => nav.selectedConnectionId,
@@ -552,7 +655,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     retryNode,
     drop,
     refresh,
-    relationsOf,
+    relationsFor,
     reshapeRedis,
     treeSectionLabel,
   };

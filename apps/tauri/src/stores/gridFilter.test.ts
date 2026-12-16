@@ -84,6 +84,51 @@ describe("gridFilter store (#2084)", () => {
     expect(filter.filteredRows).toEqual([["1", "ada"]]);
   });
 
+  it("#2705: displayRows stringifies only the streamed tail, not the matrix", () => {
+    const query = useQueryResultStore();
+    const filter = useGridFilterStore();
+    query.feedEvent({ type: "columns", names: ["id", "name"] });
+    query.feedEvent({ type: "rows", rows: [["1", "ada"]], offset: 0 });
+    const first = filter.displayRows;
+    expect(first).toEqual([["1", "ada"]]);
+    // A streamed batch appends in place — the materialized prefix must be
+    // REUSED (same array identity), not re-stringified (the O(n²) path).
+    query.feedEvent({ type: "rows", rows: [["2", "bob"]], offset: 1 });
+    const second = filter.displayRows;
+    expect(second).toBe(first);
+    expect(second).toEqual([
+      ["1", "ada"],
+      ["2", "bob"],
+    ]);
+    // The reducer's columns-reset (rows.length = 0, identity KEPT) must not
+    // reuse the stale prefix once the buffer regrows PAST the cached length
+    // — the `first` sentinel catches it (a length-only check would splice
+    // the new rows onto the old two-row prefix). No read between the reset
+    // and the regrow, exactly like a streamed re-run.
+    query.feedEvent({ type: "columns", names: ["id", "name"] });
+    query.feedEvent({
+      type: "rows",
+      offset: 0,
+      rows: [
+        ["0", "n0"],
+        ["1", "n1"],
+        ["2", "n2"],
+      ],
+    });
+    const third = filter.displayRows;
+    expect(third).not.toBe(second);
+    expect(third).toEqual([
+      ["0", "n0"],
+      ["1", "n1"],
+      ["2", "n2"],
+    ]);
+    // A replaced buffer (new identity) rematerializes whole.
+    query.rows = [["3", "cara"]];
+    const fourth = filter.displayRows;
+    expect(fourth).not.toBe(third);
+    expect(fourth).toEqual([["3", "cara"]]);
+  });
+
   it("offloads to the worker above the threshold", async () => {
     const rows = Array.from({ length: kFilterWorkerThreshold + 5 }, (_, i) => [
       String(i),

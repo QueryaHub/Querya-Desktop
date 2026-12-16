@@ -10,6 +10,7 @@ import { sshTunnelList } from "../api/sshTunnel";
 import { useConnectionsStore } from "./connections";
 import { globToRegExp, useObjectTreeStore } from "./objectTree";
 import { useRedisDbStore } from "./redisDb";
+import { useShellNavStore } from "./shellNav";
 
 vi.mock("../api/connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/connection")>()),
@@ -292,8 +293,53 @@ describe("lazy step-by-step expansion (#2650)", () => {
     const db = tree.peek("c1")!.roots[0]!;
     expect(db.children.s).toBe("loaded");
     expect(db.expanded).toBe(false);
-    const relations = tree.relationsOf(tree.peek("c1")!.roots);
+    // #2705: the incremental index (relationsFor) — the sweep's per-node
+    // loads collect here instead of a full-tree walk per assignment.
+    const relations = tree.relationsFor("c1");
     expect(relations.map((n) => n.name)).toEqual(["users"]);
+  });
+
+  it("#2705: the relations computed reads the index and drops with the connection", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    const nav = useShellNavStore();
+    nav.selectedConnectionId = "c1";
+    await tree.ensureLoaded("c1");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tree.relations.map((n) => n.name)).toEqual(["users"]);
+    tree.drop("c1");
+    expect(tree.relations).toHaveLength(0);
+  });
+
+  it("#2705: root-level relations seed the index (flat roots, no schema level)", async () => {
+    // A sqlite-style tree whose ROOTS ARE tables: the sweep skips relation
+    // roots, so the index must be seeded from the roots themselves.
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null ? [node("t:users", "users", "table")] : [],
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    expect(tree.relationsFor("c1").map((n) => n.name)).toEqual(["users"]);
+    expect(tree.relations.map((n) => n.name)).toEqual([]); // nothing selected
+    useShellNavStore().selectConnection("c1");
+    expect(tree.relations.map((n) => n.name)).toEqual(["users"]);
+  });
+
+  it("#2705 review: a failed retry of a relation node keeps it in the index", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    await new Promise((r) => setTimeout(r, 20)); // the idle sweep
+    expect(tree.relationsFor("c1").map((n) => n.name)).toEqual(["users"]);
+    // The table's OWN re-fetch fails: the eviction before the re-fetch must
+    // not lose the entry — the old full-tree walk always found the table.
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) => {
+      if (parentId === "db:shop:sch:t:users") throw new Error("boom");
+      const hit = SQL_TREE.find(([p]) => p === parentId);
+      return hit ? hit[1] : [];
+    });
+    await tree.retryNode("c1", "db:shop:sch:t:users");
+    expect(tree.relationsFor("c1").map((n) => n.name)).toEqual(["users"]);
   });
 
   it("a concurrent expand shares the in-flight fetch (#2650 review)", async () => {

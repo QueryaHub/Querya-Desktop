@@ -148,6 +148,22 @@ await phase(
 );
 await chart("chart-sidebar-scroll", scrollIdx0, await page.evaluate(() => window.__probe.frameCount()));
 
+/* #2705 — the grid displayRows stream: 20×256-row batches through the
+   OPEN grid while the recorder watches (the before/after chart for the
+   tail-only stringify fix, issue #2705 hotspot #1). */
+const streamIdx0 = await page.evaluate(() => window.__probe.frameCount());
+await phase(
+  "grid stream 5k rows (#2705)",
+  () => page.evaluate(() => window.__probe.streamGrid(20, 256)),
+  2500,
+);
+await chart(
+  "chart-grid-stream",
+  streamIdx0,
+  await page.evaluate(() => window.__probe.frameCount()),
+);
+await shot("04-grid-stream");
+
 // Collection switching — mongo collections + redis keys, heap per switch.
 const switchPhase = await page.evaluate(async () => {
   const { connections, tree, nav } = window.__probe.stores;
