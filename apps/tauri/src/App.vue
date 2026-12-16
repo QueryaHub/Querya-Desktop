@@ -8,6 +8,7 @@ import { useShellStatusStore } from "./stores/shellStatus";
 import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
+import { copyDiagnostics, openLogsFolder } from "./api/logs";
 import { profilesStartupError } from "./api/recovery";
 import { useShellNavStore } from "./stores/shellNav";
 import { useConfirmStore } from "./stores/confirm";
@@ -645,6 +646,30 @@ function onOpenAbout() {
   aboutOpen.value = true;
 }
 
+/* #2691: the Help log items — Flutter `log_actions.dart` parity: open the
+   persistent log's folder in the file manager, or copy the diagnostics
+   report (version/OS + the end of the log) to the clipboard. */
+async function onOpenLogsFolder() {
+  try {
+    await openLogsFolder();
+  } catch (err) {
+    showToast(
+      `Could not open the logs folder: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+async function onCopyDiagnostics() {
+  try {
+    await copyDiagnostics();
+    showToast("Diagnostics copied to the clipboard.", "info");
+  } catch (err) {
+    showToast(
+      `Could not copy diagnostics: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 function onOpenToS() {
   tosOpen.value = true;
 }
@@ -1062,6 +1087,8 @@ onUnmounted(() => {
         @open-tour="onOpenTour"
         @open-about="onOpenAbout"
         @check-updates="onCheckUpdates"
+        @open-logs-folder="onOpenLogsFolder"
+        @copy-diagnostics="onCopyDiagnostics"
         @new-connection="onNewConnection()"
         @new-connection-from-url="onNewConnectionFromUrl()"
         @set-environment="onSetEnvironment"

@@ -209,3 +209,56 @@ describe("TitleBarMenus — Edit/View split (#2596)", () => {
     expect(envLabels(wrapper)).toEqual(["Go to Object…", "Toggle Sidebar"]);
   });
 });
+//! #2691: the Help menu carries the log items — Flutter `log_actions.dart`
+//! parity: Open Logs Folder and Copy Diagnostics after a divider.
+describe("TitleBarMenus — Help log items (#2691)", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  async function openHelpMenu(): Promise<VueWrapper> {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const wrapper = mount(TitleBarMenus, {
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    });
+    const trigger = wrapper
+      .findAll("button.top")
+      .find((b) => b.text() === "Help");
+    expect(trigger).toBeTruthy();
+    await trigger!.trigger("click");
+    return wrapper;
+  }
+
+  it("Help ends with the log items, separated by a divider", async () => {
+    const wrapper = await openHelpMenu();
+    const drop = wrapper.find(".drop");
+    expect(drop.findAll(".q-menu-item__label").map((l) => l.text())).toEqual([
+      "Welcome Tour",
+      "Check for Updates…",
+      "About Querya",
+      "Open Logs Folder",
+      "Copy Diagnostics",
+    ]);
+    const divider = drop.find(".q-menu-divider");
+    expect(divider.exists()).toBe(true);
+    // The divider sits between the About item and the first log item.
+    const nodes = drop.element.children;
+    const dividerIndex = Array.from(nodes).findIndex((n) =>
+      n.classList.contains("q-menu-divider"),
+    );
+    expect(dividerIndex).toBe(3);
+  });
+
+  it("the log items emit their app handlers", async () => {
+    const wrapper = await openHelpMenu();
+    // Grab both first — the first click closes the menu (act → close).
+    const logsItem = wrapper.find("[data-testid='menu-open-logs-folder']");
+    const diagItem = wrapper.find("[data-testid='menu-copy-diagnostics']");
+    await logsItem.trigger("click");
+    await diagItem.trigger("click");
+    expect(wrapper.emitted("openLogsFolder")).toHaveLength(1);
+    expect(wrapper.emitted("copyDiagnostics")).toHaveLength(1);
+  });
+});
