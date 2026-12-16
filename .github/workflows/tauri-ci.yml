@@ -155,9 +155,11 @@ jobs:
       # dogfood gate): without the workspace the whole body skips.
       - name: Gate — does the frontend workspace exist?
         id: tauri_tree
-        # The workspace defaults to apps/tauri, hence the bare filename.
+        # Pinned to the workspace root: the workflow default would resolve
+        # this against apps/tauri (the previous fail-open bug, run 49909595070).
+        working-directory: ${{ github.workspace }}
         run: |
-          if [ -f pnpm-lock.yaml ]; then
+          if [ -f apps/tauri/pnpm-lock.yaml ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
@@ -509,11 +511,13 @@ jobs:
       - name: Gate — does the full Tauri crate exist?
         id: tauri_tree
         # The windows runner defaults to pwsh — `[ -f ]` is a ParserError
-        # there (run 49907647273); git-bash ships on the runner. The
-        # workspace defaults to apps/tauri, hence the src-tauri/ path.
+        # there (run 49907647273); git-bash ships on the runner. Pinned to
+        # the workspace root so the path does not depend on the workflow's
+        # run.working-directory default.
         shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          if [ -f src-tauri/src/lib.rs ]; then
+          if [ -f apps/tauri/src-tauri/src/lib.rs ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
