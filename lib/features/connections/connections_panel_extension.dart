@@ -226,17 +226,9 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
                       borderRadius: material.BorderRadius.circular(4),
                       child: material.Padding(
                         padding: const material.EdgeInsets.all(2),
-                        child: material.AnimatedRotation(
-                          turns: widget.isExpanded ? 0.25 : 0,
-                          duration:
-                              context.motionDuration(QueryaMotion.treeExpand),
-                          curve:
-                              context.motionCurve(QueryaMotion.treeExpandCurve),
-                          child: material.Icon(
-                            QueryaIcons.expandClosed,
-                            size: QueryaIconSizes.sidebarExpand,
-                            color: colors.mutedForeground,
-                          ),
+                        child: TreeExpandChevron(
+                          expanded: widget.isExpanded,
+                          size: QueryaIconSizes.sidebarExpand,
                         ),
                       ),
                     ),

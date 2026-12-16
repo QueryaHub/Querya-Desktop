@@ -109,6 +109,7 @@ part 'connections_panel_mysql.dart';
 part 'connections_panel_pg_tree.dart';
 part 'connections_panel_sqlite.dart';
 part 'connections_panel_extension.dart';
+part 'connections_panel_schema_tree.dart';
 
 /// Opens the PostgreSQL SQL tab; optional tree fields seed the editor for the
 /// row that was right-clicked (left-click is not required).
