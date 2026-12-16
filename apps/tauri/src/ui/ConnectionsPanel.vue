@@ -488,10 +488,10 @@ function onCtxSelect(id: string) {
   } else if (id === "disconnect" && t.type === "connection") {
     void connections.disconnect(t.connectionId);
     nav.setExpanded(t.connectionId, false);
-    tree.drop(t.connectionId);
   } else if (id === "remove" && t.type === "connection") {
+    // #2685: no tree.drop here — connections.disconnect()/removeConnection()
+    // tails drop the cache themselves (one contract, not two).
     void connections.removeConnection(t.connectionId);
-    tree.drop(t.connectionId);
   } else if (id === "move-root" && t.type === "connection") {
     connections.moveToFolder(t.connectionId, null);
   } else if (id.startsWith("move:") && t.type === "connection") {
