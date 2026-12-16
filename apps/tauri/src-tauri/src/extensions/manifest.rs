@@ -424,7 +424,14 @@ impl ExtensionManifest {
             .map_err(|e| format!("engines.querya_desktop {range:?}: {e}"))?;
         let ver = semver::Version::parse(app_version)
             .map_err(|e| format!("app version {app_version:?}: {e}"))?;
-        if req.matches(&ver) {
+        // Pre-release app versions (0.5.0-beta.3 — the first Tauri tag,
+        // #2501): the semver crate admits a pre-release only against
+        // comparators that declare one, so a plain ">=0.1.0" would refuse
+        // the beta build. Accept the release-normalized version as well —
+        // a range written for the 0.5.0 line belongs to this beta's line;
+        // a range below 0.5.0 still excludes it.
+        let normalized = semver::Version::new(ver.major, ver.minor, ver.patch);
+        if req.matches(&ver) || req.matches(&normalized) {
             Ok(())
         } else {
             Err(format!(
@@ -535,6 +542,22 @@ mod tests {
         // No declared range: every build passes.
         let loose = ExtensionManifest::parse(&manifest_json(1, "x", None)).unwrap();
         assert!(loose.validate_engines("9.9.9").is_ok());
+    }
+
+    /// The first Tauri tag is a pre-release (0.5.0-beta.3, #2501). The semver
+    /// crate gates pre-release versions behind comparators that declare one,
+    /// so the engines gate also accepts the release-normalized version:
+    /// ranges for the 0.5.0 line pass the beta; ranges below 0.5.0 do not.
+    #[test]
+    fn engines_gate_passes_the_prerelease_app_version() {
+        let ok = ExtensionManifest::parse(&manifest_json(1, "x", Some(">=0.1.0, <1.0.0"))).unwrap();
+        assert!(ok.validate_engines("0.5.0-beta.3").is_ok());
+        // A range written for the 0.5.0 line belongs to this beta's line.
+        let same_line = ExtensionManifest::parse(&manifest_json(1, "x", Some(">=0.5.0, <1.0.0"))).unwrap();
+        assert!(same_line.validate_engines("0.5.0-beta.3").is_ok());
+        // The pre-0.5.0 line still excludes the beta.
+        let pre = ExtensionManifest::parse(&manifest_json(1, "x", Some(">=0.1.0, <0.5.0"))).unwrap();
+        assert!(pre.validate_engines("0.5.0-beta.3").is_err());
     }
 
     #[test]
