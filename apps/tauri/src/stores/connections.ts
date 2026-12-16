@@ -34,7 +34,8 @@ import { DEMO_CONNECTION } from "../mock/demoCatalog";
 import {
   connectionErrorKey,
   entryBelongsTo,
-  pushUnique,
+  pushSuperseding,
+  renameInStack,
   type ConnectionErrorEntry,
 } from "./connectionErrorStack";
 import { useFoldersStore } from "./folders";
@@ -424,10 +425,11 @@ export const useConnectionsStore = defineStore("connections", () => {
   /* #2655: the deduped connection-error stack. One entry per
    * (connection, error) — a retry or refresh of the same failure pushes
    * nothing; a successful connect dismisses the connection's entries.
-   * The key rides the NAME, not the id: a first-connect failure has no
-   * id yet, and keying that one by name while the reconnect keys by id
-   * would let the same failure sit on the stack twice (security review,
-   * stale-identity-mapping). clear() matches both identities. */
+   * The key rides the connection identity (id once one exists, name
+   * while the first connect has none) and pushSuperseding normalises a
+   * name-keyed first-connect entry when the reconnect failure arrives —
+   * security review rounds 1+3: no duplicate card per identity, no
+   * orphaned card after a rename (renameInStack in upsert). */
   const errorStack = ref<readonly ConnectionErrorEntry[]>([]);
 
   function pushConnectionError(
@@ -435,8 +437,8 @@ export const useConnectionsStore = defineStore("connections", () => {
     name: string,
     message: string,
   ) {
-    errorStack.value = pushUnique(errorStack.value, {
-      key: connectionErrorKey(name, message),
+    errorStack.value = pushSuperseding(errorStack.value, {
+      key: connectionErrorKey(connectionId, message),
       connectionId,
       name,
       message,
@@ -634,8 +636,16 @@ export const useConnectionsStore = defineStore("connections", () => {
   function upsert(conn: LiveConnection) {
     const list = items.value;
     const i = list.findIndex((c) => c.id === conn.id);
-    if (i >= 0) list[i] = conn;
-    else list.push(conn);
+    if (i >= 0) {
+      // #2655: a rename migrates the stack's name-keyed entries so a
+      // first-connect failure card never orphans under the old name
+      // (security review, stale-identity drift after rename).
+      const old = list[i];
+      if (old.name !== conn.name) {
+        errorStack.value = renameInStack(errorStack.value, old.name, conn.name);
+      }
+      list[i] = conn;
+    } else list.push(conn);
     byId.set(conn.id, conn);
     touchRecency(conn.id);
   }

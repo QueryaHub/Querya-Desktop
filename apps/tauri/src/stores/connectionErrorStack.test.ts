@@ -5,7 +5,9 @@ import {
   CONNECTION_ERROR_STACK_CAP,
   connectionErrorKey,
   entryBelongsTo,
+  pushSuperseding,
   pushUnique,
+  renameInStack,
   splitVisible,
   withoutConnection,
   type ConnectionErrorEntry,
@@ -51,13 +53,49 @@ describe("connectionErrorStack — dedup (#2655)", () => {
   it("a first-connect failure (no id) and its reconnect failure are ONE entry", () => {
     // Security review, stale-identity-mapping: the first failure pushes
     // under connectionId === name (no profile id yet); the reconnect
-    // failure must not add a second card for the same error.
+    // failure supersedes it instead of adding a second card.
     const first = entry("pg1", "refused", "prod");
-    const list = pushUnique(
-      pushUnique([], { ...first, connectionId: "prod" }),
-      first,
-    );
+    // The name-keyed first-connect row: connectionId === name, and the
+    // key rides THAT identity (the spread must not carry a stale key).
+    const nameKeyed = {
+      ...first,
+      connectionId: "prod",
+      key: connectionErrorKey("prod", "refused"),
+    };
+    const list = pushSuperseding(pushUnique([], nameKeyed), first);
     expect(list).toHaveLength(1);
+    expect(list[0].connectionId).toBe("pg1");
+  });
+
+  it("a same-named sibling's card is superseded, not duplicated", () => {
+    // Security review, sibling over-clear: B failed its first connect
+    // (name-keyed); A's reconnect failure for the same visible card
+    // replaces it rather than stacking a second identical card.
+    const b = {
+      ...entry("pg2", "refused", "prod"),
+      connectionId: "prod",
+      key: connectionErrorKey("prod", "refused"),
+    };
+    const list = pushSuperseding([b], entry("pg1", "refused", "prod"));
+    expect(list).toHaveLength(1);
+    expect(list[0].connectionId).toBe("pg1");
+  });
+});
+
+describe("connectionErrorStack — rename migration (#2655 review)", () => {
+  it("a name-keyed entry follows the row's new name", () => {
+    const first = { ...entry("pg1", "refused", "old"), connectionId: "old" };
+    const [migrated] = renameInStack([first], "old", "new");
+    expect(migrated.connectionId).toBe("new");
+    expect(migrated.name).toBe("new");
+    expect(migrated.key).toBe(connectionErrorKey("new", "refused"));
+  });
+
+  it("an id-keyed entry keeps its identity across a rename", () => {
+    const idKeyed = entry("pg1", "refused", "old");
+    const [migrated] = renameInStack([idKeyed], "old", "new");
+    expect(migrated.connectionId).toBe("pg1");
+    expect(migrated.name).toBe("new");
   });
 });
 
