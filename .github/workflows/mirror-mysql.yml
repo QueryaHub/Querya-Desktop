@@ -1,15 +1,18 @@
-name: Mirror mysql image
+name: Mirror db images
 
 # Plan-B of the CI pull triage (#2705): docker.io's ANONYMOUS pull rate
-# limit kept the mysql live steps out of a 429 window longer than any
-# backoff (runs 49894740022 / 49896998293 / 49897785877 — the last one
-# lost all five backoff attempts across a 4-minute window). ci.yml and
-# tauri-ci.yml therefore pull the mirror below instead; this workflow
-# (re)creates it manually when the tag moves.
+# limit kept the live-db steps out of 429 windows longer than any backoff
+# (runs 49894740022 / 49896998293 / 49897785877 — and postgres:16-alpine
+# hit the same wall on 49901194786 right after mysql was fixed). The
+# consumer steps pull the mirrors below; this workflow (re)creates them
+# manually or on the weekly schedule when a tag moves.
 #
+# MIRROR NAMES ARE CONTRACT with tauri-ci.yml's resolve step and
+# ci.yml's mysql step — ghcr.io/queryahub/mirror-<image>:<tag>.
 # `docker buildx imagetools create` copies the FULL multi-arch manifest
-# list without a local pull — the mirror serves whatever arch the runner
-# has. The retry loop in the consuming steps stays as cheap insurance.
+# list without a local pull; each source sits behind the same exponential
+# backoff, and Google's library mirror (no Docker Hub auth at all) is the
+# fallback tier.
 
 on:
   workflow_dispatch:
@@ -18,9 +21,8 @@ on:
         description: Upstream mysql tag to mirror (e.g. 8.0)
         required: true
         default: "8.0"
-  # mysql:8.0 is a MUTABLE tag — the weekly refresh keeps the mirror in
-  # step with upstream patch releases without anyone dispatching. Consumers
-  # pull the tag; a digest pin would freeze the mirror to copy time.
+  # mysql:8.0 and friends are MUTABLE tags — the weekly refresh keeps the
+  # mirrors in step with upstream patch releases without anyone dispatching.
   schedule:
     - cron: "23 4 * * 1"
 
@@ -29,7 +31,7 @@ permissions:
 
 jobs:
   copy:
-    name: Copy mysql:${{ inputs.tag }} to GHCR
+    name: Mirror the live-db images
     runs-on: ubuntu-latest
     steps:
       - uses: docker/login-action@v3
@@ -38,10 +40,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Copy the manifest list
+      - name: Copy the manifest lists
         env:
           TAG: ${{ inputs.tag || '8.0' }}
-          DST: ghcr.io/queryahub/mirror-mysql
         run: |
           set -euo pipefail
           # The dispatch input rides through env, never interpolated into
@@ -49,32 +50,55 @@ jobs:
           # tag before it reaches the registry.
           [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
             echo "::error::'$TAG' is not a tag-shaped string"; exit 1; }
-          # Docker Hub's auth endpoint 429s just like the pulls do (the
-          # first mirror run, 49899093999, died on it) — same exponential
-          # backoff, and Google's library mirror (no Docker Hub auth at
-          # all) as the fallback source.
-          copied=0
-          for i in 1 2 3 4 5; do
-            if docker buildx imagetools create -t "$DST:$TAG" \
-                 "docker.io/library/mysql:$TAG"; then copied=1; break; fi
-            echo "::warning::copy attempt $i failed; retrying"
-            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
-          done
-          if [ "$copied" != 1 ]; then
-            echo "::notice::docker.io still 429ing — copying from mirror.gcr.io"
-            docker buildx imagetools create -t "$DST:$TAG" \
-              "mirror.gcr.io/library/mysql:$TAG"
-          fi
 
-      - name: Verify the mirror
+          # mirror_image <name> <tag> — docker.io first (backed off), then
+          # Google's library mirror. A PERMANENT failure (404/denied — a
+          # missing package cannot self-heal) skips the backoff at once.
+          mirror_image() {
+            local name=$1 tag=$2 src out
+            local short=${name##*/}
+            local dst="ghcr.io/queryahub/mirror-${short}:${tag}"
+            local -a refs
+            if [[ "$name" == */* ]]; then
+              refs=("docker.io/$name:$tag")   # namespaced: no gcr tier
+            else
+              refs=("docker.io/library/$name:$tag"
+                    "mirror.gcr.io/library/$name:$tag")
+            fi
+            for src in "${refs[@]}"; do
+              for i in 1 2 3 4 5; do
+                if out=$(docker buildx imagetools create -t "$dst" "$src" 2>&1); then
+                  echo "$dst <- $src"
+                  return 0
+                fi
+                echo "$out"
+                case "$out" in
+                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                    echo "::notice::$src is permanently unavailable; next source"
+                    break ;;
+                esac
+                if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+              done
+            done
+            echo "::error::no source yielded $name:$tag"
+            return 1
+          }
+
+          mirror_image mysql "$TAG"
+          mirror_image postgres 16-alpine
+          mirror_image redis 7-alpine
+          mirror_image mongo 7
+          mirror_image clickhouse/clickhouse-server 24.8
+
+      - name: Verify the mirrors
         env:
           TAG: ${{ inputs.tag || '8.0' }}
-          DST: ghcr.io/queryahub/mirror-mysql
         run: |
-          # set -euo pipefail: a failed inspect must fail the job — the
-          # old bare `inspect | head` let head's exit status mask it.
+          # set -euo pipefail: a failed inspect must fail the job — and the
+          # output is captured first, because with pipefail `inspect | head`
+          # fails on head's SIGPIPE close, not on a real failure.
           set -euo pipefail
-          # Capture first — with pipefail, `inspect | head` fails the step
-          # on head's SIGPIPE close, not on a real inspect failure.
-          OUT=$(docker buildx imagetools inspect "$DST:$TAG")
-          echo "$OUT" | head -8
+          for spec in "mysql:$TAG" "postgres:16-alpine" "redis:7-alpine" "mongo:7" "clickhouse-server:24.8"; do
+            OUT=$(docker buildx imagetools inspect "ghcr.io/queryahub/mirror-${spec%%:*}:${spec##*:}")
+            echo "${spec%%:*}: $(echo "$OUT" | head -1)"
+          done
