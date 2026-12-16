@@ -208,17 +208,9 @@ class _SqliteConnectionTileState extends State<_SqliteConnectionTile> {
                       borderRadius: material.BorderRadius.circular(4),
                       child: material.Padding(
                         padding: const material.EdgeInsets.all(2),
-                        child: material.AnimatedRotation(
-                          turns: _expanded ? 0.25 : 0,
-                          duration:
-                              context.motionDuration(QueryaMotion.treeExpand),
-                          curve:
-                              context.motionCurve(QueryaMotion.treeExpandCurve),
-                          child: material.Icon(
-                            QueryaIcons.expandClosed,
-                            size: QueryaIconSizes.sidebarExpand,
-                            color: colors.mutedForeground,
-                          ),
+                        child: TreeExpandChevron(
+                          expanded: _expanded,
+                          size: QueryaIconSizes.sidebarExpand,
                         ),
                       ),
                     ),
@@ -290,253 +282,55 @@ class _SqliteConnectionTileState extends State<_SqliteConnectionTile> {
                       padding: QueryaTreeTokens.errorPaddingConnection,
                       onRetry: _loadTables,
                     ),
-                  if (!_loading && _error == null)
-                    QueryaTreeIndentGuide(
-                      depth: 1,
-                      child: material.Column(
-                        crossAxisAlignment: material.CrossAxisAlignment.start,
-                        children: [
-                          if (_tables.isNotEmpty)
-                            _SqliteObjectGroup(
-                              connection: widget.connection,
-                              objectKind: SqliteObjectKind.table,
-                              onRefresh: _loadTables,
-                              label: 'Tables',
-                              icon: QueryaIcons.tableGroup,
-                              itemIcon: QueryaIcons.tableLeaf,
-                              items: _tables,
-                              onOpenSqlWorkspace:
-                                  widget.onSqliteOpenSqlWorkspace,
-                              onItemTap: widget.onSqliteObjectSelected == null
-                                  ? null
-                                  : (name) => widget.onSqliteObjectSelected!(
-                                        widget.connection,
-                                        name,
-                                        SqliteObjectKind.table,
-                                      ),
-                            ),
-                          if (_views.isNotEmpty)
-                            _SqliteObjectGroup(
-                              connection: widget.connection,
-                              objectKind: SqliteObjectKind.view,
-                              onRefresh: _loadTables,
-                              label: 'Views',
-                              icon: QueryaIcons.viewGroup,
-                              itemIcon: QueryaIcons.viewLeaf,
-                              items: _views,
-                              onOpenSqlWorkspace:
-                                  widget.onSqliteOpenSqlWorkspace,
-                              onItemTap: widget.onSqliteObjectSelected == null
-                                  ? null
-                                  : (name) => widget.onSqliteObjectSelected!(
-                                        widget.connection,
-                                        name,
-                                        SqliteObjectKind.view,
-                                      ),
-                            ),
-                          if (_tables.isEmpty && _views.isEmpty)
-                            material.Padding(
-                              padding: const material.EdgeInsets.only(
-                                  left: 12, top: 4, bottom: 4),
-                              child: const Text('Database is empty')
-                                  .muted()
-                                  .xSmall(),
-                            ),
-                        ],
+                  if (!_loading && _error == null) ...[
+                    for (final group in [
+                      ('Tables', QueryaIcons.tableGroup,
+                          QueryaIcons.tableLeaf, SqliteObjectKind.table,
+                          _tables),
+                      ('Views', QueryaIcons.viewGroup, QueryaIcons.viewLeaf,
+                          SqliteObjectKind.view, _views),
+                    ].where((g) => g.$5.isNotEmpty))
+                      material.Padding(
+                        padding: const material.EdgeInsets.only(bottom: 2),
+                        child: _TreeObjectGroupNode(
+                          connection: widget.connection,
+                          label: group.$1,
+                          icon: group.$2,
+                          itemIcon: group.$3,
+                          items: group.$5,
+                          leafKeySegments: ['sqlite', group.$4.name],
+                          onRefresh: _loadTables,
+                          onOpenSqlWorkspace:
+                              widget.onSqliteOpenSqlWorkspace == null
+                              ? null
+                              : (conn, {database, schema, name, kind}) =>
+                                  widget.onSqliteOpenSqlWorkspace!(conn),
+                          selects: (sel, item) =>
+                              sel.selectedSqliteObject?.name == item &&
+                              sel.selectedSqliteObject?.kind == group.$4,
+                          onItemTap: widget.onSqliteObjectSelected == null
+                              ? null
+                              : (name) => widget.onSqliteObjectSelected!(
+                                    widget.connection,
+                                    name,
+                                    group.$4,
+                                  ),
+                        ),
                       ),
-                    ),
+                    if (_tables.isEmpty && _views.isEmpty)
+                      material.Padding(
+                        padding: const material.EdgeInsets.only(
+                            left: 12, top: 4, bottom: 4),
+                        child: const Text('Database is empty')
+                            .muted()
+                            .xSmall(),
+                      ),
+                  ],
                 ],
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SqliteObjectGroup extends StatefulWidget {
-  const _SqliteObjectGroup({
-    required this.connection,
-    required this.objectKind,
-    required this.onRefresh,
-    required this.label,
-    required this.icon,
-    required this.itemIcon,
-    required this.items,
-    this.onItemTap,
-    this.onOpenSqlWorkspace,
-  });
-
-  final ConnectionRow connection;
-  final SqliteObjectKind objectKind;
-  final VoidCallback onRefresh;
-  final String label;
-  final material.IconData icon;
-  final material.IconData itemIcon;
-  final List<String> items;
-  final void Function(String itemName)? onItemTap;
-  final void Function(ConnectionRow connection)? onOpenSqlWorkspace;
-
-  @override
-  State<_SqliteObjectGroup> createState() => _SqliteObjectGroupState();
-}
-
-class _SqliteObjectGroupState extends State<_SqliteObjectGroup> {
-  bool _expanded = false;
-  final _filterController = material.TextEditingController();
-  final _filterDebouncer = FilterDebouncer();
-  String _filter = '';
-  final Set<String> _pinnedItems = {};
-
-  @override
-  void dispose() {
-    _filterDebouncer.cancel();
-    _filterController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final query = _filter.trim().toLowerCase();
-    final matching = query.isEmpty
-        ? widget.items
-        : widget.items.where((it) => it.toLowerCase().contains(query)).toList();
-    final sorted = [
-      ...matching.where((it) => _pinnedItems.contains(it)),
-      ...matching.where((it) => !_pinnedItems.contains(it)),
-    ];
-
-    final showFilter = widget.items.length >= 8 || _filter.isNotEmpty;
-
-    return material.Padding(
-      padding: const material.EdgeInsets.only(bottom: 2),
-      child: material.Column(
-        crossAxisAlignment: material.CrossAxisAlignment.start,
-        mainAxisSize: material.MainAxisSize.min,
-        children: [
-          QueryaConnectionTreeRow(
-            label: _filter.isEmpty
-                ? '${widget.label} (${widget.items.length})'
-                : '${widget.label} (${sorted.length}/${widget.items.length})',
-            leading: material.AnimatedRotation(
-              turns: _expanded ? 0.25 : 0,
-              duration: context.motionDuration(QueryaMotion.treeExpand),
-              curve: context.motionCurve(QueryaMotion.treeExpandCurve),
-              child: material.Icon(
-                QueryaIcons.expandClosed,
-                size: QueryaIconSizes.treeExpand,
-                color: colors.mutedForeground,
-              ),
-            ),
-            icon: widget.icon,
-            iconSize: QueryaIconSizes.treeGroup,
-            iconColor: colors.mutedForeground,
-            textStyle: material.TextStyle(
-              fontSize: 11,
-              color: colors.mutedForeground,
-            ),
-            expanded: _expanded,
-            onTap: () => setState(() => _expanded = !_expanded),
-            connection: widget.connection,
-            onContextRefresh: widget.onRefresh,
-          ),
-          QueryaAnimatedExpand(
-            expanded: _expanded,
-            estimatedChildCount: widget.items.length,
-            child: material.Column(
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              mainAxisSize: material.MainAxisSize.min,
-              children: [
-                if (showFilter)
-                  TreeObjectFilterBar(
-                    controller: _filterController,
-                    hintText: 'Filter ${widget.label.toLowerCase()}...',
-                    onChanged: (val) => _filterDebouncer.run(() {
-                      if (mounted) setState(() => _filter = val);
-                    }),
-                    onClear: () {
-                      _filterDebouncer.cancel();
-                      setState(() {
-                        _filter = '';
-                        _filterController.clear();
-                      });
-                    },
-                    filteredCount: sorted.length,
-                    totalCount: widget.items.length,
-                  ),
-                if (sorted.isEmpty && widget.items.isNotEmpty)
-                  material.Padding(
-                    padding: QueryaTreeTokens.emptyFilterPadding,
-                    child: Text('No matching ${widget.label.toLowerCase()}')
-                        .muted()
-                        .xSmall(),
-                  )
-                else
-                  QueryaTreeIndentGuide(
-                    depth: 1,
-                    leading: QueryaTreeTokens.leafList - QueryaTreeTokens.indent,
-                    child: lazyConnectionTreeList(
-                    context: context,
-                    itemCount: sorted.length,
-                    itemExtent: kConnectionTreeRowExtent,
-                    itemBuilder: (context, index) {
-                      final item = sorted[index];
-                      final isPinned = _pinnedItems.contains(item);
-                      return _ConnectionsTreeSelectionBuilder<bool>(
-                        select: (sel) =>
-                            sel.selectedConnectionId == widget.connection.id &&
-                            sel.selectedSqliteObject != null &&
-                            sel.selectedSqliteObject!.name == item &&
-                            sel.selectedSqliteObject!.kind == widget.objectKind,
-                        builder: (context, isSelected) {
-                          return QueryaConnectionTreeRow(
-                            key: material.ValueKey(
-                              'sqlite-${widget.objectKind.name}-$item',
-                            ),
-                            label: item,
-                            isSelected: isSelected,
-                            isPinned: isPinned,
-                            onTogglePin: () {
-                              setState(() {
-                                if (isPinned) {
-                                  _pinnedItems.remove(item);
-                                } else {
-                                  _pinnedItems.add(item);
-                                }
-                              });
-                            },
-                            icon: widget.itemIcon,
-                            iconSize: QueryaIconSizes.treeLeaf,
-                            iconColor: QueryaTreeTokens.leafIconColor(
-                              colors.primary,
-                            ),
-                            textStyle: material.TextStyle(
-                              fontSize: 11,
-                              color: colors.foreground,
-                            ),
-                            verticalPadding: 2,
-                            onTap: widget.onItemTap != null
-                                ? () => widget.onItemTap!(item)
-                                : null,
-                            connection: widget.connection,
-                            openSqlName: item,
-                            onContextRefresh: widget.onRefresh,
-                            onOpenSqlWorkspace: widget.onOpenSqlWorkspace != null
-                                ? (conn, {database, schema, name, kind}) =>
-                                    widget.onOpenSqlWorkspace!(conn)
-                                : null,
-                          );
-                        },
-                      );
-                    },
-                  ),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
