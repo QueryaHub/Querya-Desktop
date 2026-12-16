@@ -145,8 +145,9 @@ export type SshTunnelInfo = {
   localPort: number;
   remoteHost: string;
   remotePort: number;
-  /** #2034: the session died — the row stays in the registry (flagged)
-   * until the next open purges it. */
+  /** #2034: the session died. #2678: the watcher prunes the row on death,
+   * so a flagged-dead row surfaces at most once — a missing id is the
+   * death too (tunnelDeathOf handles both). */
   dead: boolean;
   /** #2034: the first relay/accept/session error the tunnel saw. An error
    * does NOT imply death — a per-connection relay failure leaves the
