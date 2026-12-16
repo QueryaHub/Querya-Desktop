@@ -110,17 +110,43 @@ function stats(since: number): FrameStats {
 /* Mount.                                                              */
 /* ------------------------------------------------------------------ */
 
+// #2643: the kit memoizes the lens decision on the FIRST webgl2 probe
+// (liquid-glass-core caches the program bundle), and the boot surfaces
+// probe before any driver hook runs — so the CSS-fallback state needs the
+// patch in place at module init: `?nolens=1` in the URL patches
+// getContext before the first surface mounts. The driver navigates with
+// the query param per state (probe.setLens stays for the dev-server rigs
+// that patch before their first surface). A query param, not a hash — a
+// hash-only change is a fragment navigation and never re-runs main.ts.
+if (location.search.includes("nolens")) {
+  const proto = HTMLCanvasElement.prototype as unknown as {
+    getContext: (kind: string) => unknown;
+  };
+  const orig = proto.getContext;
+  proto.getContext = function patched(this: HTMLCanvasElement, kind: string) {
+    if (kind === "webgl2") return null;
+    return orig.call(this, kind as "2d");
+  };
+}
+
 applyPlatformDataset("linux");
 initTheme();
 const pinia = createPinia();
 const app = createApp(App);
 app.use(pinia);
-// The root instance proxy reads App.vue's setupState — the spike dialog
-// rides the palette's `glass.spike` command, and `commands` is the only
-// handle to it from outside <script setup>.
-const root = app.mount("#app") as unknown as {
-  commands?: { id: string; run: () => void }[];
-};
+app.mount("#app");
+// The palette commands are the only handle to the spike/showcase dialogs
+// from outside <script setup>. They do NOT ride the public proxy mount()
+// returns (script-setup bindings stay off instance.proxy — a `commands`
+// read on it comes back undefined), so the lookup goes through the root
+// instance's setupState, where the `commands` computed unwraps.
+type ProbeCommand = { id: string; run: () => void };
+const probeCommands = (): ProbeCommand[] =>
+  (
+    app as unknown as {
+      _instance?: { setupState?: { commands?: ProbeCommand[] } };
+    }
+  )._instance?.setupState?.commands ?? [];
 
 const connections = useConnectionsStore(pinia);
 const tree = useObjectTreeStore(pinia);
@@ -226,12 +252,22 @@ const probe = {
     return frames;
   },
 
+  /** Run any palette command by id (glass.spike / glass.showcase / home…).
+   * #2643: the driver opens the measurement objects through this. */
+  runCommand(id: string): boolean {
+    const cmd = probeCommands().find((c) => c.id === id);
+    if (!cmd) return false;
+    cmd.run();
+    return true;
+  },
   /** Open the glass spike dialog (VITE_GLASS_SPIKE=1 builds). */
   openSpike(): boolean {
-    const spike = root.commands?.find((c) => c.id === "glass.spike");
-    if (!spike) return false;
-    spike.run();
-    return true;
+    return probe.runCommand("glass.spike");
+  },
+  /** #2643: the wave-2b controls showcase — the same palette command the
+   * driver opens for the kit-controls measurement. */
+  openShowcase(): boolean {
+    return probe.runCommand("glass.showcase");
   },
   closeSpike(): void {
     // The focus trap closes the dialog on Escape — the same key the
@@ -268,28 +304,29 @@ const probe = {
 
   /** The gate #2617's oscillating workload: the glass surface AND its
    * refraction backdrop move every frame — the lens re-renders and the
-   * backdrop re-rasters, so the three states measure real cost. */
-  workload(on: boolean): void {
+   * backdrop re-rasters, so the three states measure real cost.
+   * `selector` (default the spike's surfaces) re-points the oscillation at
+   * another object — #2643 measures it over the controls showcase and the
+   * connection-home strip. */
+  workload(on: boolean, selector?: string): void {
+    const sel = selector ?? ".spike-surface, .spike-row";
+    const apply = (transform: string) => {
+      for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+        el.style.transform = transform;
+      }
+    };
     if (on && workloadRaf === 0) {
       const t0 = performance.now();
       const tick = () => {
         const dx = Math.sin((performance.now() - t0) / 380) * 6;
-        for (const el of document.querySelectorAll<HTMLElement>(
-          ".spike-surface, .spike-row",
-        )) {
-          el.style.transform = `translate3d(${dx.toFixed(2)}px, ${(dx / 2).toFixed(2)}px, 0)`;
-        }
+        apply(`translate3d(${dx.toFixed(2)}px, ${(dx / 2).toFixed(2)}px, 0)`);
         workloadRaf = requestAnimationFrame(tick);
       };
       workloadRaf = requestAnimationFrame(tick);
     } else if (!on && workloadRaf !== 0) {
       cancelAnimationFrame(workloadRaf);
       workloadRaf = 0;
-      for (const el of document.querySelectorAll<HTMLElement>(
-        ".spike-surface, .spike-row",
-      )) {
-        el.style.transform = "";
-      }
+      apply("");
     }
   },
 
@@ -307,6 +344,70 @@ const probe = {
   /** The frame-delta timeline — the driver charts it. */
   timeline: (from = 0, to = deltas.length) => deltas.slice(from, to),
   longTaskList: () => longTasks,
+  /** #2643: the #2617 gate's frame-delta chart (drive.mjs's overlay,
+   * lifted into the probe so every engine leg shares one drawing): paints
+   * the rAF timeline against the 8.3/16.6 ms budget lines into a fixed
+   * `#probe-chart` overlay. The driver screenshots the element and calls
+   * chartOff() afterwards. */
+  chart(from: number, to: number): void {
+    const list = probe.timeline(from, to).filter((d) => d > 0);
+    let host = document.getElementById("probe-chart");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "probe-chart";
+      host.style.cssText =
+        "position:fixed;inset:0;z-index:99999;background:#101418;display:flex;align-items:center;justify-content:center";
+      document.body.append(host);
+    }
+    host.innerHTML = "";
+    const c = document.createElement("canvas");
+    c.width = 1240;
+    c.height = 420;
+    host.append(c);
+    const g = c.getContext("2d");
+    if (!g) return;
+    g.fillStyle = "#101418";
+    g.fillRect(0, 0, c.width, c.height);
+    const maxMs = Math.min(40, Math.max(12, ...list) * 1.1);
+    // budget lines: 8.3 (120 Hz) and 16.6 (60 Hz)
+    for (const [ms, col, lab] of [
+      [8.3, "#3fb950", "8.3 ms (120 Hz budget)"],
+      [16.6, "#d29922", "16.6 ms (60 Hz)"],
+    ] as const) {
+      const y = c.height - (ms / maxMs) * c.height;
+      g.strokeStyle = col;
+      g.setLineDash([6, 6]);
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(c.width, y);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = col;
+      g.font = "16px sans-serif";
+      g.fillText(lab, 10, y - 6);
+    }
+    g.strokeStyle = "#58a6ff";
+    g.lineWidth = 1.5;
+    g.beginPath();
+    const step = c.width / Math.max(1, list.length);
+    list.forEach((d, i) => {
+      const y = c.height - (Math.min(d, maxMs) / maxMs) * c.height;
+      if (i === 0) g.moveTo(0, y);
+      else g.lineTo(i * step, y);
+    });
+    g.stroke();
+    g.fillStyle = "#c9d1d9";
+    g.font = "18px sans-serif";
+    const s = [...list].sort((a, b) => a - b);
+    g.fillText(
+      `${list.length} frames · p50 ${s[(s.length / 2) | 0]?.toFixed(2)} · p95 ${s[(s.length * 0.95) | 0]?.toFixed(2)} · max ${s[s.length - 1]?.toFixed(2)} ms`,
+      10,
+      24,
+    );
+  },
+  chartOff(): void {
+    document.getElementById("probe-chart")?.remove();
+  },
   stores: { connections, tree, nav },
   bootMs: () => bootTs,
 };
