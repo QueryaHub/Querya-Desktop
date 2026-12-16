@@ -9,6 +9,9 @@ on:
       - apps/tauri/**
       - test/fixtures/themes/**
       - .github/actions/test-extension/**
+      # The tree gates source .github/scripts/tauri_tree_shape.sh — a
+      # script-only edit must run the gates that consume it.
+      - .github/scripts/**
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
@@ -16,6 +19,7 @@ on:
       - apps/tauri/**
       - test/fixtures/themes/**
       - .github/actions/test-extension/**
+      - .github/scripts/**
       - .github/workflows/tauri-ci.yml
   workflow_dispatch:
 
@@ -154,14 +158,14 @@ jobs:
       # and every step below checks its output (same pattern as ci.yml's
       # dogfood gate): without the workspace the whole body skips.
       # Four-state (#2727 + main-mirror deviation): tree absent → false
-      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
-      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json) →
-      # mirror (green skip — main carries no Vue workspace by design, and
-      # the shape test keeps it working on schedule runs, which have no
-      # base_ref); marker present → true; tree present but the marker
-      # missing (partial sync, e.g. package.json without its lock) →
-      # partial — the body still skips, and the enforcement step below
-      # fails the job so the gap cannot stay green. Epic behaviour
+      # (green skip); the fixtures-only mirror shape (#2720 — classified
+      # by .github/scripts/tauri_tree_shape.sh, ONE copy for all three
+      # gates) → mirror (green skip — main carries no Vue workspace by
+      # design, and the shape test keeps it working on schedule runs,
+      # which have no base_ref); marker present → true; tree present but
+      # the marker missing (partial sync, e.g. package.json without its
+      # lock) → partial — the body still skips, and the enforcement step
+      # below fails the job so the gap cannot stay green. Epic behaviour
       # unchanged: full → run, partial → fail.
       - name: Gate — does the frontend workspace exist?
         id: tauri_tree
@@ -169,17 +173,19 @@ jobs:
         # this against apps/tauri (the previous fail-open bug, run 49909595070).
         working-directory: ${{ github.workspace }}
         run: |
-          if [ ! -d apps/tauri ]; then
+          . "$GITHUB_WORKSPACE/.github/scripts/tauri_tree_shape.sh"
+          shape=$(tauri_tree_shape)
+          if [ "$shape" = absent ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the frontend body is skipped on this branch (no Tauri tree yet)."
-          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ]; then
+          elif [ "$shape" = mirror ]; then
             echo "present=mirror" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri is the fixtures-only mirror (#2720): extensions/hello-panel + fixtures/themes + the sidecar crate — no Vue workspace to typecheck, so the body is skipped by design on this branch."
           elif [ -f apps/tauri/pnpm-lock.yaml ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=partial" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing — the body is skipped and the enforcement step fails; restore the workspace."
+            echo "::warning::apps/tauri exists but the frontend marker (pnpm-lock.yaml) is missing — the body is skipped and the enforcement step fails; restore the workspace. If this tree IS the #2720 fixtures-only mirror, the shape marker in .github/scripts/tauri_tree_shape.sh drifted (e.g. the dogfood package was renamed) — update the script, not the tree."
           fi
 
       - uses: pnpm/action-setup@v4
@@ -567,10 +573,10 @@ jobs:
       # cache, clippy and the sidecar build are bin-only-safe and run on
       # the mirror too; only the lib/test step is gated.
       # Four-state (#2727 + main-mirror deviation): tree absent → false
-      # (green skip); the fixtures-only mirror shape (#2720: src-tauri/
-      # Cargo.toml but NO package.json/pnpm-lock.yaml/tauri.conf.json and
-      # no lib.rs — the mirror crate is bin-only by design) → mirror
-      # (green skip, shape-based so schedule runs work without a base_ref);
+      # (green skip); the fixtures-only mirror shape (#2720 — classified
+      # by .github/scripts/tauri_tree_shape.sh, ONE copy for all three
+      # gates; the mirror crate is bin-only by design) → mirror (green
+      # skip, shape-based so schedule runs work without a base_ref);
       # lib.rs present → true; tree present but lib.rs missing (partial
       # sync) → partial — the body still skips, and the enforcement step
       # below fails the job so the gap cannot stay green. Epic behaviour
@@ -584,17 +590,19 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          if [ ! -d apps/tauri ]; then
+          . "$GITHUB_WORKSPACE/.github/scripts/tauri_tree_shape.sh"
+          shape=$(tauri_tree_shape)
+          if [ "$shape" = absent ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri tree absent — the windows lib/test step is skipped on this branch."
-          elif [ -f apps/tauri/src-tauri/Cargo.toml ] && [ ! -f apps/tauri/package.json ] && [ ! -f apps/tauri/pnpm-lock.yaml ] && [ ! -f apps/tauri/src-tauri/tauri.conf.json ] && [ ! -f apps/tauri/src-tauri/src/lib.rs ]; then
+          elif [ "$shape" = mirror ]; then
             echo "present=mirror" >> "$GITHUB_OUTPUT"
             echo "::notice::apps/tauri is the fixtures-only mirror (#2720): the bin-only sidecar crate with no lib target — the windows lib/test step is skipped by design on this branch."
           elif [ -f apps/tauri/src-tauri/src/lib.rs ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=partial" >> "$GITHUB_OUTPUT"
-            echo "::warning::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test step is skipped and the enforcement step fails; restore the full crate."
+            echo "::warning::apps/tauri exists but src/lib.rs is missing (partial sync) — the windows lib/test step is skipped and the enforcement step fails; restore the full crate. If this tree IS the #2720 fixtures-only mirror, the shape marker in .github/scripts/tauri_tree_shape.sh drifted (e.g. the dogfood package was renamed) — update the script, not the tree."
           fi
 
       - uses: dtolnay/rust-toolchain@stable
