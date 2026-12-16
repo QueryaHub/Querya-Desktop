@@ -14,19 +14,25 @@ runs:
         MIRROR=ghcr.io/queryahub/mirror-buildkit:buildx-stable-1
         DEFAULT=moby/buildkit:buildx-stable-1
         pulled=""
-        for i in 1 2 3; do
-          if docker pull "$MIRROR" >/dev/null 2>&1; then pulled="$MIRROR"; break; fi
-          echo "::warning::mirror buildkit pull failed (attempt $i)"
-          if [ "$i" -lt 3 ]; then sleep $((10 * 2 ** (i - 1))); fi
-        done
-        if [ -z "$pulled" ]; then
-          # Mirror unreachable (or the package is private and this run has
-          # no ghcr login) — the Hub default, same backoff family.
-          for i in 1 2 3 4 5; do
-            if docker pull "$DEFAULT" >/dev/null 2>&1; then pulled="$DEFAULT"; break; fi
-            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
+        # Same tier pattern as tauri-ci's resolve step: capture the pull
+        # output, a PERMANENT failure (missing package / no auth) skips the
+        # backoff to the next source, a transient 429/401 keeps retrying.
+        for src in "$MIRROR" "$DEFAULT"; do
+          attempts=3
+          if [ "$src" = "$DEFAULT" ]; then attempts=5; fi
+          for i in $(seq 1 "$attempts"); do
+            if out=$(docker pull "$src" 2>&1); then pulled="$src"; break; fi
+            echo "::warning::$src pull failed (attempt $i)"
+            echo "$out"
+            case "$out" in
+              *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+                echo "::notice::$src is permanently unavailable; next source"
+                break ;;
+            esac
+            if [ "$i" -lt "$attempts" ]; then sleep $((10 * 2 ** (i - 1))); fi
           done
-        fi
+          if [ -n "$pulled" ]; then break; fi
+        done
         docker buildx rm querya-buildx >/dev/null 2>&1 || true
         args=(--driver docker-container)
         if [ -n "$pulled" ]; then
@@ -36,4 +42,7 @@ runs:
         fi
         docker buildx create --name querya-buildx "${args[@]}" --bootstrap
         docker buildx use querya-buildx
-        docker buildx inspect querya-buildx | head -3
+        # Capture first — with pipefail, `inspect | head` fails on head's
+        # SIGPIPE close, not on a real failure.
+        OUT=$(docker buildx inspect querya-buildx)
+        echo "$OUT" | head -3
