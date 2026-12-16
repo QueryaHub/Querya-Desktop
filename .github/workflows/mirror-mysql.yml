@@ -41,10 +41,17 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Copy the manifest lists
+        id: copy
         env:
           TAG: ${{ inputs.tag || '8.0' }}
         run: |
           set -euo pipefail
+          # The copy step records what it pushed; the verify step consumes
+          # the SAME list — the verifier can never check a tag the copier
+          # did not just push.
+          MIRROR_LIST="$RUNNER_TEMP/mirrored-images.txt"
+          : > "$MIRROR_LIST"
+          echo "list=$MIRROR_LIST" >> "$GITHUB_OUTPUT"
           # The dispatch input rides through env, never interpolated into
           # the script body (injection hygiene) — and it must look like a
           # tag before it reaches the registry.
@@ -69,6 +76,7 @@ jobs:
               for i in 1 2 3 4 5; do
                 if out=$(docker buildx imagetools create -t "$dst" "$src" 2>&1); then
                   echo "$dst <- $src"
+                  echo "$short:$tag" >> "$MIRROR_LIST"
                   return 0
                 fi
                 echo "$out"
@@ -92,13 +100,13 @@ jobs:
 
       - name: Verify the mirrors
         env:
-          TAG: ${{ inputs.tag || '8.0' }}
+          MIRROR_LIST: ${{ steps.copy.outputs.list }}
         run: |
           # set -euo pipefail: a failed inspect must fail the job — and the
           # output is captured first, because with pipefail `inspect | head`
           # fails on head's SIGPIPE close, not on a real failure.
           set -euo pipefail
-          for spec in "mysql:$TAG" "postgres:16-alpine" "redis:7-alpine" "mongo:7" "clickhouse-server:24.8"; do
+          while IFS= read -r spec; do
             OUT=$(docker buildx imagetools inspect "ghcr.io/queryahub/mirror-${spec%%:*}:${spec##*:}")
             echo "${spec%%:*}: $(echo "$OUT" | head -1)"
-          done
+          done < "$MIRROR_LIST"
