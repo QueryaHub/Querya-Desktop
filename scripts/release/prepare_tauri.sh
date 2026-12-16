@@ -58,7 +58,7 @@ read_versions
 if [[ "$V_CARGO" == "$VERSION" && "$V_PKG" == "$VERSION" && "$V_CONF" == "$VERSION" ]]; then
   ok "triplet already at $VERSION — nothing to bump"
 else
-  sed -i.bak -E '0,/^version = "/s//version = "'"$VERSION"'"/' "$CARGO" && rm -f "$CARGO.bak"
+  sed -i.bak -E '0,/^version = "[^"]*"/s//version = "'"$VERSION"'"/' "$CARGO" && rm -f "$CARGO.bak"
   jq --arg v "$VERSION" '.version = $v' "$PKG" > "$PKG.tmp" && mv "$PKG.tmp" "$PKG"
   jq --arg v "$VERSION" '.version = $v' "$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
   echo "bumped Cargo.toml / package.json / tauri.conf.json to $VERSION"
