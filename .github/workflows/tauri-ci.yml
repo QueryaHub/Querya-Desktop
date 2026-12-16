@@ -209,16 +209,23 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
-        timeout-minutes: 5
+        # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
+        # window before the container-readiness loop starts.
+        timeout-minutes: 8
         run: |
-          # Same anonymous-pull flake as ci.yml (run 49896681668: 429
-          # Too Many Requests from auth.docker.io) — retry the pull before
-          # the run; the docker run itself then hits the cache.
-          for i in 1 2 3; do
-            docker pull mysql:8.0 && break
+          # Same anonymous-pull flake as ci.yml (429 windows in runs
+          # 49896681668/49896998293) — exponential backoff (15/30/60/120s)
+          # before the run; exhaustion fails the step explicitly.
+          pulled=0
+          for i in 1 2 3 4 5; do
+            if docker pull mysql:8.0; then pulled=1; break; fi
             echo "::warning::mysql:8.0 pull failed (attempt $i); retrying"
-            sleep 15
+            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
           done
+          if [ "$pulled" != 1 ]; then
+            echo "::error::mysql:8.0 pull still failing after 5 attempts"
+            exit 1
+          fi
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \

@@ -76,17 +76,25 @@ jobs:
       # what the pre-#2269 container proved (#2365 review).
       - name: Start MySQL for the live database test
         if: matrix.section == 'core-data' && runner.environment == 'github-hosted'
-        timeout-minutes: 5
+        # 8 not 5: the pull backoff alone can spend ~4 min in a long 429
+        # window before the container-readiness loop starts.
+        timeout-minutes: 8
         run: |
-          # Docker Hub's anonymous pull flaked twice with "authentication
-          # required" (run 49894740022) — retry the pull before the runs;
-          # BOTH containers share the mysql:8.0 image, so one pull covers
-          # mysql-live and mysql-plain (the second run hits the cache).
-          for i in 1 2 3; do
-            docker pull mysql:8.0 && break
+          # Docker Hub's anonymous pull flaked (429 "Too Many Requests" /
+          # "authentication required" — runs 49894740022, 49896998293):
+          # exponential backoff (15/30/60/120s) before the runs, and the
+          # exhaustion fails the step explicitly. BOTH containers share the
+          # mysql:8.0 image — one pull covers mysql-live and mysql-plain.
+          pulled=0
+          for i in 1 2 3 4 5; do
+            if docker pull mysql:8.0; then pulled=1; break; fi
             echo "::warning::mysql:8.0 pull failed (attempt $i); retrying"
-            sleep 15
+            if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
           done
+          if [ "$pulled" != 1 ]; then
+            echo "::error::mysql:8.0 pull still failing after 5 attempts"
+            exit 1
+          fi
           docker run -d --name mysql-live -p 3306:3306 \
             -e MYSQL_ROOT_PASSWORD=root \
             -e MYSQL_DATABASE=querya \
