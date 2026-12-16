@@ -280,6 +280,20 @@ describe("lazy step-by-step expansion (#2650)", () => {
     expect(relations.map((n) => n.name)).toEqual(["users"]);
   });
 
+  it("a concurrent expand shares the in-flight fetch (#2650 review)", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    vi.mocked(dbListChildren).mockClear();
+    await Promise.all([tree.expandNode("c1", db), tree.expandNode("c1", db)]);
+    const calls = vi.mocked(dbListChildren).mock.calls.filter(
+      (c) => c[1] === "db:shop",
+    );
+    expect(calls).toHaveLength(1);
+    expect(db.children.s).toBe("loaded");
+  });
+
   it("expand is on demand: toggleExpand fetches and opens that node", async () => {
     mockSqlTree();
     const tree = useObjectTreeStore();

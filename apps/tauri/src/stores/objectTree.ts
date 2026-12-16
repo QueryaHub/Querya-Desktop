@@ -290,15 +290,32 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   /** #2650 — `collapsed` preloads a node's children WITHOUT marking it
    * expanded: the relations index needs the rows cached, the tree must
    * still open step-by-step and one expand renders one level. */
+  /** #2650 review — the in-flight fetch per node: a concurrent user
+   * expand and the relations sweep share ONE run, so the sweep can never
+   * skip a branch just because the node was mid-loading. */
+  const loadingNodes = new Map<string, Promise<void>>();
+
   async function expandNode(
     connId: string,
     node: TreeUiNode,
     opts?: { collapsed?: boolean },
   ) {
     if (!opts?.collapsed) node.expanded = true;
+    const running = loadingNodes.get(node.id);
+    if (running) return running;
     // Only the idle state fetches — loaded and error views are stable, the
     // Refresh button re-runs the whole tree.
     if (node.children.s !== "idle") return;
+    const job = fetchIntoNode(connId, node);
+    loadingNodes.set(node.id, job);
+    try {
+      await job;
+    } finally {
+      if (loadingNodes.get(node.id) === job) loadingNodes.delete(node.id);
+    }
+  }
+
+  async function fetchIntoNode(connId: string, node: TreeUiNode) {
     node.children = { s: "loading" };
     try {
       const raw = await fetchChildren(connId, node.id);
@@ -363,20 +380,31 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
    * search) needs every schema's relations cached (C14 / C118), but NOT
    * on the connect frame: the sweep runs in idle time after the roots
    * paint, so connect = root level only and expand = one level render. */
-  const sweeping = new Set<string>();
+  /* #2650 review — the sweep is generation-aware: a refresh/drop between
+   * schedule and idle callback supersedes the stale run (the roots array
+   * identity is the proof), and a superseded schedule never leaves the
+   * guard stuck so the NEXT loadRoots can sweep again. */
+  const sweepGen = new Map<string, number>();
   function scheduleSweep(connId: string) {
-    if (sweeping.has(connId)) return;
-    sweeping.add(connId);
+    const gen = (sweepGen.get(connId) ?? 0) + 1;
+    sweepGen.set(connId, gen);
+    const rootsAtSchedule = byConnection[connId]?.roots;
     const idle: (cb: () => void) => void =
       typeof requestIdleCallback === "function"
         ? (cb) => requestIdleCallback(cb)
         : (cb) => setTimeout(cb, 0);
     idle(() => {
+      if (sweepGen.get(connId) !== gen) return;
       const st = byConnection[connId];
-      const done = st
-        ? loadSubtree(connId, st.roots)
-        : Promise.resolve();
-      void done.finally(() => sweeping.delete(connId));
+      const done =
+        st && st.roots === rootsAtSchedule
+          ? loadSubtree(connId, st.roots)
+          : Promise.resolve();
+      void done
+        .catch(() => {})
+        .finally(() => {
+          if (sweepGen.get(connId) === gen) sweepGen.delete(connId);
+        });
     });
   }
 
