@@ -1,10 +1,12 @@
 name: buildx-mirror builder
 description: >-
-  Create + use a docker-container buildx builder on the GHCR-mirrored
-  buildkit image. setup-buildx-action@v3 boots moby/buildkit from
-  docker.io and died on the anonymous-pull 429 wall (run 49902924095);
-  the mirror (mirror-mysql.yml's workflow) is tried first, then the Hub
-  default with backoff, then buildx's own last-resort pull.
+  Create + use a buildx builder, preferring the GHCR-mirrored buildkit
+  image. setup-buildx-action@v3 boots moby/buildkit from docker.io and
+  died on the anonymous-pull 401/429 wall (runs 49902924095,
+  49905271817); the mirror (mirror-mysql.yml's workflow) is tried first,
+  then the Hub default with backoff, then the daemon (docker) driver —
+  which needs no buildkit image at all, so the wall drops out of the
+  boot path.
 runs:
   using: composite
   steps:
@@ -25,22 +27,26 @@ runs:
             echo "::warning::$src pull failed (attempt $i)"
             echo "$out"
             case "$out" in
-              *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
+              *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*|*"not found"*|*"not_found"*)
                 echo "::notice::$src is permanently unavailable; next source"
                 break ;;
             esac
-            if [ "$i" -lt "$attempts" ]; then sleep $((10 * 2 ** (i - 1))); fi
+            if [ "$i" -lt "$attempts" ]; then sleep $((15 * 2 ** (i - 1))); fi
           done
           if [ -n "$pulled" ]; then break; fi
         done
         docker buildx rm querya-buildx >/dev/null 2>&1 || true
-        args=(--driver docker-container)
         if [ -n "$pulled" ]; then
-          args+=(--driver-opt "image=$pulled")
+          docker buildx create --name querya-buildx \
+            --driver docker-container --driver-opt "image=$pulled" --bootstrap
         else
-          echo "::notice::neither source pulled; buildx create pulls the default itself"
+          # Last tier: NO source image survived the Hub wall — the daemon
+          # builder needs no buildkit image at all, so the 401/429 family
+          # drops out of the boot path. load:true and type=gha cache still
+          # work on it; the build just loses cache-image reuse.
+          echo "::notice::neither source pulled — falling back to the docker (daemon) driver"
+          docker buildx create --name querya-buildx --driver docker --bootstrap
         fi
-        docker buildx create --name querya-buildx "${args[@]}" --bootstrap
         docker buildx use querya-buildx
         # Capture first — with pipefail, `inspect | head` fails on head's
         # SIGPIPE close, not on a real failure.
