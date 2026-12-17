@@ -29,6 +29,9 @@ export const useRedisDbStore = defineStore("redisDb", () => {
    * previous connection's toolbar state into the new one. */
   const ui = ref(new Map<string, RedisTreeUi>());
 
+  /** #2723 — the pending pattern-reshape timer per connection. */
+  const reshapeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
   function uiFor(connectionId: string): RedisTreeUi {
     let entry = ui.value.get(connectionId);
     if (!entry) {
@@ -43,7 +46,19 @@ export const useRedisDbStore = defineStore("redisDb", () => {
    * call-time (the shellNav↔queryResult pattern). */
   function setPattern(connectionId: string, pattern: string) {
     uiFor(connectionId).pattern = pattern;
-    useObjectTreeStore().reshapeRedis(connectionId);
+    // #2723: pattern typing fires per keystroke and each fire re-ran the
+    // glob + filter + buildKeyTree for every loaded db. Debounce the
+    // reshape (~150 ms, the gridFilter precedent); setMode/setDelimiter
+    // stay immediate — one event each, no burst to coalesce.
+    const pending = reshapeTimers.get(connectionId);
+    if (pending != null) clearTimeout(pending);
+    reshapeTimers.set(
+      connectionId,
+      setTimeout(() => {
+        reshapeTimers.delete(connectionId);
+        useObjectTreeStore().reshapeRedis(connectionId);
+      }, 150),
+    );
   }
 
   function setMode(connectionId: string, mode: RedisTreeUi["mode"]) {
@@ -69,6 +84,9 @@ export const useRedisDbStore = defineStore("redisDb", () => {
   function clear(connectionId: string) {
     selected.value.delete(connectionId);
     ui.value.delete(connectionId);
+    const pending = reshapeTimers.get(connectionId);
+    if (pending != null) clearTimeout(pending);
+    reshapeTimers.delete(connectionId);
   }
 
   return {
