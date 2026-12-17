@@ -285,7 +285,6 @@ watch(
   color: var(--q-muted-foreground);
 }
 
-HEAD
 /* #2725: Back rides the kit ghost — the bordered .ghost copy (flat-outline
    vocabulary) is gone. */
 

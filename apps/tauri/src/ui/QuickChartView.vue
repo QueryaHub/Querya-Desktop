@@ -481,7 +481,6 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
-HEAD
 label {
   display: inline-flex;
   align-items: center;

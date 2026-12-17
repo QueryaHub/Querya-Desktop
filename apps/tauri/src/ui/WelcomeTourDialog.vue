@@ -163,7 +163,6 @@ onUnmounted(unsubTheme);
 
 <style scoped>
 .overlay {
-HEAD
   z-index: var(--q-z-overlay);
   place-items: center;
   padding: 24px;
