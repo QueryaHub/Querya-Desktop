@@ -25,7 +25,9 @@ import CellInspectorDialog from "./CellInspectorDialog.vue";
 import {
   computeGridCalcStats,
   emptyGridCalcStats,
+  selectionValues,
   type GridCalcStats,
+  type SelectionRect,
 } from "./glide/gridCalc";
 import "@glideapps/glide-data-grid/dist/index.css";
 
@@ -206,18 +208,30 @@ watch([filter.text, sortColumn, sortOrder], () => {
 
 /* #2083: the selection calc bar — aggregates recompute after a short
    pause (Flutter kSelectionStatsDebounce, 60ms), so a drag does not run
-   the maths on every selection step. */
+   the maths on every selection step. #2713 f3: the cellText EXTRACTION
+   rides the same debounce — a full-grid drag no longer pays Σ over steps
+   × selected cells (2.5M cellText); only the settled selection
+   materialises the values. */
 const calcStats = ref<GridCalcStats>(emptyGridCalcStats);
 let statsTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingRects: readonly SelectionRect[] = [];
 
-function onSelectionValuesChanged(values: string[]) {
+function onSelectionRectsChanged(rects: readonly SelectionRect[]) {
+  pendingRects = rects;
   clearTimeout(statsTimer);
-  if (values.length === 0) {
+  if (rects.length === 0) {
     calcStats.value = emptyGridCalcStats;
     return;
   }
   statsTimer = setTimeout(() => {
-    calcStats.value = computeGridCalcStats(values);
+    // The rects index the grid's display rows — read them at settle time
+    // (a stream growth keeps the indices; a replacement skips the
+    // out-of-range cells inside selectionValues).
+    const values = selectionValues(sortedView.value.rows, pendingRects);
+    calcStats.value =
+      values.length === 0
+        ? emptyGridCalcStats
+        : computeGridCalcStats(values);
   }, 60);
 }
 
@@ -245,7 +259,7 @@ function render() {
       onCellEdited,
       onRowActivated: onCellClicked,
       onCellInspect,
-      onSelectionValuesChanged,
+      onSelectionRectsChanged,
     }),
   );
 }

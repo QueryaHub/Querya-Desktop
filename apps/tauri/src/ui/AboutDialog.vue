@@ -124,7 +124,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   place-items: center;
   padding: 24px;
 }
@@ -183,7 +183,7 @@ h2 {
 .portable {
   margin-top: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid color-mix(in srgb, var(--q-primary) 30%, transparent);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
   text-align: left;

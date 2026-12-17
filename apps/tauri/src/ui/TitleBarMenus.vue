@@ -440,7 +440,7 @@ onUnmounted(() => {
   background: transparent;
   height: 26px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -459,7 +459,7 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% - 2px);
   left: 0;
-  z-index: 50;
+  z-index: var(--q-z-drop);
   min-width: 220px;
 }
 

@@ -290,10 +290,12 @@ function formatBytes(b: number): string {
 
 .ghost {
   appearance: none;
-  border: 1px solid var(--q-border);
-  background: transparent;
+  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   padding: 6px 10px;
   font: inherit;
   font-size: 12px;
@@ -301,7 +303,7 @@ function formatBytes(b: number): string {
 }
 
 .ghost:hover {
-  background: var(--q-accent);
+  background: var(--q-glass-bg-strong);
 }
 
 .stack,
@@ -341,7 +343,7 @@ function formatBytes(b: number): string {
 .ddl {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 35%, transparent);
   font-family: var(--q-font-mono);
   font-size: 12px;

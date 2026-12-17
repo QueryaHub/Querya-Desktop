@@ -339,7 +339,7 @@ const detailLabels: Record<ErdDetail, string> = {
 
 .drop {
   position: absolute;
-  z-index: 30;
+  z-index: var(--q-z-drop);
   top: calc(100% + 4px);
   left: 0;
   min-width: 190px;
