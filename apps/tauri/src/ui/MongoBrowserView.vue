@@ -106,9 +106,16 @@ const deleteTarget = ref<{ filter: string; label: string } | null>(null);
 /** The page's documents, parsed once from the Extended-JSON text the server
  * wrote (#2090): the views read the parsed values, the editor the text. */
 const documents = computed<Record<string, unknown>[]>(() =>
-  (result.value?.documents ?? []).map((raw) =>
-    JSON.parse(raw) as Record<string, unknown>,
-  ),
+  (result.value?.documents ?? []).map((raw) => {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      // #2731: one malformed document must not throw mid-render and take
+      // the whole pane down — the row rides as its raw EJSON text under a
+      // `raw` key (no `_id`, so the row's Edit/Delete stay hidden).
+      return { raw };
+    }
+  }),
 );
 
 /** The JSON view: the page as one Extended-JSON array, pretty-printed —
@@ -220,14 +227,26 @@ function activeFilter(): string | null {
   return raw && raw !== "{}" ? raw : null;
 }
 
+/** C46/#2731: the Limit box's bound — ONE guard shared by runFind and the
+ * pager. An emptied box reaches Vue as `""` (v-model.number keeps the
+ * unparseable text); the pager used to step by `Number(limit) || 1` while
+ * runFind refused the same value — the mismatch is gone: every caller
+ * takes the validated number or the error. */
+function limitNumber(): number | null {
+  const limitN = Number(limit.value);
+  return Number.isInteger(limitN) && limitN >= 1 && limitN <= 1000
+    ? limitN
+    : null;
+}
+
 async function runFind() {
   const id = selectedConnectionId.value;
   if (!id || !selectedDb.value || !selectedColl.value) return;
 
   // C46: an emptied Limit box used to reach serde as "" — bound it here
   // so the error reads like the form, not like the wire.
-  const limitN = Number(limit.value);
-  if (!Number.isInteger(limitN) || limitN < 1 || limitN > 1000) {
+  const limitN = limitNumber();
+  if (limitN == null) {
     error.value = "Limit must be a whole number between 1 and 1000.";
     result.value = null;
     return;
@@ -280,13 +299,25 @@ async function loadTotal(filter: string | null, gen: number) {
 
 function goNextPage() {
   if (!canNext.value) return;
-  skip.value += Number(limit.value) || 1;
+  // #2731: the pager steps by the SAME validated limit runFind demands —
+  // an emptied box refuses with the form's error instead of stepping by 1.
+  const step = limitNumber();
+  if (step == null) {
+    error.value = "Limit must be a whole number between 1 and 1000.";
+    return;
+  }
+  skip.value += step;
   void runFind();
 }
 
 function goPrevPage() {
   if (!canPrev.value) return;
-  skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+  const step = limitNumber();
+  if (step == null) {
+    error.value = "Limit must be a whole number between 1 and 1000.";
+    return;
+  }
+  skip.value = Math.max(0, skip.value - step);
   void runFind();
 }
 
@@ -389,7 +420,7 @@ async function confirmDelete() {
   // A delete on the last row leaves an empty page — step back one page so
   // the user lands on documents instead of a blank pane.
   if (documents.value.length === 1 && skip.value > 0) {
-    skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+    skip.value = Math.max(0, skip.value - (limitNumber() ?? 1));
   }
   await runFind();
 }

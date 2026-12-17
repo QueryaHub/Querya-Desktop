@@ -86,8 +86,23 @@ describe("useGridExport (#2082)", () => {
     await saveAs("csv");
     expect(invoke).toHaveBeenCalledWith("write_text_file", {
       path: "/tmp/export.csv",
-      contents: "id,name\n1,Ada\n2,Bob",
+      // #2731: the UTF-8 BOM rides the FILE (Windows Excel probes it);
+      // the clipboard path stays BOM-free.
+      contents: "\uFEFFid,name\n1,Ada\n2,Bob",
     });
+  });
+
+  it("saveAs prefixes csv/tsv with the BOM, other formats stay bare (#2731)", async () => {
+    const { saveAs } = useGridExport();
+    await saveAs("tsv");
+    expect(vi.mocked(invoke).mock.calls[0]![1]).toMatchObject({
+      contents: "\uFEFFid\tname\n1\tAlice\n2\tBob",
+    });
+    vi.mocked(invoke).mockClear();
+    await saveAs("json");
+    const json = vi.mocked(invoke).mock.calls[0]![1] as { contents: string };
+    expect(json.contents.startsWith("\uFEFF")).toBe(false);
+    expect(json.contents).toContain('"id"');
   });
 
   it("a cancelled dialog writes nothing", async () => {

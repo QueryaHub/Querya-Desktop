@@ -59,13 +59,20 @@ fn env_requests_portable(raw: Option<&str>) -> bool {
 /// passed in — the pure core both [`resolve_portable_root`] and the tests
 /// ride on. When forced or marked, the `QueryaData/` sidecar is created if
 /// missing; an existing sidecar alone also resolves portable (Flutter
-/// parity); anything else is `None` (OS app-support).
+/// parity); anything else is `None` (OS app-support). A read-only install
+/// dir cannot grow the sidecar — that is `None` too, never a path that
+/// does not exist (#2731).
 pub fn portable_root_for(install_dir: &Path, env_raw: Option<&str>) -> Option<PathBuf> {
     let sidecar = install_dir.join(SIDECAR_DIR_NAME);
     let marked = install_dir.join(MARKER_FILE).exists() || install_dir.join(MARKER_ALT).exists();
     if env_requests_portable(env_raw) || marked {
-        let _ = std::fs::create_dir_all(&sidecar);
-        return Some(sidecar);
+        // #2731: the swallowed Err used to hand back a nonexistent sidecar
+        // (Windows Program Files) — the first write then failed far from
+        // the cause. Err falls through to the `sidecar.exists()` line: a
+        // read-only dir without a sidecar resolves to the OS data dir.
+        if std::fs::create_dir_all(&sidecar).is_ok() {
+            return Some(sidecar);
+        }
     }
     sidecar.exists().then_some(sidecar)
 }
@@ -149,6 +156,34 @@ mod tests {
             portable_root_for(&dir, None),
             Some(dir.join(SIDECAR_DIR_NAME))
         );
+    }
+
+    /// #2731: a read-only install dir (Windows Program Files) cannot grow
+    /// the sidecar — the decision falls through to `None` (the OS data
+    /// dir) instead of handing back a path that does not exist, so the
+    /// first write fails at the cause and not far from it.
+    #[cfg(unix)]
+    #[test]
+    fn read_only_install_dir_falls_through_to_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp_dir("readonly");
+        std::fs::write(dir.join(".portable"), "").expect("write marker");
+        let set_mode = |mode: u32| {
+            let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+            perms.set_mode(mode);
+            std::fs::set_permissions(&dir, perms).unwrap();
+        };
+        set_mode(0o555);
+        // A root-ish environment ignores the mode — probe before asserting.
+        if std::fs::create_dir_all(dir.join("probe")).is_ok() {
+            std::fs::remove_dir_all(dir.join("probe")).ok();
+            set_mode(0o755);
+            eprintln!("skip read-only probe: the test user writes to a 0555 dir");
+            return;
+        }
+        assert_eq!(portable_root_for(&dir, None), None);
+        assert_eq!(portable_root_for(&dir, Some("true")), None);
+        set_mode(0o755);
     }
 
     /// Drop-guard: clears the install-dir mock even on a panic, so a leaked

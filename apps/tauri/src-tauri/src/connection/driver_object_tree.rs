@@ -45,7 +45,24 @@ fn node_kind(type_str: &str) -> SqlObjectKind {
         "function" => SqlObjectKind::Function,
         "procedure" => SqlObjectKind::Procedure,
         "trigger" => SqlObjectKind::Trigger,
-        _ => SqlObjectKind::Folder,
+        // #2731: the kinds SqlObjectKind grew in #2624 — a driver
+        // reporting one maps to its kind instead of silently degrading
+        // to a Folder.
+        "sequence" => SqlObjectKind::Sequence,
+        "type" => SqlObjectKind::Type,
+        "collection" => SqlObjectKind::Collection,
+        "key" => SqlObjectKind::Key,
+        _ => {
+            // #2730 review: an UNMAPPED singular kind is observable, not
+            // silent; the group-row reading ("…Group" — the driver's
+            // virtual-group vocabulary) stays the documented fallback.
+            if !type_str.ends_with("Group") {
+                eprintln!(
+                    "driver_object_tree: unmapped node kind {type_str:?} — reading it as a Folder group"
+                );
+            }
+            SqlObjectKind::Folder
+        }
     }
 }
 
@@ -280,6 +297,22 @@ mod tests {
 
         // No id → dropped, not a panic.
         assert!(map_node(&serde_json::json!({ "name": "x" }), None).is_none());
+    }
+
+    /// #2731: the kinds SqlObjectKind grew in #2624 — a driver reporting
+    /// one maps to its kind instead of silently degrading to a Folder.
+    #[test]
+    fn maps_the_2624_kinds() {
+        for (type_str, kind) in [
+            ("sequence", SqlObjectKind::Sequence),
+            ("type", SqlObjectKind::Type),
+            ("collection", SqlObjectKind::Collection),
+            ("key", SqlObjectKind::Key),
+        ] {
+            assert_eq!(node_kind(type_str), kind, "driver type {type_str:?}");
+        }
+        // The unknown-kind reading is unchanged: a Folder.
+        assert_eq!(node_kind("widget"), SqlObjectKind::Folder);
     }
 
     /// The table-id split: `db.table` splits at the LAST dot (a dotted

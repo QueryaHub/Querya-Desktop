@@ -933,6 +933,16 @@ mod tests {
         let tables = tree.list_children(Some(&tables_folder.id)).expect("tables");
         assert!(tables.iter().any(|r| r.name == "customers"));
 
+        // #2731: the partitioned parent IS a relation, its child is not —
+        // the Tables folder already excludes children; the fixture gates
+        // itself (a pre-fixture volume simply has no events).
+        if tables.iter().any(|r| r.name == "events") {
+            assert!(
+                !tables.iter().any(|r| r.name == "events_2024"),
+                "the partition child must not ride the Tables folder"
+            );
+        }
+
         let customers = tables.iter().find(|r| r.name == "customers").unwrap();
         let cols = tree.list_children(Some(&customers.id)).expect("cols");
         assert!(cols.iter().any(|c| c.name == "id"));
@@ -965,6 +975,20 @@ mod tests {
             Some(connected_db.as_str())
         );
         assert_eq!(customers_count.kind, SqlObjectKind::Table);
+
+        // #2731: the count batch reads the SAME relation set as the tree —
+        // the parent carries a count row, the child never does.
+        if counts.iter().any(|c| c.name == "events" && c.schema == "shop") {
+            let events = counts
+                .iter()
+                .find(|c| c.name == "events" && c.schema == "shop")
+                .expect("the parent row is in the batch");
+            assert_eq!(events.kind, SqlObjectKind::Table);
+            assert!(
+                counts.iter().all(|c| c.name != "events_2024"),
+                "the partition child must not ride the count batch"
+            );
+        }
 
         session.disconnect().ok();
     }
