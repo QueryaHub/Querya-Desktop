@@ -7,12 +7,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { parseVsCodeColor } from "./color";
-import {
-  buildQueryaThemeFromVsCodeManifest,
-  formatVsCodeColorMappingDiagnostic,
-} from "./index";
+import { buildQueryaThemeFromVsCodeManifest } from "./queryaThemeFromVsCode";
 import { queryaThemeDarkDefault } from "./queryaTheme";
 import {
+  formatVsCodeColorMappingDiagnostic,
   kSupportedVsCodeColorKeys,
   kVsCodeColorMap,
   type VsCodeColorMappingDiagnostic,
