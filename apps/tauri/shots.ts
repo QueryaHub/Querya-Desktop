@@ -180,10 +180,11 @@ async function connect(id: string) {
   await app.settle();
 }
 
+/** Wait for the control to exist, then press it — the surfaces mount on
+ * the connect/promise tails, not on the settle round. */
 async function click(testId: string) {
-  const el = app.byTestId(testId);
-  if (!el) throw new Error(`shots: no [data-testid="${testId}"]`);
-  el.click();
+  await app.until(() => app.byTestId(testId), `the ${testId} control`);
+  app.byTestId(testId)!.click();
   await app.settle();
 }
 
@@ -242,6 +243,9 @@ switch (scenario) {
   }
   case "redis": {
     await connect("redis1");
+    /* The pane is an async component and its loadKey watch rides a value
+       CHANGE — wait for the mount, THEN select the key. */
+    await app.until(() => app.byTestId("redis-browser"), "the Redis browser");
     nav.selectObject({
       connectionId: "redis1",
       name: "user:100:profile",
@@ -262,6 +266,7 @@ switch (scenario) {
   }
   case "mongo": {
     await connect("mongo1");
+    await app.until(() => app.byTestId("mongo-browser"), "the Mongo browser");
     nav.selectObject({
       connectionId: "mongo1",
       name: "users",
@@ -276,6 +281,7 @@ switch (scenario) {
   }
   case "mongoindexes": {
     await connect("mongo1");
+    await app.until(() => app.byTestId("mongo-browser"), "the Mongo browser");
     nav.selectObject({
       connectionId: "mongo1",
       name: "users",
@@ -295,6 +301,7 @@ switch (scenario) {
   }
   case "mql": {
     await connect("mongo1");
+    await app.until(() => app.byTestId("mongo-browser"), "the Mongo browser");
     nav.selectObject({
       connectionId: "mongo1",
       name: "users",
