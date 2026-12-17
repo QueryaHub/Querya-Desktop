@@ -490,7 +490,8 @@ function parseValue(text: string): unknown {
     // comma — the pattern kept "^a" and lost the rest. The shared
     // top-level splitter keeps commas inside the quotes intact.
     const args = splitTopLevelArguments(trimmed.slice(7, -1));
-    const pattern = stripQuotes(args[0]!.trim());
+    // `RegExp()` — the splitter returns [] for an empty body.
+    const pattern = stripQuotes((args[0] ?? "").trim());
     // Dart keeps the pattern and drops the options — the shell's RegExp.
     return { $regularExpression: { pattern, options: "" } };
   }
