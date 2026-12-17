@@ -893,7 +893,7 @@ h1 {
 .stats {
   margin-top: 16px;
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--q-radius-lg);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
 }
@@ -970,7 +970,7 @@ h1 {
 .tables-card {
   margin-top: 24px;
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--q-radius-lg);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
 }

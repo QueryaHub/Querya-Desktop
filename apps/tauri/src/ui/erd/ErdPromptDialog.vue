@@ -154,7 +154,7 @@ form > h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   padding: 6px 10px;
   resize: vertical;
 }

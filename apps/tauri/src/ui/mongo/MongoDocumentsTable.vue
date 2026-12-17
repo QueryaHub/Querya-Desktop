@@ -157,7 +157,7 @@ function selectRow(index: number) {
   min-height: 0;
   flex: 1;
   border: 1px solid var(--q-border-strong);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
@@ -176,6 +176,7 @@ function selectRow(index: number) {
   margin-right: auto;
 }
 
+HEAD
 /* #2725: Edit/Delete ride the kit secondary / tone-destructive sm — the
    flat-outline .act copy (border-strong step, rem sizing) is gone. */
 

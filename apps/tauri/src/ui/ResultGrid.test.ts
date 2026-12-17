@@ -4,12 +4,23 @@
 //! quick filter and the tree search.
 import { createPinia, setActivePinia } from "pinia";
 import { mount, type VueWrapper } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The glide root renders through react-dom — the test only exercises the
-// Vue-side hotkey handler, so the React tree stays stubbed.
+// The glide root renders through react-dom — the tests exercise the
+// Vue-side hotkey handler and the selection-stats wiring (#2713 f3), so
+// the React tree stays stubbed; render() captures the element (props
+// included) so a test can drive the editor's callbacks directly.
+const renderCapture = vi.hoisted(() => ({
+  els: [] as { props: Record<string, unknown> }[],
+}));
 vi.mock("react-dom/client", () => ({
-  createRoot: () => ({ render: vi.fn(), unmount: vi.fn() }),
+  createRoot: () => ({
+    render: (el: { props: Record<string, unknown> }) => {
+      renderCapture.els.push(el);
+    },
+    unmount: vi.fn(),
+  }),
 }));
 
 // The TabStrip.test.ts precedent: the node test env has no localStorage,
@@ -111,5 +122,93 @@ describe("ResultGrid Ctrl+F hotkey gates (#2541)", () => {
     document.body.appendChild(editor);
     pressCtrlF(editor);
     expect(filter.showBar).toBe(false);
+  });
+});
+
+/* #2713 f3 — the selection calc stats ride the 60 ms debounce: the grid
+   forwards the selection rects, and the SETTLED selection materialises
+   the cell texts once (a drag no longer pays Σ over steps × cells). */
+describe("ResultGrid selection calc bar (#2713 f3)", () => {
+  let wrapper: VueWrapper | undefined;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    renderCapture.els.length = 0;
+    const query = useQueryResultStore();
+    query.columns = ["a", "b"];
+    query.rows = [
+      ["1", "2"],
+      ["3", "4"],
+    ];
+    query.rowCount = 2;
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = "";
+    renderCapture.els.length = 0;
+  });
+
+  /** Mount + let the rAF-coalesced render (#2284 S7+G9) hand the element
+   * to the stubbed root; returns the editor's selection callback. */
+  async function mountAndRender() {
+    wrapper = mount(ResultGrid, { attachTo: document.body });
+    await vi.advanceTimersByTimeAsync(50); // flush the rAF render
+    const els = renderCapture.els;
+    const el = els[els.length - 1];
+    if (!el) throw new Error("ResultGrid never rendered");
+    return el.props.onSelectionRectsChanged as (
+      rects: { x: number; y: number; width: number; height: number }[],
+    ) => void;
+  }
+
+  it("extracts once per settle — a re-drag restarts the 60 ms debounce", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSelectionRects = await mountAndRender();
+      expect(
+        wrapper!.find('[data-testid="grid-calc-bar"]').exists(),
+      ).toBe(false);
+
+      const all = { x: 0, y: 0, width: 2, height: 2 };
+      onSelectionRects([all]);
+      await vi.advanceTimersByTimeAsync(30);
+      // A later drag step supersedes the pending extraction: the timer
+      // restarts, so the window the FIRST extraction would have fired in
+      // (t=110) passes with the bar still empty.
+      onSelectionRects([all]);
+      await vi.advanceTimersByTimeAsync(59);
+      expect(
+        wrapper!.find('[data-testid="grid-calc-bar"]').exists(),
+      ).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(2);
+      const bar = wrapper!.get('[data-testid="grid-calc-bar"]');
+      // The settled selection materialised once: Count 4, Sum 10.
+      expect(bar.get('[data-testid="calc-badge-count"]').text()).toContain("4");
+      expect(bar.get('[data-testid="calc-badge-sum"]').text()).toContain("10");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an empty selection clears the stats without a timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSelectionRects = await mountAndRender();
+      onSelectionRects([{ x: 0, y: 0, width: 2, height: 2 }]);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(
+        wrapper!.find('[data-testid="calc-badge-count"]').exists(),
+      ).toBe(true);
+      onSelectionRects([]);
+      await nextTick(); // the immediate clear still flushes via Vue's queue
+      expect(
+        wrapper!.find('[data-testid="grid-calc-bar"]').exists(),
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

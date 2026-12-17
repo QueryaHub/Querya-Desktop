@@ -97,6 +97,7 @@ function keyed(docIndex: number): boolean {
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--q-border);
+HEAD
   border-radius: 8px;
   padding: 6px 0;
 }
@@ -163,6 +164,7 @@ li {
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
+HEAD
 /* #2725: Edit/Delete ride the kit secondary / tone-destructive sm — the
    flat-outline .edit copy (radius 6, rem sizing) is gone. */
 </style>

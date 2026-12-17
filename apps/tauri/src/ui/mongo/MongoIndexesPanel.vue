@@ -300,9 +300,18 @@ function sizeText(bytes: number | null): string {
   color: var(--q-warning, #b45309);
 }
 
+HEAD
 /* #2725: Refresh/Create Index/Drop ride the kit (secondary/primary/
    secondary tone-destructive, sm) — the flat-outline .refresh/.create/.drop
    copies are gone. */
+
+.create:hover {
+  background: color-mix(
+    in srgb,
+    var(--q-primary-foreground) 12%,
+    var(--q-primary)
+  );
+}
 
 .cards {
   list-style: none;
@@ -320,7 +329,7 @@ function sizeText(bytes: number | null): string {
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   background: color-mix(in srgb, var(--q-surface) 92%, var(--q-foreground) 8%);
 }
 
@@ -338,6 +347,7 @@ function sizeText(bytes: number | null): string {
 
 .name {
   font-family: var(--q-font-mono);
+HEAD
   font-size: 13px;
   font-weight: 600;
 }
@@ -354,6 +364,7 @@ function sizeText(bytes: number | null): string {
   font-family: var(--q-font-mono);
 }
 
+HEAD
 .locked {
   font-size: 14px;
   opacity: 0.6;
@@ -361,6 +372,7 @@ function sizeText(bytes: number | null): string {
 
 .muted {
   margin: 0;
+HEAD
   font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
@@ -368,6 +380,7 @@ function sizeText(bytes: number | null): string {
 .err {
   margin: 0;
   color: var(--q-danger);
+HEAD
   font-size: 13px;
 }
 </style>
