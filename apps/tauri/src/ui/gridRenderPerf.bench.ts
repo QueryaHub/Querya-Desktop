@@ -346,12 +346,12 @@ describe("#2711 F2 — relations re-walk per sweep step (live PG tree)", () => {
   const roots = uiFromTree();
   // The store reads roots through the deep reactive proxy — the tracking
   // cost the finding measures lives here.
-  tree.byConnection[PG_ID] = {
+  tree.byConnection.set(PG_ID, {
     roots,
     loading: false,
     error: null,
     loaded: true,
-  };
+  });
   nav.selectedConnectionId = PG_ID;
 
   let nodeCount = 0;

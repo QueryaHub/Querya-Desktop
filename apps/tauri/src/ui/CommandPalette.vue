@@ -37,13 +37,26 @@ const hits = computed(() =>
 );
 
 /** Flutter `CommandMatchHighlight` parity — bold/primary span on the first
- * case-insensitive query hit of the title. */
+ * case-insensitive query hit of the title.
+ * #2709 — the lowercased title is stamped per command identity and the
+ * lowercased query once per change; titleParts runs per row per keystroke,
+ * so both toLowerCase calls used to run inside the render loop. */
 type TitlePart = { text: string; hit: boolean };
+const lowerTitleCache = new WeakMap<AppCommand, string>();
+function lowerTitle(cmd: AppCommand): string {
+  let t = lowerTitleCache.get(cmd);
+  if (t === undefined) {
+    t = cmd.title.toLowerCase();
+    lowerTitleCache.set(cmd, t);
+  }
+  return t;
+}
+const lowerQuery = computed(() => query.value.trim().toLowerCase());
 function titleParts(cmd: AppCommand): TitlePart[] {
   const text = cmd.title;
-  const q = query.value.trim().toLowerCase();
+  const q = lowerQuery.value;
   if (!q) return [{ text, hit: false }];
-  const i = text.toLowerCase().indexOf(q);
+  const i = lowerTitle(cmd).indexOf(q);
   if (i < 0) return [{ text, hit: false }];
   return [
     { text: text.slice(0, i), hit: false },

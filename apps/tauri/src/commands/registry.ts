@@ -424,18 +424,30 @@ export function buildCoreCommands(h: CommandHandlers): AppCommand[] {
   ];
 }
 
+/* #2709 — the per-command search hay (join + toLowerCase over the title/
+   category/subtitle/keywords) is stamped on the command IDENTITY: the
+   palette re-runs filterCommands per keystroke, and the command objects
+   are stable across those (rebuilt only when a handler dep changes). */
+const hayCache = new WeakMap<AppCommand, string>();
+
+function commandHay(c: AppCommand): string {
+  let hay = hayCache.get(c);
+  if (hay === undefined) {
+    hay = [c.title, c.category ?? "", c.subtitle ?? "", ...(c.keywords ?? [])]
+      .join(" ")
+      .toLowerCase();
+    hayCache.set(c, hay);
+  }
+  return hay;
+}
+
 export function filterCommands(
   commands: AppCommand[],
   query: string,
 ): AppCommand[] {
   const q = query.trim().toLowerCase();
   if (!q) return commands;
-  return commands.filter((c) => {
-    const hay = [c.title, c.category ?? "", c.subtitle ?? "", ...(c.keywords ?? [])]
-      .join(" ")
-      .toLowerCase();
-    return hay.includes(q);
-  });
+  return commands.filter((c) => commandHay(c).includes(q));
 }
 
 /**

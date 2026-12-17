@@ -2,7 +2,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useShellStore } from "../stores/shell";
-import { connTargetText, useConnectionsStore } from "../stores/connections";
+import {
+  connTargetText,
+  useConnectionsStore,
+  type LiveConnection,
+} from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
 import { useShellStatusStore } from "../stores/shellStatus";
 import {
@@ -262,11 +266,19 @@ const countLabel = computed(() =>
 
 const folderRows = computed(() => {
   const q = appliedFilter.value.trim().toLowerCase();
+  /* #2709 — one pass over the connections groups them by folder (the
+   * per-folder .filter was O(folders × connections)); connections whose
+   * folderId is null land in the root list, which already filtered them. */
+  const byFolder = new Map<string, LiveConnection[]>();
+  for (const c of filteredConnections.value) {
+    if (c.folderId == null) continue;
+    const list = byFolder.get(c.folderId);
+    if (list) list.push(c);
+    else byFolder.set(c.folderId, [c]);
+  }
   return folders.value
     .map((f) => {
-      const children = filteredConnections.value.filter(
-        (c) => c.folderId === f.id,
-      );
+      const children = byFolder.get(f.id) ?? [];
       const nameHit = !q || f.name.toLowerCase().includes(q);
       if (!nameHit && !children.length) return null;
       // Flutter force-expands on ANY non-empty query —

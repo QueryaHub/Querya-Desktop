@@ -47,12 +47,12 @@ function home(...relations: TreeUiNode[]): VueWrapper {
   connections.items.push({ ...CONN });
   connections.byId.set(CONN.id, CONN);
   useShellNavStore().selectConnection(CONN.id);
-  useObjectTreeStore().byConnection[CONN.id] = {
+  useObjectTreeStore().byConnection.set(CONN.id, {
     roots: relations,
     loading: false,
     error: null,
     loaded: true,
-  };
+  });
   const wrapper = mount(ConnectionHome, { global: { plugins: [pinia] } });
   mounted.push(wrapper);
   return wrapper;

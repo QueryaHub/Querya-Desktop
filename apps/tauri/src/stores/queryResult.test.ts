@@ -122,7 +122,6 @@ const done = (rowCount: number, elapsedMs: number): QueryEvent => ({
   type: "done",
   row_count: rowCount,
   truncated: false,
-  affected_rows: null,
   elapsed_ms: elapsedMs,
 });
 

@@ -49,19 +49,25 @@ export type SqlObjectNode = {
   parent_id?: string | null;
   expandable: boolean;
   /** #2624 — driver metadata as a trailing badge (redis key type, mongo
-   * doc count, redis db key count); absent = no badge. */
-  badge?: string | null;
+   * doc count, redis db key count); absent = no badge (#2709: Rust
+   * skip_serializing_if → never null on the wire). */
+  badge?: string;
   /**
    * #2109 review — the PG database the node's query ran against, set on
    * schema-level and deeper nodes (Rust mirror: SqlObjectNode.database).
    * Absent for mysql (its schema already carries the name), sqlite and
-   * Database-root nodes.
+   * Database-root nodes (#2709: Rust skip_serializing_if → absent, not null).
    */
-  database?: string | null;
+  database?: string;
 };
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */
-export type SqlGuardRule = "empty_query" | "single_statement" | "parse_error";
+/* #2709 — the fourth Rust token (sql_guard.rs:47 `Self::ReadOnly`). */
+export type SqlGuardRule =
+  | "empty_query"
+  | "single_statement"
+  | "parse_error"
+  | "read_only";
 
 export type DangerousSqlKind =
   | "drop"
@@ -388,12 +394,13 @@ export type ConnectionTestConfig =
 
 /** #2101: the Test Connection outcome — success with the round-trip
  * `latencyMs`, or the driver's `error` text (mirrors the Rust
- * `ConnectionTestOutcome`). */
-export type ConnectionTestOutcome = {
-  ok: boolean;
-  latencyMs: number;
-  error?: string | null;
-};
+ * `ConnectionTestOutcome`). #2709: a discriminated union — Rust skips
+ * `error` on ok:true (skip_serializing_if) and the false path ALWAYS
+ * carries it, so the old `error?: string | null` made every consumer
+ * null-check a field that was never null. */
+export type ConnectionTestOutcome =
+  | { ok: true; latencyMs: number }
+  | { ok: false; latencyMs: number; error: string };
 
 /** #2101: the feedback surface's backend — connect, probe, tear down, and
  * report the latency the Test Connection button shows. */

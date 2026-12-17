@@ -2,13 +2,13 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { dbTableRowCounts, type RelationRowCount } from "../api/connection";
-import { DEMO_CONNECTION } from "../mock/demoCatalog";
+import { DEMO_CONNECTION, sqliteRelationId } from "../mock/demoCatalog";
 import {
   connTargetText,
   useConnectionsStore,
   type LiveConnection,
 } from "../stores/connections";
-import { useObjectTreeStore } from "../stores/objectTree";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = withDefaults(
@@ -97,6 +97,21 @@ function cachedHay(keyed: object, sig: string, build: () => string): string {
   hayCache.set(keyed, { sig, hay });
   return hay;
 }
+/* #2709 — the count lookup key is stamped on the node identity too:
+   the per-hit JSON.stringify in the search hot path runs once per tree
+   reshuffle, not once per keystroke. Same sig-guard as cachedHay — the
+   key inputs are all node fields, so a mutated node re-stamps. */
+const countKeyCache = new WeakMap<object, { sig: string; key: string }>();
+
+function cachedCountKey(node: TreeUiNode): string {
+  const sig = `${node.database ?? ""}|${node.schema ?? ""}|${node.name}|${node.kind}`;
+  const hit = countKeyCache.get(node);
+  if (hit != null && hit.sig === sig) return hit.key;
+  const key = countKey(node.database ?? null, node.schema ?? "", node.name, node.kind);
+  countKeyCache.set(node, { sig, key });
+  return key;
+}
+
 const countIndexCache = new Map<
   string,
   { src: readonly RelationRowCount[] | undefined; index: Map<string, number | null> }
@@ -178,7 +193,7 @@ const results = computed(() => {
           name: o.name,
           meta: `${o.kind} · ${c.name}`,
           schema: "main",
-          objectId: `sqlite:${o.kind}:main:${o.name}`,
+          objectId: sqliteRelationId(o.kind, o.name),
           database: null,
           rowCount: o.rows.length,
         });
@@ -186,7 +201,7 @@ const results = computed(() => {
       continue;
     }
     if (!isSqlDriver(c)) continue;
-    const st = tree.byConnection[c.id];
+    const st = tree.peek(c.id);
     if (!st?.loaded) continue;
     /* #2109 review: relationsOf spans every branch — on a multi-root
        server (PG databases / MySQL schemas) same-named relations need
@@ -220,10 +235,7 @@ const results = computed(() => {
         schema: node.schema ?? null,
         objectId: node.id,
         database: multiRoot ? (node.database ?? node.schema ?? null) : null,
-        rowCount:
-          countIndex.get(
-            countKey(node.database ?? null, node.schema ?? "", node.name, node.kind),
-          ) ?? null,
+        rowCount: countIndex.get(cachedCountKey(node)) ?? null,
       });
     }
   }
@@ -251,7 +263,7 @@ watch(
     // the switcher never connects the world behind the user's back.
     for (const c of connections.items) {
       if (c.mock || !isSqlDriver(c)) continue;
-      const st = tree.byConnection[c.id];
+      const st = tree.peek(c.id);
       if (st?.loaded) {
         loadCounts(c.id);
       } else if (c.connected) {
