@@ -21,6 +21,8 @@ import SqlEditor, { type SqlRunMode } from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
 import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
 import { splitStatements, statementAt } from "./sqlStatementSplitter";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 
 const workspace = useWorkspaceStore();
 const query = useQueryResultStore();
@@ -257,8 +259,8 @@ onMounted(() => {
 // chip (#2064).
 const resultSummary = computed(() =>
   truncated.value
-    ? `Showing first ${rowCount.value} row(s) (result capped).`
-    : `${rowCount.value} rows`,
+    ? `Showing first ${formatCount(rowCount.value, str.row)} (result capped).`
+    : formatCount(rowCount.value, str.row),
 );
 </script>
 

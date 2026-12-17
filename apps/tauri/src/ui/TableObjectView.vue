@@ -7,6 +7,8 @@ import { useQueryResultStore } from "../stores/queryResult";
 import { useGridStagingStore } from "../stores/gridStaging";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { findDemoObject } from "../mock/demoCatalog";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import { dbExecuteQuery } from "../api/query";
 import {
   dbDescribeObject,
@@ -361,7 +363,7 @@ async function loadTableData() {
       query.trimRows(PREVIEW_LIMIT);
     }
     status.setDone(
-      `${query.rowCount} rows · ${query.columns.length} cols`,
+      `${formatCount(query.rowCount, str.row)} · ${formatCount(query.columns.length, str.column)}`,
       { rows: query.rowCount, cols: query.columns.length, durationMs: query.elapsedMs },
     );
   } catch (err) {

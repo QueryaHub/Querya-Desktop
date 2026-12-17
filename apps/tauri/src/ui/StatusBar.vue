@@ -7,6 +7,8 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useUpdatesStore } from "../stores/updates";
 import { environmentChromeTint } from "../api/environment";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaDivider from "./QueryaDivider.vue";
 import EnvironmentBadge from "./EnvironmentBadge.vue";
@@ -70,9 +72,9 @@ const countsLabel = computed(() => {
   const r = rowCount.value;
   const c = columnCount.value;
   if (r == null && c == null) return null;
-  const cols = c == null ? "" : `, ${c} col${c === 1 ? "" : "s"}`;
-  if (r == null) return `${c} col${c === 1 ? "" : "s"}`;
-  return `${r} row${r === 1 ? "" : "s"}${cols}`;
+  const cols = c == null ? "" : `, ${formatCount(c, str.column)}`;
+  if (r == null) return formatCount(c!, str.column);
+  return `${formatCount(r, str.row)}${cols}`;
 });
 
 const updateChip = computed(() => {

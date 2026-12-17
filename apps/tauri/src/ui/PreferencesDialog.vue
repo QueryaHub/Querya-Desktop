@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import {
   applyTheme,
   themeFadeDuration,
@@ -490,7 +492,8 @@ function activityState(entry: McpActivityEntry): string {
 
 function activityResult(entry: McpActivityEntry): string {
   if (entry.error) return entry.error;
-  const rows = entry.rowCount !== null ? `${entry.rowCount} row(s) · ` : "";
+  const rows =
+    entry.rowCount !== null ? `${formatCount(entry.rowCount, str.row)} · ` : "";
   return `${rows}${entry.durationMs} ms`;
 }
 

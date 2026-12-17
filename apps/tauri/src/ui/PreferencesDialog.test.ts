@@ -726,12 +726,12 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     const rows = wrapper.findAll(".activity-row");
     expect(rows).toHaveLength(2);
     // Flutter `_ActivityRow`: tool · connection, client + time, the SQL
-    // preview and the `N row(s) · M ms` result line.
+    // preview and the `N rows · M ms` result line (the shared count formatter).
     expect(rows[0].text()).toContain("run_query");
     expect(rows[0].text()).toContain("shop");
     expect(rows[0].text()).toContain("claude");
     expect(rows[0].text()).toContain("SELECT 1");
-    expect(rows[0].text()).toContain("2 row(s) · 7 ms");
+    expect(rows[0].text()).toContain("2 rows · 7 ms");
     expect(rows[0].get(".activity-state--ok").text()).toBe("✓");
     expect(rows[1].text()).toContain("refused: read_only");
     expect(rows[1].get(".activity-state--warn").text()).toBe("⊘");
