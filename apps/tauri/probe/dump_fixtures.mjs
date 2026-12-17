@@ -365,7 +365,7 @@ function mongoTree(_connId) {
          }));
        } catch (e) { "[]" }`,
     ]).trim();
-    let list = [];
+    let list;
     try {
       list = JSON.parse(colls || "[]");
     } catch {
