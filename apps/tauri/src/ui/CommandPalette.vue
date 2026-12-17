@@ -14,7 +14,7 @@ const props = defineProps<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
 /** `openSwitcher` carries the text after the `#`/`@` prefix (#2099). */
 const emit = defineEmits<{
@@ -113,10 +113,7 @@ function runSelected() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  } else if (e.key === "ArrowDown") {
+  if (e.key === "ArrowDown") {
     e.preventDefault();
     // #2293 review: arm the scroll only when the clamp actually moves —
     // a flag armed at the list edge would fire on the next HOVER.

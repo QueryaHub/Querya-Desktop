@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import {
   applyTheme,
   themeFadeDuration,
@@ -69,7 +71,12 @@ const overlayRef = ref<HTMLElement | null>(null);
 // The Studio overlays this dialog (#2390 review): `obscured` SUSPENDS Tab
 // ownership — not the trap itself — so `previous` and the focus-restore
 // bookkeeping survive until the dialog really closes.
-useFocusTrap(() => props.open, overlayRef, () => props.obscured === true);
+useFocusTrap(
+  () => props.open,
+  overlayRef,
+  () => props.obscured === true,
+  () => emit("close"),
+);
 const emit = defineEmits<{
   close: [];
   /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
@@ -485,7 +492,8 @@ function activityState(entry: McpActivityEntry): string {
 
 function activityResult(entry: McpActivityEntry): string {
   if (entry.error) return entry.error;
-  const rows = entry.rowCount !== null ? `${entry.rowCount} row(s) · ` : "";
+  const rows =
+    entry.rowCount !== null ? `${formatCount(entry.rowCount, str.row)} · ` : "";
   return `${rows}${entry.durationMs} ms`;
 }
 
@@ -638,11 +646,6 @@ function clearSearch() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open || props.obscured) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-    return;
-  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
     searchEl.value?.focus();
@@ -1516,10 +1519,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  /* The BASE dialog layer (#2726): dialogs opened from preferences
-     (Theme Studio #2390, extension panel #2374) ride --q-z-dialog above
-     it — the step keeps that precedence explicit, not DOM-order. */
-  z-index: calc(var(--q-z-dialog) - 100);
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 4vh 5vw;
 }
@@ -1932,9 +1932,9 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
 }
 
+/* #2725: the single disabled recipe — kit opacity .5 + cursor:default
+   (the 0.6 drift joined the 0.45/not-allowed pair). */
 .theme-row:disabled {
-  /* Single disabled recipe (#2725): opacity .5 + cursor:default, same
-     as the kit's .q-btn:disabled. */
   opacity: 0.5;
   cursor: default;
 }

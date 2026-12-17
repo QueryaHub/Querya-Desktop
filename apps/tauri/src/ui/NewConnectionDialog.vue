@@ -212,7 +212,11 @@ function editFields(): EditFields {
 }
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => open.value, overlayRef);
+useFocusTrap(() => open.value, overlayRef, undefined, () => {
+  // #2103: an edit has no pick step to retreat to — Escape closes.
+  if (step.value !== "pick" && !editMode.value) goBack();
+  else dismiss();
+});
 const emit = defineEmits<{
   connectSqlite: [payload: SqliteConnectPayload];
   /// #2395: an extension-driver connection — the app saves the profile
@@ -1070,12 +1074,7 @@ function onGridKey(e: KeyboardEvent) {
 
 function onKey(e: KeyboardEvent) {
   if (!open.value) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    // #2103: an edit has no pick step to retreat to — Escape closes.
-    if (step.value !== "pick" && !editMode.value) goBack();
-    else dismiss();
-  } else if (e.key === "Enter") {
+  if (e.key === "Enter") {
     // Enter confirms the step — bare or with Ctrl/Cmd. A focused
     // button/link/select already handles Enter natively; firing the
     // primary action too would double-run it (#2140).

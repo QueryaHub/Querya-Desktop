@@ -20,6 +20,7 @@ import {
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import { formatBytes } from "../lib/format";
 import { useRedisDbStore } from "../stores/redisDb";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
@@ -139,17 +140,6 @@ function hitRatio(reads: number, hits: number): string {
   return `${((hits / total) * 100).toFixed(1)}%`;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let size = bytes;
-  let idx = 0;
-  while (size >= 1024 && idx < units.length - 1) {
-    size /= 1024;
-    idx += 1;
-  }
-  return `${size.toFixed(idx === 0 ? 0 : 2)} ${units[idx]}`;
-}
 
 const sizeLabel = computed(() => {
   const info = overview.value;

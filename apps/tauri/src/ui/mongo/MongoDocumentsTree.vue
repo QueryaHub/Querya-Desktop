@@ -53,7 +53,7 @@ function keyed(docIndex: number): boolean {
           type="button"
           class="node"
           :class="{ selected: selected === row.id }"
-          :style="{ paddingLeft: `${0.5 + row.depth * 1.1}rem` }"
+          :style="{ paddingLeft: `${8 + row.depth * 18}px` }"
           @click="toggle(row)"
         >
           <span v-if="row.branch" class="twisty" aria-hidden="true">
@@ -97,7 +97,7 @@ function keyed(docIndex: number): boolean {
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--q-border);
-  border-radius: var(--q-radius-md);
+  border-radius: 8px;
   padding: 6px 0;
 }
 

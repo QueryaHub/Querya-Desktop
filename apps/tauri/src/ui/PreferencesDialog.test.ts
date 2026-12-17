@@ -726,12 +726,12 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     const rows = wrapper.findAll(".activity-row");
     expect(rows).toHaveLength(2);
     // Flutter `_ActivityRow`: tool · connection, client + time, the SQL
-    // preview and the `N row(s) · M ms` result line.
+    // preview and the `N rows · M ms` result line (the shared count formatter).
     expect(rows[0].text()).toContain("run_query");
     expect(rows[0].text()).toContain("shop");
     expect(rows[0].text()).toContain("claude");
     expect(rows[0].text()).toContain("SELECT 1");
-    expect(rows[0].text()).toContain("2 row(s) · 7 ms");
+    expect(rows[0].text()).toContain("2 rows · 7 ms");
     expect(rows[0].get(".activity-state--ok").text()).toBe("✓");
     expect(rows[1].text()).toContain("refused: read_only");
     expect(rows[1].get(".activity-state--warn").text()).toBe("⊘");
@@ -772,8 +772,12 @@ describe("PreferencesDialog glass controls (#2652)", () => {
     expect(switchVue).toMatch(
       /\.q-switch\s*\{[^}]*border:\s*1px solid var\(--q-border-hairline\)/,
     );
-    // The focus ring stays the kit token (keyboard-only by :focus-visible).
-    expect(switchVue).toMatch(/\.q-switch:focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\)/);
+    // The focus ring moved to the global :where(button) rule in base.css
+    // (#2726) — the switch IS a button, so the per-file ring is subsumed.
+    expect(switchVue).not.toMatch(/\.q-switch:focus-visible/);
+    expect(read("src/styles/base.css")).toMatch(
+      /:where\(button\):focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\);\s*outline-offset:\s*-2px/,
+    );
   });
 
   it("the select trigger is a glass card with a chevron, not a flat fill", () => {

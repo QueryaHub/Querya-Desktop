@@ -118,6 +118,7 @@ async function copy(text: string) {
   background: var(--q-glass-bg);
   box-shadow: var(--q-vibrancy-edge);
   padding: 2px 4px;
+  /* #2726: the app's only 3px radius literal — on the --q-radius-sm step. */
   border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 11px;

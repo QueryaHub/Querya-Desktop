@@ -14,6 +14,7 @@ import {
 import { useConnectionsStore } from "../../stores/connections";
 import ConfirmDialog from "../ConfirmDialog.vue";
 import QueryaButton from "../QueryaButton.vue";
+import { formatBytes } from "../../lib/format";
 import MongoCreateIndexDialog from "./MongoCreateIndexDialog.vue";
 
 const props = defineProps<{
@@ -150,13 +151,10 @@ function keysText(index: MongoIndexInfo): string {
   return index.keys.map(([field, direction]) => `${field}: ${direction}`).join(", ");
 }
 
-/** Flutter `sizeFormatted` parity — a missing size renders as "—". */
+/** Flutter `sizeFormatted` parity — a missing size renders as "—"; the
+ * ladder rides the shared formatter (#2729). */
 function sizeText(bytes: number | null): string {
-  if (bytes === null) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return bytes === null ? "—" : formatBytes(bytes);
 }
 </script>
 
@@ -218,15 +216,16 @@ function sizeText(bytes: number | null): string {
             </span>
           </div>
         </div>
-        <button
+        <QueryaButton
           v-if="!index.isPrimary"
-          type="button"
-          class="drop"
+          variant="secondary"
+          size="sm"
+          tone="destructive"
           :data-testid="`mongo-index-drop-${index.name}`"
           @click="requestDrop(index)"
         >
           Drop
-        </button>
+        </QueryaButton>
         <span v-else class="locked" title="Primary index _id_ cannot be dropped">
           🔒
         </span>
@@ -334,7 +333,7 @@ function sizeText(bytes: number | null): string {
 
 .name {
   font-family: var(--q-font-mono);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -350,17 +349,6 @@ function sizeText(bytes: number | null): string {
   font-family: var(--q-font-mono);
 }
 
-.drop {
-  font: inherit;
-  font-size: 13px;
-  padding: 4px 10px;
-  border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-destructive);
-  background: transparent;
-  color: var(--q-destructive);
-  cursor: pointer;
-}
-
 .locked {
   font-size: 14px;
   opacity: 0.6;
@@ -368,13 +356,13 @@ function sizeText(bytes: number | null): string {
 
 .muted {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
 .err {
   margin: 0;
   color: var(--q-danger);
-  font-size: 14px;
+  font-size: 13px;
 }
 </style>

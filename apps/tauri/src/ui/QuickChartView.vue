@@ -385,7 +385,8 @@ onBeforeUnmount(() => {
         </select>
       </label>
 
-      <!-- PNG / SVG export (#2069) — the Flutter client's export pair. -->
+      <!-- PNG / SVG export (#2069) — the Flutter client's export pair.
+           #2725: kit secondary — the flat-outline copy is gone. -->
       <div class="exports">
         <QueryaButton
           size="sm"

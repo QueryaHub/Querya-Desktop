@@ -733,7 +733,7 @@ async function confirmDelete() {
 .field select,
 .field input {
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
@@ -756,7 +756,7 @@ async function confirmDelete() {
 
 .new-coll-inline input {
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
@@ -779,7 +779,7 @@ async function confirmDelete() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   padding: 6px 7px;
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
@@ -824,7 +824,7 @@ async function confirmDelete() {
 .docs {
   margin: 0;
   padding: 12px;
-  border-radius: var(--q-radius-md);
+  border-radius: 8px;
   border: 1px solid var(--q-border);
   /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
    * muted token (#f4f4f5 light / #18181b dark), same 88/12 ratio. */
@@ -840,7 +840,7 @@ async function confirmDelete() {
 
 .muted {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -849,6 +849,6 @@ async function confirmDelete() {
   /* C60: the only error string in the app not on --q-danger — #ef4444
    * fails AA on white (tokens.css:44-56). */
   color: var(--q-danger);
-  font-size: 14px;
+  font-size: 13px;
 }
 </style>

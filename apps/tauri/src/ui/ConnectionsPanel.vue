@@ -452,6 +452,72 @@ function onFolderExpand(id: string, e: MouseEvent) {
   foldersStore.toggleExpanded(id);
 }
 
+/* ── #2729: tree arrow navigation — the SqlObjectTreeNodes pattern
+   (#2142) on the panel's own rows. Focus targets are one per row: the
+   folder row (a div — the whole row is the tap target) or the
+   connection tile button; the chev buttons stay Tab-reachable but out of
+   the arrow walk. Nested object-tree rows bail the walk (.tree guard) —
+   their own roving handler owns the press, or one ArrowDown would walk
+   two lists. */
+function onListKey(e: KeyboardEvent) {
+  const list = e.currentTarget as HTMLElement;
+  const targets = Array.from(
+    list.querySelectorAll<HTMLElement>(
+      ".folder-row, .conn-row .conn-main:not([disabled])",
+    ),
+  );
+  if (!targets.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  // The rename draft's inputs keep their arrows (IME caret, not walk).
+  if (active && active.matches("input, textarea")) return;
+  // The nested object tree owns its own roving walk (#2142) — a press
+  // inside it must not also move the panel's row focus.
+  if (active && active.closest(".tree")) return;
+  const idx = active ? targets.indexOf(active) : -1;
+  const li = active?.closest("li");
+  const chev = li?.querySelector<HTMLElement>(".chev");
+  switch (e.key) {
+    case "ArrowDown":
+      e.preventDefault();
+      targets[Math.min(idx + 1, targets.length - 1)]?.focus();
+      break;
+    case "ArrowUp":
+      e.preventDefault();
+      targets[Math.max(idx - 1, 0)]?.focus();
+      break;
+    case "ArrowRight":
+      if (!li) break;
+      e.preventDefault();
+      if (!li.classList.contains("expanded")) chev?.click();
+      else if (idx >= 0 && idx + 1 < targets.length)
+        targets[idx + 1]!.focus();
+      break;
+    case "ArrowLeft":
+      if (!li) break;
+      e.preventDefault();
+      if (li.classList.contains("expanded")) chev?.click();
+      else if (idx > 0) targets[idx - 1]!.focus();
+      break;
+    case "Enter":
+    case " ":
+      // The folder row is a div (the whole row is the tap target) —
+      // Enter/Space route through its chevron like the pointer does.
+      if (active?.classList.contains("folder-row")) {
+        e.preventDefault();
+        chev?.click();
+      }
+      break;
+    case "Home":
+      e.preventDefault();
+      targets[0]?.focus();
+      break;
+    case "End":
+      e.preventDefault();
+      targets[targets.length - 1]?.focus();
+      break;
+  }
+}
+
 function openCtx(e: MouseEvent, target: CtxTarget) {
   e.preventDefault();
   e.stopPropagation();
@@ -548,10 +614,13 @@ onUnmounted(() => {
     :style="panelStyle"
     :aria-hidden="!shell.sidebarOpen"
     :inert="!shell.sidebarOpen"
+    aria-labelledby="connections-servers-heading"
   >
     <div class="inner q-glass-bar" @contextmenu="onPanelContext">
       <div class="servers-header" data-testid="connections-servers-header">
-        <span class="servers-label">SERVERS</span>
+        <!-- #2729: the landmark's label IS the heading (aria-labelledby
+             target) — a span named nothing. -->
+        <h2 id="connections-servers-heading" class="servers-label">SERVERS</h2>
         <span v-if="items.length" class="count">{{ countLabel }}</span>
       </div>
       <!-- Flutter connections_panel.dart:1195-1262 — outer Padding LTRB(16,0,
@@ -637,7 +706,17 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <ul v-else class="list" data-testid="connections-list">
+        <!-- #2729: the panel is the primary navigation surface — tree
+             semantics + arrow navigation, mirroring SqlObjectTreeNodes
+             (#2142). -->
+        <ul
+          v-else
+          class="list"
+          role="tree"
+          aria-label="Connections"
+          data-testid="connections-list"
+          @keydown="onListKey"
+        >
           <!-- Folders -->
           <li
             v-for="row in folderRows"
@@ -647,6 +726,9 @@ onUnmounted(() => {
               expanded: row.folder.expanded || row.forceOpen,
               'drop-target': dragOverFolder === row.folder.id,
             }"
+            role="treeitem"
+            :aria-level="1"
+            :aria-expanded="row.folder.expanded || row.forceOpen"
             data-testid="folder-tile"
             @dragover.prevent="onFolderDragOver(row.folder.id)"
             @dragleave="onFolderDragLeave(row.folder.id, $event)"
@@ -660,6 +742,7 @@ onUnmounted(() => {
              * Padding(bottom:4) lives on the li (.folder, #2063). -->
             <div
               class="folder-row"
+              tabindex="0"
               @click="onFolderExpand(row.folder.id, $event)"
               @contextmenu="openCtx($event, { type: 'folder', folderId: row.folder.id })"
             >
@@ -702,6 +785,7 @@ onUnmounted(() => {
             <ul
               v-if="row.folder.expanded || row.forceOpen"
               class="folder-kids"
+              role="group"
             >
                 <!-- #2630 — row-level memo: drag-hover / rename re-renders
                      of the panel re-patch only the row whose conn object
@@ -716,6 +800,7 @@ onUnmounted(() => {
                   v-memo="[c, draggedId === c.id]"
                   :conn="c"
                   :dragging="draggedId === c.id"
+                  :tree-level="2"
                   @dragstart="onRowDragStart"
                   @dragend="clearDrag"
                   @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
@@ -794,8 +879,11 @@ onUnmounted(() => {
   padding: 12px 16px 12px 20px;
 }
 
-/* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85. */
+/* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85.
+   #2729: it is the panel landmark's heading now — the h2 default margin
+   resets to the span's box. */
 .servers-label {
+  margin: 0;
   font-family: var(--q-font-mono);
   font-size: 11px;
   font-weight: 600;

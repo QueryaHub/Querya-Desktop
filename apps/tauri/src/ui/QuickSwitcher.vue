@@ -21,7 +21,7 @@ const props = withDefaults(
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const connections = useConnectionsStore();
@@ -350,10 +350,7 @@ function openHit() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  } else if (e.key === "ArrowDown") {
+  if (e.key === "ArrowDown") {
     e.preventDefault();
     // #2293 review: arm the scroll only when the clamp actually moves —
     // a flag armed at the list edge would fire on the next HOVER.
