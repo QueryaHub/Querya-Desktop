@@ -393,21 +393,31 @@ pub fn catalog_directory() -> Option<PathBuf> {
 /// #2724 #1: the scan cache. Every IPC caller (palette sync, extension-host
 /// start, executable resolution, driver ensure_connected) re-ran the full
 /// discovery — two `read_dir`s plus one manifest read+parse+validate per
-/// extension — on EVERY call. The cache key is both directories' paths and
-/// mtimes (plus the app version the engines gate keys on): a repeat scan is
-/// two `stat()`s, and an installer that creates/removes extension
-/// directories bumps the parent's mtime and invalidates. A manifest edited
-/// IN PLACE does not move its directory's mtime — the known limit of
-/// mtime-keying; upgrade to per-entry stamps if in-place edits must show
-/// without a restart.
+/// extension — on EVERY call. The cache key is both directories' stamps
+/// (path + mtime + the children's name/mtime list — [`DirStamp`]) plus the
+/// app version the engines gate keys on: a repeat scan pays the stat round,
+/// never the manifest parses, and an installer that creates/removes
+/// extension directories invalidates through the directory's mtime AND the
+/// child list (the child list is the reliable half on Windows, where the
+/// root's mtime stayed put across a child creation).
 #[derive(PartialEq)]
 struct ScanKey {
-    install: Option<(PathBuf, std::time::SystemTime)>,
-    catalog: Option<(PathBuf, std::time::SystemTime)>,
+    install: Option<DirStamp>,
+    catalog: Option<DirStamp>,
     app_version: String,
 }
 
-fn dir_stamp(dir: Option<PathBuf>) -> Option<(PathBuf, std::time::SystemTime)> {
+/// One directory's cache stamp: its own mtime PLUS its direct children's
+/// (name, mtime) list. The child list is what makes invalidation reliable:
+/// the Windows runner never moved the install root's mtime when a child
+/// directory appeared (the test waited 2 s across 40 stats), and a new
+/// extension is exactly the event the cache must notice. A child's mtime
+/// moving also catches in-place manifest rewrites where the FS reports
+/// them. Cost stays one `stat` per child — the manifests' read+parse+
+/// validate is what the cache eliminates.
+type DirStamp = (PathBuf, std::time::SystemTime, Vec<(String, Option<std::time::SystemTime>)>);
+
+fn dir_stamp(dir: Option<PathBuf>) -> Option<DirStamp> {
     let dir = dir?;
     // A missing directory stamps as UNIX_EPOCH: the first run caches the
     // "no directory" shape, and the installer creating it later changes
@@ -415,7 +425,18 @@ fn dir_stamp(dir: Option<PathBuf>) -> Option<(PathBuf, std::time::SystemTime)> {
     let mtime = std::fs::metadata(&dir)
         .and_then(|m| m.modified())
         .unwrap_or(std::time::UNIX_EPOCH);
-    Some((dir, mtime))
+    let mut children: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+            children.push((name, child_mtime));
+        }
+        // read_dir's order is the FS's, not a contract — sort for a
+        // stable key across calls.
+        children.sort();
+    }
+    Some((dir, mtime, children))
 }
 
 static SCAN_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<(ScanKey, RegistryScan)>>> =
@@ -772,7 +793,10 @@ mod tests {
 
         let ext = dir.join("late");
         write_manifest(&ext, "late", "");
-        // The install directory's mtime moved — the next scan must see it.
+        // The stamp moved — the child list gained "late" (deterministic)
+        // AND the directory's mtime should have; the next scan must see it.
+        // The retry loop only absorbs an FS that reports the new child with
+        // a delay — the key's child list invalidates on the first call.
         for _ in 0..40 {
             if scan_here().installed.iter().any(|e| e.id == "late") {
                 break;
