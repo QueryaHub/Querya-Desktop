@@ -5,8 +5,9 @@
 
 use crate::connection::mongo::{mongo_guard, MongoSession};
 use crate::connection::{
-    assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
-    ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
+    assert_read_only, database_id, folder_id, schema_id, schemas_folder_id, ConnectionError,
+    ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind, QueryEvent, SchemaFolderKind,
+    SqlObjectKind, SqlObjectNode,
 };
 use crate::profiles::{McpActivityEntry, ProfileStore};
 use rmcp::handler::server::tool::ToolCallContext;
@@ -301,15 +302,106 @@ impl QueryaMcpServer {
         table: &str,
         schema: Option<&str>,
     ) -> Result<SqlObjectNode, String> {
+        let want = table.trim();
+        // #2724 #3: targeted descent first — the SQL tree's ids are
+        // deterministic, so a name/schema-targeted resolution costs
+        // O(depth-to-match) instead of the full catalog walk. Drivers
+        // without the 3-level SQL shape (redis, mongo, extensions) and
+        // any miss fall through to the walk, which keeps its contract.
+        if let Some(node) = self.resolve_table_targeted(id, want, schema)? {
+            return Ok(node);
+        }
         let nodes = self.table_nodes(id)?;
         let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
         nodes
             .iter()
             .find(|n| {
-                n.name == table.trim() && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
+                n.name == want && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
             })
             .cloned()
-            .ok_or_else(|| format!("table not found: {}", table.trim()))
+            .ok_or_else(|| format!("table not found: {want}"))
+    }
+
+    /// #2724 #3: descend the tree toward `(database, schema, table)` —
+    /// each `list_children` is one catalog query, so the targeted shape
+    /// replaces the whole-catalog walk for the three SQL drivers:
+    /// sqlite/mysql (root → schema → relations), pg (database → schemas →
+    /// relation folders → relations). Table beats a same-named view
+    /// (Tables folder first — the tree's own listing order, #2282).
+    fn resolve_table_targeted(
+        &self,
+        id: &ConnectionId,
+        table: &str,
+        schema: Option<&str>,
+    ) -> Result<Option<SqlObjectNode>, String> {
+        let Some(driver) = self.registry.driver_of(id) else {
+            return Ok(None);
+        };
+        let first_match =
+            |nodes: Vec<SqlObjectNode>| nodes.into_iter().find(|n| n.kind.is_relation() && n.name == table);
+        let list =
+            |parent: String| self.registry.list_children(id, Some(&parent)).map_err(|e| e.to_string());
+        let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
+        match driver {
+            DriverKind::Sqlite => {
+                let parent = schema_id(DriverKind::Sqlite, None, want_schema.unwrap_or("main"));
+                Ok(first_match(list(parent)?))
+            }
+            DriverKind::Mysql => {
+                let Ok(own) = self.registry.with_mysql(id, |s| Ok(s.database().to_owned()))
+                else {
+                    return Ok(None);
+                };
+                let parent = schema_id(DriverKind::Mysql, None, want_schema.unwrap_or(&own));
+                Ok(first_match(list(parent)?))
+            }
+            DriverKind::Postgres => {
+                let Ok(own) = self.registry.with_postgres(id, |s| Ok(s.database().to_owned()))
+                else {
+                    return Ok(None);
+                };
+                const RELATION_FOLDERS: [SchemaFolderKind; 3] = [
+                    SchemaFolderKind::Tables,
+                    SchemaFolderKind::Views,
+                    SchemaFolderKind::MaterializedViews,
+                ];
+                match want_schema {
+                    Some(s) => {
+                        for folder in RELATION_FOLDERS {
+                            let fid =
+                                folder_id(DriverKind::Postgres, Some(&own), s, folder);
+                            if let Some(node) = first_match(list(fid)?) {
+                                return Ok(Some(node));
+                            }
+                        }
+                        Ok(None)
+                    }
+                    None => {
+                        // No schema given: the own database's schema nodes,
+                        // then each one's relation folders.
+                        let schemas = schemas_folder_id(DriverKind::Postgres, &own);
+                        for schema_node in list(schemas)? {
+                            if schema_node.kind != SqlObjectKind::Schema {
+                                continue;
+                            }
+                            for folder in RELATION_FOLDERS {
+                                let fid = folder_id(
+                                    DriverKind::Postgres,
+                                    Some(&own),
+                                    &schema_node.name,
+                                    folder,
+                                );
+                                if let Some(node) = first_match(list(fid)?) {
+                                    return Ok(Some(node));
+                                }
+                            }
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
     }
 
     /// One read-only statement accumulated into [`McpQueryResult`] — the

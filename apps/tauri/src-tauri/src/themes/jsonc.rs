@@ -65,6 +65,20 @@ pub fn strip_jsonc(input: &str) -> String {
                     }
                     break;
                 }
+                // #2724 #10: the lookahead's gap memo — a comma followed by
+                // PURE whitespace (the common `,\n  }` shape) was re-walked
+                // byte-by-byte by the main loop; hand the gap over in one
+                // slice instead. Gaps with comments fall through — they are
+                // stripped, not copied.
+                let gap = &input[i + 1..j];
+                if !gap.is_empty() && gap.bytes().all(is_whitespace) {
+                    i = j;
+                    if !(j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']')) {
+                        // The closer is absent — the comma itself stands.
+                        out.push(',');
+                    }
+                    continue;
+                }
                 if j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']') {
                     i += 1;
                     continue;

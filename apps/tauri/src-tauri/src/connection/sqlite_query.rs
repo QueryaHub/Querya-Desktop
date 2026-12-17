@@ -202,14 +202,15 @@ fn stream_rows(
                 // #2706: from_string_unchecked — the buffer is written by
                 // the cell helpers below, so the validity re-scan per
                 // batch bought nothing.
-                rows: unsafe { RawValue::from_string_unchecked(std::mem::take(&mut buf)) },
+                rows: unsafe { RawValue::from_string_unchecked(buf.clone()) },
                 offset,
             };
             offset += batch_size as u64;
             row_in_batch = 0;
-            // Re-seed with the same capacity discipline the old
-            // Vec-per-batch path had.
-            buf = String::with_capacity(batch_size * 64);
+            // #2724 #9: reuse the buffer — one exact-size clone for the
+            // event instead of a 64 B/cell re-seed that grows again over
+            // the next batch.
+            buf.clear();
             emit(ev)?;
         }
     }

@@ -2192,25 +2192,27 @@ fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
     // Canonical-path dedup: the tracked catalog ELF and the sidecar can be
     // the same file in dev builds. Membership canonicalizes anyway — the
     // dedup keeps the list honest, not the gate correct.
-    let mut seen: Vec<std::path::PathBuf> = Vec::new();
-    catalog.retain(|p| {
+    // #2724 #10: canonicalize ONCE and keep the canonical form — the old
+    // shape re-canonicalized every entry per `executable_in_catalog` call
+    // and probed a Vec (O(n²) syscalls for n entries).
+    let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+    let mut canonical: Vec<std::path::PathBuf> = Vec::with_capacity(catalog.len());
+    for p in catalog {
         let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        if seen.contains(&canon) {
-            false
-        } else {
-            seen.push(canon);
-            true
+        if seen.insert(canon.clone()) {
+            canonical.push(canon);
         }
-    });
-    Ok(catalog)
+    }
+    Ok(canonical)
 }
 
 /// Canonical-path membership: a symlink to a catalog binary is the same
-/// binary; unresolvable (not-yet-existing) paths compare as-is.
+/// binary; unresolvable (not-yet-existing) paths compare as-is. The
+/// catalog is already canonical (#2724 #10) — only the input pays a
+/// canonicalize.
 fn executable_in_catalog(path: &std::path::Path, catalog: &[std::path::PathBuf]) -> bool {
-    let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let target = canon(path);
-    catalog.iter().any(|allowed| canon(allowed) == target)
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    catalog.contains(&target)
 }
 
 #[tauri::command]
