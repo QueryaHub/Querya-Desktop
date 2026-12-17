@@ -4,7 +4,7 @@
 //! name (Flutter `mongo_create_index_dialog.dart` parity). The keys JSON
 //! is built in the rows' order: the compound index must index the fields
 //! in the order the user added them.
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import QueryaButton from "../QueryaButton.vue";
 
@@ -34,7 +34,7 @@ type Direction = "1" | "-1" | "text" | "2dsphere";
 type FieldRow = { field: string; direction: Direction };
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
 const rows = ref<FieldRow[]>([{ field: "", direction: "1" }]);
 const unique = ref(false);
@@ -126,16 +126,6 @@ function submit() {
   });
 }
 
-function onKey(e: KeyboardEvent) {
-  // C127 pattern: window-level Escape while open.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
@@ -293,7 +283,7 @@ h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   padding: 6px 8px;
 }
 
@@ -340,7 +330,7 @@ h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   padding: 6px 8px;
 }
 

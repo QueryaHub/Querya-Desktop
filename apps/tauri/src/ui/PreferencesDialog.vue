@@ -69,7 +69,12 @@ const overlayRef = ref<HTMLElement | null>(null);
 // The Studio overlays this dialog (#2390 review): `obscured` SUSPENDS Tab
 // ownership — not the trap itself — so `previous` and the focus-restore
 // bookkeeping survive until the dialog really closes.
-useFocusTrap(() => props.open, overlayRef, () => props.obscured === true);
+useFocusTrap(
+  () => props.open,
+  overlayRef,
+  () => props.obscured === true,
+  () => emit("close"),
+);
 const emit = defineEmits<{
   close: [];
   /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
@@ -638,11 +643,6 @@ function clearSearch() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open || props.obscured) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-    return;
-  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
     searchEl.value?.focus();

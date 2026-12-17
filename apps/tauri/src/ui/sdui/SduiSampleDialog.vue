@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import {
   SAMPLE_HELLO_PANEL_DESCRIPTOR,
@@ -11,7 +11,7 @@ import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 const props = defineProps<{ open: boolean }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const lastAction = ref<string | null>(null);
@@ -21,17 +21,7 @@ function onAction(e: SduiActionEvent) {
   if (e.action === "dismiss") emit("close");
 }
 
-function onKey(e: KeyboardEvent) {
-  // C124: the parent keeps the dialog mounted — guard on open.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 // #2310 U14: a re-opened preview must not show the previous visit's
 // stale action trace — reset on open, like HelloPanelDialog's boot.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -11,7 +11,7 @@ const PROJECT_URL = "https://github.com/QueryaHub/Querya-Desktop";
 const props = defineProps<{ open: boolean }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const version = ref("…");
@@ -54,16 +54,7 @@ watch(
   },
 );
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>

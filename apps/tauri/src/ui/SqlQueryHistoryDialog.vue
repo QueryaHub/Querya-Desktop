@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
@@ -37,7 +37,17 @@ const emit = defineEmits<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => {
+  // #2542: the App-level Clear confirm owns Escape while its request is
+  // open — one press must pop the confirm, not the dialog behind it.
+  if (useConfirmStore().request != null) return;
+  // Escape pops the topmost layer: the Replace confirm first (#2510).
+  if (pending.value) {
+    pending.value = null;
+    return;
+  }
+  emit("close");
+});
 
 const entries = ref<SqlHistoryEntry[]>([]);
 const loading = ref(false);
@@ -178,23 +188,7 @@ async function onClear() {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (props.open && e.key === "Escape") {
-    // #2542: the App-level Clear confirm owns Escape while its request is
-    // open — one press must pop the confirm, not the dialog behind it.
-    if (useConfirmStore().request != null) return;
-    e.preventDefault();
-    // Escape pops the topmost layer: the Replace confirm first (#2510).
-    if (pending.value) {
-      pending.value = null;
-      return;
-    }
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(toastTimer);
 });
 </script>
