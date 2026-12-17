@@ -155,17 +155,17 @@ function selectRow(index: number) {
   min-height: 0;
   flex: 1;
   border: 1px solid var(--q-border-strong);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
 .rowbar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   min-height: 32px;
-  padding: 0 0.75rem;
-  font-size: 0.8rem;
+  padding: 0 12px;
+  font-size: 13px;
   border-bottom: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 92%, var(--q-foreground) 8%);
 }
@@ -180,9 +180,9 @@ function selectRow(index: number) {
 
 .act {
   font: inherit;
-  font-size: 0.78rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 6px;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
@@ -197,7 +197,7 @@ function selectRow(index: number) {
 .grid {
   border-collapse: collapse;
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   width: max-content;
   min-width: 100%;
 }
@@ -205,11 +205,11 @@ function selectRow(index: number) {
 .grid th,
 .grid td {
   text-align: left;
-  padding: 0.3rem 0.6rem;
+  padding: 5px 10px;
   /* Table rules ride the hairline step (#2635); zebra stays a fill. */
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
-  max-width: 32rem;
+  max-width: 512px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

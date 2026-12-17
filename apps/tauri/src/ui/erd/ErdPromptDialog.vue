@@ -124,7 +124,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 /* The overlay chrome base (#2310): only the deltas here, like
    NewFolderDialog. */
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -161,7 +161,7 @@ form > h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   padding: 6px 10px;
   resize: vertical;
 }

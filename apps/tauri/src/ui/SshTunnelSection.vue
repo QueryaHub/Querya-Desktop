@@ -330,7 +330,7 @@ async function onTest() {
 
 .field input {
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
@@ -370,7 +370,7 @@ async function onTest() {
   font-size: 11px;
   color: var(--q-muted-foreground);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   padding: 8px 10px;
 }
 
@@ -394,7 +394,7 @@ async function onTest() {
   flex-direction: column;
   gap: 8px;
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   padding: 8px;
 }
 

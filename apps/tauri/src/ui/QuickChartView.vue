@@ -453,7 +453,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
 }
 
@@ -461,7 +461,7 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   padding: 4px 10px;
   cursor: pointer;
   background: transparent;
@@ -483,16 +483,19 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 11px;
   font-weight: 500;
-  border: 1px solid var(--q-border);
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-sm);
   padding: 3px 8px;
-  background: transparent;
+  /* Kit secondary glass recipe (#2726): flat-outline joins the material
+     language of .q-btn--secondary (button.css). */
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
   cursor: pointer;
 }
 
 .export:hover {
-  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
+  background: var(--q-glass-bg-strong);
 }
 
 label {

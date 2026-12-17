@@ -480,7 +480,7 @@ onMounted(() => {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -494,11 +494,14 @@ onMounted(() => {
 .btn {
   font: inherit;
   font-size: 12px;
-  border: none;
-  border-radius: 4px;
+  /* Kit secondary glass recipe (#2726): borderless chips join the
+     material language of .q-btn--secondary instead of a bare 8% fill. */
+  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-sm);
   padding: 4px 10px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
 }
 
@@ -508,6 +511,9 @@ onMounted(() => {
 }
 
 .btn.primary {
+  /* Kit primary on the .btn base: filled accent drops the glass edge. */
+  border-color: transparent;
+  box-shadow: none;
   background: var(--q-primary);
   color: var(--q-primary-foreground);
   font-weight: 600;
@@ -524,7 +530,7 @@ onMounted(() => {
 .entry {
   margin-bottom: 10px;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
@@ -558,7 +564,7 @@ onMounted(() => {
 .entry-latency {
   flex-shrink: 0;
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -614,7 +620,7 @@ onMounted(() => {
 .suggestion {
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -649,7 +655,7 @@ onMounted(() => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 6px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
