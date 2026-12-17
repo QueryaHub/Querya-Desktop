@@ -1516,7 +1516,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2000;
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 4vh 5vw;
 }
@@ -1927,8 +1927,10 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
 }
 
+/* #2725: the single disabled recipe — kit opacity .5 + cursor:default
+   (the 0.6 drift joined the 0.45/not-allowed pair). */
 .theme-row:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: default;
 }
 

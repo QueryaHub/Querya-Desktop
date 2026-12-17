@@ -109,10 +109,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <QueryaButton
         variant="secondary"
         size="sm"
-        :disabled="updates.checking"
+        :loading="updates.checking"
         @click="updates.runCheck(version)"
       >
-        {{ updates.checking ? "Checking…" : "Check for updates" }}
+        Check for updates
       </QueryaButton>
       <QueryaButton variant="primary" size="md" @click="emit('close')">
         OK
@@ -124,7 +124,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 24px;
 }

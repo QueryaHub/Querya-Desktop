@@ -358,10 +358,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           variant="secondary"
           size="lg"
           data-testid="studio-export"
-          :disabled="loading || draft == null || saving"
+          :disabled="loading || draft == null"
+          :loading="saving"
           @click="exportTheme"
         >
-          {{ saving ? "Saving…" : "Export theme…" }}
+          Export theme…
         </QueryaButton>
         <QueryaButton
           variant="primary"
@@ -379,7 +380,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
