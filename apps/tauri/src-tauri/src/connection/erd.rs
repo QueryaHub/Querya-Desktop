@@ -2,6 +2,70 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::str::FromStr;
+
+/// The table reference of a relation edge (#2708 #5) — bare `table` or
+/// qualified `schema.table` (PG cross-schema names). The two shapes had two
+/// ad-hoc codecs (`split_once('.')` retries, `ends_with` filters); now ONE
+/// `Display`/`FromStr` pair owns the text and every consumer speaks
+/// [`TableName::as_str`]. The canvas wire keeps the plain string.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TableName(String);
+
+impl TableName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The schema segment when — and only when — the name is qualified.
+    pub fn schema(&self) -> Option<&str> {
+        self.0.split_once('.').map(|(schema, _)| schema)
+    }
+
+    /// The bare table name — the qualified form's table segment.
+    pub fn name(&self) -> &str {
+        match self.0.split_once('.') {
+            Some((_, table)) => table,
+            None => &self.0,
+        }
+    }
+}
+
+impl fmt::Display for TableName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for TableName {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self(s.to_owned()))
+    }
+}
+
+impl From<&str> for TableName {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<String> for TableName {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+/// Test/catalog comparisons keep their one-word spelling:
+/// `relation.from_table == "orders"`.
+impl PartialEq<&str> for TableName {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
 
 /// Column on an ER table card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +113,9 @@ pub struct ErdTable {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErdRelation {
-    pub from_table: String,
+    pub from_table: TableName,
     pub from_column: String,
-    pub to_table: String,
+    pub to_table: TableName,
     pub to_column: String,
     /// Referencing column may be NULL.
     #[serde(default)]
@@ -121,11 +185,7 @@ impl ErdSchema {
             by_name.insert(
                 t.name.as_str(),
                 TableIndex {
-                    columns: t
-                        .columns
-                        .iter()
-                        .map(|c| (c.name.as_str(), c))
-                        .collect(),
+                    columns: t.columns.iter().map(|c| (c.name.as_str(), c)).collect(),
                     pk_count: t.columns.iter().filter(|c| c.is_primary_key).count(),
                 },
             );
@@ -145,8 +205,9 @@ impl ErdSchema {
     /// Keep only tables in `names` and relations whose both ends remain.
     pub fn filter_tables(&mut self, names: &HashSet<String>) {
         self.tables.retain(|t| names.contains(&t.name));
-        self.relations
-            .retain(|r| names.contains(&r.from_table) && names.contains(&r.to_table));
+        self.relations.retain(|r| {
+            names.contains(r.from_table.as_str()) && names.contains(r.to_table.as_str())
+        });
     }
 }
 
@@ -194,6 +255,22 @@ pub fn neighbourhood(relations: &[ErdRelation], focus: &str, depth: usize) -> Ha
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2708 #5: the one codec — Display/FromStr round-trip both shapes,
+    /// the wire stays the plain text, and the catalog comparisons keep the
+    /// one-word spelling.
+    #[test]
+    fn table_name_round_trips_both_shapes() {
+        let bare: TableName = "orders".parse().unwrap();
+        let qualified: TableName = "shop.orders".parse().unwrap();
+        assert_eq!(bare.to_string(), "orders");
+        assert_eq!(qualified.to_string(), "shop.orders");
+        assert_eq!(bare.schema(), None);
+        assert_eq!(qualified.schema(), Some("shop"));
+        assert_eq!(qualified.name(), "orders");
+        assert_eq!(bare, "orders");
+        assert_eq!(serde_json::to_string(&bare).unwrap(), "\"orders\"");
+    }
 
     #[test]
     fn neighbourhood_depth_one() {

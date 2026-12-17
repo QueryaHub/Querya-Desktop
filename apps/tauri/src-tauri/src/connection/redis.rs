@@ -437,11 +437,7 @@ fn write_array_items(items: &[Value], indent: &str, buf: &mut String) {
         }
     }
     if items.len() > rendered {
-        let _ = writeln!(
-            buf,
-            "{indent}… {} more (truncated)",
-            items.len() - rendered
-        );
+        let _ = writeln!(buf, "{indent}… {} more (truncated)", items.len() - rendered);
     }
 }
 
@@ -457,11 +453,7 @@ fn bulk_label(bytes: &[u8]) -> String {
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         return format!("0x{hex}");
     }
-    let head: String = bytes
-        .iter()
-        .take(24)
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let head: String = bytes.iter().take(24).map(|b| format!("{b:02x}")).collect();
     format!("0x{head}… ({} B)", bytes.len())
 }
 
@@ -663,7 +655,7 @@ pub struct RedisConnectParams {
     pub id: Option<ConnectionId>,
     /// Canonical ssl mode from the profile (#2415); `None` → the driver
     /// default (plain `redis://`).
-    pub ssl_mode: Option<String>,
+    pub ssl_mode: Option<super::ssl::SslMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -806,7 +798,6 @@ fn connect_url(params: &RedisConnectParams) -> String {
     let host = params.host.trim();
     let tls = params
         .ssl_mode
-        .as_deref()
         .map(super::ssl::session_tls)
         .unwrap_or(false);
     let scheme = if tls { "rediss" } else { "redis" };
@@ -1025,30 +1016,35 @@ mod tests {
     /// `disable`/absent keep plain `redis://`. Pure: no live server.
     #[test]
     fn connect_url_applies_the_tls_scheme() {
-        let params = |ssl_mode: Option<&str>| RedisConnectParams {
+        use super::super::ssl::SslMode;
+        let params = |ssl_mode: Option<SslMode>| RedisConnectParams {
             host: "127.0.0.1".into(),
             port: 6379,
             password: None,
             username: None,
             db: Some(15),
             id: None,
-            ssl_mode: ssl_mode.map(str::to_owned),
+            ssl_mode,
         };
-        assert!(connect_url(&params(Some("require"))).starts_with("rediss://127.0.0.1:6379/15"));
-        assert!(connect_url(&params(Some("disable"))).starts_with("redis://127.0.0.1:6379/15"));
+        assert!(
+            connect_url(&params(Some(SslMode::Require))).starts_with("rediss://127.0.0.1:6379/15")
+        );
+        assert!(
+            connect_url(&params(Some(SslMode::Disable))).starts_with("redis://127.0.0.1:6379/15")
+        );
         assert!(connect_url(&params(None)).starts_with("redis://"));
         // The credentials ride the URL under the rediss scheme too.
-        let mut with_pw = params(Some("require"));
+        let mut with_pw = params(Some(SslMode::Require));
         with_pw.username = Some("u".into());
         with_pw.password = Some("p@ss".into());
         assert_eq!(connect_url(&with_pw), "rediss://u:p%40ss@127.0.0.1:6379/15");
         // A pasted full URL gets the scheme upgrade.
-        let mut pasted = params(Some("require"));
+        let mut pasted = params(Some(SslMode::Require));
         pasted.host = "redis://db.example.com:6379/0".into();
         assert_eq!(connect_url(&pasted), "rediss://db.example.com:6379/0");
         // A pasted rediss:// stays rediss even when the mode says disable
         // — the explicit paste wins over the form default.
-        let mut pasted_tls = params(Some("disable"));
+        let mut pasted_tls = params(Some(SslMode::Disable));
         pasted_tls.host = "rediss://db.example.com:6379/0".into();
         assert_eq!(connect_url(&pasted_tls), "rediss://db.example.com:6379/0");
     }
@@ -1085,7 +1081,10 @@ mod tests {
         assert_eq!(format_reply(&Value::Okay), "OK");
         assert_eq!(format_reply(&Value::SimpleString("PONG".into())), "PONG");
         // Bulk strings quote; non-UTF-8 falls back to the hex label.
-        assert_eq!(format_reply(&Value::BulkString(b"hello".to_vec())), "\"hello\"");
+        assert_eq!(
+            format_reply(&Value::BulkString(b"hello".to_vec())),
+            "\"hello\""
+        );
         assert_eq!(format_reply(&Value::BulkString(vec![])), "\"\"");
         // 0xff is never valid UTF-8 — the hex-label branch.
         assert_eq!(format_reply(&Value::BulkString(vec![0xff, 0xfe])), "0xfffe");
@@ -1119,8 +1118,7 @@ mod tests {
         assert!(rendered.ends_with("… 44 more (truncated)"));
         // Review r2: the cap threads through the recursion — a nested
         // array bomb is cut at its own level with its own indented tail.
-        let nested_big =
-            Value::Array(vec![Value::Array((0..300i64).map(Value::Int).collect())]);
+        let nested_big = Value::Array(vec![Value::Array((0..300i64).map(Value::Int).collect())]);
         let nested_rendered = format_reply(&nested_big);
         assert!(nested_rendered.starts_with("1) \n   1) (integer) 0"));
         assert!(nested_rendered.contains("   256) (integer) 255"));
@@ -1132,10 +1130,7 @@ mod tests {
     #[test]
     fn bulk_label_caps_long_hex() {
         let bytes: Vec<u8> = std::iter::repeat_n(0xffu8, 40).collect();
-        assert_eq!(
-            bulk_label(&bytes),
-            format!("0x{}… (40 B)", "ff".repeat(24))
-        );
+        assert_eq!(bulk_label(&bytes), format!("0x{}… (40 B)", "ff".repeat(24)));
         let short: Vec<u8> = std::iter::repeat_n(0xf0u8, 20).collect();
         assert_eq!(bulk_label(&short), format!("0x{}", "f0".repeat(20)));
     }
@@ -1453,7 +1448,9 @@ mod tests {
         let session = live_session();
         let key = format!("querya:2089:{}", uuid::Uuid::new_v4());
 
-        let set = session.exec(None, &["SET".into(), key.clone(), "hello".into()]).unwrap();
+        let set = session
+            .exec(None, &["SET".into(), key.clone(), "hello".into()])
+            .unwrap();
         assert_eq!(set.output, "OK");
         assert!(!set.is_error);
         assert!(set.latency_ms < 5_000, "latency {} ms", set.latency_ms);
@@ -1461,7 +1458,9 @@ mod tests {
         let get = session.exec(None, &["GET".into(), key.clone()]).unwrap();
         assert_eq!(get.output, "\"hello\"");
 
-        let ttl = session.exec(None, &["TTL".into(), format!("{key}:absent")]).unwrap();
+        let ttl = session
+            .exec(None, &["TTL".into(), format!("{key}:absent")])
+            .unwrap();
         assert_eq!(ttl.output, "(integer) -2");
 
         // A WRONGTYPE renders as a terminal `(error)` entry, not Err.
@@ -1500,7 +1499,12 @@ mod tests {
 
         // The delete counts every existing key of the one DEL; an empty
         // set short-circuits without touching the connection.
-        assert_eq!(session.del(None, &[a.clone(), b.clone(), gone.clone()]).unwrap(), 2);
+        assert_eq!(
+            session
+                .del(None, &[a.clone(), b.clone(), gone.clone()])
+                .unwrap(),
+            2
+        );
         assert_eq!(session.del(None, &[]).unwrap(), 0);
 
         // EXPIRE branch — the bounded TTL is the label's input.
