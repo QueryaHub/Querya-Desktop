@@ -92,50 +92,71 @@ fn parse_err(e: impl std::fmt::Display) -> ConnectionError {
 /// #2292 R13: the guard parsed the full AST on EVERY execute, and a
 /// foreign-dialect statement paid a second parse through the GenericDialect
 /// fallback. The AST is immutable and the verdicts only VISIT it, so the
-/// parsed statement is cached per (sql, driver); the cap keeps a long
+/// parsed statements are cached per (sql, driver); the cap keeps a long
 /// session from growing the map (clear-on-overflow, like the sort-key
 /// cache — a pathological session re-parses once per 256 statements).
+/// #2706: the cache stores `Arc<Vec<Statement>>` — the relaxed editor gate
+/// (#2077) previously ran its OWN uncached full parse on every execute and
+/// the single-statement hot path then re-entered the cache, so a cold
+/// statement parsed twice and every script re-parsed from scratch. One
+/// cached parse now serves the count check AND the verdict.
 const PARSE_CACHE_MAX: usize = 256;
 
-type ParseCache = std::sync::Mutex<HashMap<(String, String), Arc<Statement>>>;
+type ParseCache = std::sync::Mutex<HashMap<(String, String), Arc<Vec<Statement>>>>;
 
 static PARSE_CACHE: std::sync::LazyLock<ParseCache> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
-fn parse_single_statement_cached(
-    sql: &str,
-    driver: DriverKind,
-) -> ConnectionResult<Arc<Statement>> {
+/// The cached parse — ONE parse per (sql, driver) per session, shared by
+/// every gate below.
+fn parse_statements_cached(sql: &str, driver: DriverKind) -> ConnectionResult<Arc<Vec<Statement>>> {
     // The driver text is OWNED in the key: `driver.as_str()` borrows the
     // value, and the parse below moves it (DriverKind lost Copy with
     // Extension(String), #2375).
     let key = (sql.trim().to_owned(), driver.as_str().to_owned());
     {
         let cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stmt) = cache.get(&key) {
-            return Ok(Arc::clone(stmt));
+        if let Some(stmts) = cache.get(&key) {
+            return Ok(Arc::clone(stmts));
         }
     }
-    let stmt = parse_single_statement(sql, driver)?;
-    let stmt = Arc::new(stmt);
+    let stmts = Arc::new(parse_statements(sql.trim(), driver)?);
     let mut cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= PARSE_CACHE_MAX {
         cache.clear();
     }
-    cache.insert(key, Arc::clone(&stmt));
-    Ok(stmt)
+    cache.insert(key, Arc::clone(&stmts));
+    Ok(stmts)
 }
 
+fn multi_statement_err(n: usize) -> ConnectionError {
+    ConnectionError::sql_guard(
+        SqlGuardRule::MultiStatement,
+        format!("Only one statement per call is allowed; got {n}. Send them separately."),
+    )
+}
+
+/// The strict single-statement gate — pinned by the unit tests below and
+/// the module's contract docs; the editor's execute path rides the
+/// relaxed [`assert_statements_allowed`] (#2077), and #2706 removed the
+/// last production caller (the relaxed gate no longer re-enters it, so
+/// the shared parse is not paid twice).
+#[allow(dead_code)]
 pub fn assert_query_allowed(
     sql: &str,
     driver: DriverKind,
     confirmed: bool,
 ) -> ConnectionResult<()> {
-    let stmt = parse_single_statement_cached(sql, driver)?;
+    let statements = parse_statements_cached(sql, driver)?;
+    let stmt = match statements.len() {
+        0 => return Err(empty_err()),
+        1 => &statements[0],
+        n => return Err(multi_statement_err(n)),
+    };
     if confirmed {
         return Ok(());
     }
-    if let Some((kind, message)) = classify_dangerous(&stmt) {
+    if let Some((kind, message)) = classify_dangerous(stmt) {
         return Err(ConnectionError::needs_confirmation(kind, message));
     }
     Ok(())
@@ -155,20 +176,17 @@ pub fn assert_statements_allowed(
     if trimmed.is_empty() {
         return Err(empty_err());
     }
-    let statements = parse_statements(trimmed, driver.clone())?;
+    // #2706: the ONE cached parse — the hot single-statement path no
+    // longer re-enters the strict gate on top of a full re-parse.
+    let statements = parse_statements_cached(sql, driver)?;
     if statements.is_empty() {
         // Comments-only text parses to nothing — the empty-query rule.
         return Err(empty_err());
     }
-    // The hot path — one statement — rides the cached strict gate, so the
-    // editor's common execute pays no extra parse.
-    if statements.len() == 1 {
-        return assert_query_allowed(sql, driver.clone(), confirmed);
-    }
     if confirmed {
         return Ok(());
     }
-    for stmt in &statements {
+    for stmt in statements.iter() {
         if let Some((kind, message)) = classify_dangerous(stmt) {
             return Err(ConnectionError::needs_confirmation(kind, message));
         }
@@ -188,8 +206,13 @@ pub fn assert_statements_allowed(
 /// server-side calls (`nextval`, `pg_sleep`, advisory locks, …) are
 /// rejected like any other write.
 pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
-    let stmt = parse_single_statement_cached(sql, driver)?;
-    let allowed = match &*stmt {
+    let statements = parse_statements_cached(sql, driver)?;
+    let stmt = match statements.len() {
+        0 => return Err(empty_err()),
+        1 => &statements[0],
+        n => return Err(multi_statement_err(n)),
+    };
+    let allowed = match stmt {
         Statement::Query(q) => query_is_read_only(q),
         Statement::Explain { analyze, .. } => !*analyze,
         Statement::ShowFunctions { .. }
@@ -343,23 +366,6 @@ fn query_is_read_only(query: &Query) -> bool {
     let mut probe = ReadOnlyProbe::default();
     let _ = Visit::visit(query, &mut probe);
     !probe.found_write
-}
-
-fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
-    let trimmed = sql.trim();
-    if trimmed.is_empty() {
-        return Err(empty_err());
-    }
-
-    let mut statements = parse_statements(trimmed, driver)?;
-    match statements.len() {
-        0 => Err(empty_err()),
-        1 => Ok(statements.pop().expect("len checked")),
-        n => Err(ConnectionError::sql_guard(
-            SqlGuardRule::MultiStatement,
-            format!("Only one statement per call is allowed; got {n}. Send them separately."),
-        )),
-    }
 }
 
 fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<Statement>> {

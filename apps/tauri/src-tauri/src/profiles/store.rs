@@ -582,7 +582,7 @@ impl ProfileStore {
 
     pub fn list(&self) -> Result<Vec<ConnectionProfile>, ProfileStoreError> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, driver, name, path, host, port, username, database_name,
                     folder_id, sort_order, created_at, updated_at, ssh_enabled,
                     bastion_host, bastion_port, bastion_username, bastion_auth, bastion_key_path,
@@ -823,7 +823,7 @@ impl ProfileStore {
         if !has_table {
             return Ok(Vec::new());
         }
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT recorded_at, client, tool, connection_id, connection_name,
                     sql_text, row_count, duration_ms, error, refusal_rule
              FROM mcp_activity ORDER BY id DESC LIMIT ?1",
@@ -858,7 +858,7 @@ impl ProfileStore {
     /// the Tauri store keeps the frontend string ids).
     pub fn list_folders(&self) -> Result<Vec<Folder>, ProfileStoreError> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, name, sort_order FROM folders ORDER BY sort_order ASC, name ASC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -961,7 +961,7 @@ impl ProfileStore {
         limit: i64,
     ) -> Result<Vec<SqlHistoryEntry>, ProfileStoreError> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, connection_id, sql_text, recorded_at, pinned
              FROM sql_query_history
              WHERE connection_id = ?1
