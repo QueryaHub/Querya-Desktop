@@ -314,15 +314,24 @@ function sizeText(bytes: number | null): string {
   cursor: pointer;
 }
 
-.refresh:hover,
-.create:hover {
+.refresh:hover {
   background: var(--q-glass-bg-strong);
 }
 
+/* Kit primary variant: the filled accent keeps its own hover vocabulary
+   (foreground@12 mix) instead of the secondary frost hover. */
 .create {
   background: var(--q-primary);
   color: var(--q-primary-foreground);
   border-color: var(--q-primary);
+}
+
+.create:hover {
+  background: color-mix(
+    in srgb,
+    var(--q-primary-foreground) 12%,
+    var(--q-primary)
+  );
 }
 
 .cards {
