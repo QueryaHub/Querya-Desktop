@@ -148,16 +148,39 @@ const searchOpen = ref(false);
 const query = ref("");
 const panel = ref<InstanceType<typeof ErdSearchPanel> | null>(null);
 
-const matches = computed(() => {
-  void version.value;
+/* #2723 — the visible-schema build (map all tables, filter columns, Set
+   rebuilds) ran per search keystroke; it changes only with the catalog or
+   the editor's hide/collapse/detail state, and every one of those bumps
+   `version`. Cache it on (schema identity, version). */
+let visibleCache: {
+  schema: ErdSchema;
+  version: number;
+  visible: ErdSchema;
+} | null = null;
+function visibleSchema(): ErdSchema | null {
   const schema = props.schema;
-  const q = query.value.trim();
-  if (schema == null || q === "") return [];
+  if (schema == null) return null;
+  if (
+    visibleCache?.schema === schema &&
+    visibleCache.version === version.value
+  ) {
+    return visibleCache.visible;
+  }
   const visible = visibleOf(schema, {
     hidden: editor.hidden,
     collapsed: editor.collapsed,
     detail: editor.detail,
   });
+  visibleCache = { schema, version: version.value, visible };
+  return visible;
+}
+
+const matches = computed(() => {
+  void version.value;
+  const q = query.value.trim();
+  if (props.schema == null || q === "") return [];
+  const visible = visibleSchema();
+  if (visible == null) return [];
   return matchTables(visible, q);
 });
 
@@ -223,11 +246,11 @@ function collectPositions(): Record<string, ErdPoint> {
 /** Note documents carry their position in the node — copy it back before a
  * save or a rebuild. */
 function syncNotesFromNodes() {
+  // #2723: one id→node pass instead of a find per note (O(notes×nodes)).
+  const byId = new Map(flow.nodes.value.map((n) => [n.id, n]));
   for (const n of editor.notes) {
-    const gn = flow.nodes.value.find(
-      (x) => x.type === "erdNote" && x.id === `note-${n.id}`,
-    );
-    if (gn != null) {
+    const gn = byId.get(`note-${n.id}`);
+    if (gn != null && gn.type === "erdNote") {
       n.x = gn.position.x;
       n.y = gn.position.y;
     }
@@ -456,13 +479,42 @@ function onNodeContextMenu(e: {
   }
 }
 
+/* #2723 — drag-start snapshot held through the drag: the id→node index,
+   the notes attached to the dragged table and the groups containing it.
+   Per mousemove used to re-scan the whole catalog (collectPositions +
+   allGroups + a find per member); now the per-frame work is O(affected
+   nodes). Built once in onNodeDragStart; null outside a table drag, and
+   the callers keep their old full-scan path as the fallback. */
+let dragIndex: {
+  byId: Map<string, Node>;
+  notes: Node[];
+  groups: ErdGroupDoc[];
+} | null = null;
+
 function updateFramesFor(tableId: string) {
   const schema = props.schema;
   if (schema == null) return;
-  const positions = collectPositions();
-  for (const g of editor.allGroups(schema)) {
-    if (!g.tables.includes(tableId)) continue;
-    const gn = flow.nodes.value.find((n) => n.id === `frame-${g.id}`);
+  const idx = dragIndex;
+  const groups =
+    idx != null
+      ? idx.groups
+      : editor.allGroups(schema).filter((g) => g.tables.includes(tableId));
+  let positions: Record<string, ErdPoint>;
+  if (idx != null) {
+    positions = {};
+    for (const g of groups) {
+      for (const t of g.tables) {
+        const n = idx.byId.get(t);
+        if (n != null) positions[t] = { x: n.position.x, y: n.position.y };
+      }
+    }
+  } else {
+    positions = collectPositions();
+  }
+  for (const g of groups) {
+    const gn =
+      idx?.byId.get(`frame-${g.id}`) ??
+      flow.nodes.value.find((n) => n.id === `frame-${g.id}`);
     if (gn == null) continue;
     const frame = frameOf(g.tables, positions, sizes);
     if (frame == null) continue;
@@ -477,9 +529,27 @@ function updateFramesFor(tableId: string) {
 }
 
 function onNodeDragStart(e: { node: { id: string; type?: string; position: ErdPoint } }) {
-  if (e.node.type === "erdTable") {
-    dragLast.set(e.node.id, { ...e.node.position });
+  if (e.node.type !== "erdTable") return;
+  dragLast.set(e.node.id, { ...e.node.position });
+  const byId = new Map<string, Node>();
+  const notes: Node[] = [];
+  for (const n of flow.nodes.value) {
+    byId.set(n.id, n);
+    if (n.type === "erdNote") {
+      const data = n.data as ErdNoteNodeData | undefined;
+      if (data?.note.attachedTo === e.node.id) notes.push(n);
+    }
   }
+  dragIndex = {
+    byId,
+    notes,
+    groups:
+      props.schema == null
+        ? []
+        : editor
+            .allGroups(props.schema)
+            .filter((g) => g.tables.includes(e.node.id)),
+  };
 }
 
 function onNodeDrag(e: { node: { id: string; type?: string; position: ErdPoint } }) {
@@ -492,12 +562,20 @@ function onNodeDrag(e: { node: { id: string; type?: string; position: ErdPoint }
   last.x = e.node.position.x;
   last.y = e.node.position.y;
   // The notes attached to the table move with it (followTables parity).
-  for (const n of flow.nodes.value) {
-    if (n.type !== "erdNote") continue;
-    const data = n.data as ErdNoteNodeData | undefined;
-    if (data?.note.attachedTo === e.node.id) {
+  const idx = dragIndex;
+  if (idx != null) {
+    for (const n of idx.notes) {
       n.position.x += dx;
       n.position.y += dy;
+    }
+  } else {
+    for (const n of flow.nodes.value) {
+      if (n.type !== "erdNote") continue;
+      const data = n.data as ErdNoteNodeData | undefined;
+      if (data?.note.attachedTo === e.node.id) {
+        n.position.x += dx;
+        n.position.y += dy;
+      }
     }
   }
   updateFramesFor(e.node.id);
@@ -507,6 +585,7 @@ function onNodeDragStop(e: { node: { id: string; type?: string; position: ErdPoi
   if (e.node.type === "erdTable") {
     dragLast.delete(e.node.id);
     updateFramesFor(e.node.id);
+    dragIndex = null;
     scheduleSave();
     return;
   }
@@ -563,6 +642,9 @@ onUnmounted(() => {
 let frameDrag: {
   members: Record<string, ErdPoint>;
   frame: ErdPoint;
+  /** #2723: id→node index built at drag start — the per-frame member and
+   * frame-node lookups used to find through the whole node list. */
+  byId: Map<string, Node>;
 } | null = null;
 
 function frameHandlers(group: ErdGroupDoc): Partial<ErdGroupNodeData> {
@@ -571,21 +653,22 @@ function frameHandlers(group: ErdGroupDoc): Partial<ErdGroupNodeData> {
     onTitleDragStart() {
       if (isSchema) return;
       const members: Record<string, ErdPoint> = {};
+      const byId = new Map<string, Node>();
+      for (const n of flow.nodes.value) byId.set(n.id, n);
       for (const t of group.tables) {
-        const gn = flow.nodes.value.find(
-          (n) => n.type === "erdTable" && n.id === t,
-        );
-        if (gn != null) members[t] = { x: gn.position.x, y: gn.position.y };
+        const gn = byId.get(t);
+        if (gn != null && gn.type === "erdTable") {
+          members[t] = { x: gn.position.x, y: gn.position.y };
+        }
       }
-      const frameNode = flow.nodes.value.find(
-        (n) => n.id === `frame-${group.id}`,
-      );
+      const frameNode = byId.get(`frame-${group.id}`);
       frameDrag = {
         members,
         frame:
           frameNode != null
             ? { x: frameNode.position.x, y: frameNode.position.y }
             : { x: 0, y: 0 },
+        byId,
       };
     },
     onTitleDrag(dx: number, dy: number) {
@@ -594,16 +677,12 @@ function frameHandlers(group: ErdGroupDoc): Partial<ErdGroupNodeData> {
       const zoom = getViewport().zoom;
       const k = zoom === 0 ? 1 : zoom;
       for (const [t, start] of Object.entries(drag.members)) {
-        const gn = flow.nodes.value.find(
-          (n) => n.type === "erdTable" && n.id === t,
-        );
+        const gn = drag.byId.get(t);
         if (gn == null) continue;
         gn.position.x = start.x + dx / k;
         gn.position.y = start.y + dy / k;
       }
-      const frameNode = flow.nodes.value.find(
-        (n) => n.id === `frame-${group.id}`,
-      );
+      const frameNode = drag.byId.get(`frame-${group.id}`);
       if (frameNode != null) {
         frameNode.position.x = drag.frame.x + dx / k;
         frameNode.position.y = drag.frame.y + dy / k;

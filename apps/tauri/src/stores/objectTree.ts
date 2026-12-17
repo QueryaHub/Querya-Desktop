@@ -45,12 +45,26 @@ function emptyState(): ConnTreeState {
   };
 }
 
-function toUi(nodes: SqlObjectNode[]): TreeUiNode[] {
-  return nodes.map((n) => ({
-    ...n,
-    expanded: false,
-    children: n.expandable ? ({ s: "idle" } as const) : { s: "loaded" as const, items: [] },
-  }));
+/* #2723 — maintained id→node index: toggleExpand/retryNode resolved by id
+   with a full depth-first scan per click. Populated wherever nodes are
+   built (toUi, the redis shapers) and dropped with the connection's tree
+   generation (loadRoots, drop); the walk stays as the fallback for a tree
+   whose nodes predate their index entry. */
+function toUi(
+  nodes: SqlObjectNode[],
+  index?: Map<string, TreeUiNode>,
+): TreeUiNode[] {
+  return nodes.map((n) => {
+    const ui: TreeUiNode = {
+      ...n,
+      expanded: false,
+      children: n.expandable
+        ? ({ s: "idle" } as const)
+        : ({ s: "loaded" as const, items: [] }),
+    };
+    index?.set(n.id, ui);
+    return ui;
+  });
 }
 
 /* #2624 — redis MATCH glob as a whole-name regex, faithful to the
@@ -119,8 +133,9 @@ function redisLeafNode(
   db: string,
   key: string,
   keyType: string,
+  index?: Map<string, TreeUiNode>,
 ): TreeUiNode {
-  return {
+  const node: TreeUiNode = {
     id: `redis:db:${db}:key:${key}`,
     name: key,
     kind: "key",
@@ -130,6 +145,8 @@ function redisLeafNode(
     expanded: false,
     children: { s: "loaded", items: [] },
   };
+  index?.set(node.id, node);
+  return node;
 }
 
 /** #2624 — a delimiter folder over shaped leaves: the count badge is the
@@ -139,16 +156,17 @@ function redisFolderNode(
   db: string,
   parentId: string,
   folder: KeyTreeFolder,
+  index?: Map<string, TreeUiNode>,
 ): TreeUiNode {
   const items: TreeUiNode[] = [];
   for (const sub of folder.folders) {
-    items.push(redisFolderNode(db, folder.fullPrefix, sub));
+    items.push(redisFolderNode(db, folder.fullPrefix, sub, index));
   }
   for (const leaf of folder.leaves) {
-    items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+    items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType, index));
   }
   const total = folder.totalKeyCount;
-  return {
+  const node: TreeUiNode = {
     id: `redis:db:${db}:folder:${folder.fullPrefix}`,
     name: folder.name,
     kind: "folder",
@@ -158,6 +176,8 @@ function redisFolderNode(
     expanded: false,
     children: { s: "loaded", items },
   };
+  index?.set(node.id, node);
+  return node;
 }
 
 function findNode(nodes: TreeUiNode[], id: string): TreeUiNode | null {
@@ -301,18 +321,40 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     return dbListChildren(connId, parentId);
   }
 
+  /** #2723 — the per-connection id→node index (see toUi's note). */
+  const nodeIndex = new Map<string, Map<string, TreeUiNode>>();
+
+  function indexFor(connId: string): Map<string, TreeUiNode> {
+    let idx = nodeIndex.get(connId);
+    if (idx == null) {
+      idx = new Map();
+      nodeIndex.set(connId, idx);
+    }
+    return idx;
+  }
+
+  /** #2723 — O(1) id resolution with the depth-first walk as fallback
+   * (a tree whose nodes predate the index, e.g. an injected test state). */
+  function nodeById(connId: string, id: string): TreeUiNode | null {
+    const hit = nodeIndex.get(connId)?.get(id);
+    if (hit != null) return hit;
+    return findNode(stateOf(connId).roots, id);
+  }
+
   function shapeRedisFor(
+    connId: string,
     db: string,
     raw: SqlObjectNode[],
     pattern: string,
     mode: "flat" | "tree",
     delimiter: string,
   ): TreeUiNode[] {
+    const index = indexFor(connId);
     const re = globToRegExp(pattern.trim() || "*");
     const matched = raw.filter((n) => re.test(n.name));
     if (mode !== "tree") {
       return matched.map((n) =>
-        redisLeafNode(db, n.name, n.badge ?? ""),
+        redisLeafNode(db, n.name, n.badge ?? "", index),
       );
     }
     const tree = buildKeyTree(
@@ -325,10 +367,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     );
     const items: TreeUiNode[] = [];
     for (const folder of tree.rootFolders) {
-      items.push(redisFolderNode(db, `redis:db:${db}`, folder));
+      items.push(redisFolderNode(db, `redis:db:${db}`, folder, index));
     }
     for (const leaf of tree.rootLeaves) {
-      items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType));
+      items.push(redisLeafNode(db, leaf.meta.key, leaf.meta.keyType, index));
     }
     return items;
   }
@@ -387,10 +429,15 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
         node.raw = raw;
         node.children = {
           s: "loaded",
-          items: shapeRedisFor(String(dbIndexOf(node)), raw, ...uiTriple(connId)),
+          items: shapeRedisFor(
+            connId,
+            String(dbIndexOf(node)),
+            raw,
+            ...uiTriple(connId),
+          ),
         };
       } else {
-        node.children = { s: "loaded", items: toUi(raw) };
+        node.children = { s: "loaded", items: toUi(raw, indexFor(connId)) };
       }
       // #2705 — index the freshly loaded subtree's relations now (the walk
       // tests `node` itself first, then descends into its loaded children);
@@ -485,7 +532,11 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     st.error = null;
     try {
       await useConnectionsStore().ensureConnected(connId);
-      st.roots = toUi(await fetchChildren(connId, null));
+      // #2723 — a new roots generation owns the id index: drop the old
+      // one and re-seed from the fresh roots (children re-index as they
+      // load; the walk fallback covers the gap).
+      nodeIndex.delete(connId);
+      st.roots = toUi(await fetchChildren(connId, null), indexFor(connId));
       // #2650: connect loads the ROOT level only — children load on the
       // node's expand; the relations index follows in idle time.
       st.loaded = true;
@@ -502,6 +553,8 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       st.error = await useConnectionsStore().surfaceDriverError(err, connId);
       st.roots = [];
       st.loaded = false;
+      // #2723 — a failed roots load owns no index either.
+      nodeIndex.delete(connId);
       // #2705 — a failed roots load owns no index either: the old
       // generation's relations must not outlive the trees they came from.
       if (relIndex.delete(connId)) relRevision.value += 1;
@@ -516,8 +569,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   }
 
   async function toggleExpand(connId: string, nodeId: string) {
-    const st = stateOf(connId);
-    const node = findNode(st.roots, nodeId);
+    const node = nodeById(connId, nodeId);
     if (!node || !node.expandable) return;
     if (node.expanded) {
       node.expanded = false;
@@ -529,7 +581,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   /** TreeLoadError Retry — reset the node to idle and re-fetch. Resolves
    * the ORIGINAL by id like toggleExpand (#2063 review). */
   async function retryNode(connId: string, nodeId: string) {
-    const node = findNode(stateOf(connId).roots, nodeId);
+    const node = nodeById(connId, nodeId);
     if (!node) return;
     node.children = { s: "idle" };
     // #2705 — the re-fetch installs FRESH node objects under the same ids;
@@ -549,6 +601,8 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     delete byConnection[connId];
     // #2705 — the dropped connection's index must not outlive its tree.
     if (relIndex.delete(connId)) relRevision.value += 1;
+    // #2723 — same for the id→node index.
+    nodeIndex.delete(connId);
     // #2685 review: an in-flight loadRoots captured the DELETED state
     // object — keeping its job in `inflight` would make the next
     // ensureLoaded return the orphan and leave the fresh state unloaded.
@@ -566,6 +620,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       root.children = {
         s: "loaded",
         items: shapeRedisFor(
+          connId,
           String(dbIndexOf(root)),
           root.raw,
           ...uiTriple(connId),
