@@ -123,7 +123,7 @@ bit-vec = "0.8"
 # tokio-rustls-comp enables — the same rustls 0.23 already in the tree
 # (sqlx tls-rustls-ring / mongodb), so no second crypto backend.
 redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
-mongodb = "3.10.1"
+mongodb = "3.11"
 russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
