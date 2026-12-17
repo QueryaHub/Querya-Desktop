@@ -437,15 +437,16 @@ async function confirmDelete() {
             data-testid="mongo-limit"
           />
         </label>
-        <button
-          type="button"
-          class="run"
+        <QueryaButton
+          variant="primary"
+          size="sm"
           data-testid="mongo-find"
-          :disabled="!selectedColl || loadingDocs"
+          :disabled="!selectedColl"
+          :loading="loadingDocs"
           @click="applyFilter"
         >
           Find
-        </button>
+        </QueryaButton>
         <QueryaButton
           variant="ghost"
           size="sm"
@@ -579,27 +580,25 @@ async function confirmDelete() {
           {{ total === null ? "?" : total }}
         </span>
         <span class="spacer" />
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          size="sm"
           :disabled="!canPrev"
           data-testid="mongo-prev-page"
           @click="goPrevPage"
         >
           ‹ Prev
-        </button>
+        </QueryaButton>
         <span data-testid="mongo-page-indicator">
           {{ currentPage }} / {{ totalPages ?? "?" }}
         </span>
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          size="sm"
           :disabled="!canNext"
           data-testid="mongo-next-page"
           @click="goNextPage"
         >
           Next ›
-        </button>
+        </QueryaButton>
       </footer>
       </template>
     </section>
@@ -772,23 +771,6 @@ async function confirmDelete() {
  * primary pair: --q-primary / --q-primary-foreground (tokens.css:124-125
  * light #0e7490/#fff, :154-155 dark #22d3ee/#0a0a0a) — dead hex fallbacks
  * dropped. */
-.run {
-  font: inherit;
-  font-size: 14px;
-  padding: 6px 12px;
-  border-radius: var(--q-radius-control);
-  /* Kit primary: filled accent, no stray outline border (#2726). */
-  border: 1px solid transparent;
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  cursor: pointer;
-}
-
-.run:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .meta {
   margin: 0;
   font-size: 13px;
@@ -806,28 +788,6 @@ async function confirmDelete() {
 
 .spacer {
   margin-left: auto;
-}
-
-.page {
-  font: inherit;
-  font-size: 13px;
-  padding: 3px 9px;
-  border-radius: var(--q-radius-control);
-  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.page:hover:not(:disabled) {
-  background: var(--q-glass-bg-strong);
-}
-
-.page:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .docs {
