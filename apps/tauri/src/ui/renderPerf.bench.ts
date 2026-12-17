@@ -3,7 +3,7 @@
 //! jsdom timings are a scope proxy (no real frame clock): the numbers
 //! measure how much work a toggle/scroll re-renders, which is exactly
 //! the "1 row, not the whole tree" contract of the issue.
-import { bench, describe } from "vitest";
+import { describe, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick, reactive } from "vue";
@@ -61,20 +61,24 @@ describe("tree expand — one node of a 1000-row level (#2630)", () => {
   const group = roots[0]!;
   let wrapper: ReturnType<typeof mount> | null = null;
 
-  bench("toggle expand of one row", async () => {
-    if (!wrapper) {
-      wrapper = mount(SqlObjectTreeNodes, {
-        props: {
-          nodes: roots,
-          connectionId: "c1",
-          selectedObject: null,
-          depth: 0,
-        },
-      });
+  // vitest 5: `bench` is a test-context fixture (register + .run()), no
+  // longer a top-level export — #2734 wave 1.
+  it("toggle expand of one row", async ({ bench }) => {
+    await bench("toggle expand of one row", async () => {
+      if (!wrapper) {
+        wrapper = mount(SqlObjectTreeNodes, {
+          props: {
+            nodes: roots,
+            connectionId: "c1",
+            selectedObject: null,
+            depth: 0,
+          },
+        });
+        await nextTick();
+      }
+      group.expanded = !group.expanded;
       await nextTick();
-    }
-    group.expanded = !group.expanded;
-    await nextTick();
+    }).run();
   });
 });
 
@@ -99,20 +103,24 @@ describe("groupings subtable — a 5000-row group (#2630)", () => {
     }
   }
 
-  bench("mount + expand the 5000-row group", async () => {
-    const w = mount(GridGroupingsView, {
-      props: { columns: ["k", "v"], rows },
-    });
-    await nextTick();
-    await w.get('[data-testid="groupings-group-header"]').trigger("click");
-    await nextTick();
-    w.unmount();
+  it("mount + expand the 5000-row group", async ({ bench }) => {
+    await bench("mount + expand the 5000-row group", async () => {
+      const w = mount(GridGroupingsView, {
+        props: { columns: ["k", "v"], rows },
+      });
+      await nextTick();
+      await w.get('[data-testid="groupings-group-header"]').trigger("click");
+      await nextTick();
+      w.unmount();
+    }).run();
   });
 
-  bench("scroll the subtable one viewport", async () => {
-    await mounted();
-    el!.scrollTop += 220;
-    el!.dispatchEvent(new Event("scroll"));
-    await nextTick();
+  it("scroll the subtable one viewport", async ({ bench }) => {
+    await bench("scroll the subtable one viewport", async () => {
+      await mounted();
+      el!.scrollTop += 220;
+      el!.dispatchEvent(new Event("scroll"));
+      await nextTick();
+    }).run();
   });
 });

@@ -18,12 +18,12 @@ vi.mock("../api/folders", () => ({
 // The node test env has no localStorage; the store's legacy migration
 // (#2131's key) reads it during hydrate.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 function row(id: string, name: string, sortOrder = 0): FolderRow {
   return { id, name, sort_order: sortOrder };
