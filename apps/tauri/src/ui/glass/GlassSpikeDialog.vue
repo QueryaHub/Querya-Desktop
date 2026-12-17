@@ -179,13 +179,13 @@ function showToast() {
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   place-items: center;
   padding: 24px;
 }
 
 .spike-surface {
-  border-radius: 14px;
+  border-radius: var(--q-radius-surface);
   min-height: 260px;
   /* Theme bridge, CSS half: the package's own palette (iOS blue, grey glass)
      is remapped onto the Querya tokens, so even the no-WebGL fallback path
@@ -217,7 +217,7 @@ function showToast() {
   align-items: center;
   gap: 12px;
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--q-radius-lg);
   background:
     radial-gradient(
       140px 70px at 18% 30%,

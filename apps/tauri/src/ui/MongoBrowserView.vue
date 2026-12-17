@@ -686,8 +686,8 @@ async function confirmDelete() {
 .main {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  gap: 8px;
+  padding: 12px 16px;
   min-height: 0;
   overflow: auto;
 }
@@ -703,12 +703,12 @@ async function confirmDelete() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 8px 12px;
 }
 
 .toolbar h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 16px;
   font-weight: 600;
   margin-right: auto;
 }
@@ -716,34 +716,34 @@ async function confirmDelete() {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  font-size: 0.75rem;
+  gap: 3px;
+  font-size: 12px;
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
 .field.inline {
   flex-direction: row;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .field.narrow input {
-  width: 4.5rem;
+  width: 72px;
 }
 
 .field select,
 .field input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 14px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control);
+  padding: 6px 8px;
 }
 
 .field.inline input[type="text"] {
-  min-width: 12rem;
+  min-width: 192px;
   font-family: var(--q-font-mono);
 }
 
@@ -752,17 +752,17 @@ async function confirmDelete() {
 .new-coll-inline {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .new-coll-inline input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 14px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control);
+  padding: 6px 8px;
 }
 
 /* Row chrome reuses the connection-tree tokens (#2063 / audit C48):
@@ -780,8 +780,8 @@ async function confirmDelete() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.45rem;
+  font-size: 14px;
+  padding: 6px 7px;
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
@@ -805,10 +805,11 @@ async function confirmDelete() {
  * dropped. */
 .run {
   font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
+  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: var(--q-radius-control);
+  /* Kit primary: filled accent, no stray outline border (#2726). */
+  border: 1px solid transparent;
   background: var(--q-primary);
   color: var(--q-primary-foreground);
   cursor: pointer;
@@ -821,17 +822,17 @@ async function confirmDelete() {
 
 .meta {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 65%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.5rem;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--q-border);
-  font-size: 0.8rem;
+  font-size: 13px;
 }
 
 .spacer {
@@ -840,13 +841,19 @@ async function confirmDelete() {
 
 .page {
   font: inherit;
-  font-size: 0.8rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: var(--q-radius-control);
+  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
   cursor: pointer;
+}
+
+.page:hover:not(:disabled) {
+  background: var(--q-glass-bg-strong);
 }
 
 .page:disabled {
@@ -856,14 +863,14 @@ async function confirmDelete() {
 
 .docs {
   margin: 0;
-  padding: 0.75rem;
-  border-radius: 8px;
+  padding: 12px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border);
   /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
    * muted token (#f4f4f5 light / #18181b dark), same 88/12 ratio. */
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -873,7 +880,7 @@ async function confirmDelete() {
 
 .muted {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 14px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -882,6 +889,6 @@ async function confirmDelete() {
   /* C60: the only error string in the app not on --q-danger — #ef4444
    * fails AA on white (tokens.css:44-56). */
   color: var(--q-danger);
-  font-size: 0.85rem;
+  font-size: 14px;
 }
 </style>

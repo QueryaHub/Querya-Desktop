@@ -149,7 +149,7 @@ const keys = computed(() => {
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   background: var(--q-surface);
 }
 

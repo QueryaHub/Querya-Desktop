@@ -95,8 +95,8 @@ function keyed(docIndex: number): boolean {
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--q-border);
-  border-radius: 8px;
-  padding: 0.4rem 0;
+  border-radius: var(--q-radius-md);
+  padding: 6px 0;
 }
 
 .tree {
@@ -108,14 +108,14 @@ function keyed(docIndex: number): boolean {
 li {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 .node {
   flex: 1;
   display: flex;
   align-items: baseline;
-  gap: 0.35rem;
+  gap: 6px;
   width: 100%;
   text-align: left;
   border: none;
@@ -123,8 +123,8 @@ li {
   color: var(--q-foreground);
   font: inherit;
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
-  padding: 0.15rem 0.5rem;
+  font-size: 12px;
+  padding: 2px 8px;
   cursor: pointer;
 }
 
@@ -137,7 +137,7 @@ li {
 }
 
 .twisty {
-  width: 0.8rem;
+  width: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -154,8 +154,8 @@ li {
 }
 
 .chip {
-  font-size: 0.62rem;
-  padding: 0 0.3rem;
+  font-size: 10px;
+  padding: 0 5px;
   border-radius: 999px;
   border: 1px solid var(--q-border);
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
@@ -167,13 +167,19 @@ li {
 
 .edit {
   font: inherit;
-  font-size: 0.72rem;
-  padding: 0.1rem 0.5rem;
-  margin-right: 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
+  font-size: 12px;
+  padding: 2px 8px;
+  margin-right: 8px;
+  border-radius: var(--q-radius-control);
+  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
   cursor: pointer;
+}
+
+.edit:hover {
+  background: var(--q-glass-bg-strong);
 }
 </style>

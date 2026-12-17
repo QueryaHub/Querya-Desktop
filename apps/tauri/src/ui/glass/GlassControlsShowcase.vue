@@ -261,13 +261,13 @@ const radioOptions = [
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   place-items: center;
   padding: 24px;
 }
 
 .showcase-surface {
-  border-radius: 14px;
+  border-radius: var(--q-radius-surface);
 }
 
 .showcase-body {
@@ -299,7 +299,7 @@ const radioOptions = [
       color-mix(in srgb, var(--q-warning) 38%, transparent),
       transparent 72%
     );
-  border-radius: 12px;
+  border-radius: var(--q-radius-lg);
   padding: 12px;
 }
 
