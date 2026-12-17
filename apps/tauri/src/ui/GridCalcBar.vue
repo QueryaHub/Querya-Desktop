@@ -115,7 +115,8 @@ async function copy(text: string) {
   border: 0;
   background: transparent;
   padding: 2px 4px;
-  border-radius: 3px;
+  /* #2726: the app's only 3px radius literal — on the --q-radius-sm step. */
+  border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 11px;
   white-space: nowrap;

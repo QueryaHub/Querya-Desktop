@@ -17,6 +17,7 @@ import {
   useShellNavStore,
 } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import QueryaButton from "./QueryaButton.vue";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
@@ -173,14 +174,16 @@ function treeState(connId: string) {
     <div v-if="expanded" class="tree" data-testid="object-tree">
       <div class="tree-header">
         <span class="tree-label">{{ treeLabel }}</span>
-        <button
-          type="button"
-          class="refresh"
+        <QueryaButton
+          variant="ghost"
+          icon
+          size="sm"
           aria-label="Refresh"
+          title="Refresh"
           @click="tree.refresh(conn.id)"
         >
           <QueryaIcon name="refresh" :size="12" />
-        </button>
+        </QueryaButton>
       </div>
       <p v-if="treeState(conn.id).loading" class="hint">Loading…</p>
       <p v-else-if="treeState(conn.id).error" class="hint err">
@@ -223,9 +226,11 @@ function treeState(connId: string) {
 }
 
 .chev {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  /* 24px hit-target floor (#2143/#2725) — the 18px box was below it;
+     the glyph keeps its size inside the larger box. */
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -325,22 +330,6 @@ function treeState(connId: string) {
   white-space: nowrap;
   font-size: 11px;
   color: var(--q-muted-foreground);
-}
-
-.refresh {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--q-radius-sm);
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-}
-
-.refresh:hover {
-  background: var(--q-accent);
-  color: var(--q-foreground);
 }
 
 /* Expanded connection: one under-connection band with the guide line

@@ -26,7 +26,10 @@
   --q-titlebar-h: 40px;
   /* Space reserved for macOS system traffic lights under Overlay titlebar. */
   --q-mac-traffic-inset: 72px;
-  --q-statusbar-h: 26px;
+  /* 28px (#2725): the kit sm control height — the bar's icon/chip buttons
+     migrated from 24px local copies to kit .q-btn--icon, and the bar grew
+     to contain them instead of clipping a 28px control into 26px. */
+  --q-statusbar-h: 28px;
   --q-split-handle: 6px;
   /* #2655: the fixed toast scale — one width for every toast/stack card
      (ConnectionErrorStack); messages wrap inside instead of the card

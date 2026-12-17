@@ -11,6 +11,7 @@ import {
   type PostgresObjectDetail,
 } from "../api/connection";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -136,9 +137,9 @@ function formatBytes(b: number): string {
         <h2>{{ title }}</h2>
         <p class="sub">{{ selectedObject?.kind }}</p>
       </div>
-      <button type="button" class="ghost" @click="nav.clearObject()">
+      <QueryaButton variant="ghost" size="sm" @click="nav.clearObject()">
         Back
-      </button>
+      </QueryaButton>
     </header>
 
     <div v-if="loading" class="state muted">Loading…</div>
@@ -288,21 +289,8 @@ function formatBytes(b: number): string {
   color: var(--q-muted-foreground);
 }
 
-.ghost {
-  appearance: none;
-  border: 1px solid var(--q-border);
-  background: transparent;
-  color: var(--q-foreground);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.ghost:hover {
-  background: var(--q-accent);
-}
+/* #2725: Back rides the kit ghost — the bordered .ghost copy (flat-outline
+   vocabulary) is gone. */
 
 .stack,
 .list {
@@ -341,7 +329,7 @@ function formatBytes(b: number): string {
 .ddl {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 35%, transparent);
   font-family: var(--q-font-mono);
   font-size: 12px;

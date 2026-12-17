@@ -26,6 +26,7 @@ import {
 import { toEchartsOption } from "../charts/toEchartsOption";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 import { useQueryaMotion } from "../motion";
+import QueryaButton from "./QueryaButton.vue";
 
 echarts.use([
   BarChart,
@@ -384,24 +385,25 @@ onBeforeUnmount(() => {
         </select>
       </label>
 
-      <!-- PNG / SVG export (#2069) — the Flutter client's export pair. -->
+      <!-- PNG / SVG export (#2069) — the Flutter client's export pair.
+           #2725: kit secondary — the flat-outline copy is gone. -->
       <div class="exports">
-        <button
-          type="button"
-          class="export"
+        <QueryaButton
+          variant="secondary"
+          size="sm"
           data-testid="chart-export-png"
           @click="exportChart('png')"
         >
           PNG
-        </button>
-        <button
-          type="button"
-          class="export"
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="sm"
           data-testid="chart-export-svg"
           @click="exportChart('svg')"
         >
           SVG
-        </button>
+        </QueryaButton>
       </div>
     </div>
 
@@ -461,7 +463,7 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   padding: 4px 10px;
   cursor: pointer;
   background: transparent;
@@ -477,22 +479,6 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 4px;
   margin-left: auto;
-}
-
-.export {
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  border: 1px solid var(--q-border);
-  border-radius: var(--q-radius-sm);
-  padding: 3px 8px;
-  background: transparent;
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.export:hover {
-  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
 }
 
 label {
