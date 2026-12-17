@@ -82,10 +82,13 @@ impl ErdSchema {
 
     /// Mark FK flags on columns that appear as relation sources.
     pub fn mark_foreign_keys(&mut self) {
-        let mut fk_cols: HashSet<(String, String)> = HashSet::new();
-        for r in &self.relations {
-            fk_cols.insert((r.from_table.clone(), r.from_column.clone()));
-        }
+        // #2724 #6: borrowed keys — the old shape cloned BOTH strings per
+        // column of every table just to probe the set.
+        let fk_cols: HashSet<(&str, &str)> = self
+            .relations
+            .iter()
+            .map(|r| (r.from_table.as_str(), r.from_column.as_str()))
+            .collect();
         for t in &mut self.tables {
             // A view never takes the badge: a relation source is always a
             // table. A catalog can pair table+view under one name — the
@@ -94,7 +97,7 @@ impl ErdSchema {
                 continue;
             }
             for c in &mut t.columns {
-                if fk_cols.contains(&(t.name.clone(), c.name.clone())) {
+                if fk_cols.contains(&(t.name.as_str(), c.name.as_str())) {
                     c.is_foreign_key = true;
                 }
             }
@@ -103,24 +106,39 @@ impl ErdSchema {
 
     /// Fill `optional` / `one_to_one` from column nullability / uniqueness / PK.
     pub fn annotate_relations(&mut self) {
-        let mut by_name: HashMap<&str, &ErdTable> = HashMap::new();
-        // Same reason as `mark_foreign_keys`: the relation sources are
-        // tables — a same-named view (#2282) must not shadow the table's
-        // columns the annotation reads.
+        // #2724 #6: one borrowed index per schema — table name → columns +
+        // PK count, built once, O(1) lookups. The old shape cloned per
+        // column check, scanned columns per relation AND re-counted PKs
+        // per relation: O(R × C) with allocations for a multi-thousand-
+        // relation catalog. Views never enter the index — a same-named view
+        // (#2282) must not shadow the table's columns the annotation reads.
+        struct TableIndex<'a> {
+            columns: HashMap<&'a str, &'a ErdColumn>,
+            pk_count: usize,
+        }
+        let mut by_name: HashMap<&str, TableIndex<'_>> = HashMap::new();
         for t in self.tables.iter().filter(|t| !t.is_view) {
-            by_name.insert(t.name.as_str(), t);
+            by_name.insert(
+                t.name.as_str(),
+                TableIndex {
+                    columns: t
+                        .columns
+                        .iter()
+                        .map(|c| (c.name.as_str(), c))
+                        .collect(),
+                    pk_count: t.columns.iter().filter(|c| c.is_primary_key).count(),
+                },
+            );
         }
         for r in &mut self.relations {
             let Some(src) = by_name.get(r.from_table.as_str()) else {
                 continue;
             };
-            let Some(col) = src.columns.iter().find(|c| c.name == r.from_column) else {
+            let Some(col) = src.columns.get(r.from_column.as_str()) else {
                 continue;
             };
             r.optional = col.is_nullable;
-            r.one_to_one = col.is_unique
-                || (col.is_primary_key
-                    && src.columns.iter().filter(|c| c.is_primary_key).count() == 1);
+            r.one_to_one = col.is_unique || (col.is_primary_key && src.pk_count == 1);
         }
     }
 
