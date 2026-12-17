@@ -105,3 +105,22 @@ if (typeof globalThis.ResizeObserver !== "function") {
     disconnect() {}
   };
 }
+// jsdom lacks element scrolling — glide's focus paths and liquid-glass's
+// scroll-restore RO hook call Element.scrollTo/scrollBy/scrollIntoView. The
+// throw matters beyond the missing call: it lands inside Vue's
+// flushPostFlushCbs (no try/finally), which strands activePostFlushCbs
+// non-null — every later setRef job (id -1) is then spliced into the
+// stranded list and lost, so a subsequent VTU mount returns vm === null.
+// The e2e harness patches the same three for its own window.
+for (const fn of ["scrollTo", "scrollBy", "scrollIntoView"] as const) {
+  if (
+    typeof globalThis.Element !== "undefined" &&
+    typeof (globalThis.Element.prototype as unknown as Record<
+      string,
+      unknown
+    >)[fn] !== "function"
+  ) {
+    (globalThis.Element.prototype as unknown as Record<string, unknown>)[fn] =
+      () => undefined;
+  }
+}

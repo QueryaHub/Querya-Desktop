@@ -144,7 +144,7 @@ describe("gridFilter store (#2084)", () => {
       addEventListener: onMessage,
       terminate: vi.fn(),
     } as unknown as Worker;
-    vi.stubGlobal("Worker", vi.fn(() => worker));
+    vi.stubGlobal("Worker", vi.fn(function () { return worker; }));
 
     filter.setText("name = name7");
     // Above the threshold: nothing synchronous, a debounced worker request.

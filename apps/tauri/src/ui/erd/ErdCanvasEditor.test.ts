@@ -42,12 +42,12 @@ if (typeof window.ResizeObserver !== "function") {
 }
 
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 // jsdom ships no DOMMatrix either — Vue Flow's updateNodeDimensions reads
 // the viewport transform through one (the zoom extraction is all the tests

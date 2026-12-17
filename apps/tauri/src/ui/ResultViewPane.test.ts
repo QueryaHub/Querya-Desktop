@@ -4,7 +4,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { mount } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { provideQueryaMotion } from "../motion";
 import { useQueryResultStore } from "../stores/queryResult";
 import ResultViewPane from "./ResultViewPane.vue";
@@ -13,12 +13,12 @@ import ResultViewPane from "./ResultViewPane.vue";
 // no matchMedia and no ResizeObserver — the ConnectionsPanel /
 // DisconnectLiveState precedents supply the stubs.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,

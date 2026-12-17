@@ -108,15 +108,15 @@ import { useShellStatusStore } from "./shellStatus";
 // The preferences store reads localStorage and touches document.documentElement
 // at setup (its immediate watch); the node test env has neither.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
-(globalThis as Record<string, unknown>).document = {
+});
+vi.stubGlobal("document", {
   documentElement: { style: { setProperty: () => {} } },
-};
+});
 
 const done = (rowCount: number, elapsedMs: number): QueryEvent => ({
   type: "done",

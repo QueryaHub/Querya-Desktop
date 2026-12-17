@@ -32,12 +32,12 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 // The preferences.test.ts / PreferencesDialog.test.ts precedent: this env
 // falls localStorage through to node — the store reads it at setup.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 // The motion provider reads the system preference at boot (the
 // PreferencesDialog.test.ts precedent — the test host stands in for App).

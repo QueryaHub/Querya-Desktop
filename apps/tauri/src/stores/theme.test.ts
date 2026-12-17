@@ -32,12 +32,12 @@ const MODE_KEY = "querya.theme";
 // The preferences.test.ts / PreferencesDialog.test.ts precedent: this env
 // falls localStorage through to node — the store reads it at setup.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 function fixtureRaw(name: string): string {
   return readFileSync(`${process.cwd()}/fixtures/themes/${name}`, "utf8");
