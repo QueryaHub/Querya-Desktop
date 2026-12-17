@@ -22,12 +22,18 @@ import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
 
-const props = defineProps<{
-  conn: LiveConnection;
-  /** #2075: this row is the drag source — the panel dims it while the
-   * pointer carries it (Flutter childWhenDragging opacity 0.4). */
-  dragging?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    conn: LiveConnection;
+    /** #2075: this row is the drag source — the panel dims it while the
+     * pointer carries it (Flutter childWhenDragging opacity 0.4). */
+    dragging?: boolean;
+    /** #2729: the row's depth in the panel's role=tree — 1 at the SERVERS
+     * root, 2 inside a folder (the tree semantics walk the level). */
+    treeLevel?: number;
+  }>(),
+  { dragging: false, treeLevel: 1 },
+);
 
 const emit = defineEmits<{
   /** The panel owns the context menu; it supplies the target itself. */
@@ -130,6 +136,10 @@ function treeState(connId: string) {
   <li
     class="conn"
     :class="{ active, expanded: expanded, 'drag-src': dragging }"
+    role="treeitem"
+    :aria-level="treeLevel"
+    :aria-expanded="expanded"
+    :aria-selected="active || undefined"
     data-testid="connection-row"
   >
     <div

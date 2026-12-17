@@ -1078,6 +1078,9 @@ onUnmounted(() => {
 <template>
   <!-- Dialogs sit outside `.app-frame` so UI zoom cannot kill scrim blur. -->
   <div class="shell" data-testid="main-screen">
+    <!-- #2729: skip link — the first focusable element; keyboard users
+         skip the title bar / menubar / connections panel to <main>. -->
+    <a class="skip-link sr-only" href="#workspace-main">Skip to content</a>
     <div class="app-frame">
       <TitleBar
         @open-sqlite="onOpenSqlite"
@@ -1102,7 +1105,7 @@ onUnmounted(() => {
           @new-connection-from-url="onNewConnectionFromUrl"
           @new-folder="onNewFolder"
         />
-        <main class="workspace">
+        <main id="workspace-main" class="workspace" tabindex="-1">
           <div class="workspace-body">
             <WorkspaceEmptyHero
               v-if="showEmpty"
@@ -1319,6 +1322,33 @@ onUnmounted(() => {
 .shell {
   height: 100%;
   min-height: 100%;
+}
+
+/* #2729: the skip link's focused state — sr-only until :focus-visible,
+   then a floating chip above the title bar (outside the zoomed frame,
+   so fixed positioning is viewport-truth). */
+.skip-link:focus-visible {
+  position: fixed;
+  top: var(--q-space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  height: auto;
+  margin: 0;
+  clip: auto;
+  clip-path: none;
+  overflow: visible;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-control);
+  background: var(--q-card);
+  color: var(--q-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  z-index: var(--q-z-drop);
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
 }
 
 .app-frame {

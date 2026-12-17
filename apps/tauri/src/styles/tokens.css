@@ -94,7 +94,14 @@
      (#1553 order: querya_typography.dart:19-58 — the CJK families must
      come after the generic so CJK text skips the engine's per-paragraph
      font search). */
-  --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  /* The CJK tail mirrors the mono stack below (#2729): Geist is Latin-
+     only, so the explicit CJK families ride AFTER the generics — CJK text
+     skips the engine's per-paragraph font search instead of inheriting
+     system-ui's weight/optical mismatch. */
+  --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui,
+    sans-serif, "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
+    "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei",
+    "WenQuanYi Micro Hei";
   --q-font-mono: "Cascadia Code", Consolas, Menlo, "SF Mono", Monaco,
     "Fira Code", "Ubuntu Mono", "DejaVu Sans Mono", "Courier New", monospace,
     "Noto Sans Mono CJK SC", "Noto Sans Mono CJK JP", "Noto Sans Mono CJK KR",
