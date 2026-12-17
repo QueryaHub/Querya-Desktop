@@ -18,6 +18,7 @@ import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useRedisDbStore } from "../stores/redisDb";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 import RedisCliConsole from "./RedisCliConsole.vue";
 import { useObjectTreeStore } from "../stores/objectTree";
 
@@ -490,10 +491,11 @@ watch(showCli, (open) => {
         </template>
       </span>
       <span class="crumb-spacer" />
-      <button
-        type="button"
-        class="crumb-toggle"
-        :class="{ active: showCli }"
+      <QueryaButton
+        variant="ghost"
+        icon
+        size="sm"
+        :active="showCli"
         :aria-pressed="showCli"
         aria-label="Redis CLI Console"
         title="Redis CLI Console"
@@ -501,7 +503,7 @@ watch(showCli, (open) => {
         @click="showCli = !showCli"
       >
         <QueryaIcon name="terminal" :size="16" />
-      </button>
+      </QueryaButton>
     </nav>
 
     <!-- The CLI body swap (Flutter QueryaSwitchingBody index 2). The
@@ -533,38 +535,39 @@ watch(showCli, (open) => {
         aria-label="MATCH pattern"
         @keydown.enter="rescan"
       />
-      <button
-        type="button"
-        class="btn"
+      <QueryaButton
+        variant="secondary"
+        size="sm"
         data-testid="redis-scan"
         :disabled="treeLoading"
+        :loading="treeLoading"
         @click="rescan"
       >
-        {{ treeLoading ? "…" : "Scan" }}
-      </button>
+        Scan
+      </QueryaButton>
       <span class="view-mode" role="group" aria-label="Key view mode">
-        <button
-          type="button"
-          class="btn mode"
-          :class="{ active: viewMode === 'flat' }"
+        <QueryaButton
+          variant="secondary"
+          size="sm"
+          :active="viewMode === 'flat'"
           :aria-pressed="viewMode === 'flat'"
           data-testid="redis-mode-flat"
           @click="viewMode = 'flat'"
         >
           <QueryaIcon name="viewList" :size="12" />
           Flat
-        </button>
-        <button
-          type="button"
-          class="btn mode"
-          :class="{ active: viewMode === 'tree' }"
+        </QueryaButton>
+        <QueryaButton
+          variant="secondary"
+          size="sm"
+          :active="viewMode === 'tree'"
           :aria-pressed="viewMode === 'tree'"
           data-testid="redis-mode-tree"
           @click="viewMode = 'tree'"
         >
           <QueryaIcon name="accountTree" :size="12" />
           Tree
-        </button>
+        </QueryaButton>
       </span>
     </div>
     <div
@@ -611,22 +614,22 @@ watch(showCli, (open) => {
                   @keydown.enter="applyTtl"
                   @keydown.esc="ttlEditing = false"
                 />
-                <button
-                  type="button"
-                  class="btn primary"
+                <QueryaButton
+                  variant="primary"
+                  size="sm"
                   data-testid="redis-ttl-apply"
                   @click="applyTtl"
                 >
                   Apply
-                </button>
-                <button
-                  type="button"
-                  class="btn"
+                </QueryaButton>
+                <QueryaButton
+                  variant="secondary"
+                  size="sm"
                   data-testid="redis-ttl-cancel"
                   @click="ttlEditing = false"
                 >
                   Cancel
-                </button>
+                </QueryaButton>
               </template>
               <template v-else>
                 <span class="ttl">TTL · {{ ttlLabel(view.ttl) }}</span>
@@ -644,25 +647,27 @@ watch(showCli, (open) => {
             </div>
           </div>
           <div class="hdr-actions">
-            <button
+            <QueryaButton
               v-if="view"
-              type="button"
-              class="btn danger"
+              variant="secondary"
+              size="sm"
+              tone="destructive"
               data-testid="redis-delete-key"
               @click="deleteSelectedKey"
             >
               Delete
-            </button>
-            <button
+            </QueryaButton>
+            <QueryaButton
               v-if="view?.keyType === 'string'"
-              type="button"
-              class="btn primary"
+              variant="primary"
+              size="sm"
               data-testid="redis-save"
               :disabled="!canSave"
+              :loading="saving"
               @click="saveValue"
             >
-              {{ saving ? "Saving…" : "Save" }}
-            </button>
+              Save
+            </QueryaButton>
           </div>
         </header>
 
@@ -721,15 +726,15 @@ watch(showCli, (open) => {
               aria-label="Hash value"
               @keydown.enter="hashSet"
             />
-            <button
-              type="button"
-              class="btn primary"
+            <QueryaButton
+              variant="primary"
+              size="sm"
               data-testid="redis-hash-set"
               :disabled="!hashField.trim()"
               @click="hashSet"
             >
               HSET
-            </button>
+            </QueryaButton>
           </div>
           <div class="table-wrap">
             <table>
@@ -797,15 +802,15 @@ watch(showCli, (open) => {
               aria-label="New member"
               @keydown.enter="setAdd"
             />
-            <button
-              type="button"
-              class="btn primary"
+            <QueryaButton
+              variant="primary"
+              size="sm"
               data-testid="redis-set-add"
               :disabled="!setMember.trim()"
               @click="setAdd"
             >
               SADD
-            </button>
+            </QueryaButton>
           </div>
           <ul class="members">
             <li v-for="m in view.members" :key="m" class="member-row">
@@ -853,15 +858,15 @@ watch(showCli, (open) => {
               aria-label="Zset score"
               @keydown.enter="zsetAdd"
             />
-            <button
-              type="button"
-              class="btn primary"
+            <QueryaButton
+              variant="primary"
+              size="sm"
               data-testid="redis-zset-add"
               :disabled="!zsetMember.trim() || zsetScore.trim() === ''"
               @click="zsetAdd"
             >
               ZADD
-            </button>
+            </QueryaButton>
           </div>
           <div class="table-wrap">
             <table>
@@ -1002,7 +1007,7 @@ watch(showCli, (open) => {
   color: var(--q-primary);
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -1016,26 +1021,8 @@ watch(showCli, (open) => {
   flex: 1;
 }
 
-.crumb-toggle {
-  appearance: none;
-  border: 0;
-  padding: 6px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.crumb-toggle:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-}
-
-.crumb-toggle.active {
-  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
-  color: var(--q-primary);
-}
+/* #2725: the CLI toggle rides the kit ghost icon button — the local
+   .crumb-toggle copy (and its primary@15 active tint) is gone. */
 
 .keys-toolbar {
   display: flex;
@@ -1046,31 +1033,13 @@ watch(showCli, (open) => {
   align-items: center;
 }
 
-/* The Flat/Tree segmented control (#2089) — two quiet buttons; the
- * active one carries the primary fill (Flutter SegmentedButton's
+/* The Flat/Tree segmented control (#2089) — kit secondary buttons; the
+ * active one carries the kit active tint (Flutter SegmentedButton's
  * selected segment). */
 .view-mode {
   display: inline-flex;
   gap: 2px;
   margin-left: auto;
-}
-
-.btn.mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  opacity: 0.65;
-}
-
-.btn.mode:hover {
-  opacity: 0.9;
-}
-
-.btn.mode.active {
-  opacity: 1;
-  font-weight: 600;
-  background: color-mix(in srgb, var(--q-primary) 18%, transparent);
 }
 
 /* Tree-only controls row: the delimiter field + expand/collapse-all. */
@@ -1094,29 +1063,10 @@ watch(showCli, (open) => {
   font-family: var(--q-font-mono);
   text-align: center;
   padding: 3px 4px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
-}
-
-/* Tree row chrome — the chevron rotates on expand (Flutter
- * AnimatedRotation parity); rows stay uniform-height so the G11
- * windowing math holds. */
-.chev {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--q-muted-foreground);
-  transition: transform 0.12s ease;
-}
-
-.chev.open {
-  transform: rotate(90deg);
-}
-
-.folder-ico {
-  flex-shrink: 0;
-  color: var(--q-primary);
 }
 
 .pattern {
@@ -1125,37 +1075,15 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 12px;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
 
-.btn {
-  font: inherit;
-  font-size: 12px;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
-  cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-  color: var(--q-foreground);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/* Audit C41 (docs/ui-audit-2026-12-08.md): #0c0c0c on --q-accent measured
- * ≈1.30:1 in dark and the #22d3ee fallback was dead (--q-accent always
- * resolves). Flutter filled buttons use the primary pair
- * --q-primary / --q-primary-foreground (tokens.css:124-125 / :154-155). */
-.btn.primary {
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  font-weight: 600;
-}
+/* #2725: the local .btn copy (borderless chip, radius 4, opacity-0.45
+ * disabled) is gone — every action button above rides the kit; the
+ * C41 primary-pair audit note lives on in button.css's kit recipe. */
 
 .value-pane {
   display: flex;
@@ -1192,7 +1120,7 @@ watch(showCli, (open) => {
   font-weight: 700;
   text-transform: uppercase;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   /* C60: dead #22d3ee fallback dropped (--q-accent always resolves). The
    * palette.type1-5 tint belongs to the deferred key-row chrome port. */
   background: color-mix(in srgb, var(--q-accent) 22%, transparent);
@@ -1230,7 +1158,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1245,7 +1173,12 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
+  /* 24px hit-target floor (#2143/#2725) — the ~17px inline box was
+     below it; the label keeps its size inside the larger box. */
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .ttl-edit:hover {
@@ -1268,7 +1201,7 @@ watch(showCli, (open) => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control)
   border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1371,7 +1304,7 @@ th {
   gap: 8px;
   margin-bottom: 8px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control)
   background: color-mix(in srgb, var(--q-danger) 12%, transparent);
 }
 
@@ -1409,19 +1342,10 @@ th {
 }
 
 /* ─── #2088 write chrome ────────────────────────────────────────────────
-   The destructive delete button, the hash/set/zset add bars and the row
-   ✕ buttons. The ✕ recipe follows the .err-close precedent (real button,
-   aria-label, inherits the pane's type); the danger tint is the banner's
-   danger@12 mix. */
-.btn.danger {
-  background: color-mix(in srgb, var(--q-danger) 14%, transparent);
-  color: var(--q-danger);
-  font-weight: 600;
-}
-
-.btn.danger:hover {
-  background: color-mix(in srgb, var(--q-danger) 22%, transparent);
-}
+   The hash/set/zset add bars and the row ✕ buttons. The ✕ recipe follows
+   the .err-close precedent (real button, aria-label, inherits the pane's
+   type); the danger tint is the banner's danger@12 mix. The destructive
+   Delete button rides the kit secondary tone-destructive (#2725). */
 
 /* The type editors (hash/set/zset): add bar over a scrolling list —
    the bar stays pinned while the table/members scroll. */
@@ -1448,7 +1372,7 @@ th {
   font-size: 12px;
   font-family: var(--q-font-mono);
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1469,7 +1393,7 @@ th {
   font-size: 13px;
   line-height: 1;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm)
   flex-shrink: 0;
 }
 
