@@ -67,7 +67,8 @@ fn map_node(node: &Value, parent_id: Option<&str>) -> Option<SqlObjectNode> {
         name,
         node_kind(type_str),
         None,
-        parent_id.map(str::to_owned),
+        // #2706: the parent id is shared per expansion (Arc).
+        parent_id.map(Arc::from),
     ))
 }
 
@@ -107,7 +108,8 @@ impl ObjectTreeProvider for DriverObjectTree {
     fn list_children(&self, parent_id: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
         let drivers = Arc::clone(&self.drivers);
         let connection_id = self.connection_id.clone();
-        let parent = parent_id.map(str::to_owned);
+        // #2706: the parent id is shared per expansion (Arc).
+        let parent = parent_id.map(Arc::from);
         // The error mapping stays OUTSIDE the future: `wire_error` names the
         // pinned driver id, and the future itself must be Send + 'static.
         let nodes = runtime::block_on_handed_off(async move {

@@ -8,10 +8,9 @@
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::introspect::TableSchema;
-use super::object_tree::{
-    enc_segment, ObjectTreeProvider, SqlObjectKind, SqlObjectNode,
-};
+use super::object_tree::{enc_segment, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
 use super::redis::{RedisDbKeyspace, RedisSession};
+use std::sync::Arc;
 
 const DRIVER: DriverKind = DriverKind::Redis;
 
@@ -28,9 +27,7 @@ fn db_index(parent_id: &str) -> ConnectionResult<u16> {
         .next()
         .and_then(|segment| segment.parse::<u16>().ok())
         .ok_or_else(|| {
-            ConnectionError::invalid_config(format!(
-                "redis db id has no db index: {parent_id}"
-            ))
+            ConnectionError::invalid_config(format!("redis db id has no db index: {parent_id}"))
         })
 }
 
@@ -80,12 +77,18 @@ impl RedisObjectTree {
     /// same way the old center list did.
     fn list_keys(&self, parent_id: &str) -> ConnectionResult<Vec<SqlObjectNode>> {
         let db = db_index(parent_id)?;
-        let mut keys: Vec<String> = Vec::new();
+        // #2706: HashSet membership + Vec order — the `keys.contains`
+        // inside the SCAN loop was O(n²) String compares up to SCAN_CAP.
+        let mut keys: Vec<String> = Vec::with_capacity(SCAN_PAGE);
+        let mut seen: std::collections::HashSet<String> =
+            std::collections::HashSet::with_capacity(SCAN_PAGE);
         let mut cursor = 0u64;
         loop {
-            let page = self.session.scan(Some(db), cursor, Some("*"), Some(SCAN_PAGE))?;
+            let page = self
+                .session
+                .scan(Some(db), cursor, Some("*"), Some(SCAN_PAGE))?;
             for key in page.keys {
-                if !keys.contains(&key) {
+                if seen.insert(key.clone()) {
                     keys.push(key);
                 }
             }
@@ -96,6 +99,10 @@ impl RedisObjectTree {
         }
         keys.truncate(SCAN_CAP);
         let metas = self.session.types_and_ttls(Some(db), &keys)?;
+        // #2706: the parent/db strings are shared per expansion (Arc),
+        // cloned per node instead of re-allocated.
+        let parent_arc: Arc<str> = Arc::from(parent_id);
+        let db_arc: Arc<str> = Arc::from(db.to_string());
         let nodes: Vec<SqlObjectNode> = metas
             .iter()
             .map(|meta| {
@@ -104,9 +111,9 @@ impl RedisObjectTree {
                     meta.key.clone(),
                     SqlObjectKind::Key,
                     None,
-                    Some(parent_id.to_owned()),
+                    Some(Arc::clone(&parent_arc)),
                 )
-                .with_database(Some(db.to_string()))
+                .with_database(Some(Arc::clone(&db_arc)))
                 .with_badge(Some(meta.key_type.clone()))
             })
             .collect();
@@ -146,10 +153,7 @@ mod tests {
         // #2624 (Жучка): "пустые не показываем" — the zero-count dbs drop
         // and the active ones keep the server's order.
         let active = active_keyspaces(&[ks(0, 18), ks(1, 0), ks(7, 2), ks(15, 0)]);
-        assert_eq!(
-            active.iter().map(|k| k.db).collect::<Vec<_>>(),
-            vec![0, 7],
-        );
+        assert_eq!(active.iter().map(|k| k.db).collect::<Vec<_>>(), vec![0, 7],);
         assert!(active_keyspaces(&[ks(0, 0), ks(1, 0)]).is_empty());
     }
 }

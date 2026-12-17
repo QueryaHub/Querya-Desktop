@@ -14,6 +14,7 @@ use super::postgres::PostgresSession;
 use super::runtime;
 use sqlx::Row;
 use std::fmt::Display;
+use std::sync::Arc;
 
 fn pg_err(e: impl Display) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, e.to_string())
@@ -32,7 +33,9 @@ pub fn sqlite_counts(conn: &rusqlite::Connection) -> ConnectionResult<Vec<Relati
          ORDER BY type ASC, name ASC",
     )?;
     let listed = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
         .collect::<Result<Vec<_>, rusqlite::Error>>()?;
     let mut out = Vec::with_capacity(listed.len());
     for (name, kind) in listed {
@@ -100,6 +103,10 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
         }) else {
             continue;
         };
+        // #2706: reserve for this database's rows, and share ONE db
+        // string across them (Arc clone per row, not database.clone()).
+        out.reserve(rows.len());
+        let db_arc: Arc<str> = Arc::from(database.as_str());
         for row in rows {
             let schema: String = row.get(0);
             let name: String = row.get(1);
@@ -115,7 +122,7 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
             };
             // reltuples is -1 until the planner analyzes the relation.
             out.push(RelationRowCount {
-                database: Some(database.clone()),
+                database: Some(Arc::clone(&db_arc)),
                 schema,
                 name,
                 kind,
@@ -216,11 +223,7 @@ mod tests {
     #[test]
     fn reltuples_negative_maps_to_none() {
         let reltuples: i64 = -1;
-        let row_count = if reltuples < 0 {
-            None
-        } else {
-            Some(reltuples)
-        };
+        let row_count = if reltuples < 0 { None } else { Some(reltuples) };
         assert_eq!(row_count, None);
     }
 }

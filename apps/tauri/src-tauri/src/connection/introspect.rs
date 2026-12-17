@@ -1,5 +1,7 @@
 //! Schema introspection DTOs shared across drivers (SQLite first).
 
+use std::sync::Arc;
+
 use super::object_tree::SqlObjectKind;
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +48,10 @@ pub struct RelationRowCount {
     /// The PG database a db-scoped tree's relation lives in; `None` for
     /// the flat sqlite/mysql trees (mysql's `schema` already IS the
     /// database).
+    /// #2706: `Arc<str>` — the PG database is shared per database across
+    /// every relation row (serde wire-identical).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub database: Option<String>,
+    pub database: Option<Arc<str>>,
     pub schema: String,
     pub name: String,
     pub kind: SqlObjectKind,
