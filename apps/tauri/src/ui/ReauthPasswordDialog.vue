@@ -119,7 +119,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 

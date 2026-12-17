@@ -287,7 +287,7 @@ onUnmounted(() => {
   border-top: 0;
   user-select: none;
   transition-property: background-color, border-color, backdrop-filter;
-  z-index: 20;
+  z-index: var(--q-z-bar);
 }
 
 .region {

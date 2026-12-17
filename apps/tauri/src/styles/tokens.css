@@ -69,6 +69,22 @@
      (querya_button.dart draws a 2px ring on the ring color, inset). */
   --q-focus-ring: 2px solid var(--q-ring);
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
+  /* Z-index ladder (#2726) — the app's ONE stacking scale: families,
+     not ad-hoc values. bar (title/status bars, the narrow-window sidebar
+     overlay) < drop (anchored dropdown panels) < menu (context menus) <
+     dialog (modal dialogs, palettes — same-z ties inside the family ride
+     DOM order, which is mount order and stable) < toast (error stack,
+     toast host, in-dialog toasts — a toast ALWAYS outranks the dialog
+     under it, the #2655 err-stack-vs-PreferencesDialog precedence made
+     explicit) < overlay (tooltip, startup recovery, welcome tour).
+     Component-local stacking (split handle 3, ERD canvas overlays 5,
+     tab pill 1) stays literal — it never crosses a family. */
+  --q-z-bar: 20;
+  --q-z-drop: 50;
+  --q-z-menu: 1000;
+  --q-z-dialog: 2000;
+  --q-z-toast: 2100;
+  --q-z-overlay: 3000;
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
      first, per-OS fallbacks, the generic `monospace`, THEN the CJK tail

@@ -419,7 +419,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -544,7 +544,7 @@ h2 {
 }
 
 .confirm {
-  z-index: 2101;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -576,7 +576,7 @@ h2 {
   left: 50%;
   bottom: 28px;
   transform: translateX(-50%);
-  z-index: 2102;
+  z-index: var(--q-z-toast);
   padding: 8px 14px;
   border-radius: var(--q-radius-sm, 6px);
   border: 1px solid var(--q-border);

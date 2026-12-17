@@ -1277,7 +1277,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   pointer-events: none;
 }
 
@@ -1359,7 +1359,7 @@ onUnmounted(() => {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    z-index: 30;
+    z-index: var(--q-z-bar);
   }
 }
 
