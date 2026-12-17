@@ -127,7 +127,7 @@ describe("worker offload (#2084)", () => {
       addEventListener: onMessage,
       terminate: vi.fn(),
     } as unknown as Worker;
-    const Ctor = vi.fn(() => worker);
+    const Ctor = vi.fn(function () { return worker; });
     vi.stubGlobal("Worker", Ctor);
     resetFilterWorker();
 
@@ -152,7 +152,7 @@ describe("worker offload (#2084)", () => {
       addEventListener: vi.fn(),
       terminate: vi.fn(),
     } as unknown as Worker;
-    vi.stubGlobal("Worker", vi.fn(() => worker));
+    vi.stubGlobal("Worker", vi.fn(function () { return worker; }));
     resetFilterWorker();
     expect(await filterRowIndicesAdaptive("  ", ["c"], rows)).toEqual([0, 1]);
     expect(post).not.toHaveBeenCalled();

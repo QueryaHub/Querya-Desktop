@@ -50,12 +50,12 @@ vi.mock("../api/mcp", () => ({
 // the stored theme + the preferences store at mount (#2131 precedent —
 // same stubs as preferences.test.ts).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 // NOTE: no document stub here — the mount needs jsdom's real document
 // (createElement); only localStorage falls through to node in this env.
 

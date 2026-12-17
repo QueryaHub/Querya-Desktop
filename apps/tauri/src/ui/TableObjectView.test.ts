@@ -38,12 +38,12 @@ vi.mock("./erd/ErdView.vue", () => ({
 }));
 
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 /** The clickhouse tree's table object — the connection is NOT in the
  * connections store (extension drivers are not materialized yet), the
