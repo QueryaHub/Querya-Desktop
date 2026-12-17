@@ -98,17 +98,44 @@ fn gate_url(url: &str, what: &str) -> Result<(), String> {
     }
 }
 
-/// The final-URL re-check (#2730, defense in depth under the redirect
-/// policy): the bytes must have landed inside the trust policy — a plain
-/// `Client::new()` caller (the live tests build their own) gets the same
-/// gate the per-hop client gives.
+/// The final-URL + resolved-address re-check (#2730, defense in depth
+/// under the redirect policy): the bytes must have landed inside the
+/// trust policy — a plain `Client::new()` caller (the live tests build
+/// their own) gets the same gate the per-hop client gives.
 fn gate_response(response: &reqwest::Response, what: &str) -> Result<(), String> {
+    let allow_local = cfg!(debug_assertions);
     let url = response.url();
-    if policy_allows(url, cfg!(debug_assertions)) {
-        Ok(())
-    } else {
-        Err(format!("{what}: redirect left the trust policy ({url})"))
+    if !policy_allows(url, allow_local) {
+        return Err(format!("{what}: redirect left the trust policy ({url})"));
     }
+    gate_addr(response, what, allow_local)
+}
+
+/// The validator-resolver differential (remote.rs parity, #2730 review
+/// round): the policy trusts the host BY NAME — the private-range checks
+/// fire only for literal IPs — so a hostname that RESOLVES to a private
+/// address would pass the URL gate. The final connection's address
+/// closes the gap where the bytes actually came from; release builds
+/// only (the debug relaxation is the kDebugMode parity). `no_proxy` on
+/// `policy_client` keeps `remote_addr` the ORIGIN's address — under a
+/// proxy it would be the proxy's hop.
+fn gate_addr(
+    response: &reqwest::Response,
+    what: &str,
+    allow_local: bool,
+) -> Result<(), String> {
+    if allow_local {
+        return Ok(());
+    }
+    if let Some(addr) = response.remote_addr() {
+        if !crate::themes::remote::ip_policy(&addr.ip(), false) {
+            return Err(format!(
+                "{what}: only public HTTPS URLs are allowed ({} resolved to {addr})",
+                response.url().host_str().unwrap_or("?")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The trust-policy client (#2730): the redirect policy re-checks EVERY
@@ -119,6 +146,12 @@ fn gate_response(response: &reqwest::Response, what: &str) -> Result<(), String>
 pub fn policy_client() -> reqwest::Client {
     let allow_local = cfg!(debug_assertions);
     reqwest::Client::builder()
+        // no_proxy (remote.rs parity): the gate_addr check below reads
+        // `remote_addr` — under a proxy that is the PROXY's hop, not the
+        // origin the bytes came from. The index and the archives are
+        // public GitHub Pages / release assets; proxying adds nothing
+        // the resolved-address check could verify.
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             // Cloned out of the attempt: the error path moves it.
             let url = attempt.url().clone();
@@ -574,5 +607,44 @@ mod tests {
             .await
             .expect_err("the http index must not ride");
         assert!(err.contains("only public HTTPS"), "{err}");
+    }
+
+    /// #2730 review round: the validator-resolver differential — a final
+    /// connection from a LOCAL address is caught by the address check in
+    /// the release shape; the debug relaxation lets it through. The URL
+    /// gate stays https-only even in debug, so the local ride exercises
+    /// `gate_addr` alone — the listener stands in for a hostname that
+    /// RESOLVES private.
+    #[tokio::test]
+    async fn the_resolved_address_check_closes_the_hostname_gap() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+
+        // no_proxy: the check reads the ORIGIN's address, never a proxy's.
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client
+            .get(format!("http://127.0.0.1:{port}/index.json"))
+            .send()
+            .await
+            .expect("the local ride answers");
+        // The release shape: the loopback address is a local shape — caught.
+        let err = gate_addr(&response, "registry index", false)
+            .expect_err("release rejects the loopback origin");
+        assert!(err.contains("resolved to"), "{err}");
+        // The debug shape: the kDebugMode relaxation lets it through.
+        assert!(gate_addr(&response, "registry index", true).is_ok());
+
+        server.abort();
     }
 }
