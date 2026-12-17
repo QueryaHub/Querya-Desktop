@@ -65,6 +65,14 @@ describe("buildKeyTree (#2089)", () => {
     expect(tree.rootLeaves.map((l) => l.name)).toEqual(["aardvark", "Banana"]);
   });
 
+  it("tie-breaks collator-equal names by code unit, not scan order", () => {
+    // Base sensitivity ranks "cafe" === "café"; without the code-unit
+    // fallback the output would ride the engine's scan order (input
+    // lists café FIRST here).
+    const tree = buildKeyTree([meta("café:1"), meta("cafe:1")], ":");
+    expect(tree.rootFolders.map((f) => f.name)).toEqual(["cafe", "café"]);
+  });
+
   it("an empty delimiter places every key at the root", () => {
     const tree = buildKeyTree([meta("b:1"), meta("a:1")], "");
     expect(tree.rootFolders).toEqual([]);
