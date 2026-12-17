@@ -49,15 +49,16 @@ export type SqlObjectNode = {
   parent_id?: string | null;
   expandable: boolean;
   /** #2624 — driver metadata as a trailing badge (redis key type, mongo
-   * doc count, redis db key count); absent = no badge. */
-  badge?: string | null;
+   * doc count, redis db key count); absent = no badge (#2709: Rust
+   * skip_serializing_if → never null on the wire). */
+  badge?: string;
   /**
    * #2109 review — the PG database the node's query ran against, set on
    * schema-level and deeper nodes (Rust mirror: SqlObjectNode.database).
    * Absent for mysql (its schema already carries the name), sqlite and
-   * Database-root nodes.
+   * Database-root nodes (#2709: Rust skip_serializing_if → absent, not null).
    */
-  database?: string | null;
+  database?: string;
 };
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */
