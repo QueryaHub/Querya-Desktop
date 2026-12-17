@@ -12,6 +12,25 @@ As of the current design:
 
 On upgrade from older databases, existing plaintext secrets in SQLite are **migrated** into the secure store and the SQLite columns are cleared (schema version 5).
 
+## Password entry surfaces & the 10-minute lock (#2732)
+
+Field report (2026-12-16): «не могу ввести пароль, лок на 10 минут». Established for #2732 by reproducing every password prompt in the app:
+
+- **Entry surfaces.** New Connection dialog — the per-driver Password field and the extension-driver step (`NewConnectionDialog.vue`); SSH bastion section — SSH password, private-key passphrase and jump-host passwords (`SshTunnelSection.vue`); the re-auth prompt — `ReauthPasswordDialog.vue` (#2133), which opens when a *saved* secret is rejected.
+- **Re-auth semantics.** The prompt opens only on auth-class failures (`isAuthError` markers: "password authentication failed", "access denied for user", SQLSTATE 28p01/28000, …). The fresh secret lands in the in-memory session cache and the connect retries; a second rejection rolls the cache back and re-opens the prompt. A NON-auth failure — e.g. `Connection refused` while the docker daemon is down — does not prompt: the saved secret was not proven wrong, so the error card / toast path owns it.
+- **Keyring interaction.** The OS keyring owns the driver and bastion secrets; plaintext `querya.db` keeps only the connection-string userinfo (#2418, accepted). A keyring that cannot be read is reported as a keyring problem, not as a wrong password (Flutter #1303: "Unlock the keyring or start the secret service"; Tauri surfaces `keyring read: …` as an io error).
+- **「Лок на 10 минут».** No 10-minute lock or timer exists anywhere in the app code (verified across both trees). The real timers a user can perceive as a lock:
+
+| Timer | Value | Where |
+|-------|-------|-------|
+| SQL statement timeout | 30 s default; settings dropdown tops out at **10 min** | `connection/mod.rs` / statement-timeout setting |
+| Extension registry cache TTL | **10 min** (last-good copy on a failed refresh) | Flutter `static_registry_repository.dart` |
+| SSH tunnel inactivity timeout | 5 min (+ 60 s keepalive) | `ssh_tunnel.rs` (#2678) |
+| Safe-mode writable unlock | 5 min | Flutter `safe_mode.dart` |
+| SQLite busy_timeout | 5 s | `profiles/store.rs` |
+
+So the reported 10-minute lock is a statement timeout set to its maximum, the extension-registry cache, or environmental (locked keyring, docker down) — not a hidden backoff. Password entry itself was verified working on every surface (repro steps and shots in the #2732 PR).
+
 ## Threat model (practical)
 
 - Anyone with **full access to your user session** can usually read app data and may extract secrets depending on OS protections.
