@@ -198,6 +198,12 @@ describe("parseMql — relaxed JS object literals", () => {
     expect(single.filter).toEqual({
       $regularExpression: { pattern: "^querya", options: "" },
     });
+    // An EMPTY body must not crash the non-null consumer: the splitter
+    // returns [] for "" and the pattern falls back to "".
+    const empty = parseMql(`db.users.find(RegExp())`);
+    expect(empty.filter).toEqual({
+      $regularExpression: { pattern: "", options: "" },
+    });
   });
 });
 
