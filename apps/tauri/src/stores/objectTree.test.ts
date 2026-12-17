@@ -2,6 +2,7 @@
 //! become the SAME tree shape the SQL trees render (folders over leaves,
 //! driver metadata as badges), and the redis toolbar's pattern / mode /
 //! delimiter edits re-shape the cached rows instead of rescanning.
+import { effect, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlObjectNode } from "../api/connection";
@@ -364,6 +365,29 @@ describe("lazy step-by-step expansion (#2650)", () => {
     const db = tree.peek("c1")!.roots[0]!;
     expect(db.expanded).toBe(true);
     expect(db.children.s).toBe("loaded");
+  });
+
+  /* #2709 — the id index (#2723) holds the RAW nodes toUi built; a
+     mutation on them bypasses the proxy trigger, so the tree DOM stayed
+     stale after a chevron click until an unrelated bump re-rendered it.
+     nodeById must hand out the reactive proxy (Vue caches proxies per
+     target — same object the templates read). */
+  it("toggleExpand re-triggers proxy readers (#2709)", async () => {
+    mockSqlTree();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    let runs = 0;
+    effect(() => {
+      void db.expanded;
+      runs++;
+    });
+    await nextTick();
+    const first = runs;
+    await tree.toggleExpand("c1", "db:shop");
+    await nextTick();
+    expect(runs).toBeGreaterThan(first);
+    expect(db.expanded).toBe(true);
   });
 });
 
