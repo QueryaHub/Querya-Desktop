@@ -8,6 +8,7 @@ use super::object_tree::{
     SqlObjectKind, SqlObjectNode,
 };
 use super::sqlite::SqliteSession;
+use std::sync::Arc;
 
 const DRIVER: DriverKind = DriverKind::Sqlite;
 
@@ -59,11 +60,14 @@ impl SqliteObjectTree {
             .list_schemas()?
             .into_iter()
             .map(|name| {
+                // #2706: the schema string is shared per node row (Arc),
+                // the id/name copies stay per node.
+                let schema_arc: Arc<str> = Arc::from(name.as_str());
                 SqlObjectNode::new(
-                    schema_id(DRIVER, None, &name),
-                    name.clone(),
+                    schema_id(DRIVER, None, &schema_arc),
+                    name,
                     SqlObjectKind::Schema,
-                    Some(name),
+                    Some(schema_arc),
                     None,
                 )
             })
@@ -79,6 +83,9 @@ impl SqliteObjectTree {
         if schema != "main" {
             return Ok(vec![]);
         }
+        // #2706: the parent id is shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let parent_arc: Arc<str> = Arc::from(parent_id);
         Ok(self
             .session
             .list_tables()?
@@ -93,8 +100,8 @@ impl SqliteObjectTree {
                     relation_id(DRIVER, None, kind, &schema_name, &o.name),
                     o.name,
                     kind,
-                    Some(schema_name),
-                    Some(parent_id.to_owned()),
+                    Some(Arc::from(schema_name)),
+                    Some(Arc::clone(&parent_arc)),
                 )
             })
             .collect())
@@ -107,6 +114,9 @@ impl SqliteObjectTree {
         table: &str,
         parent_id: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
+        // #2706: the schema/parent strings are shared per expansion.
+        let schema_arc: Arc<str> = Arc::from(schema);
+        let parent_arc: Arc<str> = Arc::from(parent_id);
         Ok(self
             .session
             .list_columns(table)?
@@ -117,8 +127,8 @@ impl SqliteObjectTree {
                     column_id(DRIVER, None, kind, schema, table, &c.name),
                     c.name,
                     SqlObjectKind::Column,
-                    Some(schema.to_owned()),
-                    Some(parent_id.to_owned()),
+                    Some(Arc::clone(&schema_arc)),
+                    Some(Arc::clone(&parent_arc)),
                 )
             })
             .collect())

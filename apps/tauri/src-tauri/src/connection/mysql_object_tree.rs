@@ -9,6 +9,7 @@ use super::object_tree::{
     ParsedObjectId, SqlObjectKind, SqlObjectNode,
 };
 use super::runtime;
+use std::sync::Arc;
 
 const DRIVER: DriverKind = DriverKind::Mysql;
 
@@ -90,11 +91,13 @@ impl MysqlObjectTree {
                 rows.into_iter()
                     .map(|r| {
                         let name = text(&r, 0)?;
+                        // #2706: the schema string is shared per row (Arc).
+                        let name_arc: Arc<str> = Arc::from(name.as_str());
                         Ok(SqlObjectNode::new(
-                            schema_id(DRIVER, None, &name),
-                            name.clone(),
+                            schema_id(DRIVER, None, &name_arc),
+                            name,
                             SqlObjectKind::Schema,
-                            Some(name),
+                            Some(name_arc),
                             None,
                         ))
                     })
@@ -108,8 +111,10 @@ impl MysqlObjectTree {
         schema: &str,
         parent_id: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let schema = schema.to_owned();
-        let parent_id = parent_id.to_owned();
+        // #2706: the schema/parent strings are shared per expansion
+        // (Arc clone per node instead of a fresh String).
+        let schema: Arc<str> = Arc::from(schema);
+        let parent_id: Arc<str> = Arc::from(parent_id);
         self.session.with_pool(|pool| {
             let pool = pool.clone();
             runtime::block_on_handed_off(async move {
@@ -119,7 +124,7 @@ impl MysqlObjectTree {
                      WHERE TABLE_SCHEMA = ?
                      ORDER BY TABLE_TYPE, TABLE_NAME",
                 )
-                .bind(&schema)
+                .bind(&*schema)
                 .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
@@ -165,7 +170,7 @@ impl MysqlObjectTree {
                                 WHEN 'PROCEDURE' THEN 0 ELSE 1 END,
                               ROUTINE_NAME",
                 )
-                .bind(&schema)
+                .bind(&*schema)
                 .fetch_all(&pool)
                 .await
                 .map_err(mysql_err)?;
@@ -210,9 +215,13 @@ impl MysqlObjectTree {
         // referenced a column that does not exist, and the query never ran
         // against a live MySQL (the tree aborted on the VARBINARY decode
         // before reaching it). Join TABLES so the #2282 separation is real.
-        let schema_owned = schema.to_owned();
+        // #2706: the schema/parent strings are shared per expansion.
+        let schema_owned: Arc<str> = Arc::from(schema);
         let table_owned = table.to_owned();
-        let parent_owned = parent_id.to_owned();
+        let parent_owned: Arc<str> = Arc::from(parent_id);
+        // #2706: the hand-off future owns `schema_owned`; the node loop
+        // below clones the Arc instead of re-allocating the String.
+        let schema_arc = Arc::clone(&schema_owned);
         let types = table_types(kind).join(",");
         let names = self.session.with_pool(|pool| {
             let pool = pool.clone();
@@ -227,7 +236,7 @@ impl MysqlObjectTree {
                        AND FIND_IN_SET(T.TABLE_TYPE, ?)
                      ORDER BY C.ORDINAL_POSITION",
                 )
-                .bind(&schema_owned)
+                .bind(&*schema_owned)
                 .bind(&table_owned)
                 .bind(&types)
                 .fetch_all(&pool)
@@ -247,8 +256,8 @@ impl MysqlObjectTree {
                     column_id(DRIVER, None, kind, schema, table, &name),
                     name,
                     SqlObjectKind::Column,
-                    Some(schema.to_owned()),
-                    Some(parent_owned.clone()),
+                    Some(Arc::clone(&schema_arc)),
+                    Some(Arc::clone(&parent_owned)),
                 )
             })
             .collect())

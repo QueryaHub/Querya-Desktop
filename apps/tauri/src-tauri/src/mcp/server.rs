@@ -21,9 +21,9 @@ use rmcp::model::{
 use rmcp::service::{MaybeSendFuture, RequestContext};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, RoleServer};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::collections::HashMap;
 use std::future::{self, Future};
-use std::sync::Arc;
 use std::time::Instant;
 use tauri::Emitter;
 
@@ -601,10 +601,10 @@ struct McpTableInfo {
     /// The schema the relation lives in when the tree knows one (sqlite:
     /// `main`); lets `describe_table` resolve a same-named relation.
     #[serde(skip_serializing_if = "Option::is_none")]
-    schema: Option<String>,
+    schema: Option<Arc<str>>,
     /// The pg database the relation belongs to (#2109 tree level).
     #[serde(skip_serializing_if = "Option::is_none")]
-    database: Option<String>,
+    database: Option<Arc<str>>,
     /// `"view"` / `"materialized_view"`; plain tables omit the key
     /// (Flutter `McpTableSummary.toJson` parity).
     #[serde(skip_serializing_if = "Option::is_none")]
