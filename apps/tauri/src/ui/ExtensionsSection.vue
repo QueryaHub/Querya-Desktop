@@ -470,7 +470,7 @@ defineExpose({ loadInstalled, loadCatalog });
   border: 1px solid var(--q-border);
   background: transparent;
   color: var(--q-muted-foreground);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   padding: 4px 12px;
   font-size: 12px;
   cursor: pointer;

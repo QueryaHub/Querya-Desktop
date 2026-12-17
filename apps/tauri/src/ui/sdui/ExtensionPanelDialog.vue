@@ -276,7 +276,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   place-items: center;
   padding: 24px;
 }
@@ -305,7 +305,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   max-height: 140px;
   overflow: auto;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   font-family: var(--q-font-mono);

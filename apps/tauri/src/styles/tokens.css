@@ -68,6 +68,20 @@
   /* Focus ring (#2632/#2635): the one outline language for controls
      (querya_button.dart draws a 2px ring on the ring color, inset). */
   --q-focus-ring: 2px solid var(--q-ring);
+  /* z-index scale (#2726) — the ONE layer ladder for chrome and overlays,
+     replacing the ~13-value ad-hoc stack. bar: title/status bars · drop:
+     panels anchored to a bar · menu: context menus · dialog: modal dialogs
+     (PreferencesDialog is the BASE dialog layer, calc(var(--q-z-dialog) -
+     100) — dialogs open over it, #2390/#2374 dialog-over-dialog) · toast:
+     toasts + above-dialog notices (ConnectionErrorStack) · overlay:
+     tooltips, startup recovery. Component-local stacking inside a panel
+     (1–5) stays literal — it never crosses layers. */
+  --q-z-bar: 20;
+  --q-z-drop: 50;
+  --q-z-menu: 1000;
+  --q-z-dialog: 2100;
+  --q-z-toast: 2200;
+  --q-z-overlay: 3000;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code

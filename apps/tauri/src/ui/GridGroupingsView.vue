@@ -533,7 +533,7 @@ async function copyPivotCsv() {
 .agg-chip {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-secondary) 30%, transparent);
   font-size: 11px;
   font-weight: var(--q-weight-semibold);
