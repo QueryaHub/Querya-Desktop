@@ -124,8 +124,11 @@ describe("UI e2e — core happy path (#2111)", () => {
     const menu = document.querySelector(
       '[data-testid="querya-context-menu"]',
     )!;
+    // Keyed on the item ids the menu emits (#2717 m13), not the
+    // `.row > button.q-menu-item` kit classes — top-level rows only,
+    // the submenu buttons carry no data-ctx-id.
     const labels = Array.from(
-      menu.querySelectorAll(".row > button.q-menu-item"),
+      menu.querySelectorAll("[data-ctx-id]"),
     ).map((b) => b.textContent);
     expect(labels).toContain("Copy as TSV");
     expect(labels).toContain("Copy as CSV");
@@ -134,9 +137,7 @@ describe("UI e2e — core happy path (#2111)", () => {
     expect(labels).toContain("Export as JSON");
     expect(labels).toContain("Export as Markdown");
     expect(labels).toContain("Export as SQL Dump");
-    Array.from(menu.querySelectorAll<HTMLElement>(".row > button.q-menu-item"))
-      .find((b) => b.textContent === "Copy as TSV")!
-      .click();
+    menu.querySelector<HTMLElement>('[data-ctx-id="copy:tsv"]')!.click();
     await app.settle();
     expect(writes.join("")).toBe(
       ["id\tname\temail", "1\tada\tada@ex.com", "2\tbob\tbob@ex.com", "3\tcara\tcara@ex.com"].join(
@@ -516,7 +517,7 @@ describe("UI e2e — core happy path (#2111)", () => {
     await app.until(() => app.byTestId("command-palette"), "the palette");
     const input = app
       .byTestId("command-palette")!
-      .querySelector<HTMLInputElement>("input.query")!;
+      .querySelector<HTMLInputElement>("input")!;
     input.value = "Execute Query";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await app.settle();
