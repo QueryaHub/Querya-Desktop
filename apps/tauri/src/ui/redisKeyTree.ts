@@ -64,11 +64,17 @@ type MutableFolder = {
 /** Sorts by lowercased name once per item (the Flutter #1551 fix: the
  * comparator must not re-lowercase per comparison). The comparison rides
  * the shared collator (#2729) — code-unit `<` (the old Dart-compareTo
- * parity) agreed with the engine but broke on CJK/accented names. */
+ * parity) agreed with the engine but broke on CJK/accented names.
+ * Collator-equal names fall back to a code-unit tie-break so the order
+ * is total (the engine's scan order must not leak into the tree). */
 function sortByLowerName<T>(items: T[], nameOf: (item: T) => string): T[] {
   return [...items]
     .map((item) => ({ lower: nameOf(item).toLowerCase(), item }))
-    .sort((a, b) => userCollator.compare(a.lower, b.lower))
+    .sort(
+      (a, b) =>
+        userCollator.compare(a.lower, b.lower) ||
+        (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0),
+    )
     .map((keyed) => keyed.item);
 }
 
