@@ -166,6 +166,21 @@ describe("ThemeStudioDialog (#2390)", () => {
     ).toBe("querya-dark-edited");
   });
 
+  it("clears the debounced preview on unmount, not only on close (#2731)", async () => {
+    vi.useFakeTimers();
+    const { wrapper, store } = await studio();
+    const before = store.appliedTheme?.colors.primary;
+    const hex = wrapper.get("[data-testid='studio-hex-interface-primary']");
+    await hex.setValue("#ff00aa");
+    await hex.trigger("change");
+    // Unmount WITHOUT a close: a scheduled previewNow must not fire on a
+    // dead component — the timer rides with the component.
+    wrapper.unmount();
+    vi.advanceTimersByTime(200);
+    await flushPromises();
+    expect(store.appliedTheme?.colors.primary).toBe(before);
+  });
+
   it("an invalid hex shows the error voice and leaves the draft alone", async () => {
     const { wrapper, store } = await studio();
     const hex = wrapper.get("[data-testid='studio-hex-editor-comment']");

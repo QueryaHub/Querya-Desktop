@@ -2570,6 +2570,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
 
 /// #2079: the read twin — plugin-dialog hands the picked .sql path, this
 /// is the file read behind «Open SQL File…».
+///
+/// #2730 note: these fs commands (read/write text + bytes) are UNSCOPED —
+/// any path string is accepted, there is no fs-scope plugin. The trust
+/// boundary is the first-party renderer, and every current caller passes
+/// a dialog-picked path (gridExport, sqlFile, ThemeStudioDialog,
+/// erdActions). A scope-to-app-data guard is the upgrade if the surface
+/// ever grows; documented-by-design, not an oversight.
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
@@ -2654,7 +2661,8 @@ pub async fn ext_install_marketplace(
     index_url: Option<String>,
 ) -> Result<crate::extensions::InstalledExtension, String> {
     let root = extensions_root()?;
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = crate::extensions::marketplace::policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     stop_sessions_for(&host, id.as_str()).await;
@@ -2678,9 +2686,11 @@ pub async fn ext_marketplace_list(
     index_url: Option<String>,
 ) -> Result<crate::extensions::marketplace::MarketplaceIndexListing, String> {
     use crate::extensions::marketplace::{
-        fetch_index, last_good_index, parse_index_with_stats, platform_key, MarketplaceIndexListing,
+        fetch_index, last_good_index, parse_index_with_stats, platform_key, policy_client,
+        MarketplaceIndexListing,
     };
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     // #2378: the index hop retries with the archive download, and a
@@ -3193,11 +3203,24 @@ mod tests {
         dir
     }
 
+    /// `QUERYA_EXTENSIONS_DIR` is process-global — the catalog / palette /
+    /// echo tests race the env var under cargo test's parallel threads (a
+    /// sibling's `set_var` landed mid-scan and the catalog flaked). One
+    /// lock serializes the three readers.
+    static EXTENSIONS_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_extensions_dir() -> std::sync::MutexGuard<'static, ()> {
+        EXTENSIONS_DIR_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// #2374: the catalog IS the registry scan — an installed extension's
     /// manifest `main` joins the spawn surface, and the sample keeps its
     /// sidecar/catalog fallback.
     #[test]
     fn catalog_includes_installed_extensions() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-catalog-installed");
         let ext = dir.join("probe");
         std::fs::create_dir_all(&ext).unwrap();
@@ -3208,9 +3231,9 @@ mod tests {
         .unwrap();
         std::fs::write(ext.join("querya-ext-probe"), b"#!/bin/sh\n").unwrap();
 
-        // The env knob is process-global: no other test in this module
-        // reads the install directory, and the restore keeps the leak
-        // inside this process.
+        // The env knob is process-global — the lock above keeps the other
+        // install-directory readers out while this one scans; the restore
+        // keeps the leak inside this process.
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
         let result = extension_catalog();
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
@@ -3236,6 +3259,7 @@ mod tests {
     /// or the extension name, title = the manifest's title or the id.
     #[test]
     fn palette_commands_carry_the_manifest_contracts() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-palette");
         // ext a — a prefixed command with its own title/category/aliases.
         let a = dir.join("a");
@@ -3334,9 +3358,15 @@ mod tests {
         });
         std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
 
-        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
-        let catalog = extension_catalog().expect("catalog");
-        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+        // The scan block owns the env lock — the guard must not live
+        // across the host.start await below (clippy::await_holding_lock).
+        let catalog = {
+            let _dir_guard = lock_extensions_dir();
+            std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+            let catalog = extension_catalog().expect("catalog");
+            std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+            catalog
+        };
         let spawned = ext.join(&echo_name);
         assert!(executable_in_catalog(&spawned, &catalog));
 

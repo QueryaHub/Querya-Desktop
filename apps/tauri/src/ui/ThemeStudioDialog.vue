@@ -11,7 +11,7 @@
  * edits its manifest (full fidelity); everything else drafts from the
  * applied theme and exports as an `"<id>-edited"` copy.
  */
-import { ref, watch } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useFocusTrap } from "./useFocusTrap";
@@ -258,6 +258,12 @@ watch(
   { immediate: true },
 );
 
+onUnmounted(() => {
+  // #2731: close() clears the debounced preview, but an UNMOUNT without a
+  // close (the first teardown change) would let a scheduled previewNow
+  // fire on a dead component — the timer rides with the component.
+  closePreviewTimer();
+});
 </script>
 
 <template>

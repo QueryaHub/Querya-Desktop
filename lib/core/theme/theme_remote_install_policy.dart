@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 /// HTTPS trust rules for remote theme install (TP-F4).
@@ -68,6 +69,10 @@ abstract final class ThemeRemoteInstallPolicy {
     if (ip[0] == 10) return true;
     if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true;
     if (ip[0] == 192 && ip[1] == 168) return true;
+    // CGNAT / shared address space (RFC 6598, 100.64.0.0/10 — Tailscale
+    // and ISP CGNAT land here): a shared address is not a public origin
+    // (#2730 review round; the Rust twin mirrors it).
+    if (ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127) return true;
     return false;
   }
 }
