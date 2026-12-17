@@ -1499,6 +1499,63 @@ void main() {
       expect(find.text('amount'), findsOneWidget);
     });
 
+    testWidgets('SVG export trims to the drawn schema (#2716)', (t) async {
+      await t.binding.setSurfaceSize(const material.Size(1200, 800));
+      final wide = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          return const SqlExecutionResult(rows: [
+            ['users', 'id', 'INTEGER', '1'],
+            ['orders', 'id', 'INTEGER', '1'],
+            ['orders', 'user_id', 'INTEGER', '0'],
+            ['orders', 'amount', 'REAL', '0'],
+          ]);
+        }
+        return const SqlExecutionResult(rows: [
+          ['orders', 'user_id', 'users', 'id'],
+        ]);
+      });
+      final saved = <String, Uint8List>{};
+      await t.pumpWidget(queryaThemeTestShell(
+        child: ErdView(
+          source: SqlErdSource(delegate: wide, dialect: SqlDialect.sqlite),
+          onSaveFile: (n, b) async => saved[n] = b,
+        ),
+      ));
+      await t.pump();
+      await t.pump();
+
+      Future<String> exportSvg() async {
+        saved.remove('erd.svg');
+        await t.tap(find.byKey(const material.ValueKey('erd_export')));
+        await t.pump();
+        await t.tap(find.text('SVG'));
+        // The export reads its setting first, which is real I/O.
+        for (var i = 0; i < 40 && !saved.containsKey('erd.svg'); i++) {
+          await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await t.pump();
+        }
+        return utf8.decode(saved['erd.svg']!);
+      }
+
+      // Keys-only density: the writer sees the drawn schema, so the
+      // non-key column never reaches the SVG (parity with the Tauri
+      // visibleOf-schema writer, #2704 M2 / #2715).
+      await t.tap(find.byKey(const material.ValueKey('querya_tab_Keys')));
+      await t.pump();
+      final keysSvg = await exportSvg();
+      expect(keysSvg, contains('>user_id</text>'));
+      expect(keysSvg, isNot(contains('>amount</text>')));
+
+      // Names: header-only cards — the SVG keeps the table names but no
+      // column rows.
+      await t.tap(find.byKey(const material.ValueKey('querya_tab_Names')));
+      await t.pump();
+      final namesSvg = await exportSvg();
+      expect(namesSvg, contains('>orders</text>'));
+      expect(namesSvg, isNot(contains('>user_id</text>')));
+    });
+
     testWidgets('a failed load shows a titled state with Retry', (t) async {
       await t.pumpWidget(queryaThemeTestShell(
         child: ErdView(
