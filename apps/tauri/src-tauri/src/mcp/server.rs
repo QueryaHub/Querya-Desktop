@@ -10,6 +10,7 @@ use crate::connection::{
     SqlObjectKind, SqlObjectNode,
 };
 use crate::profiles::{McpActivityEntry, ProfileStore};
+use crate::staging::{quote_identifier, SqlDialect};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -22,9 +23,9 @@ use rmcp::model::{
 use rmcp::service::{MaybeSendFuture, RequestContext};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, RoleServer};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use std::collections::HashMap;
 use std::future::{self, Future};
+use std::sync::Arc;
 use std::time::Instant;
 use tauri::Emitter;
 
@@ -315,9 +316,7 @@ impl QueryaMcpServer {
         let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
         nodes
             .iter()
-            .find(|n| {
-                n.name == want && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
-            })
+            .find(|n| n.name == want && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s)))
             .cloned()
             .ok_or_else(|| format!("table not found: {want}"))
     }
@@ -337,10 +336,16 @@ impl QueryaMcpServer {
         let Some(driver) = self.registry.driver_of(id) else {
             return Ok(None);
         };
-        let first_match =
-            |nodes: Vec<SqlObjectNode>| nodes.into_iter().find(|n| n.kind.is_relation() && n.name == table);
-        let list =
-            |parent: String| self.registry.list_children(id, Some(&parent)).map_err(|e| e.to_string());
+        let first_match = |nodes: Vec<SqlObjectNode>| {
+            nodes
+                .into_iter()
+                .find(|n| n.kind.is_relation() && n.name == table)
+        };
+        let list = |parent: String| {
+            self.registry
+                .list_children(id, Some(&parent))
+                .map_err(|e| e.to_string())
+        };
         let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
         match driver {
             DriverKind::Sqlite => {
@@ -348,7 +353,9 @@ impl QueryaMcpServer {
                 Ok(first_match(list(parent)?))
             }
             DriverKind::Mysql => {
-                let Ok(own) = self.registry.with_mysql(id, |s| Ok(s.database().to_owned()))
+                let Ok(own) = self
+                    .registry
+                    .with_mysql(id, |s| Ok(s.database().to_owned()))
                 else {
                     return Ok(None);
                 };
@@ -356,7 +363,9 @@ impl QueryaMcpServer {
                 Ok(first_match(list(parent)?))
             }
             DriverKind::Postgres => {
-                let Ok(own) = self.registry.with_postgres(id, |s| Ok(s.database().to_owned()))
+                let Ok(own) = self
+                    .registry
+                    .with_postgres(id, |s| Ok(s.database().to_owned()))
                 else {
                     return Ok(None);
                 };
@@ -368,8 +377,7 @@ impl QueryaMcpServer {
                 match want_schema {
                     Some(s) => {
                         for folder in RELATION_FOLDERS {
-                            let fid =
-                                folder_id(DriverKind::Postgres, Some(&own), s, folder);
+                            let fid = folder_id(DriverKind::Postgres, Some(&own), s, folder);
                             if let Some(node) = first_match(list(fid)?) {
                                 return Ok(Some(node));
                             }
@@ -431,34 +439,44 @@ impl QueryaMcpServer {
         // take raw SQL, not an object id — the connection's own database
         // (#2109).
         self.registry
-            .execute_query(id, sql, Some(limit), None, false, true, None, None, move |ev| {
-                let mut out = sink.lock().expect("query output mutex");
-                match ev {
-                    QueryEvent::Columns { names } => out.columns = names,
-                    QueryEvent::Rows {
-                        rows: chunk,
-                        offset: _,
-                    } => {
-                        // #2292 R11: parse into raw cells, not a Value
-                        // tree — the batch was serialized once at the
-                        // stream and the tool result ships it as-is.
-                        let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
-                            serde_json::from_str(chunk.get())
-                                .map_err(|e| ConnectionError::io(e.to_string()))?;
-                        out.rows.extend(parsed);
+            .execute_query(
+                id,
+                sql,
+                Some(limit),
+                None,
+                false,
+                true,
+                None,
+                None,
+                move |ev| {
+                    let mut out = sink.lock().expect("query output mutex");
+                    match ev {
+                        QueryEvent::Columns { names } => out.columns = names,
+                        QueryEvent::Rows {
+                            rows: chunk,
+                            offset: _,
+                        } => {
+                            // #2292 R11: parse into raw cells, not a Value
+                            // tree — the batch was serialized once at the
+                            // stream and the tool result ships it as-is.
+                            let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
+                                serde_json::from_str(chunk.get())
+                                    .map_err(|e| ConnectionError::io(e.to_string()))?;
+                            out.rows.extend(parsed);
+                        }
+                        QueryEvent::Done {
+                            row_count: n,
+                            truncated: t,
+                            ..
+                        } => {
+                            out.row_count = n;
+                            out.truncated = t;
+                        }
+                        QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
                     }
-                    QueryEvent::Done {
-                        row_count: n,
-                        truncated: t,
-                        ..
-                    } => {
-                        out.row_count = n;
-                        out.truncated = t;
-                    }
-                    QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
             .map_err(|e| e.to_string())?;
 
         // The closure is consumed by the call above — the Arc has a single
@@ -698,9 +716,10 @@ struct McpTableInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<Arc<str>>,
     /// `"view"` / `"materialized_view"`; plain tables omit the key
-    /// (Flutter `McpTableSummary.toJson` parity).
+    /// (Flutter `McpTableSummary.toJson` parity). The wire strings are the
+    /// enum's own snake_case serde names (#2708 #9) — no duplicated literals.
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<&'static str>,
+    kind: Option<SqlObjectKind>,
 }
 
 #[derive(Debug, Serialize)]
@@ -772,11 +791,11 @@ impl QueryaMcpServer {
                 name: n.name.clone(),
                 schema: n.schema.clone(),
                 database: n.database.clone(),
-                kind: match n.kind {
-                    SqlObjectKind::View => Some("view"),
-                    SqlObjectKind::MaterializedView => Some("materialized_view"),
-                    _ => None,
-                },
+                kind: matches!(
+                    n.kind,
+                    SqlObjectKind::View | SqlObjectKind::MaterializedView
+                )
+                .then_some(n.kind),
             })
             .collect();
         ok_json(&serde_json::json!({ "tables": tables }))
@@ -844,12 +863,19 @@ impl QueryaMcpServer {
             .driver_of(&id)
             .ok_or_else(|| format!("connection not found: {id}"))?;
         let node = self.resolve_table_node(&id, &args.table, args.schema.as_deref())?;
-        let quote_mysql = matches!(driver, DriverKind::Mysql);
-        let name = quote_ident(&node.name, quote_mysql);
+        // mysql quotes with backticks, everything else with double quotes
+        // (Flutter `quoteIdentifier` parity) — the shared dml implementation
+        // is the third quoting site's source (#2708 #9).
+        let dialect = if matches!(driver, DriverKind::Mysql) {
+            SqlDialect::Mysql
+        } else {
+            SqlDialect::Postgres
+        };
+        let name = quote_identifier(&node.name, dialect);
         let qualified = match &node.schema {
             // pg: `schema.table`; mysql: the schema field IS the database;
             // sqlite: `main.table` — all valid qualifications.
-            Some(schema) => format!("{}.{}", quote_ident(schema, quote_mysql), name),
+            Some(schema) => format!("{}.{}", quote_identifier(schema, dialect), name),
             None => name,
         };
         let rows = args
@@ -1314,35 +1340,16 @@ fn activity_sql(tool: &str, arguments: &JsonObject) -> Option<String> {
     Some(text)
 }
 
-/// The stable refusal rule behind a tool error — the SQL guard's Display
-/// embeds the typed rule id; the Mongo guard's prose recovers the Flutter
-/// `McpMongoRefusal` ids. Anything else is a plain error, not a refusal.
+/// The stable refusal rule behind a tool error — both guards' Display
+/// embeds the typed rule id (the Flutter `McpMongoRefusal` vocabulary).
+/// Anything else is a plain error, not a refusal.
 fn activity_refusal_rule(error: &str) -> Option<String> {
-    if let Some(rest) = error.strip_prefix("sql guard (") {
-        return rest.split_once(')').map(|(rule, _)| rule.to_owned());
-    }
-    let rule = if error.contains("must be a JSON object") {
-        "mongo_not_a_document"
-    } else if error.contains("nested more than") {
-        "mongo_too_deep"
-    } else if error.contains("has more than") {
-        "mongo_too_large"
-    } else if error.contains("runs JavaScript") {
-        "mongo_js_operator"
-    } else {
-        return None;
-    };
-    Some(rule.to_owned())
-}
-
-/// mysql quotes with backticks, everything else with double quotes
-/// (Flutter `quoteIdentifier` parity).
-fn quote_ident(name: &str, mysql: bool) -> String {
-    if mysql {
-        format!("`{}`", name.replace('`', "``"))
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
+    // The guards' Display embeds the typed rule id — the parse reads the
+    // tag instead of reverse-matching prose (#2708 #4).
+    let rest = error
+        .strip_prefix("sql guard (")
+        .or_else(|| error.strip_prefix("mongo guard ("))?;
+    rest.split_once(')').map(|(rule, _)| rule.to_owned())
 }
 
 /// A raw JSON cell as the text the model reads: strings unquoted, other
@@ -1860,7 +1867,10 @@ mod tests {
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
         ] {
-            let _ = registry.execute_query(&id, statement, None, None, true, false, None, None, |_| Ok(()));
+            let _ =
+                registry.execute_query(&id, statement, None, None, true, false, None, None, |_| {
+                    Ok(())
+                });
         }
     }
 
@@ -1909,7 +1919,9 @@ mod tests {
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
         ] {
             registry
-                .execute_query(&id, statement, None, None, true, false, None, None, |_| Ok(()))
+                .execute_query(&id, statement, None, None, true, false, None, None, |_| {
+                    Ok(())
+                })
                 .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
         }
 
@@ -2266,11 +2278,15 @@ mod tests {
         );
         assert_eq!(activity_refusal_rule("connection not found: x"), None);
         assert_eq!(
-            activity_refusal_rule("invalid config: filter must be a JSON object."),
+            activity_refusal_rule(
+                "mongo guard (mongo_not_a_document): filter must be a JSON object."
+            ),
             Some("mongo_not_a_document".to_owned())
         );
         assert_eq!(
-            activity_refusal_rule("invalid config: filter runs JavaScript on the server."),
+            activity_refusal_rule(
+                "mongo guard (mongo_js_operator): filter runs JavaScript on the server."
+            ),
             Some("mongo_js_operator".to_owned())
         );
 
