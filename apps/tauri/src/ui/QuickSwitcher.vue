@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { dbTableRowCounts, type RelationRowCount } from "../api/connection";
-import { DEMO_CONNECTION } from "../mock/demoCatalog";
+import { DEMO_CONNECTION, sqliteRelationId } from "../mock/demoCatalog";
 import {
   connTargetText,
   useConnectionsStore,
@@ -193,7 +193,7 @@ const results = computed(() => {
           name: o.name,
           meta: `${o.kind} · ${c.name}`,
           schema: "main",
-          objectId: `sqlite:${o.kind}:main:${o.name}`,
+          objectId: sqliteRelationId(o.kind, o.name),
           database: null,
           rowCount: o.rows.length,
         });

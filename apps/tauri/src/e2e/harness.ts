@@ -25,6 +25,11 @@ import type {
   TableSchema,
 } from "../api/connection";
 import type { QueryEvent } from "../api/query";
+import {
+  SQLITE_MAIN_SCHEMA_ID,
+  sqliteColumnId,
+  sqliteRelationId,
+} from "../mock/demoCatalog";
 
 /* ------------------------------------------------------------------ */
 /* Fixture catalog — the isolated "database" behind the fake backend.  */
@@ -113,7 +118,9 @@ export const FIXTURE_PROFILE: ConnectionProfile = {
 
 export type BackendCall = { cmd: string; args: Record<string, unknown> };
 
-const SCHEMA_ID = "sqlite:schema:main";
+/* #2709 — the id scheme comes from demoCatalog (one definition; the
+ * harness mirrors live IPC, which Rust emits). */
+const SCHEMA_ID = SQLITE_MAIN_SCHEMA_ID;
 
 function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectNode[] {
   if (parentId == null) {
@@ -130,7 +137,7 @@ function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectN
   }
   if (parentId === SCHEMA_ID) {
     return catalog.map((t) => ({
-      id: `sqlite:${t.kind}:main:${t.name}`,
+      id: sqliteRelationId(t.kind, t.name),
       name: t.name,
       kind: t.kind,
       schema: "main",
@@ -138,10 +145,10 @@ function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectN
       expandable: true,
     }));
   }
-  const table = catalog.find((t) => parentId === `sqlite:${t.kind}:main:${t.name}`);
+  const table = catalog.find((t) => parentId === sqliteRelationId(t.kind, t.name));
   if (!table) return [];
   return table.columns.map((c) => ({
-    id: `sqlite:column:main:${table.name}:${c.name}`,
+    id: sqliteColumnId(table.name, c.name),
     name: c.name,
     kind: "column" as const,
     schema: "main",
@@ -235,11 +242,12 @@ function planFor(
       description: `Update row ${row + 1}`,
     });
   }
-  for (const inserted of req.insertedRows) {
+  for (const [i, inserted] of req.insertedRows.entries()) {
     statements.push({
       mutationType: "insert",
       sql: `INSERT INTO ${q(req.tableName)} (${req.columns.map(q).join(", ")}) VALUES (${inserted.map(lit).join(", ")})`,
-      description: "Insert new row",
+      // dml.rs:207 parity — "Insert new row {i+1}", not the bare label.
+      description: `Insert new row ${i + 1}`,
     });
   }
   for (const row of [...req.deletedRowIndices].sort((a, b) => a - b)) {
