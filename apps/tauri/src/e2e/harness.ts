@@ -422,12 +422,14 @@ export function createBackend(overrides?: BackendOverrides) {
         const sql = (args.sql as string).trim();
         const channel = args.onEvent as { onmessage?: ((ev: QueryEvent) => void) | null };
         const emit = (ev: QueryEvent) => channel.onmessage?.(ev);
-        const done = (rowCount: number, affected: number | null = null) =>
+        // Rust's Done skips affected_rows when None — the fake backend
+        // omits it the same way (#2709: the wire type is `?: number`).
+        const done = (rowCount: number, affected?: number) =>
           emit({
             type: "done",
             row_count: rowCount,
             truncated: false,
-            affected_rows: affected,
+            ...(affected !== undefined ? { affected_rows: affected } : {}),
             elapsed_ms: 1,
           });
         if (/sqlite_master/i.test(sql)) {
