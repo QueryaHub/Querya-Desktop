@@ -11,11 +11,11 @@ import {
   contrastRatio,
   legibleSecondaryLabel,
 } from "./contrast";
+import { queryaEditorLightDefault } from "./editorTheme";
 import {
-  queryaEditorLightDefault,
   queryaWorkbenchDarkDefault,
   queryaWorkbenchLightDefault,
-} from "./index";
+} from "./workbenchTheme";
 
 describe("WCAG 2.1 color contrast compliance", () => {
   it("darkDefault theme satisfies contrast minimums", () => {
