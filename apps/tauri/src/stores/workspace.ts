@@ -72,7 +72,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   function ensureSql(id: string, seed = DEFAULT_SQL) {
-    if (!(id in sqlBuffers.value)) {
+    if (!Object.hasOwn(sqlBuffers.value, id)) {
       sqlBuffers.value[id] = seed;
       savedSql.value[id] = seed; // fresh tab starts clean
     }
@@ -88,20 +88,20 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   function isDirty(id: string): boolean {
-    if (!(id in sqlBuffers.value)) return false;
+    if (!Object.hasOwn(sqlBuffers.value, id)) return false;
     // #2471 review: a buffer WITHOUT a snapshot (welcome tabs — ensureSql
     // seeds sql tabs only) is measured against the fallback text the
     // editor shows it, not against `undefined`: a run echo of the
     // untouched DEFAULT_SQL must not read as dirty.
     const base =
-      id in savedSql.value ? savedSql.value[id] : DEFAULT_SQL;
+      Object.hasOwn(savedSql.value, id) ? savedSql.value[id] : DEFAULT_SQL;
     return sqlBuffers.value[id] !== base;
   }
 
   /** #2079 review: `contents` snapshots WHAT was persisted — a Save that
    * awaited mid-edit must not mark a newer buffer as saved (TOCTOU). */
   function markSaved(id: string, contents = sqlBuffers.value[id]) {
-    if (id in sqlBuffers.value) savedSql.value[id] = contents;
+    if (Object.hasOwn(sqlBuffers.value, id)) savedSql.value[id] = contents;
   }
 
   /** #2079: Save As rebinds a tab to the newly written file. */
@@ -121,7 +121,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   function dropSurface(id: string) {
-    if (!(id in surfaces.value)) return;
+    if (!Object.hasOwn(surfaces.value, id)) return;
     const next = { ...surfaces.value };
     delete next[id];
     surfaces.value = next;
