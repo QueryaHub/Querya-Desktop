@@ -76,7 +76,9 @@
      panels anchored to a bar · menu: context menus · dialog: modal dialogs
      (PreferencesDialog is the BASE dialog layer, calc(var(--q-z-dialog) -
      100) — dialogs open over it, #2390/#2374 dialog-over-dialog) · toast:
-     toasts + above-dialog notices (ConnectionErrorStack) · overlay:
+     toasts + above-dialog notices (ConnectionErrorStack) + the special
+     modals that ride over every dialog (About, Welcome tour, the glass
+     showcases) · overlay:
      tooltips, startup recovery. Component-local stacking inside a panel
      (1–5) stays literal — it never crosses layers. */
   --q-z-bar: 20;
