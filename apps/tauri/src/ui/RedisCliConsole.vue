@@ -5,6 +5,7 @@ import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 import {
   checkCliDangerousCommand,
   completeCommandPrefix,
@@ -349,22 +350,16 @@ onMounted(() => {
       <span class="head-title">Redis CLI Console</span>
       <span class="head-conn">{{ endpoint }} [db{{ cliDb }}]</span>
       <span class="head-spacer" />
-      <button
-        type="button"
-        class="btn"
+      <QueryaButton
+        size="sm"
         data-testid="redis-cli-clear"
         @click="entries = []"
       >
         Clear
-      </button>
-      <button
-        type="button"
-        class="btn"
-        data-testid="redis-cli-close"
-        @click="emit('close')"
-      >
+      </QueryaButton>
+      <QueryaButton size="sm" data-testid="redis-cli-close" @click="emit('close')">
         Close CLI
-      </button>
+      </QueryaButton>
     </header>
 
     <div ref="entriesEl" class="cli-entries" data-testid="redis-cli-entries">
@@ -433,15 +428,15 @@ onMounted(() => {
         autocomplete="off"
         @keydown="onInputKeydown"
       />
-      <button
-        type="button"
-        class="btn primary"
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="redis-cli-run"
-        :disabled="executing"
+        :loading="executing"
         @click="submit"
       >
-        {{ executing ? "Running…" : "Run" }}
-      </button>
+        Run
+      </QueryaButton>
     </div>
   </div>
 </template>
@@ -489,34 +484,6 @@ onMounted(() => {
 
 .head-spacer {
   flex: 1;
-}
-
-.btn {
-  font: inherit;
-  font-size: 12px;
-  /* Kit secondary glass recipe (#2726): borderless chips join the
-     material language of .q-btn--secondary instead of a bare 8% fill. */
-  border: 1px solid var(--q-border-hairline);
-  border-radius: var(--q-radius-sm);
-  padding: 4px 10px;
-  cursor: pointer;
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.btn.primary {
-  /* Kit primary on the .btn base: filled accent drops the glass edge. */
-  border-color: transparent;
-  box-shadow: none;
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  font-weight: 600;
 }
 
 .cli-entries {

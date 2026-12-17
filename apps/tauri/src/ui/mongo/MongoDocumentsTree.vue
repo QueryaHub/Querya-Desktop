@@ -5,6 +5,7 @@
 //! `mongoTreeRows`, so folding is a Set of ids and the component owns no
 //! recursion.
 import { computed, ref, watch } from "vue";
+import QueryaButton from "../QueryaButton.vue";
 import { mongoTreeRows, type MongoTreeRow } from "./mongoTreeRows";
 
 const props = defineProps<{ documents: Record<string, unknown>[] }>();
@@ -67,22 +68,23 @@ function keyed(docIndex: number): boolean {
           </template>
         </button>
         <template v-if="row.branch && row.depth === 0 && keyed(row.docIndex)">
-          <button
-            type="button"
+          <QueryaButton
+            size="sm"
             class="edit"
             :data-testid="`mongo-tree-edit-${row.docIndex}`"
             @click="emit('edit', row.docIndex)"
           >
             Edit
-          </button>
-          <button
-            type="button"
-            class="edit destructive"
+          </QueryaButton>
+          <QueryaButton
+            size="sm"
+            tone="destructive"
+            class="edit"
             :data-testid="`mongo-tree-delete-${row.docIndex}`"
             @click="emit('delete', row.docIndex)"
           >
             Delete
-          </button>
+          </QueryaButton>
         </template>
       </li>
     </ul>
@@ -161,25 +163,9 @@ li {
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
-.edit.destructive {
-  color: var(--q-danger);
-}
-
+/* Kit button (#2725) — the class only carries the row's layout gap;
+   the material language is the kit's own. */
 .edit {
-  font: inherit;
-  font-size: 12px;
-  padding: 2px 8px;
   margin-right: 8px;
-  border-radius: var(--q-radius-control);
-  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.edit:hover {
-  background: var(--q-glass-bg-strong);
 }
 </style>

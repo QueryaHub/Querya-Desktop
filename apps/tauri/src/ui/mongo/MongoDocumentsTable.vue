@@ -4,6 +4,7 @@
 //! Cells go through `mongoCellText`, so a Binary, a regex and a Decimal read
 //! the way the shell writes them instead of flattening to `[object Object]`.
 import { computed, ref, watch } from "vue";
+import QueryaButton from "../QueryaButton.vue";
 import {
   mongoCellText,
   mongoColumnTypeName,
@@ -87,22 +88,21 @@ function selectRow(index: number) {
           </span>
         </span>
         <template v-if="actions && keyed">
-          <button
-            type="button"
-            class="act"
+          <QueryaButton
+            size="sm"
             data-testid="mongo-table-edit"
             @click="emit('edit', selected ?? 0)"
           >
             Edit
-          </button>
-          <button
-            type="button"
-            class="act destructive"
+          </QueryaButton>
+          <QueryaButton
+            size="sm"
+            tone="destructive"
             data-testid="mongo-table-delete"
             @click="emit('delete', selected ?? 0)"
           >
             Delete
-          </button>
+          </QueryaButton>
         </template>
         <span v-else-if="actions" class="muted">
           No `_id` — the document has no key
@@ -172,21 +172,6 @@ function selectRow(index: number) {
 
 .sel {
   margin-right: auto;
-}
-
-.act.destructive {
-  color: var(--q-danger);
-}
-
-.act {
-  font: inherit;
-  font-size: 12px;
-  padding: 3px 10px;
-  border-radius: var(--q-radius-control);
-  border: 1px solid var(--q-border-strong);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
 }
 
 .scroller {

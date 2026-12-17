@@ -7,6 +7,7 @@
  * group hides its sub-groups (multi-level) or raw rows (leaf).
  */
 import { computed, reactive, ref, watch } from "vue";
+import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { SUBTABLE_VIEWPORT, windowRows, type RowWindow } from "./gridWindow";
 import { useShellStatusStore } from "../stores/shellStatus";
@@ -216,16 +217,17 @@ async function copyPivotCsv() {
             {{ name }}
           </option>
         </select>
-        <button
+        <QueryaButton
           v-if="groupCols.length < columns.length"
-          type="button"
-          class="toolbar-btn"
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-add-level"
-          title="Add group level"
+          aria-label="Add group level"
           @click="addGroupLevel"
         >
           <QueryaIcon name="add" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
 
         <span class="toolbar-divider" aria-hidden="true" />
 
@@ -276,11 +278,12 @@ async function copyPivotCsv() {
           <option value="key">Group Key</option>
           <option value="aggregate">Aggregate</option>
         </select>
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-sort-dir"
-          :title="sortAscending ? 'Sort ascending' : 'Sort descending'"
+          :aria-label="sortAscending ? 'Sort ascending' : 'Sort descending'"
           @click="sortAscending = !sortAscending"
         >
           <QueryaIcon
@@ -288,17 +291,18 @@ async function copyPivotCsv() {
             :size="14"
             aria-hidden="true"
           />
-        </button>
+        </QueryaButton>
 
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-copy-csv"
-          title="Copy Pivot CSV to Clipboard"
+          aria-label="Copy Pivot CSV to Clipboard"
           @click="copyPivotCsv"
         >
           <QueryaIcon name="copy" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
       </div>
 
       <!-- Group list -->
@@ -458,23 +462,6 @@ async function copyPivotCsv() {
   /* Material (glass card + chevron) rides .q-select (#2660); the right
      pad clears the chevron glyph. */
   padding: 3px 24px 3px 6px;
-  color: var(--q-foreground);
-}
-
-.toolbar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border: 0;
-  border-radius: var(--q-radius-sm);
-  background: transparent;
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-}
-
-.toolbar-btn:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
   color: var(--q-foreground);
 }
 

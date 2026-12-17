@@ -11,6 +11,7 @@ import {
   type PostgresObjectDetail,
 } from "../api/connection";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -136,9 +137,9 @@ function formatBytes(b: number): string {
         <h2>{{ title }}</h2>
         <p class="sub">{{ selectedObject?.kind }}</p>
       </div>
-      <button type="button" class="ghost" @click="nav.clearObject()">
+      <QueryaButton size="sm" @click="nav.clearObject()">
         Back
-      </button>
+      </QueryaButton>
     </header>
 
     <div v-if="loading" class="state muted">Loading…</div>
@@ -286,24 +287,6 @@ function formatBytes(b: number): string {
   font-size: 11px;
   text-transform: uppercase;
   color: var(--q-muted-foreground);
-}
-
-.ghost {
-  appearance: none;
-  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-  border-radius: var(--q-radius-control);
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.ghost:hover {
-  background: var(--q-glass-bg-strong);
 }
 
 .stack,

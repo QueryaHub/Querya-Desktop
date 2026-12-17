@@ -13,6 +13,7 @@ import {
 } from "../../api/mongo";
 import { useConnectionsStore } from "../../stores/connections";
 import ConfirmDialog from "../ConfirmDialog.vue";
+import QueryaButton from "../QueryaButton.vue";
 import MongoCreateIndexDialog from "./MongoCreateIndexDialog.vue";
 
 const props = defineProps<{
@@ -169,22 +170,21 @@ function sizeText(bytes: number | null): string {
         {{ indexes.length }} indexes
       </span>
       <span class="spacer" />
-      <button
-        type="button"
-        class="refresh"
+      <QueryaButton
+        size="sm"
         data-testid="mongo-indexes-refresh"
         @click="load"
       >
         Refresh
-      </button>
-      <button
-        type="button"
-        class="create"
+      </QueryaButton>
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="mongo-index-create-open"
         @click="openCreate"
       >
         Create Index
-      </button>
+      </QueryaButton>
     </header>
 
     <p v-if="error" class="err" data-testid="mongo-indexes-error">{{ error }}</p>
@@ -298,40 +298,6 @@ function sizeText(bytes: number | null): string {
 .badge.ttl {
   border-color: var(--q-warning, #b45309);
   color: var(--q-warning, #b45309);
-}
-
-.refresh,
-.create {
-  font: inherit;
-  font-size: 13px;
-  padding: 4px 10px;
-  border-radius: var(--q-radius-control);
-  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
-  border: 1px solid var(--q-border-hairline);
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.refresh:hover {
-  background: var(--q-glass-bg-strong);
-}
-
-/* Kit primary variant: the filled accent keeps its own hover vocabulary
-   (foreground@12 mix) instead of the secondary frost hover. */
-.create {
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  border-color: var(--q-primary);
-}
-
-.create:hover {
-  background: color-mix(
-    in srgb,
-    var(--q-primary-foreground) 12%,
-    var(--q-primary)
-  );
 }
 
 .cards {
