@@ -116,8 +116,12 @@ export const useShellNavStore = defineStore("shellNav", () => {
   const selectedObject = ref<SelectedObject | null>(null);
   const homeTab = ref<HomeStripTab>("overview");
   const objectTab = ref<ObjectStripTab>("data");
-  /** Expanded SERVERS rows — Record avoids Set→array realloc on every toggle. */
-  const expanded = reactive<Record<string, true>>({});
+  /* #2709 — expanded SERVERS rows as a reactive Set: membership IS the
+   * shape (the Record's `expanded[id] = true` writes went through the
+   * proxy's key machinery for a plain yes/no). The old "avoids Set→array
+   * realloc" rationale was void anyway — expandedConnectionIds rebuilds
+   * the array per membership change either way. */
+  const expanded = reactive(new Set<string>());
 
   const surface = computed<WorkspaceSurface>(() => {
     const obj = selectedObject.value;
@@ -129,10 +133,10 @@ export const useShellNavStore = defineStore("shellNav", () => {
   });
 
   /** Snapshot of expanded ids for watchers (stable when membership unchanged). */
-  const expandedConnectionIds = computed(() => Object.keys(expanded));
+  const expandedConnectionIds = computed(() => [...expanded]);
 
   function isExpanded(id: string): boolean {
-    return expanded[id] === true;
+    return expanded.has(id);
   }
 
   /**
@@ -169,13 +173,13 @@ export const useShellNavStore = defineStore("shellNav", () => {
   }
 
   function toggleExpanded(id: string) {
-    if (expanded[id]) delete expanded[id];
-    else expanded[id] = true;
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
   }
 
   function setExpanded(id: string, on: boolean) {
-    if (on) expanded[id] = true;
-    else delete expanded[id];
+    if (on) expanded.add(id);
+    else expanded.delete(id);
   }
 
   function reset() {
@@ -185,7 +189,7 @@ export const useShellNavStore = defineStore("shellNav", () => {
     selectedObject.value = null;
     homeTab.value = "overview";
     objectTab.value = "data";
-    for (const k of Object.keys(expanded)) delete expanded[k];
+    expanded.clear();
   }
 
   return {
