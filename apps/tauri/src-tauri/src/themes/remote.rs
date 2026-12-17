@@ -51,7 +51,10 @@ pub fn policy_allows(url: &Url, allow_local: bool) -> bool {
     true
 }
 
-fn ip_policy(ip: &std::net::IpAddr, allow_local: bool) -> bool {
+/// The private/loopback IP rule — `policy_allows`' literal-IP half,
+/// shared with the marketplace gate (#2730 review round: the
+/// validator-resolver differential applies to every fetch path).
+pub(crate) fn ip_policy(ip: &std::net::IpAddr, allow_local: bool) -> bool {
     match *ip {
         std::net::IpAddr::V4(v4) => {
             if v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() {
