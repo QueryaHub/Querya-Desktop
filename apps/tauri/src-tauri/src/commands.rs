@@ -2570,6 +2570,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
 
 /// #2079: the read twin — plugin-dialog hands the picked .sql path, this
 /// is the file read behind «Open SQL File…».
+///
+/// #2730 note: these fs commands (read/write text + bytes) are UNSCOPED —
+/// any path string is accepted, there is no fs-scope plugin. The trust
+/// boundary is the first-party renderer, and every current caller passes
+/// a dialog-picked path (gridExport, sqlFile, ThemeStudioDialog,
+/// erdActions). A scope-to-app-data guard is the upgrade if the surface
+/// ever grows; documented-by-design, not an oversight.
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
@@ -2654,7 +2661,8 @@ pub async fn ext_install_marketplace(
     index_url: Option<String>,
 ) -> Result<crate::extensions::InstalledExtension, String> {
     let root = extensions_root()?;
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = crate::extensions::marketplace::policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     stop_sessions_for(&host, id.as_str()).await;
@@ -2678,9 +2686,11 @@ pub async fn ext_marketplace_list(
     index_url: Option<String>,
 ) -> Result<crate::extensions::marketplace::MarketplaceIndexListing, String> {
     use crate::extensions::marketplace::{
-        fetch_index, last_good_index, parse_index_with_stats, platform_key, MarketplaceIndexListing,
+        fetch_index, last_good_index, parse_index_with_stats, platform_key, policy_client,
+        MarketplaceIndexListing,
     };
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     // #2378: the index hop retries with the archive download, and a
