@@ -347,7 +347,7 @@ async function runTest(
           ok: true,
           message: `Connection successful · ${outcome.latencyMs} ms`,
         }
-      : { ok: false, message: outcome.error ?? "Connection failed" };
+      : { ok: false, message: outcome.error };
   } catch (err) {
     testResult.value = { ok: false, message: formatConnectionError(err) };
   } finally {

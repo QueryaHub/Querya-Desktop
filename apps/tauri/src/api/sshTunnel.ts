@@ -60,7 +60,10 @@ export type SshBastionPayload = {
   host: string;
   port: number;
   username: string;
-  authType: string;
+  /* #2709 — the Rust field is a String, but its doc pins the frontend
+   * vocabulary; typed, fromBastionPayload's narrowing is the only
+   * legacy-garbage guard it needs to stay. */
+  authType: SshAuthType;
   keyPath?: string | null;
   secret?: string | null;
   /** Persisted jump chain (#2102) — mirrors the Rust `SshJumpPayload`;
@@ -110,12 +113,13 @@ function toJumpPayload(hop: SshJumpHostForm): SshJumpPayload {
 /** Persisted payload → live form: what `ensureConnected` reopens with
  * after a restart (#2150). */
 export function fromBastionPayload(p: SshBastionPayload): SshTunnelForm {
+  /* #2709 — typed SshAuthType: the legacy-fallback branches below are
+   * dead per the type but stay as the runtime guard for hand-edited
+   * keyring rows. */
   const authType: SshAuthType =
-    p.authType === "privateKey"
-      ? "privateKey"
-      : p.authType === "agent"
-        ? "agent"
-        : "password";
+    p.authType === "privateKey" || p.authType === "agent"
+      ? p.authType
+      : "password";
   return {
     enabled: true,
     host: p.host,
