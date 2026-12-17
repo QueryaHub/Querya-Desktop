@@ -1519,6 +1519,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
+HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
   padding: 4vh 5vw;
@@ -1619,7 +1620,7 @@ onUnmounted(() => {
   background: transparent;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   color: var(--q-muted-foreground);
   cursor: pointer;
   flex: 0 0 auto;
@@ -1655,7 +1656,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   font: inherit;
   cursor: pointer;
   color: var(--q-foreground);
@@ -1738,7 +1739,7 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 16px;
   padding: 6px 0;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   cursor: pointer;
   margin-bottom: 4px;
 }
@@ -1809,7 +1810,7 @@ onUnmounted(() => {
 .card {
   margin: 12px 0;
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 6%, transparent);
 }
@@ -1911,9 +1912,11 @@ onUnmounted(() => {
   gap: 8px;
   width: 100%;
   text-align: left;
-  border: 1px solid var(--q-border);
+  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
-  background: transparent;
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
   padding: 6px 10px;
   font: inherit;
@@ -1921,8 +1924,8 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.theme-row:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--q-primary) 7%, transparent);
+.theme-row:hover:not(:disabled):not(.on) {
+  background: var(--q-glass-bg-strong);
 }
 
 .theme-row.on {
@@ -1998,7 +2001,7 @@ onUnmounted(() => {
   margin: 0;
   padding: 0;
   border: 1px solid var(--q-border-strong);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
@@ -2040,7 +2043,7 @@ kbd {
   font-size: 11px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
 }
@@ -2112,7 +2115,7 @@ kbd {
   display: block;
   margin: 0 0 10px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
   font-family: var(--q-font-mono);
   font-size: 11px;

@@ -455,7 +455,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
 }
 
@@ -481,6 +481,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
+HEAD
 label {
   display: inline-flex;
   align-items: center;

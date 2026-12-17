@@ -446,6 +446,7 @@ async function onRun() {
   flex: 1;
 }
 
+HEAD
 /* #2725: the local .btn/.btn.active copies are gone — History/Close ride
    the kit secondary sm (the active tint is the kit .q-btn--active recipe). */
 
@@ -492,6 +493,7 @@ async function onRun() {
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
+HEAD
 .hint {
   font-size: 11px;
   color: var(--q-muted-foreground);

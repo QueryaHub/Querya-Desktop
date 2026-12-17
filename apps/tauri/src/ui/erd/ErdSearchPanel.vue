@@ -109,7 +109,7 @@ function onKey(e: KeyboardEvent) {
   margin-top: 4px;
   background: var(--q-surface);
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 

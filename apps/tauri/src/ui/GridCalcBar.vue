@@ -112,9 +112,13 @@ async function copy(text: string) {
 
 .badge,
 .copy-stats {
-  border: 0;
-  background: transparent;
+  /* Kit secondary glass recipe (#2726): borderless chips join the
+     material language of .q-btn--secondary. */
+  border: 1px solid var(--q-border-hairline);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   padding: 2px 4px;
+HEAD
   /* #2726: the app's only 3px radius literal — on the --q-radius-sm step. */
   border-radius: var(--q-radius-sm);
   font: inherit;
@@ -125,7 +129,7 @@ async function copy(text: string) {
 
 .badge:hover,
 .copy-stats:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  background: var(--q-glass-bg-strong);
 }
 
 .badge-label {

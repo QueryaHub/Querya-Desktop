@@ -459,7 +459,7 @@ h2 {
   max-height: 40vh;
   overflow: auto;
   border: 1px solid var(--q-border);
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   background: var(--q-surface);
 }
 
@@ -537,6 +537,7 @@ h2 {
 }
 
 .confirm {
+HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
 }
@@ -569,9 +570,10 @@ h2 {
   left: 50%;
   bottom: 28px;
   transform: translateX(-50%);
+HEAD
   z-index: var(--q-z-toast);
   padding: 8px 14px;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);

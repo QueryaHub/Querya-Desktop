@@ -267,6 +267,7 @@ async function onAction(e: SduiActionEvent) {
 
 <style scoped>
 .overlay {
+HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
   padding: 24px;
@@ -296,7 +297,7 @@ async function onAction(e: SduiActionEvent) {
   max-height: 140px;
   overflow: auto;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   font-family: var(--q-font-mono);
