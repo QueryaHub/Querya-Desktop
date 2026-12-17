@@ -63,7 +63,7 @@ const overflow = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 2100;
+  z-index: var(--q-z-toast);
   pointer-events: none;
 }
 

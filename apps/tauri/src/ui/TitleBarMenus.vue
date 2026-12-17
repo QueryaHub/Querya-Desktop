@@ -459,7 +459,7 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% - 2px);
   left: 0;
-  z-index: 50;
+  z-index: var(--q-z-drop);
   min-width: 220px;
 }
 
