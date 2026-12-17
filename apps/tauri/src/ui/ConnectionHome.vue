@@ -363,6 +363,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
     <div
       v-else
       class="strip q-glass-bar q-glass-kit"
+      data-testid="home-strip"
     >
       <HomeTabStrip
         :model-value="homeTab"

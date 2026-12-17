@@ -124,7 +124,13 @@ onUnmounted(unsubTheme);
     >
       <header class="head">
         <p class="step">{{ index + 1 }} / {{ slides.length }}</p>
-        <button type="button" class="x" aria-label="Close" @click="emit('close')">
+        <button
+          type="button"
+          class="x"
+          aria-label="Close"
+          data-testid="welcome-tour-close"
+          @click="emit('close')"
+        >
           ✕
         </button>
       </header>
@@ -132,7 +138,8 @@ onUnmounted(unsubTheme);
       <p class="body">{{ slide.body }}</p>
       <!-- Kit page control + buttons (#2626 scope-note): the house look
            lands through the glassShowcase.css remap, bitoflab provides the
-           lens only. The close ✕ stays house chrome — e2e keys on `.x`. -->
+           lens only. The close ✕ stays house chrome — e2e keys on
+           `welcome-tour-close` (#2717 m13). -->
       <GlassPageControl
         v-model="index"
         :count="slides.length"

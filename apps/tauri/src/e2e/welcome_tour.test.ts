@@ -24,7 +24,7 @@ const PREFS_KEY = "querya.preferences.v1";
 
 function dismissTour() {
   document
-    .querySelector<HTMLElement>('[data-testid="welcome-tour"] .x')!
+    .querySelector<HTMLElement>('[data-testid="welcome-tour-close"]')!
     .click();
 }
 
@@ -75,15 +75,20 @@ describe("Welcome Tour first run (#2100)", () => {
     await app.settle();
     expect(app.byTestId("welcome-tour")).toBeNull();
 
-    // The Help menu's tour entry — the manual re-open path.
+    // The Help menu's tour entry — the manual re-open path. Keyed on the
+    // menubar testid + menuitem role (#2717 m13), not the `.top`/`.q-menu-item`
+    // house classes — those are kit-remap details, not contract.
+    const menubar = document.body.querySelector<HTMLElement>(
+      '[data-testid="title-menubar"]',
+    )!;
     const help = Array.from(
-      document.body.querySelectorAll<HTMLElement>("button.top"),
+      menubar.querySelectorAll<HTMLElement>("button"),
     ).find((b) => b.textContent?.trim() === "Help");
     expect(help, "the Help menu button").toBeTruthy();
     help!.click();
     await app.settle();
     const item = Array.from(
-      document.body.querySelectorAll<HTMLElement>(".q-menu-item"),
+      document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((b) => b.textContent?.includes("Welcome Tour"));
     expect(item, "the Welcome Tour menu entry").toBeTruthy();
     item!.click();
