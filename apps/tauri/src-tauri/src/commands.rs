@@ -188,23 +188,41 @@ fn merge_password(
     }
 }
 
-/// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
+/// The fields every connect request repeated verbatim (#2708 #2) — the
+/// tri-state semantics ("None keeps the persisted value") are documented
+/// HERE once instead of per request struct.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConnectPostgresRequest {
+pub struct ConnectCommon {
     pub name: String,
-    pub host: String,
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password: Option<String>,
+    pub folder_id: Option<String>,
+    pub id: Option<String>,
     /// #2412: the edit form's explicit clear — a blank password plus
     /// this flag deletes the saved secret instead of keeping it
     /// (Flutter `removeSavedPassword`; a typed password still wins).
     #[serde(default)]
     pub clear_password: bool,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
+    /// Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` |
+    /// `verify-full` | `disable`. Tri-state like `ssh_enabled` — `None`
+    /// keeps the persisted value.
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
+    /// The raw URI of the from-URL intake (#2101 follow-up to #2406):
+    /// persisted verbatim so its query parameters (`replicaSet`,
+    /// `readPreference`, …) survive re-editing — Flutter `connectionString`
+    /// parity. The mongo `replicaSet`/`readPreference` parameters are
+    /// exactly what the decomposed fields cannot carry, so the URI rides
+    /// the profile. Tri-state like `ssl_mode`: `None` keeps the persisted
+    /// URI, an explicit blank clears it (host-mode edit), a value replaces.
+    #[serde(default)]
+    pub connection_string: Option<String>,
+}
+
+/// The SSH/tunnel half of a connect request (#2708 #2) — the ephemeral
+/// local-forward target and the bastion form.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelForm {
     /// Ephemeral local-forward target when the connection runs through an SSH
     /// bastion (#2029); the profile keeps host/port as the real remote target.
     pub tunnel_host: Option<String>,
@@ -216,17 +234,21 @@ pub struct ConnectPostgresRequest {
     /// Bastion form for persistence (#2150); `None` keeps the persisted form.
     #[serde(default)]
     pub ssh_bastion: Option<SshBastionForm>,
-    /// Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` |
-    /// `verify-full` | `disable`. Tri-state like `ssh_enabled` — `None`
-    /// keeps the persisted value.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The raw URI of the from-URL intake (#2101 follow-up to #2406):
-    /// persisted verbatim so its query parameters (`replicaSet`,
-    /// `readPreference`, …) survive re-editing — Flutter `connectionString`
-    /// parity. Tri-state like `ssl_mode`: `None` keeps the persisted URI.
-    #[serde(default)]
-    pub connection_string: Option<String>,
+}
+
+/// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectPostgresRequest {
+    #[serde(flatten)]
+    pub common: ConnectCommon,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -236,77 +258,31 @@ pub type ConnectMysqlRequest = ConnectPostgresRequest;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectRedisRequest {
-    pub name: String,
+    #[serde(flatten)]
+    pub common: ConnectCommon,
     pub host: String,
     pub port: u16,
     pub database: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
-    #[serde(default)]
-    pub clear_password: bool,
-    /// Canonical TLS mode (#2020), tri-state: `None` keeps the persisted
-    /// value. #2101: the from-URL intake (`rediss://`, `?ssl=true`) threads
-    /// it through — the redis/mongo sessions do not consume it yet (their
-    /// TLS is a follow-up), the profile round-trip carries it.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The from-URL intake's raw URI (#2101 follow-up to #2406); tri-state
-    /// like `ssl_mode` — absent keeps the persisted URI, an explicit blank
-    /// clears it (host-mode edit), a value replaces it.
-    #[serde(default)]
-    pub connection_string: Option<String>,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
-    /// Ephemeral local-forward target when the connection runs through an SSH
-    /// bastion (#2029); the profile keeps host/port as the real remote target.
-    pub tunnel_host: Option<String>,
-    pub tunnel_port: Option<u16>,
-    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
-    /// reconnect without the cached SSH form cannot wipe it.
-    #[serde(default)]
-    pub ssh_enabled: Option<bool>,
-    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
-    #[serde(default)]
-    pub ssh_bastion: Option<SshBastionForm>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 /// Mongo save+connect args.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectMongoRequest {
-    pub name: String,
+    #[serde(flatten)]
+    pub common: ConnectCommon,
     pub host: String,
     pub port: u16,
     pub database: String,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
-    #[serde(default)]
-    pub clear_password: bool,
     pub auth_source: Option<String>,
-    /// Canonical TLS mode (#2020), tri-state like ConnectRedisRequest's.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The from-URL intake's raw URI (#2101 follow-up to #2406); the mongo
-    /// `replicaSet`/`readPreference` query parameters are exactly what the
-    /// decomposed fields cannot carry, so the URI rides the profile.
-    /// Tri-state — absent keeps the persisted URI, a blank clears it.
-    #[serde(default)]
-    pub connection_string: Option<String>,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
-    /// Ephemeral local-forward target when the connection runs through an SSH
-    /// bastion (#2029); the profile keeps host/port as the real remote target.
-    pub tunnel_host: Option<String>,
-    pub tunnel_port: Option<u16>,
-    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
-    /// reconnect without the cached SSH form cannot wipe it.
-    #[serde(default)]
-    pub ssh_enabled: Option<bool>,
-    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
-    #[serde(default)]
-    pub ssh_bastion: Option<SshBastionForm>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 #[tauri::command]
@@ -713,7 +689,8 @@ pub fn profiles_upsert(
     if let Some(raw) = profile.ssl_mode.as_deref() {
         let canonical = crate::connection::ssl::check_canonical(raw)
             .map_err(|m| ProfileStoreError::Invalid { message: m })?;
-        profile.ssl_mode = Some(canonical);
+        // The column stays TEXT — the token is the canonical spelling.
+        profile.ssl_mode = Some(canonical.to_string());
     }
     profile.touch();
     store.upsert(&profile)?;
@@ -776,29 +753,29 @@ pub fn folders_delete(
 /// [crate::profiles::store::K_SQL_HISTORY_CAP].
 #[tauri::command]
 pub fn history_record(
-    connection_id: String,
+    connection_id: ConnectionId,
     sql_text: String,
     cap: Option<i64>,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.record_sql_history(&connection_id, &sql_text, cap)
+    store.record_sql_history(connection_id.as_str(), &sql_text, cap)
 }
 
 #[tauri::command]
 pub fn history_list(
-    connection_id: String,
+    connection_id: ConnectionId,
     limit: i64,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Vec<SqlHistoryEntry>, ProfileStoreError> {
-    store.list_sql_history(&connection_id, limit)
+    store.list_sql_history(connection_id.as_str(), limit)
 }
 
 #[tauri::command]
 pub fn history_clear(
-    connection_id: String,
+    connection_id: ConnectionId,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.clear_sql_history(&connection_id)
+    store.clear_sql_history(connection_id.as_str())
 }
 
 #[tauri::command]
@@ -823,10 +800,10 @@ pub fn recent_connections(
 /// `recordRecentConnection` parity — front-insert, cap five).
 #[tauri::command]
 pub fn record_recent_connection(
-    id: String,
+    id: ConnectionId,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.record_recent_connection(&id)
+    store.record_recent_connection(id.as_str())
 }
 
 /// #2472: the stored i64 port becomes the form's u16 — an out-of-range
@@ -834,9 +811,7 @@ pub fn record_recent_connection(
 fn bastion_form_port(raw: Option<i64>) -> Result<u16, ConnectionError> {
     let port = raw.unwrap_or(22).max(1);
     u16::try_from(port).map_err(|_| {
-        ConnectionError::invalid_config(format!(
-            "bastion port {port} is outside the u16 range"
-        ))
+        ConnectionError::invalid_config(format!("bastion port {port} is outside the u16 range"))
     })
 }
 
@@ -982,22 +957,28 @@ pub fn profiles_connect_postgres(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectPostgresRequest {
-        name,
         host,
         port,
         database,
         user,
         password,
-        clear_password,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        ssl_mode,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A pasted full URL persists without userinfo; its credentials fill the
     // form fields they supply and the password joins the keyring path (#2021).
@@ -1087,7 +1068,7 @@ pub fn profiles_connect_postgres(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1128,7 +1109,9 @@ pub fn profiles_connect_postgres(
             user,
             password,
             id: Some(profile.id.clone()),
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1143,22 +1126,28 @@ pub fn profiles_connect_mysql(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectMysqlRequest {
-        name,
         host,
         port,
         database,
         user,
         password,
-        clear_password,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        ssl_mode,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A pasted full URL persists without userinfo; its credentials fill the
     // form fields they supply and the password joins the keyring path (#2021).
@@ -1240,7 +1229,7 @@ pub fn profiles_connect_mysql(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1280,7 +1269,9 @@ pub fn profiles_connect_mysql(
             user,
             password,
             id: Some(profile.id.clone()),
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1295,22 +1286,28 @@ pub fn profiles_connect_redis(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectRedisRequest {
-        name,
         host,
         port,
         database,
         username,
         password,
-        clear_password,
-        ssl_mode,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A non-numeric index is a config error, not a silent db 0 (#2135).
     let raw_db = database.as_deref().unwrap_or("0").trim();
@@ -1406,7 +1403,7 @@ pub fn profiles_connect_redis(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1448,7 +1445,9 @@ pub fn profiles_connect_redis(
             id: Some(profile.id.clone()),
             // #2415: the persisted canonical mode rides into the session —
             // the same flow pg/mysql have used since #2020.
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1463,23 +1462,29 @@ pub fn profiles_connect_mongo(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectMongoRequest {
-        name,
         host,
         port,
         database,
         username,
         password,
-        clear_password,
         auth_source,
-        ssl_mode,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     let database = {
         let t = database.trim();
@@ -1576,7 +1581,7 @@ pub fn profiles_connect_mongo(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1618,7 +1623,9 @@ pub fn profiles_connect_mongo(
             auth_source: auth,
             id: Some(profile.id.clone()),
             // #2415: the persisted canonical mode rides into the session.
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1924,23 +1931,23 @@ pub async fn db_erd_schema(
 /// or null when never saved — Flutter `LocalDbErdLayoutStore.read` parity.
 #[tauri::command]
 pub fn erd_layout_read(
-    id: String,
+    id: ConnectionId,
     scope: String,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Option<String>, ProfileStoreError> {
-    store.read_erd_layout(&id, &scope)
+    store.read_erd_layout(id.as_str(), &scope)
 }
 
 /// Insert or replace the stored ER diagram layout JSON (#2093). The payload
 /// is the TS side's `v1` document; Rust stores it verbatim.
 #[tauri::command]
 pub fn erd_layout_write(
-    id: String,
+    id: ConnectionId,
     scope: String,
     payload: String,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.write_erd_layout(&id, &scope, &payload)
+    store.write_erd_layout(id.as_str(), &scope, &payload)
 }
 
 /// Execute SQL and stream `QueryEvent` batches over `on_event`.
@@ -3151,7 +3158,10 @@ mod tests {
         // catalog side is canonical (#2724 #10 contract) — on macOS the
         // temp dir itself is a symlink (/var → /private/var).
         let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
-        assert!(executable_in_catalog(&link, std::slice::from_ref(&real_canon)));
+        assert!(executable_in_catalog(
+            &link,
+            std::slice::from_ref(&real_canon)
+        ));
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir_all(&dir);

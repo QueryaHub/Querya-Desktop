@@ -51,10 +51,7 @@ pub fn load_schema(
     Ok(schema)
 }
 
-fn load_tables(
-    pool: &MySqlPool,
-    schema: Option<&str>,
-) -> ConnectionResult<Vec<ErdTable>> {
+fn load_tables(pool: &MySqlPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdTable>> {
     // #2267: the hand-off future must be Send + 'static — the pool handle
     // and the database name are owned for the read.
     let pool = pool.clone();
@@ -101,8 +98,7 @@ fn load_tables(
         // each entry's columns its OWN object's (a CI join would union
         // both objects' columns into each entry, and the duplicate
         // column rows would then be an arrival-order first match).
-        let mut grouped: HashMap<(String, bool), (Vec<ErdColumn>, Option<String>)> =
-            HashMap::new();
+        let mut grouped: HashMap<(String, bool), (Vec<ErdColumn>, Option<String>)> = HashMap::new();
         for r in rows {
             let table_name = text(&r, 0)?;
             let is_view = text(&r, 1)? == "VIEW";
@@ -148,11 +144,7 @@ fn load_tables(
                 comment,
             })
             .collect();
-        tables.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.is_view.cmp(&b.is_view))
-        });
+        tables.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.is_view.cmp(&b.is_view)));
         Ok(tables)
     })
 }
@@ -192,10 +184,7 @@ fn unique_single_column(
     })
 }
 
-fn load_foreign_keys(
-    pool: &MySqlPool,
-    schema: Option<&str>,
-) -> ConnectionResult<Vec<ErdRelation>> {
+fn load_foreign_keys(pool: &MySqlPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdRelation>> {
     // #2267: the hand-off future must be Send + 'static.
     let pool = pool.clone();
     let schema = schema.map(str::to_owned);
@@ -223,9 +212,9 @@ fn load_foreign_keys(
         rows.into_iter()
             .map(|r| {
                 Ok(ErdRelation {
-                    from_table: text(&r, 0)?,
+                    from_table: text(&r, 0)?.into(),
                     from_column: text(&r, 1)?,
-                    to_table: text(&r, 2)?,
+                    to_table: text(&r, 2)?.into(),
                     to_column: text(&r, 3)?,
                     optional: false,
                     one_to_one: false,
@@ -416,11 +405,7 @@ mod tests {
             .iter()
             .find(|t| t.name == "querya_erd_cat_users")
             .expect("users");
-        let id = users
-            .columns
-            .iter()
-            .find(|c| c.name == "id")
-            .expect("id");
+        let id = users.columns.iter().find(|c| c.name == "id").expect("id");
         assert!(id.is_primary_key, "id is the PK");
         assert!(id.is_identity, "AUTO_INCREMENT is an identity");
         let email = users
@@ -481,7 +466,10 @@ mod tests {
             .expect("view");
         assert!(view.is_view);
         assert!(!view.columns.is_empty());
-        assert!(view.columns.iter().all(|c| c.is_nullable && !c.is_primary_key));
+        assert!(view
+            .columns
+            .iter()
+            .all(|c| c.is_nullable && !c.is_primary_key));
 
         // The #2282 collision pair: a case variant the I_S collation pairs
         // — both entries render, keyed apart by their exact names, and the
@@ -507,8 +495,7 @@ mod tests {
         // naming the connection's own database returns the same catalog the
         // `None` fallback reads. Compared over this test's own fixture — the
         // parallel test's seed can move its tables between the two reads.
-        let explicit =
-            erd(&session, Some(session.database()), None).expect("explicit database");
+        let explicit = erd(&session, Some(session.database()), None).expect("explicit database");
         let cat_names = |s: &ErdSchema| {
             let mut v: Vec<String> = s
                 .tables
@@ -530,8 +517,7 @@ mod tests {
         let Some(session) = seed_session("querya_erd_foc") else {
             return;
         };
-        let schema =
-            erd(&session, None, Some("querya_erd_foc_orders")).expect("neighbourhood");
+        let schema = erd(&session, None, Some("querya_erd_foc_orders")).expect("neighbourhood");
         let names: HashSet<_> = schema.tables.iter().map(|t| t.name.as_str()).collect();
         assert!(names.contains("querya_erd_foc_users"));
         assert!(names.contains("querya_erd_foc_orders"));
@@ -542,8 +528,7 @@ mod tests {
         assert!(schema
             .relations
             .iter()
-            .all(|r| names.contains(r.from_table.as_str())
-                && names.contains(r.to_table.as_str())));
+            .all(|r| names.contains(r.from_table.as_str()) && names.contains(r.to_table.as_str())));
     }
 }
 #[cfg(test)]

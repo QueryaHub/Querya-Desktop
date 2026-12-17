@@ -86,7 +86,15 @@ impl MysqlSession {
         emit: impl FnMut(super::query::QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         self.with_pool(|pool| {
-            super::mysql_query::execute_streaming(pool, sql, limit, timeout_secs, cancel, None, emit)
+            super::mysql_query::execute_streaming(
+                pool,
+                sql,
+                limit,
+                timeout_secs,
+                cancel,
+                None,
+                emit,
+            )
         })
     }
 }
@@ -131,7 +139,7 @@ pub struct MysqlConnectParams {
     pub id: Option<ConnectionId>,
     /// Canonical ssl mode (the `ssl` vocabulary, #2020); `None` →
     /// `Preferred`, and on the URL path whatever the URI carried.
-    pub ssl_mode: Option<String>,
+    pub ssl_mode: Option<super::ssl::SslMode>,
 }
 
 /// Open a MySQL pool and return a live session.
@@ -154,12 +162,7 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
 
     // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
     // wins over the URI's own ssl params (the form is the source of truth).
-    let ssl_from_form = match params.ssl_mode.as_deref() {
-        Some(raw) => {
-            Some(super::ssl::mysql_ssl_mode(raw).map_err(ConnectionError::invalid_config)?)
-        }
-        None => None,
-    };
+    let ssl_from_form = params.ssl_mode.map(super::ssl::mysql_ssl_mode);
 
     let opts = if host.contains("://") {
         let mut opts = MySqlConnectOptions::from_str(host)

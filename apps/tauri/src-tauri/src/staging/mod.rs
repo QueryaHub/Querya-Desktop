@@ -16,8 +16,8 @@ pub use apply::{
 };
 pub use buffer::{StagedCellStatus, StagedRowStatus, StagingBuffer, NULL_SENTINEL};
 pub use dml::{
-    generate_plan, MutationType, SqlDialect, StagingColumnMeta, TableMutationPlan,
-    TableMutationStatement,
+    generate_plan, quote_identifier, MutationType, SqlDialect, StagingColumnMeta,
+    TableMutationPlan, TableMutationStatement,
 };
 pub use ipc::{
     apply_staging_request, preview_staging_request, StagingApplyRequest, StagingPreview,

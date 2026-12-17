@@ -40,7 +40,7 @@ pub enum ConnectionConfig {
         id: Option<String>,
         /// Canonical ssl mode from the profile (#2020); `None` → Prefer.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Mysql {
         host: String,
@@ -53,7 +53,7 @@ pub enum ConnectionConfig {
         id: Option<String>,
         /// Canonical ssl mode from the profile (#2020); `None` → Preferred.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Redis {
         host: String,
@@ -69,7 +69,7 @@ pub enum ConnectionConfig {
         /// Canonical ssl mode from the profile (#2415); `None` → the
         /// driver default (plain).
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Mongo {
         host: String,
@@ -86,7 +86,7 @@ pub enum ConnectionConfig {
         /// Canonical ssl mode from the profile (#2415); `None` → the
         /// driver default.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
 }
 
@@ -132,8 +132,9 @@ pub struct ConnectionRegistry {
     object_trees: Mutex<HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
     /// #2396: the driver-session runtime — the tree source for extension
     /// driver connections (they have no registry session; the runtime's
-    /// `is_alive` is their liveness). Attached once at setup.
-    driver_runtime: Mutex<Option<Arc<crate::extensions::DriverSessionManager>>>,
+    /// `is_alive` is their liveness). Attached once at setup; a set-once
+    /// value needs no Mutex's `Option` dance (#2708).
+    driver_runtime: std::sync::OnceLock<Arc<crate::extensions::DriverSessionManager>>,
     /// #2036: the per-connection cancel flag of the running UI query
     /// stream — `db_cancel_query` sets it, the driver streamers observe it
     /// (pg cancel key / mysql KILL QUERY / sqlite interrupt).
@@ -263,7 +264,7 @@ impl ConnectionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             object_trees: Mutex::new(HashMap::new()),
-            driver_runtime: Mutex::new(None),
+            driver_runtime: std::sync::OnceLock::new(),
             cancels: Mutex::new(HashMap::new()),
             opener: Arc::new(opener),
         }
@@ -319,9 +320,9 @@ impl ConnectionRegistry {
     /// extension driver connections (setup wires this once, after both
     /// the registry and the runtime exist).
     pub fn attach_driver_runtime(&self, runtime: Arc<crate::extensions::DriverSessionManager>) {
-        if let Ok(mut guard) = self.driver_runtime.lock() {
-            *guard = Some(runtime);
-        }
+        // Setup attaches once (lib.rs); a second attach keeps the first —
+        // the wiring has no re-attach caller today (#2708 #8).
+        let _ = self.driver_runtime.set(runtime);
     }
 
     /// #2396: the driver-session tree for a driver connection — `None`
@@ -335,14 +336,10 @@ impl ConnectionRegistry {
         &self,
         id: &ConnectionId,
     ) -> ConnectionResult<Option<Arc<dyn super::object_tree::ObjectTreeProvider>>> {
-        let runtime = self
-            .driver_runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(runtime) = runtime else {
+        let Some(runtime) = self.driver_runtime.get() else {
             return Ok(None);
         };
+        let runtime = runtime.clone();
         if !runtime.is_alive(id.as_str()) {
             return Ok(None);
         }
@@ -387,12 +384,9 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         tree: &Arc<dyn super::object_tree::ObjectTreeProvider>,
     ) {
-        let runtime = self
-            .driver_runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(runtime) = runtime else { return };
+        let Some(runtime) = self.driver_runtime.get() else {
+            return;
+        };
         // A builtin id keeps its session — its tree stays cached.
         if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
             return;
@@ -438,19 +432,35 @@ impl ConnectionRegistry {
             .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })
     }
 
+    /// The ONE checkout path — five copy-paste `downcast_ref` blocks (#2708):
+    /// session_arc + downcast + `UnsupportedDriver`, differing only in the
+    /// target type. The per-driver `with_*` wrappers below are thin tags.
+    fn with_session<T, R>(
+        &self,
+        id: &ConnectionId,
+        f: impl FnOnce(&T) -> ConnectionResult<R>,
+    ) -> ConnectionResult<R>
+    where
+        T: Any,
+    {
+        let session = self.session_arc(id)?;
+        let typed =
+            session
+                .as_any()
+                .downcast_ref::<T>()
+                .ok_or(ConnectionError::UnsupportedDriver {
+                    driver: session.driver(),
+                })?;
+        f(typed)
+    }
+
     /// Run a closure against a live [`SqliteSession`] **outside** the registry map lock.
     pub fn with_sqlite<T>(
         &self,
         id: &ConnectionId,
         f: impl FnOnce(&SqliteSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let sqlite = session.as_any().downcast_ref::<SqliteSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(sqlite)
+        self.with_session(id, f)
     }
 
     /// Stream a query through the SQLite session API (commands stay thin).
@@ -479,13 +489,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&PostgresSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let pg = session.as_any().downcast_ref::<PostgresSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(pg)
+        self.with_session(id, f)
     }
 
     pub fn with_mysql<T>(
@@ -493,13 +497,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&MysqlSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let mysql = session.as_any().downcast_ref::<MysqlSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(mysql)
+        self.with_session(id, f)
     }
 
     pub fn with_redis<T>(
@@ -507,13 +505,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&RedisSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let redis = session.as_any().downcast_ref::<RedisSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(redis)
+        self.with_session(id, f)
     }
 
     pub fn with_mongo<T>(
@@ -521,13 +513,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&MongoSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let mongo = session.as_any().downcast_ref::<MongoSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(mongo)
+        self.with_session(id, f)
     }
 
     /// #2109: the database a data-path call for this object id runs in —
@@ -612,11 +598,9 @@ impl ConnectionRegistry {
                 None => s.execute_streaming(sql, limit, timeout_secs, cancel, emit),
             }),
             // MySQL ids stay flat — `database` is ignored.
-            DriverKind::Mysql => {
-                self.with_mysql(id, |s| {
-                    s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
-                })
-            }
+            DriverKind::Mysql => self.with_mysql(id, |s| {
+                s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
+            }),
             // Exhaustiveness floor, not live paths: Redis/Mongo returned
             // above (before the SQL guard), and an extension id dies on the
             // NotFound above — driver_of reads the registry session map,
@@ -719,23 +703,21 @@ impl ConnectionRegistry {
                     )))
                 }
                 DriverKind::Redis => {
-                    let redis = session
-                        .as_any()
-                        .downcast_ref::<RedisSession>()
-                        .ok_or(ConnectionError::UnsupportedDriver {
+                    let redis = session.as_any().downcast_ref::<RedisSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
                             driver: DriverKind::Redis,
-                        })?;
+                        },
+                    )?;
                     Ok(Arc::new(super::redis_object_tree::RedisObjectTree::new(
                         redis.clone_handle(),
                     )))
                 }
                 DriverKind::Mongo => {
-                    let mongo = session
-                        .as_any()
-                        .downcast_ref::<MongoSession>()
-                        .ok_or(ConnectionError::UnsupportedDriver {
+                    let mongo = session.as_any().downcast_ref::<MongoSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
                             driver: DriverKind::Mongo,
-                        })?;
+                        },
+                    )?;
                     Ok(Arc::new(super::mongo_object_tree::MongoObjectTree::new(
                         mongo.clone_handle(),
                     )))
@@ -893,9 +875,7 @@ impl ConnectionRegistry {
             DriverKind::Sqlite => self.with_sqlite(id, |s| {
                 s.with_connection(|c| super::row_counts::sqlite_counts(c))
             }),
-            DriverKind::Postgres => {
-                self.with_postgres(id, super::row_counts::postgres_counts)
-            }
+            DriverKind::Postgres => self.with_postgres(id, super::row_counts::postgres_counts),
             DriverKind::Mysql => self.with_mysql(id, super::row_counts::mysql_counts),
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => Ok(vec![]),
         }
@@ -1250,10 +1230,18 @@ mod tests {
             })
             .unwrap();
         let mut events = Vec::new();
-        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), None, false, None, |ev| {
-            events.push(ev);
-            Ok(())
-        })
+        reg.execute_sqlite_query(
+            &id,
+            "SELECT n FROM t ORDER BY n",
+            Some(10),
+            None,
+            false,
+            None,
+            |ev| {
+                events.push(ev);
+                Ok(())
+            },
+        )
         .unwrap();
         assert!(matches!(events.first(), Some(QueryEvent::Columns { .. })));
         assert!(matches!(

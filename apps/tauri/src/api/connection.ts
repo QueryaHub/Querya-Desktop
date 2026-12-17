@@ -69,6 +69,14 @@ export type DangerousSqlKind =
   | "unconditional_delete"
   | "unconditional_update";
 
+/** Mirrors Rust `MongoGuardRule` — the Flutter `McpMongoRefusal` ids (#2708). */
+export type MongoGuardRule =
+  | "mongo_not_a_document"
+  | "mongo_too_deep"
+  | "mongo_too_large"
+  | "mongo_js_operator"
+  | "mongo_js_command";
+
 export type ConnectionError =
   | { kind: "not_found"; id: string }
   | { kind: "already_connected"; id: string }
@@ -78,6 +86,7 @@ export type ConnectionError =
   | { kind: "io"; message: string }
   | { kind: "driver"; driver: string; message: string }
   | { kind: "sql_guard"; rule: SqlGuardRule; message: string }
+  | { kind: "mongo_guard"; rule: MongoGuardRule; message: string }
   | {
       kind: "needs_confirmation";
       danger: DangerousSqlKind;
@@ -791,6 +800,8 @@ export function formatConnectionError(err: unknown): string {
     switch (err.kind) {
       case "sql_guard":
         return `sql_guard: ${err.rule}: ${err.message}`;
+      case "mongo_guard":
+        return `mongo_guard: ${err.rule}: ${err.message}`;
       case "needs_confirmation":
         return err.message;
       case "driver":

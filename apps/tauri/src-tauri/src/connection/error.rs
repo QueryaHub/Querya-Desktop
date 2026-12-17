@@ -33,6 +33,11 @@ pub enum ConnectionError {
         rule: super::sql_guard::SqlGuardRule,
         message: String,
     },
+    /// Mongo guard refusal (typed `rule` mirroring `SqlGuardRule`, #2708).
+    MongoGuard {
+        rule: super::mongo::MongoGuardRule,
+        message: String,
+    },
     /// Dangerous DML/DDL needs an explicit UI confirm flag before execute.
     NeedsConfirmation {
         #[serde(rename = "danger")]
@@ -68,6 +73,13 @@ impl ConnectionError {
         }
     }
 
+    pub fn mongo_guard(rule: super::mongo::MongoGuardRule, message: impl Into<String>) -> Self {
+        Self::MongoGuard {
+            rule,
+            message: message.into(),
+        }
+    }
+
     pub fn needs_confirmation(
         kind: super::sql_guard::DangerousSqlKind,
         message: impl Into<String>,
@@ -95,6 +107,9 @@ impl fmt::Display for ConnectionError {
             }
             Self::SqlGuard { rule, message } => {
                 write!(f, "sql guard ({}): {message}", rule.as_str())
+            }
+            Self::MongoGuard { rule, message } => {
+                write!(f, "mongo guard ({}): {message}", rule.as_str())
             }
             Self::NeedsConfirmation { kind, message } => {
                 write!(f, "needs confirmation ({}): {message}", kind.as_str())

@@ -57,21 +57,18 @@ pub fn load_schema(
     let schema_name = schema.map(str::to_owned);
     let focus_owned = focus.map(str::to_owned);
     let focus_schema_owned = focus_schema.map(str::to_owned);
-    let (relations, mut tables, current_schema) =
-        runtime::block_on_handed_off(async move {
-            let mut conn = pool.acquire().await.map_err(pg_err)?;
-            // The connection's own default schema — read once, used for
-            // every bare name below (#2702 m4).
-            let current: String =
-                sqlx::query_scalar("SELECT current_schema()")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .map_err(pg_err)?;
-            let relations = load_foreign_keys(&mut *conn, &current).await?;
-            let tables =
-                load_tables(&mut *conn, schema_name.as_deref(), &current).await?;
-            Ok::<_, ConnectionError>((relations, tables, current))
-        })?;
+    let (relations, mut tables, current_schema) = runtime::block_on_handed_off(async move {
+        let mut conn = pool.acquire().await.map_err(pg_err)?;
+        // The connection's own default schema — read once, used for
+        // every bare name below (#2702 m4).
+        let current: String = sqlx::query_scalar("SELECT current_schema()")
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(pg_err)?;
+        let relations = load_foreign_keys(&mut *conn, &current).await?;
+        let tables = load_tables(&mut *conn, schema_name.as_deref(), &current).await?;
+        Ok::<_, ConnectionError>((relations, tables, current))
+    })?;
 
     // Neighbourhood may pull tables from other schemas via qualified names.
     if let Some(focus) = focus_owned.as_deref() {
@@ -400,10 +397,7 @@ where
 
 /// The FK edges on `conn` — the SAME connection as the rest of the
 /// catalog read (#2702 m4); `current` is the pinned current_schema().
-async fn load_foreign_keys<'c, C>(
-    conn: &mut C,
-    current: &str,
-) -> ConnectionResult<Vec<ErdRelation>>
+async fn load_foreign_keys<'c, C>(conn: &mut C, current: &str) -> ConnectionResult<Vec<ErdRelation>>
 where
     for<'e> &'e mut C: sqlx::Executor<'e, Database = sqlx::Postgres> + Send,
 {
@@ -441,9 +435,9 @@ where
     Ok(rows
         .into_iter()
         .map(|r| ErdRelation {
-            from_table: r.get("table_name"),
+            from_table: r.get::<String, _>("table_name").into(),
             from_column: r.get("column_name"),
-            to_table: r.get("ref_table"),
+            to_table: r.get::<String, _>("ref_table").into(),
             to_column: r.get("ref_column"),
             optional: false,
             one_to_one: false,
@@ -484,10 +478,7 @@ mod tests {
         );
         assert_eq!(resolve_focus(&tables, "users", None), "public.users");
         // A qualified focus stays; an unknown bare focus stays bare.
-        assert_eq!(
-            resolve_focus(&tables, "shop.orders", None),
-            "shop.orders"
-        );
+        assert_eq!(resolve_focus(&tables, "shop.orders", None), "shop.orders");
         assert_eq!(resolve_focus(&tables, "ghost", None), "ghost");
     }
 
@@ -593,9 +584,7 @@ mod tests {
         let schema = session
             .with_pool(|pool| {
                 let pool = pool.clone();
-                runtime::block_on_handed_off(async move {
-                    load_schema(&pool, None, None, None, 1)
-                })
+                runtime::block_on_handed_off(async move { load_schema(&pool, None, None, None, 1) })
             })
             .expect("erd catalog");
 
@@ -632,26 +621,30 @@ mod tests {
             .find(|c| c.name == "note")
             .expect("note");
         assert_eq!(note.comment.as_deref(), Some("free text"));
-        assert!(orders.columns.iter().all(|c| c.name != "id" || c.comment.is_none()));
+        assert!(orders
+            .columns
+            .iter()
+            .all(|c| c.name != "id" || c.comment.is_none()));
 
-        session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                sqlx::query("DROP TABLE IF EXISTS q2488_orders")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                sqlx::query("DROP DOMAIN IF EXISTS q2488_code")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                sqlx::query("DROP TYPE IF EXISTS q2488_state")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                Ok::<(), ConnectionError>(())
+        session
+            .with_pool(|pool| {
+                let pool = pool.clone();
+                runtime::block_on_handed_off(async move {
+                    sqlx::query("DROP TABLE IF EXISTS q2488_orders")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    sqlx::query("DROP DOMAIN IF EXISTS q2488_code")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    sqlx::query("DROP TYPE IF EXISTS q2488_state")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    Ok::<(), ConnectionError>(())
+                })
             })
-        })
-        .expect("clean erd probe");
+            .expect("clean erd probe");
     }
 }
