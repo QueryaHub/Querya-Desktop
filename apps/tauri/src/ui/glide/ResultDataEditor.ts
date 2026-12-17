@@ -30,7 +30,7 @@ import {
   booleanCellFor,
   pasteBooleanValue,
 } from "./booleanCells";
-import { cellText, selectionValues } from "./gridCalc";
+import { cellText, type SelectionRect } from "./gridCalc";
 import type { GridSortOrder } from "./gridSorting";
 import {
   buildQueryaGridPalette,
@@ -59,9 +59,12 @@ export type ResultDataEditorProps = {
   /** #2086: the cell inspector opens on cell activation (Space / Enter /
    * double click) — Flutter `grid_view_builder` Space/Ctrl+I parity. */
   onCellInspect?: (row: number, col: number) => void;
-  /** #2083: the selected rect's cell texts (row-major), feeding the
-   * calc-bar footer — Flutter `onSelectionValuesChanged` parity. */
-  onSelectionValuesChanged?: (values: string[]) => void;
+  /** #2083: the selected rects (drag range + ctrl-click stack), feeding
+   * the calc-bar footer — Flutter `onSelectionValuesChanged` parity.
+   * #2713 f3: the rect list is forwarded WITHOUT extracting — the
+   * cellText materialisation rides ResultGrid's 60 ms stats debounce, so
+   * a drag stops paying Σ(steps × selected cells) of extraction. */
+  onSelectionRectsChanged?: (rects: readonly SelectionRect[]) => void;
   /** Flutter parity (#2064): the sorted column draws its title + arrow. */
   sortColumn?: number | null;
   sortOrder?: GridSortOrder | null;
@@ -135,7 +138,7 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     onCellEdited,
     onRowActivated,
     onCellInspect,
-    onSelectionValuesChanged,
+    onSelectionRectsChanged,
     sortColumn = null,
     sortOrder = null,
     onSortHeaderClicked,
@@ -189,13 +192,12 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   const cellInspectRef = useRef(onCellInspect);
   cellInspectRef.current = onCellInspect;
 
-  // #2083: selection-value extraction reads the live row buffer and the
-  // parent callback through refs, so `handleGridSelectionChange` stays
-  // identity-stable like the paint callbacks above (#2050).
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-  const selectionValuesRef = useRef(onSelectionValuesChanged);
-  selectionValuesRef.current = onSelectionValuesChanged;
+  // #2083: the selection callback is held through a ref so
+  // `handleGridSelectionChange` stays identity-stable like the paint
+  // callbacks above (#2050). #2713 f3: the rects are forwarded as-is —
+  // the extraction reads the row buffer on the ResultGrid side.
+  const selectionRectsRef = useRef(onSelectionRectsChanged);
+  selectionRectsRef.current = onSelectionRectsChanged;
 
   // Manual resize / auto-fit widths, keyed by column index and invalidated
   // when the column set changes (a new query resets user sizes, mirroring
@@ -568,13 +570,10 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
     setGridSelection(next);
     // #2083: Flutter `_dispatchSelectionValues` parity — every selected
     // rect (drag range + ctrl-click stack) feeds the calc bar.
+    // #2713 f3: forward the rects; ResultGrid's 60 ms stats timer runs
+    // the extraction once per settle instead of per drag step.
     const cur = next.current;
-    selectionValuesRef.current?.(
-      selectionValues(
-        rowsRef.current,
-        cur ? [cur.range, ...cur.rangeStack] : [],
-      ),
-    );
+    selectionRectsRef.current?.(cur ? [cur.range, ...cur.rangeStack] : []);
   }, []);
 
   const handleHeaderClicked = useCallback(
