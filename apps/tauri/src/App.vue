@@ -1277,7 +1277,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 2200;
+  z-index: var(--q-z-toast);
   pointer-events: none;
 }
 
@@ -1287,7 +1287,7 @@ onUnmounted(() => {
   width: var(--q-toast-w, 320px);
   max-width: min(480px, 90vw);
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   font-size: 13px;
   line-height: 1.4;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
@@ -1359,7 +1359,7 @@ onUnmounted(() => {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    z-index: 30;
+    z-index: var(--q-z-drop);
   }
 }
 

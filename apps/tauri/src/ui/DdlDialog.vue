@@ -106,7 +106,7 @@ watch(
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -135,7 +135,7 @@ h2 {
   min-height: 120px;
   max-height: min(420px, 55vh);
   overflow: auto;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);

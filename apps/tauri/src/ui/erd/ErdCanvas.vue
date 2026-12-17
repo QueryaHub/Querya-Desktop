@@ -1360,6 +1360,8 @@ const actions = createErdActions({
 
 .search-overlay {
   position: absolute;
+  /* Component-local; same layer as .banner by intent — the two float over
+     the canvas without overlapping (top-left vs top-centre). */
   z-index: 5;
   top: 12px;
   left: 12px;

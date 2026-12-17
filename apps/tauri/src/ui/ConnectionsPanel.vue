@@ -812,7 +812,7 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   background: color-mix(in srgb, var(--q-muted) 28%, transparent);
 }
 
@@ -834,7 +834,7 @@ onUnmounted(() => {
   padding: 0 8px;
   background: color-mix(in srgb, var(--q-muted) 22%, transparent);
   border: 1px solid var(--q-border-hairline);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
 }
 
 .filter-box.active {
@@ -930,7 +930,7 @@ onUnmounted(() => {
   padding: 14px 12px;
   background: color-mix(in srgb, var(--q-muted) 25%, transparent);
   border: 1px solid var(--q-border-hairline);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
 }
 
 .empty-ico {
@@ -973,7 +973,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px; /* Flutter Gap(2), chevron → folder icon (:324). */
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   cursor: pointer;
 }
 
@@ -990,7 +990,7 @@ onUnmounted(() => {
  * (connections_panel_sidebar.dart:257-277). An inset shadow so the border
  * never shifts the rows. */
 .folder.drop-target {
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   box-shadow: inset 0 0 0 1.5px var(--q-primary);
 }
 
@@ -1016,7 +1016,7 @@ onUnmounted(() => {
 .drop-out {
   margin: 8px 12px 0;
   padding: 10px 0;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1.5px solid color-mix(in srgb, var(--q-primary) 40%, transparent);
   background: color-mix(in srgb, var(--q-primary) 6%, transparent);
   color: var(--q-primary);

@@ -266,7 +266,7 @@ onUnmounted(() => {
    (#2068). */
 .ctx {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--q-z-menu);
   min-width: 168px;
 }
 

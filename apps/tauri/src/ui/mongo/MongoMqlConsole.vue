@@ -428,7 +428,7 @@ async function onRun() {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -442,11 +442,14 @@ async function onRun() {
 .btn {
   font: inherit;
   font-size: 12px;
-  border: none;
-  border-radius: 4px;
+  /* Kit secondary glass recipe (#2726): borderless chips join the
+     material language of .q-btn--secondary instead of a bare 8% fill. */
+  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-sm);
   padding: 4px 10px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
 }
 
@@ -475,7 +478,7 @@ async function onRun() {
   font-size: 11px;
   text-align: left;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   padding: 4px 8px;
   cursor: pointer;
   background: transparent;
@@ -503,7 +506,7 @@ async function onRun() {
   font-size: 12px;
   font-weight: 600;
   padding: 4px 12px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: none;
   cursor: pointer;
   background: var(--q-primary);
@@ -557,7 +560,7 @@ async function onRun() {
 
 .chip {
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -573,7 +576,7 @@ async function onRun() {
 .docs {
   margin: 0;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
