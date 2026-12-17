@@ -185,9 +185,9 @@ fn load_foreign_keys(conn: &Connection) -> ConnectionResult<Vec<ErdRelation>> {
         for row in rows {
             let (from_column, to_table, to_column) = row?;
             relations.push(ErdRelation {
-                from_table: table.clone(),
+                from_table: table.clone().into(),
                 from_column,
-                to_table,
+                to_table: to_table.into(),
                 to_column,
                 optional: false,
                 one_to_one: false,

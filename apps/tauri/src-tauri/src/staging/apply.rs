@@ -126,13 +126,11 @@ pub fn apply_plan_sqlite(
     let mut rows_affected: u64 = 0;
     let mut unmatched = 0usize;
     for (i, stmt) in plan.statements.iter().enumerate() {
-        let rows = tx
-            .execute(&stmt.sql, [])
-            .map_err(|e| ApplyError::Execute {
-                statement_index: i,
-                sql: stmt.sql.clone(),
-                message: e.to_string(),
-            })? as u64;
+        let rows = tx.execute(&stmt.sql, []).map_err(|e| ApplyError::Execute {
+            statement_index: i,
+            sql: stmt.sql.clone(),
+            message: e.to_string(),
+        })? as u64;
         rows_affected += rows;
         if rows == 0 {
             unmatched += 1;
@@ -170,14 +168,51 @@ pub fn apply_staging_sqlite(
     )
 }
 
-/// Execute every statement in `plan` atomically on a Postgres pool.
-pub fn apply_plan_postgres(
-    pool: &PgPool,
+/// Execute one statement inside a sqlx transaction, returning the rowcount.
+/// sqlx implements `Executor` only for the CONCRETE driver connection
+/// (`&mut PgConnection`, `&mut MySqlConnection`), never for `&mut
+/// DB::Connection` (its generic impl overflows — sqlx-core's own comment),
+/// so the generic apply bodies go through this two-impl trait (#2708 #1).
+trait TxExec {
+    fn exec<'a>(
+        &'a mut self,
+        sql: &'a str,
+    ) -> impl std::future::Future<Output = Result<u64, sqlx::Error>> + Send + 'a;
+}
+
+impl TxExec for sqlx::Transaction<'_, sqlx::postgres::Postgres> {
+    async fn exec<'a>(&'a mut self, sql: &'a str) -> Result<u64, sqlx::Error> {
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&mut **self)
+            .await
+            .map(|r| r.rows_affected())
+    }
+}
+
+impl TxExec for sqlx::Transaction<'_, sqlx::mysql::MySql> {
+    async fn exec<'a>(&'a mut self, sql: &'a str) -> Result<u64, sqlx::Error> {
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&mut **self)
+            .await
+            .map(|r| r.rows_affected())
+    }
+}
+
+/// The ONE sqlx apply body — Postgres and MySQL were identical except the
+/// pool type (#2708); the per-driver wrappers below contribute only the
+/// dialect tag.
+fn apply_plan_sqlx<DB>(
+    pool: &sqlx::Pool<DB>,
+    expected: SqlDialect,
     plan: &TableMutationPlan,
-) -> Result<ApplyResult, ApplyError> {
-    if !matches!(plan.dialect, SqlDialect::Postgres) {
+) -> Result<ApplyResult, ApplyError>
+where
+    DB: sqlx::Database + Send + Sync + 'static,
+    for<'c> sqlx::Transaction<'c, DB>: TxExec,
+{
+    if plan.dialect != expected {
         return Err(ApplyError::DialectMismatch {
-            expected: "postgres".into(),
+            expected: dialect_name(expected).into(),
             got: dialect_name(plan.dialect).into(),
         });
     }
@@ -196,15 +231,14 @@ pub fn apply_plan_postgres(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in plan.statements.iter().enumerate() {
-            let rows = sqlx::query(AssertSqlSafe(stmt.sql.as_str()))
-                .execute(&mut *tx)
+            let rows = tx
+                .exec(stmt.sql.as_str())
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.sql.clone(),
                     message: e.to_string(),
-                })?
-                .rows_affected();
+                })?;
             rows_affected += rows;
             if rows == 0 {
                 unmatched += 1;
@@ -219,6 +253,14 @@ pub fn apply_plan_postgres(
             unmatched_statements: unmatched,
         })
     })
+}
+
+/// Execute every statement in `plan` atomically on a Postgres pool.
+pub fn apply_plan_postgres(
+    pool: &PgPool,
+    plan: &TableMutationPlan,
+) -> Result<ApplyResult, ApplyError> {
+    apply_plan_sqlx(pool, SqlDialect::Postgres, plan)
 }
 
 /// Generate + apply on Postgres; clear staging only on success.
@@ -244,50 +286,7 @@ pub fn apply_plan_mysql(
     pool: &MySqlPool,
     plan: &TableMutationPlan,
 ) -> Result<ApplyResult, ApplyError> {
-    if !matches!(plan.dialect, SqlDialect::Mysql) {
-        return Err(ApplyError::DialectMismatch {
-            expected: "mysql".into(),
-            got: dialect_name(plan.dialect).into(),
-        });
-    }
-    if plan.is_empty() {
-        return Err(ApplyError::EmptyPlan);
-    }
-
-    // #2267: the hand-off future must be Send + 'static — the pool handle
-    // (an Arc clone) and the plan are owned for the transaction's lifetime.
-    let pool = pool.clone();
-    let plan = plan.clone();
-    runtime::block_on_handed_off(async move {
-        let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
-            message: e.to_string(),
-        })?;
-        let mut rows_affected: u64 = 0;
-        let mut unmatched = 0usize;
-        for (i, stmt) in plan.statements.iter().enumerate() {
-            let rows = sqlx::query(AssertSqlSafe(stmt.sql.as_str()))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| ApplyError::Execute {
-                    statement_index: i,
-                    sql: stmt.sql.clone(),
-                    message: e.to_string(),
-                })?
-                .rows_affected();
-            rows_affected += rows;
-            if rows == 0 {
-                unmatched += 1;
-            }
-        }
-        tx.commit().await.map_err(|e| ApplyError::Transaction {
-            message: e.to_string(),
-        })?;
-        Ok(ApplyResult {
-            statements_applied: plan.statements.len(),
-            rows_affected,
-            unmatched_statements: unmatched,
-        })
-    })
+    apply_plan_sqlx(pool, SqlDialect::Mysql, plan)
 }
 
 /// Generate + apply on MySQL; clear staging only on success.
@@ -389,13 +388,11 @@ pub fn apply_script_sqlite(
     let mut rows_affected: u64 = 0;
     let mut unmatched = 0usize;
     for (i, stmt) in statements.iter().enumerate() {
-        let rows = tx
-            .execute(stmt, [])
-            .map_err(|e| ApplyError::Execute {
-                statement_index: i,
-                sql: stmt.clone(),
-                message: e.to_string(),
-            })? as u64;
+        let rows = tx.execute(stmt, []).map_err(|e| ApplyError::Execute {
+            statement_index: i,
+            sql: stmt.clone(),
+            message: e.to_string(),
+        })? as u64;
         rows_affected += rows;
         if rows == 0 {
             unmatched += 1;
@@ -411,11 +408,16 @@ pub fn apply_script_sqlite(
     })
 }
 
-/// [`apply_script_sqlite`] on a Postgres pool.
-pub fn apply_script_postgres(
-    pool: &PgPool,
+/// The ONE sqlx script body — Postgres and MySQL were identical except the
+/// pool type (#2708).
+fn apply_script_sqlx<DB>(
+    pool: &sqlx::Pool<DB>,
     statements: &[String],
-) -> Result<ApplyResult, ApplyError> {
+) -> Result<ApplyResult, ApplyError>
+where
+    DB: sqlx::Database + Send + Sync + 'static,
+    for<'c> sqlx::Transaction<'c, DB>: TxExec,
+{
     if statements.is_empty() {
         return Err(ApplyError::EmptyPlan);
     }
@@ -428,15 +430,14 @@ pub fn apply_script_postgres(
         let mut rows_affected: u64 = 0;
         let mut unmatched = 0usize;
         for (i, stmt) in statements.iter().enumerate() {
-            let rows = sqlx::query(AssertSqlSafe(stmt.as_str()))
-                .execute(&mut *tx)
+            let rows = tx
+                .exec(stmt.as_str())
                 .await
                 .map_err(|e| ApplyError::Execute {
                     statement_index: i,
                     sql: stmt.clone(),
                     message: e.to_string(),
-                })?
-                .rows_affected();
+                })?;
             rows_affected += rows;
             if rows == 0 {
                 unmatched += 1;
@@ -453,46 +454,20 @@ pub fn apply_script_postgres(
     })
 }
 
+/// [`apply_script_sqlite`] on a Postgres pool.
+pub fn apply_script_postgres(
+    pool: &PgPool,
+    statements: &[String],
+) -> Result<ApplyResult, ApplyError> {
+    apply_script_sqlx(pool, statements)
+}
+
 /// [`apply_script_sqlite`] on a MySQL pool.
 pub fn apply_script_mysql(
     pool: &MySqlPool,
     statements: &[String],
 ) -> Result<ApplyResult, ApplyError> {
-    if statements.is_empty() {
-        return Err(ApplyError::EmptyPlan);
-    }
-    let pool = pool.clone();
-    let statements = statements.to_vec();
-    runtime::block_on_handed_off(async move {
-        let mut tx = pool.begin().await.map_err(|e| ApplyError::Transaction {
-            message: e.to_string(),
-        })?;
-        let mut rows_affected: u64 = 0;
-        let mut unmatched = 0usize;
-        for (i, stmt) in statements.iter().enumerate() {
-            let rows = sqlx::query(AssertSqlSafe(stmt.as_str()))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| ApplyError::Execute {
-                    statement_index: i,
-                    sql: stmt.clone(),
-                    message: e.to_string(),
-                })?
-                .rows_affected();
-            rows_affected += rows;
-            if rows == 0 {
-                unmatched += 1;
-            }
-        }
-        tx.commit().await.map_err(|e| ApplyError::Transaction {
-            message: e.to_string(),
-        })?;
-        Ok(ApplyResult {
-            statements_applied: statements.len(),
-            rows_affected,
-            unmatched_statements: unmatched,
-        })
-    })
+    apply_script_sqlx(pool, statements)
 }
 
 /// An empty lookup means the table is not at the fetched location (renamed,
