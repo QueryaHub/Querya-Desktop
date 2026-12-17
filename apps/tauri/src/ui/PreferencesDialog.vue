@@ -1933,7 +1933,9 @@ onUnmounted(() => {
 }
 
 .theme-row:disabled {
-  opacity: 0.6;
+  /* Single disabled recipe (#2725): opacity .5 + cursor:default, same
+     as the kit's .q-btn:disabled. */
+  opacity: 0.5;
   cursor: default;
 }
 

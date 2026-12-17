@@ -7,6 +7,7 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useUpdatesStore } from "../stores/updates";
 import { environmentChromeTint } from "../api/environment";
+import QueryaButton from "./QueryaButton.vue";
 import QueryaDivider from "./QueryaDivider.vue";
 import EnvironmentBadge from "./EnvironmentBadge.vue";
 import { QueryaIcon } from "./icons";
@@ -83,9 +84,11 @@ const updateChip = computed(() => {
 <template>
   <footer class="status-bar q-glass-bar" data-testid="status-bar" :style="tintStyle">
     <div class="left">
-      <button
-        type="button"
-        class="icon-btn"
+      <QueryaButton
+        variant="ghost"
+        size="sm"
+        icon
+        class="chrome-icon-btn"
         data-testid="status-sidebar-toggle"
         :aria-pressed="shell.sidebarOpen"
         :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
@@ -94,7 +97,7 @@ const updateChip = computed(() => {
         @click="shell.toggleSidebar()"
       >
         <QueryaIcon name="sidebar" :size="14" />
-      </button>
+      </QueryaButton>
       <QueryaDivider vertical />
       <span
         class="dot"
@@ -163,17 +166,19 @@ const updateChip = computed(() => {
         <QueryaIcon name="refresh" :size="12" />
         <span>{{ updateChip }}</span>
       </button>
-      <button
-        type="button"
-        class="icon-btn"
+      <QueryaButton
+        variant="ghost"
+        size="sm"
+        icon
+        class="chrome-icon-btn"
         data-testid="status-preferences"
+        aria-label="Preferences"
         data-tip="Preferences (Ctrl+,)"
         data-tip-pos="top-end"
-        aria-label="Preferences"
         @click="emit('openPreferences')"
       >
         <QueryaIcon name="settings" :size="14" />
-      </button>
+      </QueryaButton>
     </div>
   </footer>
 </template>
@@ -231,30 +236,25 @@ const updateChip = computed(() => {
   flex: 0 0 auto;
 }
 
-.icon-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
+/* Kit ghost icon (#2725): the button IS the kit — the class only pulls
+   the chrome icons back to the quiet muted colour and fits the kit's
+   28px box into the 26px status bar (#2143 floor stays respected).
+   The .q-btn companion outranks the kit's own .q-btn--icon.q-btn--sm
+   width rule regardless of injection order. */
+.chrome-icon-btn.q-btn {
   color: var(--q-muted-foreground);
-  /* 24px minimum hit target — the 18px box was below the desktop floor
-     (#2143); the 14px icon keeps its size inside the larger box. */
   width: 24px;
   height: 24px;
-  border-radius: var(--q-radius-sm);
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  padding: 0;
 }
 
-.icon-btn[aria-pressed="true"] {
-  color: var(--q-primary);
-}
-
-.icon-btn:hover {
-  /* Kit ghost hover (#2726): foreground@8%, not the solid accent. */
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+.chrome-icon-btn.q-btn:hover {
   color: var(--q-foreground);
+}
+
+/* Pressed (sidebar open) keeps the old colour-only accent, not the kit's
+   active tint — the status bar is quiet chrome. */
+.chrome-icon-btn.q-btn[aria-pressed="true"] {
+  color: var(--q-primary);
 }
 
 .dot {

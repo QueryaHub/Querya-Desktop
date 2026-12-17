@@ -11,6 +11,7 @@ import { computed, ref } from "vue";
 import { mongoExecuteMql } from "../../api/mongo";
 import { useConnectionsStore } from "../../stores/connections";
 import { useConfirmStore } from "../../stores/confirm";
+import QueryaButton from "../QueryaButton.vue";
 import QueryaButtonGroup from "../QueryaButtonGroup.vue";
 import SqlEditor from "../SqlEditor.vue";
 import { QueryaIcon } from "../icons";
@@ -294,19 +295,18 @@ async function onRun() {
         {{ database }}<template v-if="endpoint"> · {{ endpoint }}</template>
       </span>
       <span class="head-spacer" />
-      <button
-        type="button"
-        class="btn"
-        :class="{ active: showHistory }"
+      <QueryaButton
+        size="sm"
+        :active="showHistory"
         :aria-pressed="showHistory"
         data-testid="mongo-mql-history-toggle"
         @click="showHistory = !showHistory"
       >
         History
-      </button>
-      <button type="button" class="btn" data-testid="mongo-mql-close" @click="emit('close')">
+      </QueryaButton>
+      <QueryaButton size="sm" data-testid="mongo-mql-close" @click="emit('close')">
         Close Console
-      </button>
+      </QueryaButton>
     </header>
 
     <div v-if="showHistory" class="history-panel" data-testid="mongo-mql-history">
@@ -326,15 +326,15 @@ async function onRun() {
     </div>
 
     <div class="mql-toolbar">
-      <button
-        type="button"
-        class="run"
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="mongo-mql-run"
-        :disabled="executing"
+        :loading="executing"
         @click="onRun"
       >
-        {{ executing ? "Running…" : "Run" }}
-      </button>
+        Run
+      </QueryaButton>
       <span class="hint">MQL statement — Ctrl/Cmd+Enter to run</span>
       <span class="head-spacer" />
       <QueryaButtonGroup
@@ -439,24 +439,6 @@ async function onRun() {
   flex: 1;
 }
 
-.btn {
-  font: inherit;
-  font-size: 12px;
-  /* Kit secondary glass recipe (#2726): borderless chips join the
-     material language of .q-btn--secondary instead of a bare 8% fill. */
-  border: 1px solid var(--q-border-hairline);
-  border-radius: var(--q-radius-sm);
-  padding: 4px 10px;
-  cursor: pointer;
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-}
-
-.btn.active {
-  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
-  color: var(--q-primary);
-}
 
 /* The history panel — Flutter's dialog list, inline: the last 30
  * statements, newest first, click restores into the editor. */
@@ -499,23 +481,6 @@ async function onRun() {
   padding: 8px 12px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--q-border-hairline);
-}
-
-.run {
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 12px;
-  border-radius: var(--q-radius-sm);
-  border: none;
-  cursor: pointer;
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-}
-
-.run:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .hint {

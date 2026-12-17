@@ -24,6 +24,7 @@ import {
   sampleChartRows,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
+import QueryaButton from "./QueryaButton.vue";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 import { useQueryaMotion } from "../motion";
 
@@ -386,22 +387,20 @@ onBeforeUnmount(() => {
 
       <!-- PNG / SVG export (#2069) — the Flutter client's export pair. -->
       <div class="exports">
-        <button
-          type="button"
-          class="export"
+        <QueryaButton
+          size="sm"
           data-testid="chart-export-png"
           @click="exportChart('png')"
         >
           PNG
-        </button>
-        <button
-          type="button"
-          class="export"
+        </QueryaButton>
+        <QueryaButton
+          size="sm"
           data-testid="chart-export-svg"
           @click="exportChart('svg')"
         >
           SVG
-        </button>
+        </QueryaButton>
       </div>
     </div>
 
@@ -477,25 +476,6 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 4px;
   margin-left: auto;
-}
-
-.export {
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  border: 1px solid var(--q-border-hairline);
-  border-radius: var(--q-radius-sm);
-  padding: 3px 8px;
-  /* Kit secondary glass recipe (#2726): flat-outline joins the material
-     language of .q-btn--secondary (button.css). */
-  background: var(--q-glass-bg);
-  box-shadow: var(--q-vibrancy-edge);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.export:hover {
-  background: var(--q-glass-bg-strong);
 }
 
 label {
