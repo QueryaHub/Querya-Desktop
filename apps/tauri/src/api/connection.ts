@@ -393,12 +393,13 @@ export type ConnectionTestConfig =
 
 /** #2101: the Test Connection outcome — success with the round-trip
  * `latencyMs`, or the driver's `error` text (mirrors the Rust
- * `ConnectionTestOutcome`). */
-export type ConnectionTestOutcome = {
-  ok: boolean;
-  latencyMs: number;
-  error?: string | null;
-};
+ * `ConnectionTestOutcome`). #2709: a discriminated union — Rust skips
+ * `error` on ok:true (skip_serializing_if) and the false path ALWAYS
+ * carries it, so the old `error?: string | null` made every consumer
+ * null-check a field that was never null. */
+export type ConnectionTestOutcome =
+  | { ok: true; latencyMs: number }
+  | { ok: false; latencyMs: number; error: string };
 
 /** #2101: the feedback surface's backend — connect, probe, tear down, and
  * report the latency the Test Connection button shows. */
