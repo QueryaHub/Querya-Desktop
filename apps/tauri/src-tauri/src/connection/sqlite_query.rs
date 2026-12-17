@@ -199,8 +199,10 @@ fn stream_rows(
         if row_in_batch >= batch_size {
             buf.push(']');
             let ev = QueryEvent::Rows {
-                rows: RawValue::from_string(std::mem::take(&mut buf))
-                    .expect("batch buffer is valid JSON"),
+                // #2706: from_string_unchecked — the buffer is written by
+                // the cell helpers below, so the validity re-scan per
+                // batch bought nothing.
+                rows: unsafe { RawValue::from_string_unchecked(std::mem::take(&mut buf)) },
                 offset,
             };
             offset += batch_size as u64;
@@ -215,8 +217,7 @@ fn stream_rows(
     if row_in_batch > 0 {
         buf.push(']');
         emit(QueryEvent::Rows {
-            rows: RawValue::from_string(std::mem::take(&mut buf))
-                .expect("batch buffer is valid JSON"),
+            rows: unsafe { RawValue::from_string_unchecked(std::mem::take(&mut buf)) },
             offset,
         })?;
     }
@@ -253,15 +254,15 @@ fn write_value_ref(out: &mut String, v: ValueRef<'_>) {
             Ok(s) => query::write_json_str(out, s),
             Err(_) => query::write_json_str(out, &String::from_utf8_lossy(bytes)),
         },
+        // #2706: blob digits go straight into the batch buffer — the
+        // temp hex String + write!-per-byte + re-copy is gone (#2292-R12
+        // pattern, shared digit writer).
         ValueRef::Blob(bytes) => {
-            let mut hex = String::with_capacity(2 + bytes.len() * 2);
-            hex.push_str("X'");
-            for b in bytes {
-                use std::fmt::Write;
-                let _ = write!(hex, "{b:02x}");
-            }
-            hex.push('\'');
-            query::write_json_str(out, &hex);
+            out.push('"');
+            out.push_str("X'");
+            query::write_hex_digits(out, bytes);
+            out.push('\'');
+            out.push('"');
         }
     }
 }
@@ -305,7 +306,8 @@ mod tests {
     #[test]
     fn streaming_prepares_a_trigger_with_a_trailing_statement() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE nums (n INTEGER);").unwrap();
+        conn.execute_batch("CREATE TABLE nums (n INTEGER);")
+            .unwrap();
         let sql = "CREATE TRIGGER trg AFTER INSERT ON nums \
                    BEGIN UPDATE nums SET n = n WHERE n > 100; END; \
                    SELECT count(*) FROM nums";
