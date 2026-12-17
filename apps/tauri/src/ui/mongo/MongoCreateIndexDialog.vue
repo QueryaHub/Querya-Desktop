@@ -248,7 +248,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -293,7 +293,7 @@ h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control)
   padding: 6px 8px;
 }
 
@@ -340,7 +340,7 @@ h2 {
   color: var(--q-foreground);
   background: var(--q-sidebar-bg);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control)
   padding: 6px 8px;
 }
 
