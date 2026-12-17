@@ -109,6 +109,18 @@ body {
   outline-offset: 2px;
 }
 
+/* Button focus ring (#2725/#2726): ONE inset ring language for every
+   button app-wide — kit and raw alike. The kit draws the focus ring as a
+   2px foregroundDecoration border on the container itself, inset over the
+   edge, not an outer halo (querya_button.dart); raw buttons previously
+   fell back to the UA outset ring, splitting the focus language on one
+   screen. Component rules that deliberately deviate (TabStrip close,
+   offset 1px) outrank :where() by specificity. */
+:where(button):focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
+}
+
 /* Text selection (#2632) — one highlight language: the primary tint over
    the per-theme foreground, so light/dark need no second definition. */
 ::selection {

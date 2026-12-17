@@ -772,8 +772,12 @@ describe("PreferencesDialog glass controls (#2652)", () => {
     expect(switchVue).toMatch(
       /\.q-switch\s*\{[^}]*border:\s*1px solid var\(--q-border-hairline\)/,
     );
-    // The focus ring stays the kit token (keyboard-only by :focus-visible).
-    expect(switchVue).toMatch(/\.q-switch:focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\)/);
+    // The focus ring moved to the global :where(button) rule in base.css
+    // (#2726) — the switch IS a button, so the per-file ring is subsumed.
+    expect(switchVue).not.toMatch(/\.q-switch:focus-visible/);
+    expect(read("src/styles/base.css")).toMatch(
+      /:where\(button\):focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\);\s*outline-offset:\s*-2px/,
+    );
   });
 
   it("the select trigger is a glass card with a chevron, not a flat fill", () => {
