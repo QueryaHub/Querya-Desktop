@@ -170,7 +170,12 @@ describe("#2723 f1 — 50k-row stream, 256-row batches: replay profile", () => {
   }
 
   let reported = false;
-  it("whole stream — Σ full-buffer re-map + filter eval per batch", async ({ bench }) => {
+  it(
+    "whole stream — Σ full-buffer re-map + filter eval per batch",
+    // 195 batches × full-buffer re-map ≈ 7.6 s per sample in jsdom — the
+    // bench runs dozens of samples, far past the 60 s default test timeout.
+    { timeout: 600_000 },
+    async ({ bench }) => {
     await bench(
       "whole stream — Σ full-buffer re-map + filter eval per batch",
       () => {
@@ -197,7 +202,8 @@ describe("#2723 f1 — 50k-row stream, 256-row batches: replay profile", () => {
         }
       },
     ).run();
-  });
+    },
+  );
 
   // Late-stream steady state: one batch's replay over 25k accumulated rows
   // — the per-batch cost the O(n²/batch) curve reaches at the tail.
