@@ -425,9 +425,22 @@ static SCAN_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<(ScanKey, Registr
 /// catalog — an installed id shadows the catalog copy (the install wins).
 /// Cached per (directory mtimes, app version) — #2724 #1.
 pub fn scan(app_version: &str) -> RegistryScan {
+    scan_cached(install_directory(), catalog_directory(), app_version)
+}
+
+/// The cached scan over explicit directories — the production entry point
+/// resolves them from the env/exe ([`scan`]); the test passes its own temp
+/// install dir, because `QUERYA_EXTENSIONS_DIR` is process-global and the
+/// parallel tests that clobber it made the env-driven scan flaky on the
+/// slower Windows CI runner.
+fn scan_cached(
+    install: Option<PathBuf>,
+    catalog: Option<PathBuf>,
+    app_version: &str,
+) -> RegistryScan {
     let key = ScanKey {
-        install: dir_stamp(install_directory()),
-        catalog: dir_stamp(catalog_directory()),
+        install: dir_stamp(install.clone()),
+        catalog: dir_stamp(catalog.clone()),
         app_version: app_version.to_owned(),
     };
     if let Some((cached_key, cached)) =
@@ -437,17 +450,21 @@ pub fn scan(app_version: &str) -> RegistryScan {
             return cached.clone();
         }
     }
-    let scan = scan_uncached(&key.app_version);
+    let scan = scan_uncached(install, catalog, app_version);
     *SCAN_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, scan.clone()));
     scan
 }
 
-fn scan_uncached(app_version: &str) -> RegistryScan {
+fn scan_uncached(
+    install: Option<PathBuf>,
+    catalog: Option<PathBuf>,
+    app_version: &str,
+) -> RegistryScan {
     let mut scan = RegistryScan::default();
     let mut installed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (dir, source) in [
-        (install_directory(), Source::Install),
-        (catalog_directory(), Source::Catalog),
+        (install, Source::Install),
+        (catalog, Source::Catalog),
     ] {
         let Some(dir) = dir else { continue };
         let (installed, skipped, warnings) = scan_directory(&dir, source, app_version);
@@ -737,34 +754,36 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("querya-registry-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Unique env knob: the cache key carries the directory PATH, so the
-        // per-test temp dir cannot collide with another test's entry.
-        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+        // The explicit-directory entry (not `scan`): the env knob is
+        // process-global and the parallel catalog/driver tests clobber it
+        // — on the slower Windows runner the clobber outlasted the scan.
+        // The cache key carries the directory PATH, so this test's entry
+        // cannot collide with another test's.
+        let scan_here = || scan_cached(Some(dir.clone()), None, "0.1.0");
 
-        let first = scan("0.1.0");
+        let first = scan_here();
         assert!(
             !first.installed.iter().any(|e| e.id == "late"),
             "the new extension is not there yet: {first:?}"
         );
         // A cached repeat: same shape, same result.
-        let second = scan("0.1.0");
+        let second = scan_here();
         assert_eq!(first, second);
 
         let ext = dir.join("late");
         write_manifest(&ext, "late", "");
         // The install directory's mtime moved — the next scan must see it.
         for _ in 0..40 {
-            if scan("0.1.0").installed.iter().any(|e| e.id == "late") {
+            if scan_here().installed.iter().any(|e| e.id == "late") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let found = scan("0.1.0");
+        let found = scan_here();
         assert!(
             found.installed.iter().any(|e| e.id == "late"),
             "mtime invalidation must surface the new extension: {found:?}"
         );
-        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
