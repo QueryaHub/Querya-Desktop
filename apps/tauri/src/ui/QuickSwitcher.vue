@@ -296,10 +296,17 @@ watch(selected, async () => {
  * Flutter's highlight has (a length-changing fold, e.g. İ→i̇, can shift the
  * span by a character; parity wins over correcting it here). */
 type NamePart = { text: string; hit: boolean };
-function highlightParts(text: string): NamePart[] {
+/* #2723: the trimmed + lowered query was re-derived per row per render —
+   one computed for the whole list (the per-row `text.toLowerCase()`
+   stays: each row's own case-fold is the match index's base). */
+const hlQuery = computed(() => {
   const q = query.value.trim();
+  return { q, low: q.toLowerCase() };
+});
+function highlightParts(text: string): NamePart[] {
+  const { q, low } = hlQuery.value;
   if (!q) return [{ text, hit: false }];
-  const index = text.toLowerCase().indexOf(q.toLowerCase());
+  const index = text.toLowerCase().indexOf(low);
   if (index < 0) return [{ text, hit: false }];
   return [
     { text: text.slice(0, index), hit: false },

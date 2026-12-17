@@ -119,11 +119,29 @@ function onCtxSelect(id: string) {
 }
 
 /* #2084: a staged edit or a new result re-evaluates the active filter —
-   the Flutter didUpdateWidget/_applyFilter refresh path. */
+   the Flutter didUpdateWidget/_applyFilter refresh path.
+   #2723: a stream bumps `revision` per batch, and the undebounced refresh
+   re-evaluated the whole filter matrix per batch (O(n²/batch) overall).
+   The debounce coalesces the burst, and while the query is RUNNING the
+   refresh defers to the completion edge — one evaluation for the final
+   result set instead of one per streamed batch. */
+const FILTER_REFRESH_DEBOUNCE_MS = 150;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 watch(
   [columns, revision, stagingRevision, isDirty],
-  () => filter.refresh(),
+  () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    if (running.value) return; // the completion watch below fires it
+    refreshTimer = setTimeout(() => filter.refresh(), FILTER_REFRESH_DEBOUNCE_MS);
+  },
 );
+watch(running, (isRunning) => {
+  if (isRunning) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+  filter.refresh();
+});
 
 const sortedView = computed(() => {
   const base = displayRows.value;
@@ -203,7 +221,10 @@ function onSelectionValuesChanged(values: string[]) {
   }, 60);
 }
 
-onBeforeUnmount(() => clearTimeout(statsTimer));
+onBeforeUnmount(() => {
+  clearTimeout(statsTimer);
+  clearTimeout(refreshTimer);
+});
 
 function render() {
   if (!root || !host.value) return;
