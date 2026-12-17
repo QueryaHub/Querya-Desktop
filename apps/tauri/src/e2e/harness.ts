@@ -872,6 +872,7 @@ export async function mountE2eApp(
           `e2e: condition for ${what} threw: ${
             e instanceof Error ? e.message : String(e)
           }`,
+          { cause: e },
         );
       }
       if (ok) return;
