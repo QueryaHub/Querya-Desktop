@@ -52,7 +52,17 @@ fn node_kind(type_str: &str) -> SqlObjectKind {
         "type" => SqlObjectKind::Type,
         "collection" => SqlObjectKind::Collection,
         "key" => SqlObjectKind::Key,
-        _ => SqlObjectKind::Folder,
+        _ => {
+            // #2730 review: an UNMAPPED singular kind is observable, not
+            // silent; the group-row reading ("…Group" — the driver's
+            // virtual-group vocabulary) stays the documented fallback.
+            if !type_str.ends_with("Group") {
+                eprintln!(
+                    "driver_object_tree: unmapped node kind {type_str:?} — reading it as a Folder group"
+                );
+            }
+            SqlObjectKind::Folder
+        }
     }
 }
 

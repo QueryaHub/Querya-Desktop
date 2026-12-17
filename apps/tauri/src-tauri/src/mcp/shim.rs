@@ -84,12 +84,26 @@ pub async fn run_shim(endpoint_file: Option<PathBuf>) -> i32 {
     //    through to the clean 0.
     let lost = match ended {
         Ended::Client(lost) => {
-            let drain_lost = matches!(
-                tokio::time::timeout(DRAIN_TIMEOUT, pump_from_app(&mut sock_read, &mut stdout))
-                    .await,
-                Ok(true),
-            );
-            lost || drain_lost
+            let drained = tokio::time::timeout(
+                DRAIN_TIMEOUT,
+                pump_from_app(&mut sock_read, &mut stdout),
+            )
+            .await;
+            match drained {
+                // The socket ended on its own — an error end rides the
+                // exit code; a clean EOF keeps the client's own end.
+                Ok(drain_lost) => lost || drain_lost,
+                // The budget ran out: the host neither answered the rest
+                // nor closed. Log the truncation — the exit code stays
+                // the CLIENT's end (an idle-open host is not the client's
+                // loss, and a silent success hides the hang).
+                Err(_) => {
+                    eprintln!(
+                        "querya-mcp: the {DRAIN_TIMEOUT:?} drain budget ran out — the host did not close; forwarding stopped"
+                    );
+                    lost
+                }
+            }
         }
         Ended::Socket(lost) => lost,
     };
