@@ -3,7 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 export type StagingApplyRequest = {
   connectionId: string;
   tableName: string;
-  schema?: string | null;
+  /* #2709 — required-and-nullable, not optional-and-nullable: Rust's
+   * StagingApplyRequest.schema is Option WITHOUT #[serde(default)], so
+   * the field must be present on the wire (null included); the producer
+   * (gridStaging.buildApplyRequest) always writes `t.schema ?? null`. */
+  schema: string | null;
   /** #2109: the staged object's tree id — routes the apply transaction
    * to that object's PG database. Absent → the connection's main pool. */
   objectId?: string | null;
