@@ -164,7 +164,7 @@ async function onSafeMode() {
 .recovery {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: var(--q-z-overlay);
   display: grid;
   place-items: center;
   padding: 32px;
@@ -209,7 +209,7 @@ h1 {
   margin: 0;
   padding: 12px;
   border: 1px solid var(--q-border);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 30%, transparent);
   font-family: var(--q-font-mono);
   font-size: 12px;
@@ -221,7 +221,7 @@ h1 {
 
 .status {
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   font-size: 13px;
   font-weight: 500;
 }

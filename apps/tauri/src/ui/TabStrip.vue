@@ -252,8 +252,9 @@ function onTabKey(e: KeyboardEvent, id: string) {
 }
 
 .close:hover {
+  /* Kit ghost hover (#2726): foreground@8%, not the solid accent. */
   opacity: 1;
-  background: var(--q-accent);
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
 }
 
 .close:focus-visible {

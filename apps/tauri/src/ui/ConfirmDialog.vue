@@ -154,7 +154,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -198,7 +198,7 @@ h2 {
   padding: 10px 12px;
   max-height: 180px;
   overflow: auto;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);
