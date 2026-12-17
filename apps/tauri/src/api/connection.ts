@@ -61,7 +61,12 @@ export type SqlObjectNode = {
 };
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */
-export type SqlGuardRule = "empty_query" | "single_statement" | "parse_error";
+/* #2709 — the fourth Rust token (sql_guard.rs:47 `Self::ReadOnly`). */
+export type SqlGuardRule =
+  | "empty_query"
+  | "single_statement"
+  | "parse_error"
+  | "read_only";
 
 export type DangerousSqlKind =
   | "drop"
