@@ -14,7 +14,7 @@
 //! Run: `pnpm vitest bench`. jsdom timings are a scope proxy (no real frame
 //! clock — the #2630 renderPerf.bench precedent): the numbers measure how
 //! much work one render/batch does, not the frame cadence around it.
-import { bench, describe } from "vitest";
+import { describe, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import {
   cellToText,
@@ -89,13 +89,25 @@ describe("#2711 F1 — 5k×20 grid, filter active: one render's cost", () => {
   // output shape displayRows produces (string[][] of 5k rows × 20).
   const mapped5k = f.displayRows;
 
-  bench("displayRows re-map — 5k×20 = 100k cellToText per invalidation", () => {
-    bump();
-    sink = f.displayRows.length;
+  // vitest 5: `bench` is a test-context fixture (register + .run()), no
+  // longer a top-level export — #2734 wave 1.
+  it("displayRows re-map — 5k×20 = 100k cellToText per invalidation", async ({ bench }) => {
+    await bench(
+      "displayRows re-map — 5k×20 = 100k cellToText per invalidation",
+      () => {
+        bump();
+        sink = f.displayRows.length;
+      },
+    ).run();
   });
 
-  bench("filter eval — filterRowIndices over the 5k mapped rows", () => {
-    sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, mapped5k).length;
+  it("filter eval — filterRowIndices over the 5k mapped rows", async ({ bench }) => {
+    await bench(
+      "filter eval — filterRowIndices over the 5k mapped rows",
+      () => {
+        sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, mapped5k).length;
+      },
+    ).run();
   });
 
   // F1 second-order: ResultDataEditor diffs row identities — a fresh
@@ -103,32 +115,44 @@ describe("#2711 F1 — 5k×20 grid, filter active: one render's cost", () => {
   // damagedCells pushes {cell:[c,r]} directly (2 allocations per cell,
   // the intermediate tuple pass is gone) — this prices that path.
   let prev = mapped5k;
-  bench("full-grid damage — fresh identities: damagedCells {cell} pushes", () => {
-    bump();
-    const next = f.displayRows;
-    const cells = damagedCells(prev, next, COLS);
-    prev = next;
-    sink = cells.length;
+  it("full-grid damage — fresh identities: damagedCells {cell} pushes", async ({ bench }) => {
+    await bench(
+      "full-grid damage — fresh identities: damagedCells {cell} pushes",
+      () => {
+        bump();
+        const next = f.displayRows;
+        const cells = damagedCells(prev, next, COLS);
+        prev = next;
+        sink = cells.length;
+      },
+    ).run();
   });
 
   // The contrast #2283 was built for: a staged single-row edit replaces
   // ONE row array — the identity diff damages 20 tuples, not 100k.
   const stagedNext = mapped5k.map((r, i) => (i === 42 ? [...r] : r));
-  bench("staged single-row edit — identity diff damages 20 tuples", () => {
-    sink = damagedCells(mapped5k, stagedNext, COLS).length;
+  it("staged single-row edit — identity diff damages 20 tuples", async ({ bench }) => {
+    await bench(
+      "staged single-row edit — identity diff damages 20 tuples",
+      () => {
+        sink = damagedCells(mapped5k, stagedNext, COLS).length;
+      },
+    ).run();
   });
 
   // One render end-to-end (JS scope): the re-map + the filter evaluation
   // the per-batch watch triggers + the full-grid damage. The cellToText
   // share = re-map bench ms ÷ this bench ms.
   let prevFull = mapped5k;
-  bench("ONE render — re-map + filter eval + full-grid damage", () => {
-    bump();
-    const rowsNow = f.displayRows;
-    const matches = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
-    const cells = damagedCells(prevFull, rowsNow, COLS);
-    prevFull = rowsNow;
-    sink = matches + cells.length;
+  it("ONE render — re-map + filter eval + full-grid damage", async ({ bench }) => {
+    await bench("ONE render — re-map + filter eval + full-grid damage", () => {
+      bump();
+      const rowsNow = f.displayRows;
+      const matches = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
+      const cells = damagedCells(prevFull, rowsNow, COLS);
+      prevFull = rowsNow;
+      sink = matches + cells.length;
+    }).run();
   });
 });
 
@@ -146,36 +170,46 @@ describe("#2723 f1 — 50k-row stream, 256-row batches: replay profile", () => {
   }
 
   let reported = false;
-  bench("whole stream — Σ full-buffer re-map + filter eval per batch", () => {
-    const acc = emptyAccumulatedQuery();
-    acc.columns = COLUMN_NAMES;
-    let cellCalls = 0;
-    for (const batch of batches) {
-      applyQueryEvent(acc, { type: "rows", rows: batch, offset: acc.rows.length });
-      // gridFilter.displayRows parity — the full-buffer re-map per bump.
-      const rowsNow = acc.rows.map((row) =>
-        row.map((cell) => {
-          cellCalls += 1;
-          return cellToText(cell);
-        }),
-      );
-      // ResultGrid's per-batch watch → filter.refresh() (filter active).
-      sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
-    }
-    if (!reported) {
-      reported = true;
-      console.log(
-        `[stream] batches=${batches.length} cellToText=${cellCalls} refreshEvals=${batches.length} matched=${sink}`,
-      );
-    }
+  it("whole stream — Σ full-buffer re-map + filter eval per batch", async ({ bench }) => {
+    await bench(
+      "whole stream — Σ full-buffer re-map + filter eval per batch",
+      () => {
+        const acc = emptyAccumulatedQuery();
+        acc.columns = COLUMN_NAMES;
+        let cellCalls = 0;
+        for (const batch of batches) {
+          applyQueryEvent(acc, { type: "rows", rows: batch, offset: acc.rows.length });
+          // gridFilter.displayRows parity — the full-buffer re-map per bump.
+          const rowsNow = acc.rows.map((row) =>
+            row.map((cell) => {
+              cellCalls += 1;
+              return cellToText(cell);
+            }),
+          );
+          // ResultGrid's per-batch watch → filter.refresh() (filter active).
+          sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
+        }
+        if (!reported) {
+          reported = true;
+          console.log(
+            `[stream] batches=${batches.length} cellToText=${cellCalls} refreshEvals=${batches.length} matched=${sink}`,
+          );
+        }
+      },
+    ).run();
   });
 
   // Late-stream steady state: one batch's replay over 25k accumulated rows
   // — the per-batch cost the O(n²/batch) curve reaches at the tail.
   const lateRows = makeRawRows(25_000);
-  bench("one batch at 25k accumulated rows — late-stream per-batch cost", () => {
-    const rowsNow = lateRows.map((row) => row.map(cellToText));
-    sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
+  it("one batch at 25k accumulated rows — late-stream per-batch cost", async ({ bench }) => {
+    await bench(
+      "one batch at 25k accumulated rows — late-stream per-batch cost",
+      () => {
+        const rowsNow = lateRows.map((row) => row.map(cellToText));
+        sink = filterRowIndices(FILTER_TEXT, COLUMN_NAMES, rowsNow).length;
+      },
+    ).run();
   });
 });
 
@@ -190,24 +224,36 @@ describe(`worker clone — structuredClone at the ${kFilterWorkerThreshold}-row 
   const m5 = RAW_5K.map((row) => row.map(cellToText));
   const m10 = makeRawRows(10_000).map((row) => row.map(cellToText));
 
-  bench("row copy 5k×20 — rows.map(r => [...r])", () => {
-    sink = m5.map((r) => [...r]).length;
+  it("row copy 5k×20 — rows.map(r => [...r])", async ({ bench }) => {
+    await bench("row copy 5k×20 — rows.map(r => [...r])", () => {
+      sink = m5.map((r) => [...r]).length;
+    }).run();
   });
-  bench("structuredClone 5k×20", () => {
-    sink = structuredClone(m5).length;
+  it("structuredClone 5k×20", async ({ bench }) => {
+    await bench("structuredClone 5k×20", () => {
+      sink = structuredClone(m5).length;
+    }).run();
   });
-  bench("worker request build 5k×20 — copy + structuredClone", () => {
-    sink = structuredClone(m5.map((r) => [...r])).length;
+  it("worker request build 5k×20 — copy + structuredClone", async ({ bench }) => {
+    await bench("worker request build 5k×20 — copy + structuredClone", () => {
+      sink = structuredClone(m5.map((r) => [...r])).length;
+    }).run();
   });
 
-  bench("row copy 10k×20 — rows.map(r => [...r])", () => {
-    sink = m10.map((r) => [...r]).length;
+  it("row copy 10k×20 — rows.map(r => [...r])", async ({ bench }) => {
+    await bench("row copy 10k×20 — rows.map(r => [...r])", () => {
+      sink = m10.map((r) => [...r]).length;
+    }).run();
   });
-  bench("structuredClone 10k×20", () => {
-    sink = structuredClone(m10).length;
+  it("structuredClone 10k×20", async ({ bench }) => {
+    await bench("structuredClone 10k×20", () => {
+      sink = structuredClone(m10).length;
+    }).run();
   });
-  bench("worker request build 10k×20 — copy + structuredClone", () => {
-    sink = structuredClone(m10.map((r) => [...r])).length;
+  it("worker request build 10k×20 — copy + structuredClone", async ({ bench }) => {
+    await bench("worker request build 10k×20 — copy + structuredClone", () => {
+      sink = structuredClone(m10.map((r) => [...r])).length;
+    }).run();
   });
 });
 
@@ -220,15 +266,19 @@ describe(`worker clone — structuredClone at the ${kFilterWorkerThreshold}-row 
 /* ------------------------------------------------------------------ */
 
 describe("#2713 f3 — selection extraction, 5k×20 grid", () => {
-  bench("selectionValues — one 200-row drag band (4k cellText)", () => {
-    sink = selectionValues(RAW_5K, [
-      { x: 0, y: 2_400, width: COLS, height: 200 },
-    ]).length;
+  it("selectionValues — one 200-row drag band (4k cellText)", async ({ bench }) => {
+    await bench("selectionValues — one 200-row drag band (4k cellText)", () => {
+      sink = selectionValues(RAW_5K, [
+        { x: 0, y: 2_400, width: COLS, height: 200 },
+      ]).length;
+    }).run();
   });
-  bench("selectionValues — full-grid selection (100k cellText)", () => {
-    sink = selectionValues(RAW_5K, [
-      { x: 0, y: 0, width: COLS, height: 5_000 },
-    ]).length;
+  it("selectionValues — full-grid selection (100k cellText)", async ({ bench }) => {
+    await bench("selectionValues — full-grid selection (100k cellText)", () => {
+      sink = selectionValues(RAW_5K, [
+        { x: 0, y: 0, width: COLS, height: 5_000 },
+      ]).length;
+    }).run();
   });
 });
 
@@ -327,11 +377,16 @@ describe("#2711 F2 — relations re-walk per sweep step (live PG tree)", () => {
     `[F2] tree nodes=${nodeCount} relations=${tree.relations.length}`,
   );
 
-  bench("one sweep-step invalidation — relations re-walk (deep reactive)", () => {
-    if (victim === null) return;
-    victim.children = { s: "loading" };
-    void tree.relations; // re-walk #1
-    victim.children = { s: "loaded", items: victimItems };
-    sink = tree.relations.length; // re-walk #2
+  it("one sweep-step invalidation — relations re-walk (deep reactive)", async ({ bench }) => {
+    await bench(
+      "one sweep-step invalidation — relations re-walk (deep reactive)",
+      () => {
+        if (victim === null) return;
+        victim.children = { s: "loading" };
+        void tree.relations; // re-walk #1
+        victim.children = { s: "loaded", items: victimItems };
+        sink = tree.relations.length; // re-walk #2
+      },
+    ).run();
   });
 });
