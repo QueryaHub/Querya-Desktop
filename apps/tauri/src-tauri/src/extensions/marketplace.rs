@@ -12,9 +12,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
+use url::Url;
 
 use super::installer;
 use super::registry::InstalledExtension;
+use crate::themes::remote::policy_allows;
 
 /// The published registry index (Flutter parity:
 /// StaticRegistryRepository.defaultIndexUrl).
@@ -81,14 +83,65 @@ pub struct MarketplaceIndexListing {
 /// the cache exists to survive a single hiccup, not a restart.
 static LAST_GOOD_INDEX: Mutex<Option<Value>> = Mutex::new(None);
 
+/// The marketplace trust gate (#2730): the index and the archive URLs
+/// ride the SAME HTTPS policy the theme path enforces (`policy_allows` —
+/// public HTTPS only in release, the private/loopback relaxation in a
+/// debug build). An entry's `downloadUrl` goes through it too: a
+/// hand-edited or compromised index cannot steer the installer at
+/// `http://` or `file://`.
+fn gate_url(url: &str, what: &str) -> Result<(), String> {
+    let parsed = Url::parse(url).map_err(|e| format!("{what}: invalid URL {url:?}: {e}"))?;
+    if policy_allows(&parsed, cfg!(debug_assertions)) {
+        Ok(())
+    } else {
+        Err(format!("{what}: only public HTTPS URLs are allowed ({url})"))
+    }
+}
+
+/// The final-URL re-check (#2730, defense in depth under the redirect
+/// policy): the bytes must have landed inside the trust policy — a plain
+/// `Client::new()` caller (the live tests build their own) gets the same
+/// gate the per-hop client gives.
+fn gate_response(response: &reqwest::Response, what: &str) -> Result<(), String> {
+    let url = response.url();
+    if policy_allows(url, cfg!(debug_assertions)) {
+        Ok(())
+    } else {
+        Err(format!("{what}: redirect left the trust policy ({url})"))
+    }
+}
+
+/// The trust-policy client (#2730): the redirect policy re-checks EVERY
+/// hop against the full policy (scheme AND host) — a public https index
+/// must not bounce the archive download to plain http or, in a release
+/// build, to a private/loopback host. The themes' install path rides the
+/// same rule (remote.rs); the entry gate stays as defense in depth.
+pub fn policy_client() -> reqwest::Client {
+    let allow_local = cfg!(debug_assertions);
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            // Cloned out of the attempt: the error path moves it.
+            let url = attempt.url().clone();
+            if policy_allows(&url, allow_local) {
+                attempt.follow()
+            } else {
+                attempt.error(format!("redirect left the trust policy: {url}"))
+            }
+        }))
+        .build()
+        .unwrap_or_default()
+}
+
 /// Fetch the index document with one retry (M8 parity for the hop that
 /// fails MOST — the archive download already retried, the index hop did
 /// not, #2378). A successful fetch replaces the last-good document.
 pub async fn fetch_index(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    gate_url(url, "registry index")?;
     let mut last = String::from("unknown error");
     for attempt in 1..=DOWNLOAD_ATTEMPTS {
         match client.get(url).send().await {
             Ok(response) if response.status().is_success() => {
+                gate_response(&response, "registry index")?;
                 match response.json::<Value>().await {
                     Ok(doc) => {
                         *LAST_GOOD_INDEX.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -238,10 +291,14 @@ pub fn parse_index_with_stats(
 /// Download with one retry (M8): a blip fails the attempt, the backoff
 /// waits, the second failure is the error.
 pub async fn download(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), String> {
+    // #2730: the entry's archive URL rides the trust gate — the index is
+    // data, not an instruction.
+    gate_url(url, "archive URL")?;
     let mut last = String::from("no attempt made");
     for attempt in 1..=DOWNLOAD_ATTEMPTS {
         match client.get(url).send().await {
             Ok(response) if response.status().is_success() => {
+                gate_response(&response, "archive URL")?;
                 let bytes = response
                     .bytes()
                     .await
@@ -276,6 +333,8 @@ pub async fn install_from_marketplace(
     on_progress: Option<super::installer::ProgressCb<'_>>,
 ) -> Result<InstalledExtension, String> {
     report(on_progress, "fetch", 0.05);
+    // #2730: the index URL rides the trust gate like every marketplace URL.
+    gate_url(index_url, "registry index")?;
     let response = client
         .get(index_url)
         .send()
@@ -284,6 +343,7 @@ pub async fn install_from_marketplace(
     if !response.status().is_success() {
         return Err(format!("registry index: HTTP {}", response.status()));
     }
+    gate_response(&response, "registry index")?;
     let doc: Value = response
         .json()
         .await
@@ -474,5 +534,45 @@ mod tests {
             .contains(&key),
             "unexpected platform key {key}"
         );
+    }
+
+    /// #2730: the marketplace trust gate — the index and the archive URL
+    /// ride the themes' HTTPS policy; a hand-edited index cannot steer
+    /// the installer at plain http or file://.
+    #[test]
+    fn the_trust_gate_rejects_non_https() {
+        assert!(gate_url(
+            "https://queryahub.github.io/extensions/index.json",
+            "index"
+        )
+        .is_ok());
+        let http = gate_url("http://example.com/index.json", "index");
+        assert!(http.is_err(), "plain http must not ride: {http:?}");
+        let file = gate_url("file:///opt/index.json", "index");
+        assert!(file.is_err(), "file:// must not ride: {file:?}");
+        assert!(gate_url("not a url", "index").is_err());
+    }
+
+    /// The localhost/private relaxation is the debug-build half of
+    /// `policy_allows` — the shared rule, pinned with an explicit flag.
+    #[test]
+    fn the_trust_policy_relaxes_only_with_allow_local() {
+        let localhost = Url::parse("https://localhost:8080/index.json").unwrap();
+        assert!(policy_allows(&localhost, true));
+        assert!(!policy_allows(&localhost, false));
+        assert!(policy_allows(
+            &Url::parse("https://example.com/index.json").unwrap(),
+            false
+        ));
+    }
+
+    /// #2730 wiring: the gate rejects BEFORE the request goes out — no
+    /// socket, no retry loop.
+    #[tokio::test]
+    async fn fetch_index_gates_before_the_request() {
+        let err = fetch_index(&reqwest::Client::new(), "http://example.test/i.json")
+            .await
+            .expect_err("the http index must not ride");
+        assert!(err.contains("only public HTTPS"), "{err}");
     }
 }
