@@ -269,7 +269,13 @@ function onKey(e: KeyboardEvent) {
   }
 }
 onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey, true);
+  // #2731: close() clears the debounced preview, but an UNMOUNT without a
+  // close (the first teardown change) would let a scheduled previewNow
+  // fire on a dead component — the timer rides with the component.
+  closePreviewTimer();
+});
 </script>
 
 <template>

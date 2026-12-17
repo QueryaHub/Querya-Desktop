@@ -70,15 +70,19 @@ export function useGridExport() {
       filters: [{ name: FILTER[format], extensions: [ext] }],
     });
     if (!path) return; // cancelled — no status write (Flutter parity)
+    const body = formatResult(
+      columns,
+      rows,
+      format,
+      staging.target?.tableName ?? "export_table",
+    );
     try {
       await invoke("write_text_file", {
         path,
-        contents: formatResult(
-          columns,
-          rows,
-          format,
-          staging.target?.tableName ?? "export_table",
-        ),
+        // #2731: the UTF-8 BOM is how Windows Excel detects the encoding —
+        // without it, Cyrillic/CJK CSV/TSV decodes as the ANSI codepage.
+        // The clipboard path stays BOM-free: paste targets are Unicode.
+        contents: format === "csv" || format === "tsv" ? `\uFEFF${body}` : body,
       });
       status.setDone(`Exported ${rows.length} rows`);
     } catch (err) {
