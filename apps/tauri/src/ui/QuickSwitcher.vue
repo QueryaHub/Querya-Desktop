@@ -8,7 +8,7 @@ import {
   useConnectionsStore,
   type LiveConnection,
 } from "../stores/connections";
-import { useObjectTreeStore } from "../stores/objectTree";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = withDefaults(
@@ -97,6 +97,21 @@ function cachedHay(keyed: object, sig: string, build: () => string): string {
   hayCache.set(keyed, { sig, hay });
   return hay;
 }
+/* #2709 — the count lookup key is stamped on the node identity too:
+   the per-hit JSON.stringify in the search hot path runs once per tree
+   reshuffle, not once per keystroke. Same sig-guard as cachedHay — the
+   key inputs are all node fields, so a mutated node re-stamps. */
+const countKeyCache = new WeakMap<object, { sig: string; key: string }>();
+
+function cachedCountKey(node: TreeUiNode): string {
+  const sig = `${node.database ?? ""}|${node.schema ?? ""}|${node.name}|${node.kind}`;
+  const hit = countKeyCache.get(node);
+  if (hit != null && hit.sig === sig) return hit.key;
+  const key = countKey(node.database ?? null, node.schema ?? "", node.name, node.kind);
+  countKeyCache.set(node, { sig, key });
+  return key;
+}
+
 const countIndexCache = new Map<
   string,
   { src: readonly RelationRowCount[] | undefined; index: Map<string, number | null> }
@@ -220,10 +235,7 @@ const results = computed(() => {
         schema: node.schema ?? null,
         objectId: node.id,
         database: multiRoot ? (node.database ?? node.schema ?? null) : null,
-        rowCount:
-          countIndex.get(
-            countKey(node.database ?? null, node.schema ?? "", node.name, node.kind),
-          ) ?? null,
+        rowCount: countIndex.get(cachedCountKey(node)) ?? null,
       });
     }
   }
