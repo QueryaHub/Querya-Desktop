@@ -3203,11 +3203,24 @@ mod tests {
         dir
     }
 
+    /// `QUERYA_EXTENSIONS_DIR` is process-global — the catalog / palette /
+    /// echo tests race the env var under cargo test's parallel threads (a
+    /// sibling's `set_var` landed mid-scan and the catalog flaked). One
+    /// lock serializes the three readers.
+    static EXTENSIONS_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_extensions_dir() -> std::sync::MutexGuard<'static, ()> {
+        EXTENSIONS_DIR_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// #2374: the catalog IS the registry scan — an installed extension's
     /// manifest `main` joins the spawn surface, and the sample keeps its
     /// sidecar/catalog fallback.
     #[test]
     fn catalog_includes_installed_extensions() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-catalog-installed");
         let ext = dir.join("probe");
         std::fs::create_dir_all(&ext).unwrap();
@@ -3218,9 +3231,9 @@ mod tests {
         .unwrap();
         std::fs::write(ext.join("querya-ext-probe"), b"#!/bin/sh\n").unwrap();
 
-        // The env knob is process-global: no other test in this module
-        // reads the install directory, and the restore keeps the leak
-        // inside this process.
+        // The env knob is process-global — the lock above keeps the other
+        // install-directory readers out while this one scans; the restore
+        // keeps the leak inside this process.
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
         let result = extension_catalog();
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
@@ -3246,6 +3259,7 @@ mod tests {
     /// or the extension name, title = the manifest's title or the id.
     #[test]
     fn palette_commands_carry_the_manifest_contracts() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-palette");
         // ext a — a prefixed command with its own title/category/aliases.
         let a = dir.join("a");
@@ -3344,9 +3358,15 @@ mod tests {
         });
         std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
 
-        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
-        let catalog = extension_catalog().expect("catalog");
-        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+        // The scan block owns the env lock — the guard must not live
+        // across the host.start await below (clippy::await_holding_lock).
+        let catalog = {
+            let _dir_guard = lock_extensions_dir();
+            std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+            let catalog = extension_catalog().expect("catalog");
+            std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+            catalog
+        };
         let spawned = ext.join(&echo_name);
         assert!(executable_in_catalog(&spawned, &catalog));
 
