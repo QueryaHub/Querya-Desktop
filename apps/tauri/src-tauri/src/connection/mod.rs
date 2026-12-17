@@ -94,7 +94,10 @@ pub use mongo::{
 };
 pub use mysql_object_detail::MysqlObjectDetail;
 pub use mysql_stats::MySqlOverview;
-pub use object_tree::{database_id, schema_id, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
+pub use object_tree::{
+    database_id, folder_id, schema_id, schemas_folder_id, ObjectTreeProvider, SchemaFolderKind,
+    SqlObjectKind, SqlObjectNode,
+};
 pub use postgres_object_detail::PostgresObjectDetail;
 pub use postgres_stats::PostgresOverview;
 pub use query::QueryEvent;

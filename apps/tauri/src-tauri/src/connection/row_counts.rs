@@ -37,21 +37,34 @@ pub fn sqlite_counts(conn: &rusqlite::Connection) -> ConnectionResult<Vec<Relati
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+    // #2724 #8: ONE prepare+execute — a UNION ALL of per-relation counts
+    // replaces the format!+query_row-per-table N+1. The listed order
+    // (tables before views, alphabetical) IS the UNION ALL's row order.
+    let parts: Vec<String> = listed
+        .iter()
+        .map(|(name, _)| {
+            format!(
+                "SELECT count(*) FROM {}",
+                super::sqlite_introspect::quote_ident(name)
+            )
+        })
+        .collect();
+    let counts: Vec<i64> = if parts.is_empty() {
+        Vec::new()
+    } else {
+        let mut stmt = conn.prepare(&parts.join(" UNION ALL "))?;
+        let counts = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        counts
+    };
     let mut out = Vec::with_capacity(listed.len());
-    for (name, kind) in listed {
+    for ((name, kind), count) in listed.into_iter().zip(counts) {
         let sql_kind = if kind == "view" {
             SqlObjectKind::View
         } else {
             SqlObjectKind::Table
         };
-        let count: i64 = conn.query_row(
-            &format!(
-                "SELECT count(*) FROM {}",
-                super::sqlite_introspect::quote_ident(&name)
-            ),
-            [],
-            |r| r.get(0),
-        )?;
         out.push(RelationRowCount {
             database: None,
             schema: "main".to_owned(),
