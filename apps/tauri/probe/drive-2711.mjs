@@ -125,6 +125,18 @@ async function cpuProfile(action) {
 const shot = (name, opts = {}) =>
   page.screenshot({ path: `${OUT}/shots/${name}.png`, ...opts });
 
+/** The frame-delta chart overlay → element screenshot (the #2643
+ * __probe.chart — the same copy drive.mjs uses): the frame-chart for the
+ * wave's before/after report. */
+async function chart(name, fromIdx, toIdx) {
+  await page.evaluate(([f, t]) => window.__probe.chart(f, t), [fromIdx, toIdx]);
+  await sleep(150);
+  await page.locator("#probe-chart").screenshot({
+    path: `${OUT}/shots/${name}.png`,
+  });
+  await page.evaluate(() => window.__probe.chartOff());
+}
+
 /* ------------------------------------------------------------------ */
 /* Boot — the same dogfood state drive.mjs measures.                    */
 /* ------------------------------------------------------------------ */
@@ -242,11 +254,17 @@ console.log(
   "cpu profile (self-time share):",
   profile.top.map((t) => `${t.name}:${t.sharePct}%`).join(" "),
 );
+await chart(
+  "chart-grid-5k-filter-120-rerenders",
+  idx0,
+  await page.evaluate(() => window.__probe.frameCount()),
+);
 
 /* ------------------------------------------------------------------ */
 /* (2) #2723 f1 — the 50k-row stream, 256-row batches, filter active.  */
 /* ------------------------------------------------------------------ */
 
+const streamIdx0 = await page.evaluate(() => window.__probe.frameCount());
 await phase(
   "stream 50k×20 replay",
   async () => {
@@ -268,6 +286,11 @@ await phase(
     );
   },
   2500,
+);
+await chart(
+  "chart-stream-50k-filtered",
+  streamIdx0,
+  await page.evaluate(() => window.__probe.frameCount()),
 );
 await shot("03-stream-50k-filtered");
 
