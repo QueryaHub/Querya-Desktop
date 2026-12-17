@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { useShellStatusStore } from "../stores/shellStatus";
 import QueryaButton from "./QueryaButton.vue";
@@ -27,7 +27,7 @@ const props = withDefaults(
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("cancel"));
 const emit = defineEmits<{
   confirm: [];
   cancel: [];
@@ -82,18 +82,7 @@ watch(
   { immediate: true },
 );
 
-function onKey(e: KeyboardEvent) {
-  // C127 pattern: window-level Escape while open — an overlay keydown
-  // misses clicks that land on non-focusable copy.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("cancel");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(copyTimer);
   window.clearInterval(holdTimer);
 });

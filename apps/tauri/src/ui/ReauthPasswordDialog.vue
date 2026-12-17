@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
@@ -17,7 +17,7 @@ const props = defineProps<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{
   close: [];
   submit: [password: string];
@@ -47,18 +47,6 @@ function onSubmit() {
   emit("close");
 }
 
-function onKey(e: KeyboardEvent) {
-  // C127: window-level Escape with an open guard — an overlay @keydown
-  // misses clicks that land on non-focusable copy (the hint text).
-  if (!props.open) return;
-  // Escape only — Enter belongs to the form (#2140 pattern).
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>

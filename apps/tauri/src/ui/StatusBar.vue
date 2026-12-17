@@ -7,6 +7,8 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useUpdatesStore } from "../stores/updates";
 import { environmentChromeTint } from "../api/environment";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaDivider from "./QueryaDivider.vue";
 import EnvironmentBadge from "./EnvironmentBadge.vue";
@@ -70,9 +72,9 @@ const countsLabel = computed(() => {
   const r = rowCount.value;
   const c = columnCount.value;
   if (r == null && c == null) return null;
-  const cols = c == null ? "" : `, ${c} col${c === 1 ? "" : "s"}`;
-  if (r == null) return `${c} col${c === 1 ? "" : "s"}`;
-  return `${r} row${r === 1 ? "" : "s"}${cols}`;
+  const cols = c == null ? "" : `, ${formatCount(c, str.column)}`;
+  if (r == null) return formatCount(c!, str.column);
+  return `${formatCount(r, str.row)}${cols}`;
 });
 
 const updateChip = computed(() => {
@@ -154,9 +156,10 @@ const updateChip = computed(() => {
           <span class="mono">{{ countsLabel }}</span>
         </span>
       </span>
-      <button
+      <QueryaButton
         v-if="updateChip"
-        type="button"
+        variant="secondary"
+        size="sm"
         class="update-chip"
         data-testid="status-update-chip"
         :data-tip="`${updateChip} — open About`"
@@ -165,7 +168,7 @@ const updateChip = computed(() => {
       >
         <QueryaIcon name="refresh" :size="12" />
         <span>{{ updateChip }}</span>
-      </button>
+      </QueryaButton>
       <QueryaButton
         variant="ghost"
         size="sm"
@@ -209,22 +212,22 @@ const updateChip = computed(() => {
   min-width: 0;
 }
 
+/* #2725: the chip rides the kit secondary recipe (glass + hairline +
+   vibrancy edge) — the accent tint below is a MODIFIER on top of it, the
+   pill shape is the chip's identity. The icon buttons are kit ghost
+   .q-btn--icon (28px, above the #2143 24px floor) — no local copies. */
 .update-chip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  /* 24px minimum hit target (#2143); the bar is 26px tall. */
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-color: color-mix(in srgb, var(--q-primary) 35%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
   color: var(--q-primary);
   font-size: 11px;
-  cursor: pointer;
+  padding: 0 var(--q-space-2);
 }
 
-.update-chip:hover {
+/* .q-btn prefix outranks the kit's own secondary hover (one class more,
+   so the accent step survives regardless of style-injection order). */
+.q-btn.update-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--q-primary) 20%, transparent);
 }
 

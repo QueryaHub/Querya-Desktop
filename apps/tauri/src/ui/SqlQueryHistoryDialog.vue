@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatDate } from "../lib/format";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
@@ -37,7 +38,17 @@ const emit = defineEmits<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => {
+  // #2542: the App-level Clear confirm owns Escape while its request is
+  // open — one press must pop the confirm, not the dialog behind it.
+  if (useConfirmStore().request != null) return;
+  // Escape pops the topmost layer: the Replace confirm first (#2510).
+  if (pending.value) {
+    pending.value = null;
+    return;
+  }
+  emit("close");
+});
 
 const entries = ref<SqlHistoryEntry[]>([]);
 const loading = ref(false);
@@ -82,12 +93,10 @@ function preview(sql: string): string {
   return one.length > 140 ? `${one.slice(0, 140)}…` : one;
 }
 
-/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm`. */
+/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm` — the shared
+ * Intl wrapper (#2729). */
 function formatWhen(iso: string): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return "";
-  const z = (n: number) => String(n).padStart(2, "0");
-  return `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`;
+  return formatDate(iso);
 }
 
 /* #2510: the Flutter toast parity — copy feedback ("Query copied to
@@ -178,23 +187,7 @@ async function onClear() {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (props.open && e.key === "Escape") {
-    // #2542: the App-level Clear confirm owns Escape while its request is
-    // open — one press must pop the confirm, not the dialog behind it.
-    if (useConfirmStore().request != null) return;
-    e.preventDefault();
-    // Escape pops the topmost layer: the Replace confirm first (#2510).
-    if (pending.value) {
-      pending.value = null;
-      return;
-    }
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(toastTimer);
 });
 </script>
@@ -544,7 +537,7 @@ h2 {
 }
 
 .confirm {
-  z-index: calc(var(--q-z-dialog) + 1);
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -576,7 +569,7 @@ h2 {
   left: 50%;
   bottom: 28px;
   transform: translateX(-50%);
-  z-index: calc(var(--q-z-dialog) + 2);
+  z-index: var(--q-z-toast);
   padding: 8px 14px;
   border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);

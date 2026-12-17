@@ -491,10 +491,11 @@ watch(showCli, (open) => {
         </template>
       </span>
       <span class="crumb-spacer" />
-      <button
-        type="button"
-        class="crumb-toggle"
-        :class="{ active: showCli }"
+      <QueryaButton
+        variant="ghost"
+        icon
+        size="sm"
+        :active="showCli"
         :aria-pressed="showCli"
         aria-label="Redis CLI Console"
         title="Redis CLI Console"
@@ -502,7 +503,7 @@ watch(showCli, (open) => {
         @click="showCli = !showCli"
       >
         <QueryaIcon name="terminal" :size="16" />
-      </button>
+      </QueryaButton>
     </nav>
 
     <!-- The CLI body swap (Flutter QueryaSwitchingBody index 2). The
@@ -1014,26 +1015,8 @@ watch(showCli, (open) => {
   flex: 1;
 }
 
-.crumb-toggle {
-  appearance: none;
-  border: 0;
-  padding: 6px;
-  border-radius: var(--q-radius-control);
-  background: transparent;
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.crumb-toggle:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-}
-
-.crumb-toggle.active {
-  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
-  color: var(--q-primary);
-}
+/* #2725: the CLI toggle rides the kit ghost icon button — the local
+   .crumb-toggle copy (and its primary@15 active tint) is gone. */
 
 .keys-toolbar {
   display: flex;
@@ -1077,25 +1060,6 @@ watch(showCli, (open) => {
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
-}
-
-/* Tree row chrome — the chevron rotates on expand (Flutter
- * AnimatedRotation parity); rows stay uniform-height so the G11
- * windowing math holds. */
-.chev {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--q-muted-foreground);
-  transition: transform 0.12s ease;
-}
-
-.chev.open {
-  transform: rotate(90deg);
-}
-
-.folder-ico {
-  flex-shrink: 0;
-  color: var(--q-primary);
 }
 
 .pattern {
@@ -1204,6 +1168,11 @@ watch(showCli, (open) => {
   display: inline-flex;
   align-items: center;
   border-radius: var(--q-radius-sm);
+  /* 24px hit-target floor (#2143/#2725) — the ~17px inline box was
+     below it; the label keeps its size inside the larger box. */
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .ttl-edit:hover {

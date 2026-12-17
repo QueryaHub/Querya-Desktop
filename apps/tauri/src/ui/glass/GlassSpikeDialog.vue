@@ -6,7 +6,7 @@
  * palette in dev mode only; no production screen consumes it (the adoption
  * wave decides per surface).
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import {
   GlassButton,
   GlassSurface,
@@ -28,17 +28,8 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 /* Theme bridge — data-theme light/dark (system → OS preference) drives the
    package's theme prop through the shared glassBridge helper (#2612). */
@@ -179,7 +170,7 @@ function showToast() {
 
 <style scoped>
 .overlay {
-  z-index: var(--q-z-toast);
+  z-index: var(--q-z-overlay);
   place-items: center;
   padding: 24px;
 }

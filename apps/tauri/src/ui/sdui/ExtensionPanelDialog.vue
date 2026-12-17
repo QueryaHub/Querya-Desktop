@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import {
   extHostCall,
@@ -26,7 +26,7 @@ import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 const props = defineProps<{ open: boolean; extensionId: string }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const loading = ref(false);
@@ -188,18 +188,9 @@ async function onAction(e: SduiActionEvent) {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
 
-onMounted(() => window.addEventListener("keydown", onKey));
 // The teardown half lives in the unmounted-flag hook above (#2310 U14:
 // this block used to register a second, dead teardown).
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
@@ -276,7 +267,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: var(--q-z-toast);
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 24px;
 }

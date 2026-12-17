@@ -102,8 +102,6 @@ function toggle() {
   cursor: default;
 }
 
-.q-switch:focus-visible {
-  outline: var(--q-focus-ring);
-  outline-offset: -2px;
-}
+/* The focus ring rides the global :where(button) rule in base.css (#2726)
+   — the switch IS a button; same inset recipe. */
 </style>

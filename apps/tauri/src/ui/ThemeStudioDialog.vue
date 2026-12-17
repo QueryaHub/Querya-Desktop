@@ -11,7 +11,7 @@
  * edits its manifest (full fidelity); everything else drafts from the
  * applied theme and exports as an `"<id>-edited"` copy.
  */
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useFocusTrap } from "./useFocusTrap";
@@ -49,7 +49,7 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, close);
 
 const themeStore = useThemeStore();
 const prefs = usePreferencesStore();
@@ -258,19 +258,7 @@ watch(
   { immediate: true },
 );
 
-function onKey(e: KeyboardEvent) {
-  // C127: window-level Escape with an open guard — the focus trap is
-  // Tab-only, and the overlay @keydown misses clicks on non-focusable
-  // copy (the hint text).
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    close();
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   // #2731: close() clears the debounced preview, but an UNMOUNT without a
   // close (the first teardown change) would let a scheduled previewNow
   // fire on a dead component — the timer rides with the component.
