@@ -14,12 +14,12 @@ import ConnectionsPanel from "./ConnectionsPanel.vue";
 // it at setup) and no matchMedia (the motion provider reads it) — the
 // PreferencesDialog.test.ts precedent supplies both stubs.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,

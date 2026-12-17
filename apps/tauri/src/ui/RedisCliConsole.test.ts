@@ -26,12 +26,12 @@ vi.mock("../api/sshTunnel", async (importOriginal) => ({
 // The node test env has no localStorage — the ConnectionsPanel.test.ts
 // precedent supplies an in-memory stub (the console's history rides it).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 const KEYS = ["user:100", "user:200", "session:abc"];
 

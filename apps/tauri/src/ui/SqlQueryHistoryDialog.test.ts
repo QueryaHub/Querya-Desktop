@@ -26,12 +26,12 @@ vi.mock("../api/queryHistory", () => ({
 // #2039: the dialog reads the `historyMax` preference, whose store
 // touches localStorage at load — stub it like the other component tests.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 const ENTRIES: SqlHistoryEntry[] = [
   {
