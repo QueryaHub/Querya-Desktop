@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatDate } from "../lib/format";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
@@ -92,12 +93,10 @@ function preview(sql: string): string {
   return one.length > 140 ? `${one.slice(0, 140)}…` : one;
 }
 
-/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm`. */
+/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm` — the shared
+ * Intl wrapper (#2729). */
 function formatWhen(iso: string): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return "";
-  const z = (n: number) => String(n).padStart(2, "0");
-  return `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`;
+  return formatDate(iso);
 }
 
 /* #2510: the Flutter toast parity — copy feedback ("Query copied to

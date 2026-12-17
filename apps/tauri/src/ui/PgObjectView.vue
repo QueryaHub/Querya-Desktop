@@ -12,6 +12,7 @@ import {
 } from "../api/connection";
 import { QueryaIcon } from "./icons";
 import QueryaButton from "./QueryaButton.vue";
+import { formatBytes } from "../lib/format";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -123,11 +124,6 @@ watch(
   { immediate: true },
 );
 
-function formatBytes(b: number): string {
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
-}
 </script>
 
 <template>

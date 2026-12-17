@@ -14,6 +14,7 @@ import {
 import { useConnectionsStore } from "../../stores/connections";
 import ConfirmDialog from "../ConfirmDialog.vue";
 import QueryaButton from "../QueryaButton.vue";
+import { formatBytes } from "../../lib/format";
 import MongoCreateIndexDialog from "./MongoCreateIndexDialog.vue";
 
 const props = defineProps<{
@@ -150,13 +151,10 @@ function keysText(index: MongoIndexInfo): string {
   return index.keys.map(([field, direction]) => `${field}: ${direction}`).join(", ");
 }
 
-/** Flutter `sizeFormatted` parity — a missing size renders as "—". */
+/** Flutter `sizeFormatted` parity — a missing size renders as "—"; the
+ * ladder rides the shared formatter (#2729). */
 function sizeText(bytes: number | null): string {
-  if (bytes === null) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return bytes === null ? "—" : formatBytes(bytes);
 }
 </script>
 
