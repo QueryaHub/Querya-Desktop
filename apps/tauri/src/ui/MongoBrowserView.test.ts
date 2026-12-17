@@ -198,6 +198,27 @@ describe("view modes (#2090)", () => {
     expect(table.get("[data-testid='mongo-col-_id']")).toBeTruthy();
   });
 
+  it("keeps the pane alive over a malformed document (#2731)", async () => {
+    // The wire carries the server's TEXT — one unparseable document used
+    // to throw mid-render and take the whole pane down with it.
+    vi.mocked(mongoFind).mockResolvedValue({
+      documents: [
+        '{"_id":{"$oid":"507f1f77bcf86cd799439011"},"name":"ok"}',
+        '{"broken":',
+      ],
+      truncated: false,
+    });
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    const table = wrapper.get("[data-testid='mongo-documents-table']");
+    // The healthy document still renders…
+    expect(table.text()).toContain("ok");
+    // …and the malformed one rides as its raw Extended-JSON text.
+    expect(table.text()).toContain('{"broken":');
+    // The pane is intact — not an error slot, not a blank view.
+    expect(wrapper.find("[data-testid='mongo-error']").exists()).toBe(false);
+  });
+
   it("selects a row by keyboard, not only by click", async () => {
     vi.mocked(mongoFind).mockResolvedValue(
       findResult([{ a: 1 }, { a: 2 }, { a: 3 }]),
@@ -304,6 +325,30 @@ describe("pagination (#2090)", () => {
       "querya",
       "types_showcase",
       '{"role":"admin"}',
+    );
+  });
+
+  it("the pager refuses an emptied Limit box like runFind (#2731)", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    // Page with a VALID limit first — the refusal needs an armed Next.
+    vi.mocked(mongoFind).mockResolvedValue(findResult([{ a: 1 }, { a: 2 }], true));
+    vi.mocked(mongoCountDocuments).mockResolvedValue(5);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("2");
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+    vi.mocked(mongoFind).mockClear();
+
+    // v-model.number keeps the unparseable "" — the pager used to step by
+    // `Number("") || 1` while runFind refused the same value.
+    await limit.setValue("");
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(mongoFind).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-testid='mongo-error']").text()).toBe(
+      "Limit must be a whole number between 1 and 1000.",
     );
   });
 });

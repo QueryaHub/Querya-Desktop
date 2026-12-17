@@ -137,6 +137,10 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
 
     // Overlay + hiddenTitle + trafficLightPosition stay in tauri.conf.json (macOS).
     cfg.decorations = cfg!(target_os = "macos");
+    // #2730: the webview inspector is debug-only — Tauri 2 defaults
+    // devtools ON, so a release build would otherwise ship a live
+    // console/eval in production.
+    cfg.devtools = Some(cfg!(debug_assertions));
 
     WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
     Ok(())

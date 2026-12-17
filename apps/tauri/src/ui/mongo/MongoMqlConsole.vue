@@ -262,9 +262,15 @@ async function onRun() {
       command,
     );
     result.value = {
-      documents: res.documents.map(
-        (text) => JSON.parse(text) as Record<string, unknown>,
-      ),
+      documents: res.documents.map((text) => {
+        try {
+          return JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          // #2731 (MongoBrowserView's twin): a malformed document rides
+          // as its raw text instead of failing the whole run.
+          return { raw: text };
+        }
+      }),
       summary: res.summary,
       elapsedMs: res.elapsedMs,
     };
