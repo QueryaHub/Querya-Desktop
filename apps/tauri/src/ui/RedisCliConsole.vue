@@ -493,7 +493,6 @@ onMounted(() => {
   flex: 1;
 }
 
-HEAD
 /* #2725: the local .btn copy is gone — Clear/Close CLI/Run ride the kit
    (secondary/primary sm); the 0.45-opacity disabled drift joined the kit's
    single opacity-.5 + cursor:default recipe. */

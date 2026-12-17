@@ -703,7 +703,6 @@ async function confirmDelete() {
 .field select,
 .field input {
   font: inherit;
-HEAD
   font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
@@ -727,7 +726,6 @@ HEAD
 
 .new-coll-inline input {
   font: inherit;
-HEAD
   font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
@@ -751,7 +749,6 @@ HEAD
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-HEAD
   font-size: 13px;
   padding: 6px 7px;
   border-radius: var(--q-tree-row-radius);
@@ -769,7 +766,6 @@ HEAD
   font-weight: 600;
 }
 
-HEAD
 /* #2725: Find rides the kit primary sm — the local .run copy (flat border
  * UNDER the primary fill = invisible, rem sizing, not-allowed cursor) is
  * gone; the C40 primary-pair audit note lives on in button.css. */
@@ -793,14 +789,12 @@ HEAD
   margin-left: auto;
 }
 
-HEAD
 /* #2725: Prev/Next ride the kit secondary sm — the local .page copy
    (flat outline, 0.45/not-allowed disabled drift) is gone. */
 
 .docs {
   margin: 0;
   padding: 12px;
-HEAD
   border-radius: 8px;
   border: 1px solid var(--q-border);
   /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
@@ -817,7 +811,6 @@ HEAD
 
 .muted {
   margin: 0;
-HEAD
   font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
@@ -827,7 +820,6 @@ HEAD
   /* C60: the only error string in the app not on --q-danger — #ef4444
    * fails AA on white (tokens.css:44-56). */
   color: var(--q-danger);
-HEAD
   font-size: 13px;
 }
 </style>

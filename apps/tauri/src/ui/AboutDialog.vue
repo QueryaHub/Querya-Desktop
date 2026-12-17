@@ -115,7 +115,6 @@ watch(
 
 <style scoped>
 .overlay {
-HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
   padding: 24px;

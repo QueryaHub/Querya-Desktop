@@ -1519,7 +1519,6 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
   padding: 4vh 5vw;

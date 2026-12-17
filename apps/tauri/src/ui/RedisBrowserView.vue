@@ -1021,7 +1021,6 @@ watch(showCli, (open) => {
   flex: 1;
 }
 
-HEAD
 /* #2725: the CLI toggle rides the kit ghost icon button — the local
    .crumb-toggle copy (and its primary@15 active tint) is gone. */
 
@@ -1082,7 +1081,6 @@ HEAD
   color: var(--q-foreground);
 }
 
-HEAD
 /* #2725: the local .btn copy (borderless chip, radius 4, opacity-0.45
  * disabled) is gone — every action button above rides the kit; the
  * C41 primary-pair audit note lives on in button.css's kit recipe. */
@@ -1175,7 +1173,6 @@ HEAD
   font: inherit;
   font-size: 11px;
   padding: 1px 5px;
-HEAD
   border-radius: var(--q-radius-sm);
   /* 24px hit-target floor (#2143/#2725) — the ~17px inline box was
      below it; the label keeps its size inside the larger box. */
@@ -1345,7 +1342,6 @@ th {
 }
 
 /* ─── #2088 write chrome ────────────────────────────────────────────────
-HEAD
    The hash/set/zset add bars and the row ✕ buttons. The ✕ recipe follows
    the .err-close precedent (real button, aria-label, inherits the pane's
    type); the danger tint is the banner's danger@12 mix. The destructive

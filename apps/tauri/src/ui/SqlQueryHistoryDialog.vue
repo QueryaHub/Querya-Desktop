@@ -537,7 +537,6 @@ h2 {
 }
 
 .confirm {
-HEAD
   z-index: var(--q-z-dialog);
   place-items: center;
 }
@@ -570,7 +569,6 @@ HEAD
   left: 50%;
   bottom: 28px;
   transform: translateX(-50%);
-HEAD
   z-index: var(--q-z-toast);
   padding: 8px 14px;
   border-radius: var(--q-radius-sm);

@@ -176,7 +176,6 @@ function selectRow(index: number) {
   margin-right: auto;
 }
 
-HEAD
 /* #2725: Edit/Delete ride the kit secondary / tone-destructive sm — the
    flat-outline .act copy (border-strong step, rem sizing) is gone. */
 

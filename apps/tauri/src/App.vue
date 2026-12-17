@@ -1389,7 +1389,6 @@ onUnmounted(() => {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-HEAD
     z-index: var(--q-z-bar);
   }
 }

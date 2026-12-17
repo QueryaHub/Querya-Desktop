@@ -238,7 +238,6 @@ const updateChip = computed(() => {
   flex: 0 0 auto;
 }
 
-HEAD
 .dot {
   width: 7px;
   height: 7px;
