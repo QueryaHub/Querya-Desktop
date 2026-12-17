@@ -44,6 +44,14 @@
   z-index: 1;
 }
 
+/* Roving-focus ring inside the strip (mirrors .q-menu-item in menu.css,
+ * #2725): the global :where(button) rule covers it, the explicit rule
+ * keeps the tab strip self-documenting like the menu does. */
+.q-tab-btn:focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
+}
+
 .q-tab-row [aria-selected="true"] .q-tab-btn,
 .q-tab-row .q-tab-btn[aria-selected="true"] {
   font-weight: 600;

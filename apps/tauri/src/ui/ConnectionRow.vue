@@ -186,8 +186,9 @@ function treeState(connId: string) {
         <span class="tree-label">{{ treeLabel }}</span>
         <QueryaButton
           variant="ghost"
-          icon
           size="sm"
+          icon
+          class="tree-refresh"
           aria-label="Refresh"
           title="Refresh"
           @click="tree.refresh(conn.id)"
@@ -236,8 +237,8 @@ function treeState(connId: string) {
 }
 
 .chev {
-  /* 24px hit-target floor (#2143/#2725) — the 18px box was below it;
-     the glyph keeps its size inside the larger box. */
+  /* 24px minimum hit target (#2143, #2725) — the 18px box was below the
+     desktop floor; the 16px glyph keeps its size inside the larger box. */
   width: 24px;
   height: 24px;
   flex: 0 0 24px;
@@ -340,6 +341,19 @@ function treeState(connId: string) {
   white-space: nowrap;
   font-size: 11px;
   color: var(--q-muted-foreground);
+}
+
+/* Kit ghost icon (#2725) — the class only keeps the tree-refresh icon at
+   the compact 24px (#2143 floor) and the quiet muted colour the tree
+   chrome uses; material/focus/hover language is the kit's. */
+.tree-refresh.q-btn {
+  width: 24px;
+  height: 24px;
+  color: var(--q-muted-foreground);
+}
+
+.tree-refresh.q-btn:hover {
+  color: var(--q-foreground);
 }
 
 /* Expanded connection: one under-connection band with the guide line

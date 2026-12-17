@@ -351,19 +351,13 @@ onMounted(() => {
       <span class="head-conn">{{ endpoint }} [db{{ cliDb }}]</span>
       <span class="head-spacer" />
       <QueryaButton
-        variant="secondary"
         size="sm"
         data-testid="redis-cli-clear"
         @click="entries = []"
       >
         Clear
       </QueryaButton>
-      <QueryaButton
-        variant="secondary"
-        size="sm"
-        data-testid="redis-cli-close"
-        @click="emit('close')"
-      >
+      <QueryaButton size="sm" data-testid="redis-cli-close" @click="emit('close')">
         Close CLI
       </QueryaButton>
     </header>
@@ -438,7 +432,6 @@ onMounted(() => {
         variant="primary"
         size="sm"
         data-testid="redis-cli-run"
-        :disabled="executing"
         :loading="executing"
         @click="submit"
       >
@@ -492,10 +485,6 @@ onMounted(() => {
 .head-spacer {
   flex: 1;
 }
-
-/* #2725: the local .btn copy is gone — Clear/Close CLI/Run ride the kit
-   (secondary/primary sm); the 0.45-opacity disabled drift joined the kit's
-   single opacity-.5 + cursor:default recipe. */
 
 .cli-entries {
   flex: 1;

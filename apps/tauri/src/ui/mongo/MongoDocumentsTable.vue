@@ -89,7 +89,6 @@ function selectRow(index: number) {
         </span>
         <template v-if="actions && keyed">
           <QueryaButton
-            variant="secondary"
             size="sm"
             data-testid="mongo-table-edit"
             @click="emit('edit', selected ?? 0)"
@@ -97,7 +96,6 @@ function selectRow(index: number) {
             Edit
           </QueryaButton>
           <QueryaButton
-            variant="secondary"
             size="sm"
             tone="destructive"
             data-testid="mongo-table-delete"
@@ -175,9 +173,6 @@ function selectRow(index: number) {
 .sel {
   margin-right: auto;
 }
-
-/* #2725: Edit/Delete ride the kit secondary / tone-destructive sm — the
-   flat-outline .act copy (border-strong step, rem sizing) is gone. */
 
 .scroller {
   overflow: auto;

@@ -441,7 +441,8 @@ async function confirmDelete() {
           variant="primary"
           size="sm"
           data-testid="mongo-find"
-          :disabled="!selectedColl || loadingDocs"
+          :disabled="!selectedColl"
+          :loading="loadingDocs"
           @click="applyFilter"
         >
           Find
@@ -580,7 +581,6 @@ async function confirmDelete() {
         </span>
         <span class="spacer" />
         <QueryaButton
-          variant="secondary"
           size="sm"
           :disabled="!canPrev"
           data-testid="mongo-prev-page"
@@ -592,7 +592,6 @@ async function confirmDelete() {
           {{ currentPage }} / {{ totalPages ?? "?" }}
         </span>
         <QueryaButton
-          variant="secondary"
           size="sm"
           :disabled="!canNext"
           data-testid="mongo-next-page"
@@ -766,10 +765,12 @@ async function confirmDelete() {
   font-weight: 600;
 }
 
-/* #2725: Find rides the kit primary sm — the local .run copy (flat border
- * UNDER the primary fill = invisible, rem sizing, not-allowed cursor) is
- * gone; the C40 primary-pair audit note lives on in button.css. */
-
+/* Audit C40 (docs/ui-audit-2026-12-08.md): --q-accent resolves in both
+ * themes (#e4e4e7 light / #27272a dark), so #3b82f6 was dead and
+ * #fff-on-accent measured ≈1.2:1 in light. Flutter filled buttons are the
+ * primary pair: --q-primary / --q-primary-foreground (tokens.css:124-125
+ * light #0e7490/#fff, :154-155 dark #22d3ee/#0a0a0a) — dead hex fallbacks
+ * dropped. */
 .meta {
   margin: 0;
   font-size: 13px;
@@ -788,9 +789,6 @@ async function confirmDelete() {
 .spacer {
   margin-left: auto;
 }
-
-/* #2725: Prev/Next ride the kit secondary sm — the local .page copy
-   (flat outline, 0.45/not-allowed disabled drift) is gone. */
 
 .docs {
   margin: 0;

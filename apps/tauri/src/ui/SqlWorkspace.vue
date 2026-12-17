@@ -271,7 +271,7 @@ const resultSummary = computed(() =>
         variant="primary"
         size="sm"
         data-testid="sql-run"
-        :disabled="running || !hasLiveConnection"
+        :disabled="!hasLiveConnection"
         :loading="running"
         @click="onRun()"
       >
@@ -280,7 +280,6 @@ const resultSummary = computed(() =>
       <!-- #2036: the cancel control while the query streams. -->
       <QueryaButton
         v-if="running"
-        variant="secondary"
         size="sm"
         data-testid="sql-cancel"
         @click="onCancel"
@@ -288,7 +287,6 @@ const resultSummary = computed(() =>
         Cancel
       </QueryaButton>
       <QueryaButton
-        variant="secondary"
         size="sm"
         data-testid="sql-format"
         title="Format (Shift+Alt+F)"
@@ -372,11 +370,6 @@ const resultSummary = computed(() =>
   border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
 }
-
-/* #2725: the toolbar trio rides the kit (.q-btn sm/primary/secondary) —
-   the local .run/.format/.cancel copies are gone; the kit's disabled
-   recipe (opacity .5 + cursor:default) replaces the local 0.55 /
-   not-allowed pair. */
 
 .hint {
   font-size: 11px;
