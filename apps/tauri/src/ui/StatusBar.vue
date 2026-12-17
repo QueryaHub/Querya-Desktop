@@ -7,6 +7,7 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useUpdatesStore } from "../stores/updates";
 import { environmentChromeTint } from "../api/environment";
+import QueryaButton from "./QueryaButton.vue";
 import QueryaDivider from "./QueryaDivider.vue";
 import EnvironmentBadge from "./EnvironmentBadge.vue";
 import { QueryaIcon } from "./icons";
@@ -83,10 +84,12 @@ const updateChip = computed(() => {
 <template>
   <footer class="status-bar q-glass-bar" data-testid="status-bar" :style="tintStyle">
     <div class="left">
-      <button
-        type="button"
-        class="icon-btn"
+      <QueryaButton
+        variant="ghost"
+        icon
+        size="sm"
         data-testid="status-sidebar-toggle"
+        :active="shell.sidebarOpen"
         :aria-pressed="shell.sidebarOpen"
         :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
         :data-tip="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
@@ -94,7 +97,7 @@ const updateChip = computed(() => {
         @click="shell.toggleSidebar()"
       >
         <QueryaIcon name="sidebar" :size="14" />
-      </button>
+      </QueryaButton>
       <QueryaDivider vertical />
       <span
         class="dot"
@@ -151,9 +154,10 @@ const updateChip = computed(() => {
           <span class="mono">{{ countsLabel }}</span>
         </span>
       </span>
-      <button
+      <QueryaButton
         v-if="updateChip"
-        type="button"
+        variant="secondary"
+        size="sm"
         class="update-chip"
         data-testid="status-update-chip"
         :data-tip="`${updateChip} — open About`"
@@ -162,10 +166,11 @@ const updateChip = computed(() => {
       >
         <QueryaIcon name="refresh" :size="12" />
         <span>{{ updateChip }}</span>
-      </button>
-      <button
-        type="button"
-        class="icon-btn"
+      </QueryaButton>
+      <QueryaButton
+        variant="ghost"
+        icon
+        size="sm"
         data-testid="status-preferences"
         data-tip="Preferences (Ctrl+,)"
         data-tip-pos="top-end"
@@ -173,7 +178,7 @@ const updateChip = computed(() => {
         @click="emit('openPreferences')"
       >
         <QueryaIcon name="settings" :size="14" />
-      </button>
+      </QueryaButton>
     </div>
   </footer>
 </template>
@@ -193,7 +198,7 @@ const updateChip = computed(() => {
   font-size: 11px;
   color: var(--q-foreground);
   user-select: none;
-  z-index: 15;
+  z-index: var(--q-z-bar);
 }
 
 .left,
@@ -204,22 +209,22 @@ const updateChip = computed(() => {
   min-width: 0;
 }
 
+/* #2725: the chip rides the kit secondary recipe (glass + hairline +
+   vibrancy edge) — the accent tint below is a MODIFIER on top of it, the
+   pill shape is the chip's identity. The icon buttons are kit ghost
+   .q-btn--icon (28px, above the #2143 24px floor) — no local copies. */
 .update-chip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  /* 24px minimum hit target (#2143); the bar is 26px tall. */
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--q-primary) 35%, transparent);
+  border-color: color-mix(in srgb, var(--q-primary) 35%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
   color: var(--q-primary);
   font-size: 11px;
-  cursor: pointer;
+  padding: 0 var(--q-space-2);
 }
 
-.update-chip:hover {
+/* .q-btn prefix outranks the kit's own secondary hover (one class more,
+   so the accent step survives regardless of style-injection order). */
+.q-btn.update-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--q-primary) 20%, transparent);
 }
 
@@ -229,31 +234,6 @@ const updateChip = computed(() => {
 
 .right {
   flex: 0 0 auto;
-}
-
-.icon-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--q-muted-foreground);
-  /* 24px minimum hit target — the 18px box was below the desktop floor
-     (#2143); the 14px icon keeps its size inside the larger box. */
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  padding: 0;
-}
-
-.icon-btn[aria-pressed="true"] {
-  color: var(--q-primary);
-}
-
-.icon-btn:hover {
-  background: var(--q-accent);
-  color: var(--q-foreground);
 }
 
 .dot {

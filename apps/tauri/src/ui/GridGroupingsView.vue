@@ -7,6 +7,7 @@
  * group hides its sub-groups (multi-level) or raw rows (leaf).
  */
 import { computed, reactive, ref, watch } from "vue";
+import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { SUBTABLE_VIEWPORT, windowRows, type RowWindow } from "./gridWindow";
 import { useShellStatusStore } from "../stores/shellStatus";
@@ -216,16 +217,17 @@ async function copyPivotCsv() {
             {{ name }}
           </option>
         </select>
-        <button
+        <QueryaButton
           v-if="groupCols.length < columns.length"
-          type="button"
-          class="toolbar-btn"
+          variant="ghost"
+          icon
+          size="sm"
           data-testid="groupings-add-level"
           title="Add group level"
           @click="addGroupLevel"
         >
           <QueryaIcon name="add" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
 
         <span class="toolbar-divider" aria-hidden="true" />
 
@@ -276,9 +278,10 @@ async function copyPivotCsv() {
           <option value="key">Group Key</option>
           <option value="aggregate">Aggregate</option>
         </select>
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          icon
+          size="sm"
           data-testid="groupings-sort-dir"
           :title="sortAscending ? 'Sort ascending' : 'Sort descending'"
           @click="sortAscending = !sortAscending"
@@ -288,17 +291,18 @@ async function copyPivotCsv() {
             :size="14"
             aria-hidden="true"
           />
-        </button>
+        </QueryaButton>
 
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          icon
+          size="sm"
           data-testid="groupings-copy-csv"
           title="Copy Pivot CSV to Clipboard"
           @click="copyPivotCsv"
         >
           <QueryaIcon name="copy" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
       </div>
 
       <!-- Group list -->
@@ -461,22 +465,8 @@ async function copyPivotCsv() {
   color: var(--q-foreground);
 }
 
-.toolbar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border: 0;
-  border-radius: var(--q-radius-sm);
-  background: transparent;
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-}
-
-.toolbar-btn:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-  color: var(--q-foreground);
-}
+/* #2725: the toolbar trio rides the kit ghost icon (.q-btn--icon sm,
+   28px — above the 24px #2143 floor the ~20px .toolbar-btn missed). */
 
 .toolbar-divider {
   width: 1px;
