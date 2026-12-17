@@ -1,5 +1,6 @@
-//! #2711 F1/F2 + #2723 f1 probe-verification bench — the magnitudes the
-//! inventories derive from complexity, measured on the real functions:
+//! #2711 F1/F2 + #2723 f1 + #2713 f3 probe-verification bench — the
+//! magnitudes the inventories derive from complexity, measured on the
+//! real functions:
 //!   • #2711 F1 — 5k×20 grid + filter active: the cellToText share of one
 //!     render and the full-grid damage (fresh row identities per re-map);
 //!   • #2711 F2 — the relations re-walk per idle-sweep step over the live
@@ -7,7 +8,9 @@
 //!   • #2723 f1 — the 50k-row stream replay profile (256-row batches, the
 //!     Rust DEFAULT_BATCH): cellToText + refresh calls per batch;
 //!   • worker clone — structuredClone cost 5k×20 vs 10k×20 on the main
-//!     thread (the ≥3000-row worker threshold's per-dispatch payload).
+//!     thread (the ≥3000-row worker threshold's per-dispatch payload);
+//!   • #2713 f3 — the selectionValues extraction the eager per-step path
+//!     paid (one drag band vs a full-grid selection).
 //! Run: `pnpm vitest bench`. jsdom timings are a scope proxy (no real frame
 //! clock — the #2630 renderPerf.bench precedent): the numbers measure how
 //! much work one render/batch does, not the frame cadence around it.
@@ -19,6 +22,7 @@ import {
   kFilterWorkerThreshold,
 } from "./glide/gridFilterEngine";
 import { damagedCells } from "./glide/gridDamage";
+import { selectionValues } from "./glide/gridCalc";
 import { applyQueryEvent, emptyAccumulatedQuery } from "../api/queryAccumulate";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useGridFilterStore } from "../stores/gridFilter";
@@ -95,15 +99,16 @@ describe("#2711 F1 — 5k×20 grid, filter active: one render's cost", () => {
   });
 
   // F1 second-order: ResultDataEditor diffs row identities — a fresh
-  // matrix per re-map damages EVERY row (5k×20 = 100k [c,r] tuples), then
-  // the editor's cells.map allocates one Item object per tuple.
+  // matrix per re-map damages EVERY row (5k×20 = 100k cells). #2705:
+  // damagedCells pushes {cell:[c,r]} directly (2 allocations per cell,
+  // the intermediate tuple pass is gone) — this prices that path.
   let prev = mapped5k;
-  bench("full-grid damage — fresh identities: damagedCells + Item map", () => {
+  bench("full-grid damage — fresh identities: damagedCells {cell} pushes", () => {
     bump();
     const next = f.displayRows;
     const cells = damagedCells(prev, next, COLS);
     prev = next;
-    sink = cells.map(([c, r]) => ({ cell: [c, r] as [number, number] })).length;
+    sink = cells.length;
   });
 
   // The contrast #2283 was built for: a staged single-row edit replaces
@@ -203,6 +208,27 @@ describe(`worker clone — structuredClone at the ${kFilterWorkerThreshold}-row 
   });
   bench("worker request build 10k×20 — copy + structuredClone", () => {
     sink = structuredClone(m10.map((r) => [...r])).length;
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* #2713 f3 — the calc bar's selection extraction. The eager path ran    */
+/* selectionValues per selection-change STEP: a drag pays Σ(steps ×     */
+/* selected cells) of cellText (#2713 estimated 2.5M over a full-grid   */
+/* drag). The fix moved the extraction inside ResultGrid's 60 ms stats   */
+/* timer — once per settle — so these benches price ONE extraction.      */
+/* ------------------------------------------------------------------ */
+
+describe("#2713 f3 — selection extraction, 5k×20 grid", () => {
+  bench("selectionValues — one 200-row drag band (4k cellText)", () => {
+    sink = selectionValues(RAW_5K, [
+      { x: 0, y: 2_400, width: COLS, height: 200 },
+    ]).length;
+  });
+  bench("selectionValues — full-grid selection (100k cellText)", () => {
+    sink = selectionValues(RAW_5K, [
+      { x: 0, y: 0, width: COLS, height: 5_000 },
+    ]).length;
   });
 });
 
