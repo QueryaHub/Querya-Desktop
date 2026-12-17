@@ -169,7 +169,6 @@ function sizeText(bytes: number | null): string {
       </span>
       <span class="spacer" />
       <QueryaButton
-        variant="secondary"
         size="sm"
         data-testid="mongo-indexes-refresh"
         @click="load"
@@ -298,18 +297,6 @@ function sizeText(bytes: number | null): string {
 .badge.ttl {
   border-color: var(--q-warning, #b45309);
   color: var(--q-warning, #b45309);
-}
-
-/* #2725: Refresh/Create Index/Drop ride the kit (secondary/primary/
-   secondary tone-destructive, sm) — the flat-outline .refresh/.create/.drop
-   copies are gone. */
-
-.create:hover {
-  background: color-mix(
-    in srgb,
-    var(--q-primary-foreground) 12%,
-    var(--q-primary)
-  );
 }
 
 .cards {

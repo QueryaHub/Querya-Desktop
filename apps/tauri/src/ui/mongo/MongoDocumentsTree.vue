@@ -69,17 +69,17 @@ function keyed(docIndex: number): boolean {
         </button>
         <template v-if="row.branch && row.depth === 0 && keyed(row.docIndex)">
           <QueryaButton
-            variant="secondary"
             size="sm"
+            class="edit"
             :data-testid="`mongo-tree-edit-${row.docIndex}`"
             @click="emit('edit', row.docIndex)"
           >
             Edit
           </QueryaButton>
           <QueryaButton
-            variant="secondary"
             size="sm"
             tone="destructive"
+            class="edit"
             :data-testid="`mongo-tree-delete-${row.docIndex}`"
             @click="emit('delete', row.docIndex)"
           >
@@ -163,6 +163,9 @@ li {
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
-/* #2725: Edit/Delete ride the kit secondary / tone-destructive sm — the
-   flat-outline .edit copy (radius 6, rem sizing) is gone. */
+/* Kit button (#2725) — the class only carries the row's layout gap;
+   the material language is the kit's own. */
+.edit {
+  margin-right: 8px;
+}
 </style>

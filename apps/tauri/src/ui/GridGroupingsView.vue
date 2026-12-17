@@ -220,10 +220,10 @@ async function copyPivotCsv() {
         <QueryaButton
           v-if="groupCols.length < columns.length"
           variant="ghost"
-          icon
           size="sm"
+          icon
           data-testid="groupings-add-level"
-          title="Add group level"
+          aria-label="Add group level"
           @click="addGroupLevel"
         >
           <QueryaIcon name="add" :size="14" aria-hidden="true" />
@@ -280,10 +280,10 @@ async function copyPivotCsv() {
         </select>
         <QueryaButton
           variant="ghost"
-          icon
           size="sm"
+          icon
           data-testid="groupings-sort-dir"
-          :title="sortAscending ? 'Sort ascending' : 'Sort descending'"
+          :aria-label="sortAscending ? 'Sort ascending' : 'Sort descending'"
           @click="sortAscending = !sortAscending"
         >
           <QueryaIcon
@@ -295,10 +295,10 @@ async function copyPivotCsv() {
 
         <QueryaButton
           variant="ghost"
-          icon
           size="sm"
+          icon
           data-testid="groupings-copy-csv"
-          title="Copy Pivot CSV to Clipboard"
+          aria-label="Copy Pivot CSV to Clipboard"
           @click="copyPivotCsv"
         >
           <QueryaIcon name="copy" :size="14" aria-hidden="true" />
@@ -464,9 +464,6 @@ async function copyPivotCsv() {
   padding: 3px 24px 3px 6px;
   color: var(--q-foreground);
 }
-
-/* #2725: the toolbar trio rides the kit ghost icon (.q-btn--icon sm,
-   28px — above the 24px #2143 floor the ~20px .toolbar-btn missed). */
 
 .toolbar-divider {
   width: 1px;

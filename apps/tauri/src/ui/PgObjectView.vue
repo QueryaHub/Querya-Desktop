@@ -133,7 +133,7 @@ watch(
         <h2>{{ title }}</h2>
         <p class="sub">{{ selectedObject?.kind }}</p>
       </div>
-      <QueryaButton variant="ghost" size="sm" @click="nav.clearObject()">
+      <QueryaButton size="sm" @click="nav.clearObject()">
         Back
       </QueryaButton>
     </header>
@@ -284,9 +284,6 @@ watch(
   text-transform: uppercase;
   color: var(--q-muted-foreground);
 }
-
-/* #2725: Back rides the kit ghost — the bordered .ghost copy (flat-outline
-   vocabulary) is gone. */
 
 .stack,
 .list {

@@ -536,18 +536,15 @@ watch(showCli, (open) => {
         @keydown.enter="rescan"
       />
       <QueryaButton
-        variant="secondary"
         size="sm"
-        data-testid="redis-scan"
-        :disabled="treeLoading"
         :loading="treeLoading"
+        data-testid="redis-scan"
         @click="rescan"
       >
         Scan
       </QueryaButton>
       <span class="view-mode" role="group" aria-label="Key view mode">
         <QueryaButton
-          variant="secondary"
           size="sm"
           :active="viewMode === 'flat'"
           :aria-pressed="viewMode === 'flat'"
@@ -558,7 +555,6 @@ watch(showCli, (open) => {
           Flat
         </QueryaButton>
         <QueryaButton
-          variant="secondary"
           size="sm"
           :active="viewMode === 'tree'"
           :aria-pressed="viewMode === 'tree'"
@@ -623,7 +619,6 @@ watch(showCli, (open) => {
                   Apply
                 </QueryaButton>
                 <QueryaButton
-                  variant="secondary"
                   size="sm"
                   data-testid="redis-ttl-cancel"
                   @click="ttlEditing = false"
@@ -649,7 +644,6 @@ watch(showCli, (open) => {
           <div class="hdr-actions">
             <QueryaButton
               v-if="view"
-              variant="secondary"
               size="sm"
               tone="destructive"
               data-testid="redis-delete-key"
@@ -1033,9 +1027,8 @@ watch(showCli, (open) => {
   align-items: center;
 }
 
-/* The Flat/Tree segmented control (#2089) — kit secondary buttons; the
- * active one carries the kit active tint (Flutter SegmentedButton's
- * selected segment). */
+/* The Flat/Tree segmented control (#2089) — two kit buttons; the
+ * active one carries the kit primary tint (:active, #2725). */
 .view-mode {
   display: inline-flex;
   gap: 2px;
@@ -1080,10 +1073,6 @@ watch(showCli, (open) => {
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
-
-/* #2725: the local .btn copy (borderless chip, radius 4, opacity-0.45
- * disabled) is gone — every action button above rides the kit; the
- * C41 primary-pair audit note lives on in button.css's kit recipe. */
 
 .value-pane {
   display: flex;
@@ -1172,7 +1161,12 @@ watch(showCli, (open) => {
   color: var(--q-muted-foreground);
   font: inherit;
   font-size: 11px;
+  /* 24px minimum hit target (#2143, #2725): the 1px-padded box measured
+     ≈17px tall — min-height + centering keeps the inline-quiet look. */
   padding: 1px 5px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
   border-radius: var(--q-radius-sm);
   /* 24px hit-target floor (#2143/#2725) — the ~17px inline box was
      below it; the label keeps its size inside the larger box. */
@@ -1344,8 +1338,8 @@ th {
 /* ─── #2088 write chrome ────────────────────────────────────────────────
    The hash/set/zset add bars and the row ✕ buttons. The ✕ recipe follows
    the .err-close precedent (real button, aria-label, inherits the pane's
-   type); the danger tint is the banner's danger@12 mix. The destructive
-   Delete button rides the kit secondary tone-destructive (#2725). */
+   type); the danger tint is the banner's danger@12 mix. The Delete button
+   and the add-bar primaries are kit (QueryaButton, #2725). */
 
 /* The type editors (hash/set/zset): add bar over a scrolling list —
    the bar stays pinned while the table/members scroll. */

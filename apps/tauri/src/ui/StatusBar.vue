@@ -88,10 +88,10 @@ const updateChip = computed(() => {
     <div class="left">
       <QueryaButton
         variant="ghost"
-        icon
         size="sm"
+        icon
+        class="chrome-icon-btn"
         data-testid="status-sidebar-toggle"
-        :active="shell.sidebarOpen"
         :aria-pressed="shell.sidebarOpen"
         :aria-label="shell.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
         :data-tip="shell.sidebarOpen ? 'Hide sidebar (Ctrl+B)' : 'Show sidebar (Ctrl+B)'"
@@ -171,12 +171,13 @@ const updateChip = computed(() => {
       </QueryaButton>
       <QueryaButton
         variant="ghost"
-        icon
         size="sm"
+        icon
+        class="chrome-icon-btn"
         data-testid="status-preferences"
+        aria-label="Preferences"
         data-tip="Preferences (Ctrl+,)"
         data-tip-pos="top-end"
-        aria-label="Preferences"
         @click="emit('openPreferences')"
       >
         <QueryaIcon name="settings" :size="14" />
@@ -236,6 +237,27 @@ const updateChip = computed(() => {
 
 .right {
   flex: 0 0 auto;
+}
+
+/* Kit ghost icon (#2725): the button IS the kit — the class only pulls
+   the chrome icons back to the quiet muted colour and fits the kit's
+   28px box into the 26px status bar (#2143 floor stays respected).
+   The .q-btn companion outranks the kit's own .q-btn--icon.q-btn--sm
+   width rule regardless of injection order. */
+.chrome-icon-btn.q-btn {
+  color: var(--q-muted-foreground);
+  width: 24px;
+  height: 24px;
+}
+
+.chrome-icon-btn.q-btn:hover {
+  color: var(--q-foreground);
+}
+
+/* Pressed (sidebar open) keeps the old colour-only accent, not the kit's
+   active tint — the status bar is quiet chrome. */
+.chrome-icon-btn.q-btn[aria-pressed="true"] {
+  color: var(--q-primary);
 }
 
 .dot {

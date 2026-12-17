@@ -24,9 +24,9 @@ import {
   sampleChartRows,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
+import QueryaButton from "./QueryaButton.vue";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 import { useQueryaMotion } from "../motion";
-import QueryaButton from "./QueryaButton.vue";
 
 echarts.use([
   BarChart,
@@ -389,7 +389,6 @@ onBeforeUnmount(() => {
            #2725: kit secondary — the flat-outline copy is gone. -->
       <div class="exports">
         <QueryaButton
-          variant="secondary"
           size="sm"
           data-testid="chart-export-png"
           @click="exportChart('png')"
@@ -397,7 +396,6 @@ onBeforeUnmount(() => {
           PNG
         </QueryaButton>
         <QueryaButton
-          variant="secondary"
           size="sm"
           data-testid="chart-export-svg"
           @click="exportChart('svg')"

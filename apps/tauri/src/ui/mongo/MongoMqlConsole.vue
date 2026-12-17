@@ -296,7 +296,6 @@ async function onRun() {
       </span>
       <span class="head-spacer" />
       <QueryaButton
-        variant="secondary"
         size="sm"
         :active="showHistory"
         :aria-pressed="showHistory"
@@ -305,12 +304,7 @@ async function onRun() {
       >
         History
       </QueryaButton>
-      <QueryaButton
-        variant="secondary"
-        size="sm"
-        data-testid="mongo-mql-close"
-        @click="emit('close')"
-      >
+      <QueryaButton size="sm" data-testid="mongo-mql-close" @click="emit('close')">
         Close Console
       </QueryaButton>
     </header>
@@ -336,7 +330,6 @@ async function onRun() {
         variant="primary"
         size="sm"
         data-testid="mongo-mql-run"
-        :disabled="executing"
         :loading="executing"
         @click="onRun"
       >
@@ -446,8 +439,6 @@ async function onRun() {
   flex: 1;
 }
 
-/* #2725: the local .btn/.btn.active copies are gone — History/Close ride
-   the kit secondary sm (the active tint is the kit .q-btn--active recipe). */
 
 /* The history panel — Flutter's dialog list, inline: the last 30
  * statements, newest first, click restores into the editor. */
