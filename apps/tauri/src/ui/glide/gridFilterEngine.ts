@@ -60,6 +60,12 @@ const LIKE_RE = /^(NOT\s+)?(ILIKE|LIKE)\s+/i;
 const COMPARISON_RE = /^(>=|<=|!=|<>|==|=|>|<|:)/;
 const IDENTIFIER_RE = /^[a-zA-Z_]\w*/;
 
+/* #2723 — the sticky variants used to be recompiled per matchAt call (the
+   tokenize loop calls it per input position). Compiled once per source
+   regex; the callers all pass module-level constants, and the lastIndex
+   rewrite keeps a shared instance safe single-threaded. */
+const stickyCache = new WeakMap<RegExp, RegExp>();
+
 /**
  * Prefix-anchored match at [start] — the Dart `matchAsPrefix` parity.
  * The regexes carry no `^`; `lastIndex` positions the search so the
@@ -70,10 +76,57 @@ function matchAt(re: RegExp, input: string, start: number): RegExpExecArray | nu
   // that offset — a plain exec would let a `\b`-leading regex find a later
   // occurrence. The source's `^` is dropped: with sticky it would fight
   // the offset (caret matches only index 0).
-  const sticky = new RegExp(re.source.replace(/^\^/, ""), re.flags + "y");
+  let sticky = stickyCache.get(re);
+  if (sticky == null) {
+    sticky = new RegExp(re.source.replace(/^\^/, ""), re.flags + "y");
+    stickyCache.set(re, sticky);
+  }
   sticky.lastIndex = start;
   const m = sticky.exec(input);
   return m && m.index === start ? m : null;
+}
+
+/* #2723 — the lowered cell matrix. Every predicate lowercased each cell
+   per evaluation; the row-matrix identity is stable across filter
+   keystrokes (the gridFilter store's displayCache materialization), so a
+   WeakMap on the rows array turns O(n·m) toLowerCase per keystroke into
+   one build per matrix identity. The worker path posts fresh row copies,
+   so it misses and pays the build once per request — same as before. */
+const loweredCache = new WeakMap<
+  object,
+  {
+    lowered: string[][];
+    length: number;
+    /** #2705's sentinel, mirrored: the gridFilter store GROWS its
+     * materialized matrix in place during a stream, so the entry extends
+     * the tail when the length only grew; a replaced head (columns reset)
+     * rebuilds. */
+    first: readonly string[] | undefined;
+  }
+>();
+
+function loweredRows(
+  rows: readonly (readonly string[])[],
+): readonly string[][] {
+  const hit = loweredCache.get(rows);
+  if (
+    hit != null &&
+    rows.length >= hit.length &&
+    (rows.length === 0 || hit.first === rows[0])
+  ) {
+    for (let i = hit.length; i < rows.length; i++) {
+      hit.lowered.push(rows[i]!.map((c) => c.toLowerCase()));
+    }
+    hit.length = rows.length;
+    return hit.lowered;
+  }
+  const lowered = rows.map((r) => r.map((c) => c.toLowerCase()));
+  loweredCache.set(rows, {
+    lowered,
+    length: rows.length,
+    first: rows[0],
+  });
+  return lowered;
 }
 
 function tokenize(input: string, lowerColumns: string[]): FilterToken[] {
@@ -522,9 +575,18 @@ export class PredicateNode {
     this.numMax = this.betweenMax == null ? null : toNumberOrNull(this.betweenMax);
   }
 
-  evaluate(row: readonly string[], _lowerColumns: readonly string[]): boolean {
+  evaluate(
+    row: readonly string[],
+    _lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
     if (this.colIndex < 0 || this.colIndex >= row.length) return false;
     const cellValue = row[this.colIndex]!;
+    // #2723 — the pre-lowered cell when the caller holds a lowered matrix;
+    // lowering then trimming equals the old lowercase().trim() for these
+    // cases (case-folding never moves whitespace).
+    const lowerCell =
+      loweredRow != null ? loweredRow[this.colIndex]! : cellValue.toLowerCase();
 
     switch (this.kind) {
       case "isNull":
@@ -532,9 +594,9 @@ export class PredicateNode {
       case "isNotNull":
         return !isNullCell(cellValue);
       case "inList":
-        return this.inSet.has(cellValue.toLowerCase().trim());
+        return this.inSet.has(lowerCell.trim());
       case "notInList":
-        return !this.inSet.has(cellValue.toLowerCase().trim());
+        return !this.inSet.has(lowerCell.trim());
       case "between": {
         const min = this.betweenMin;
         const max = this.betweenMax;
@@ -587,18 +649,17 @@ export class PredicateNode {
           case "contains":
             // `:` alone is numeric equality.
             if (this.op === ":") return Math.abs(numCell - this.numTarget) < 1e-9;
-            return lowerCellContains(cellValue, this.lowerTarget);
+            return lowerCell.includes(this.lowerTarget);
         }
       }
     }
 
     // String / lexicographic comparison.
-    const lowerCell = cellValue.toLowerCase();
     switch (this.cmp) {
       case "eq":
         return lowerCell === this.lowerTarget;
       case "contains":
-        return lowerCellContains(cellValue, this.lowerTarget);
+        return lowerCell.includes(this.lowerTarget);
       case "ne":
         return lowerCell !== this.lowerTarget;
       case "gt":
@@ -624,17 +685,17 @@ function isNullCell(cellValue: string): boolean {
   return cellValue === "NULL" || cellValue === "null" || cellValue === "";
 }
 
-/** Dart `String.contains` — substring, case-sensitive (callers lowercase). */
-function lowerCellContains(cell: string, lowerTarget: string): boolean {
-  return cell.toLowerCase().includes(lowerTarget);
-}
 
 // -----------------------------------------------------------------------------
 // AST
 // -----------------------------------------------------------------------------
 
 export abstract class FilterAstNode {
-  abstract evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean;
+  abstract evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean;
 }
 
 class AndNode extends FilterAstNode {
@@ -644,8 +705,15 @@ class AndNode extends FilterAstNode {
   ) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return this.left.evaluate(row, lowerColumns) && this.right.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return (
+      this.left.evaluate(row, lowerColumns, loweredRow) &&
+      this.right.evaluate(row, lowerColumns, loweredRow)
+    );
   }
 }
 
@@ -656,8 +724,15 @@ class OrNode extends FilterAstNode {
   ) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return this.left.evaluate(row, lowerColumns) || this.right.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return (
+      this.left.evaluate(row, lowerColumns, loweredRow) ||
+      this.right.evaluate(row, lowerColumns, loweredRow)
+    );
   }
 }
 
@@ -665,8 +740,12 @@ class NotNode extends FilterAstNode {
   constructor(private readonly child: FilterAstNode) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return !this.child.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return !this.child.evaluate(row, lowerColumns, loweredRow);
   }
 }
 
@@ -676,9 +755,16 @@ class FreeTextNode extends FilterAstNode {
     super();
     this.lowerTerm = term.toLowerCase();
   }
-  evaluate(row: readonly string[], _lowerColumns: readonly string[]): boolean {
-    for (let c = 0; c < row.length; c++) {
-      if (row[c]!.toLowerCase().includes(this.lowerTerm)) return true;
+  evaluate(
+    row: readonly string[],
+    _lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    // #2723 — the lowered matrix hits `includes` directly; the fallback
+    // keeps the per-cell lowercase for a caller without one.
+    const cells = loweredRow ?? row.map((c) => c.toLowerCase());
+    for (let c = 0; c < cells.length; c++) {
+      if (cells[c]!.includes(this.lowerTerm)) return true;
     }
     return false;
   }
@@ -785,9 +871,12 @@ export function filterRowIndices(
     const ast = new FilterParser(tokens).parse();
     if (ast == null) return fallbackSubstringFilter(trimmed, rows);
 
+    // #2723 — one lowered-matrix build per rows identity, then the
+    // predicates read the pre-lowered cells.
+    const lowered = loweredRows(rows);
     const matching: number[] = [];
     for (let r = 0; r < rows.length; r++) {
-      if (ast.evaluate(rows[r]!, lowerColumns)) matching.push(r);
+      if (ast.evaluate(rows[r]!, lowerColumns, lowered[r])) matching.push(r);
     }
     return matching;
   } catch {
@@ -806,15 +895,16 @@ function fallbackSubstringFilter(
     .filter((t) => t.length > 0);
   if (terms.length === 0) return rows.map((_, i) => i);
 
+  // #2723 — the shared lowered-matrix cache serves this path too.
+  const lowered = loweredRows(rows);
   const result: number[] = [];
   for (let r = 0; r < rows.length; r++) {
-    const row = rows[r]!;
-    const lowered = row.map((c) => c.toLowerCase());
+    const row = lowered[r]!;
     let matchAll = true;
     for (const term of terms) {
       let termMatch = false;
-      for (let c = 0; c < lowered.length; c++) {
-        if (lowered[c]!.includes(term)) {
+      for (let c = 0; c < row.length; c++) {
+        if (row[c]!.includes(term)) {
           termMatch = true;
           break;
         }

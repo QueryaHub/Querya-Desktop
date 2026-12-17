@@ -160,3 +160,25 @@ describe("worker offload (#2084)", () => {
     resetFilterWorker();
   });
 });
+describe("lowered-matrix cache (#2723)", () => {
+  it("extends the cached lowering when the SAME rows array grows", () => {
+    // The gridFilter store materializes displayRows IN PLACE during a
+    // stream — the WeakMap entry must extend, not serve a stale prefix.
+    const rows: string[][] = [["a"], ["B"]];
+    expect(filterRowIndices("b", ["c"], rows)).toEqual([1]);
+    rows.push(["C"], ["d"]);
+    expect(filterRowIndices("c", ["c"], rows)).toEqual([2]);
+    expect(filterRowIndices("d", ["c"], rows)).toEqual([3]);
+  });
+
+  it("rebuilds when the head row is replaced under the same identity", () => {
+    // #2705's columns-reset sentinel, mirrored: identity kept, contents swapped.
+    const rows: string[][] = [["a"], ["b"]];
+    expect(filterRowIndices("a", ["c"], rows)).toEqual([0]);
+    rows[0] = ["z"];
+    rows.length = 1; // shrink-then-grow keeps the WeakMap entry alive
+    rows.push(["b"]);
+    expect(filterRowIndices("z", ["c"], rows)).toEqual([0]);
+    expect(filterRowIndices("a", ["c"], rows)).toEqual([]);
+  });
+});

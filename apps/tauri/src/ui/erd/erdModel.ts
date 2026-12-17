@@ -671,6 +671,11 @@ export function parseErdNote(text: string): ErdNoteLine[] {
 
 // ---- Search + visibility (ErdLayoutEngine ports) ---------------------------
 
+/* #2723: the search re-lowered every table name per keystroke — names
+   recur across keystrokes, so the lowered form is memoised. Bounded by
+   the catalog's table count (one entry per distinct name). */
+const loweredNameCache = new Map<string, string>();
+
 /** The tables whose name contains `query`, at most `limit`, best first. */
 export function matchTables(
   schema: ErdSchema,
@@ -678,7 +683,16 @@ export function matchTables(
   limit = 8,
 ): ErdTable[] {
   const q = query.toLowerCase();
-  return schema.tables.filter((t) => t.name.toLowerCase().includes(q)).slice(0, limit);
+  return schema.tables
+    .filter((t) => {
+      let lowered = loweredNameCache.get(t.name);
+      if (lowered === undefined) {
+        lowered = t.name.toLowerCase();
+        loweredNameCache.set(t.name, lowered);
+      }
+      return lowered.includes(q);
+    })
+    .slice(0, limit);
 }
 
 /**
