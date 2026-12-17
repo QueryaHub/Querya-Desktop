@@ -41,6 +41,12 @@ fn shared_ids(store: &ProfileStore) -> Vec<String> {
             v.as_str()
                 .map(str::to_owned)
                 .or_else(|| v.as_i64().map(|n| n.to_string()))
+                .or_else(|| {
+                    // #2731: a float or a >i64::MAX number drops — log it,
+                    // the connection would otherwise silently never go live.
+                    eprintln!("headless mcp: unsupported shared connection id {v}");
+                    None
+                })
         })
         .collect()
 }
@@ -205,6 +211,35 @@ mod tests {
         crate::connection::runtime::block_on(async {
             let _ = controller.stop_async().await;
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2731: the id parser takes strings and integers; a float or a
+    /// number past i64::MAX drops WITH A LOG (the eprintln rides the test
+    /// output) — the connection never goes live silently.
+    #[test]
+    fn shared_ids_log_the_dropped_ids() {
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-shared-ids-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("querya.db");
+        let store = ProfileStore::open(&store_path).unwrap();
+        // The fixture seed's app_settings table (the app's migrations do
+        // not create it) — a mixed id list rides it.
+        rusqlite::Connection::open(&store_path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                 INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mcp_read_connection_ids', '[\"101\", 102, 1.5, 99999999999999999999999, true]');",
+            )
+            .unwrap();
+        assert_eq!(
+            shared_ids(&store),
+            vec!["101".to_owned(), "102".to_owned()]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

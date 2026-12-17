@@ -67,45 +67,95 @@ pub async fn run_shim(endpoint_file: Option<PathBuf>) -> i32 {
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
 
-    let to_app = async {
-        let mut buf = vec![0u8; 65536];
-        loop {
-            match stdin.read(&mut buf).await {
-                Ok(0) => {
-                    let _ = sock_write.shutdown().await;
-                    break;
-                }
-                Ok(n) => {
-                    if sock_write.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
+    let ended = tokio::select! {
+        lost = pump_to_app(&mut stdin, &mut sock_write) => Ended::Client(lost),
+        lost = pump_from_app(&mut sock_read, &mut stdout) => Ended::Socket(lost),
     };
 
-    let from_app = async {
-        let mut buf = vec![0u8; 65536];
-        loop {
-            match sock_read.read(&mut buf).await {
-                Ok(0) => break,
-                Ok(n) => {
-                    if stdout.write_all(&buf[..n]).await.is_err() {
-                        break;
-                    }
-                    let _ = stdout.flush().await;
-                }
-                Err(_) => break,
-            }
+    // #2731, two halves:
+    //
+    // 1. The client's stdin ended first — the app may still hold
+    //    in-flight responses for requests already forwarded. The old
+    //    `select!` dropped the app→client pump there and the process
+    //    exited with answers sitting in the socket buffer. The drain is
+    //    BOUNDED: a hung host must not hold the exit open.
+    // 2. An error end now answers 1 — the docstring above promises
+    //    "1 = unavailable / lost", but every error break used to fall
+    //    through to the clean 0.
+    let lost = match ended {
+        Ended::Client(lost) => {
+            let drain_lost = matches!(
+                tokio::time::timeout(DRAIN_TIMEOUT, pump_from_app(&mut sock_read, &mut stdout))
+                    .await,
+                Ok(true),
+            );
+            lost || drain_lost
         }
+        Ended::Socket(lost) => lost,
     };
-
-    tokio::select! {
-        _ = to_app => {}
-        _ = from_app => {}
+    if lost {
+        1
+    } else {
+        0
     }
-    0
+}
+
+/// The bounded drain budget (#2731): after the client's stdin ends,
+/// in-flight app→client responses are forwarded until the socket closes
+/// — or this long, when the host hangs.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How the bridge ended: which pump finished first, and whether that end
+/// was an error rather than a clean EOF.
+enum Ended {
+    /// The client→app pump ended (stdin EOF shut the socket's write half).
+    Client(bool),
+    /// The app→client pump ended (socket EOF, or a read/write error).
+    Socket(bool),
+}
+
+/// Forward client→app until stdin ends; a clean EOF shuts the socket's
+/// write half. Returns true when the end was an error, not a clean EOF.
+async fn pump_to_app(
+    stdin: &mut tokio::io::Stdin,
+    sock_write: &mut tokio::net::tcp::OwnedWriteHalf,
+) -> bool {
+    let mut buf = vec![0u8; 65536];
+    loop {
+        match stdin.read(&mut buf).await {
+            Ok(0) => {
+                let _ = sock_write.shutdown().await;
+                return false;
+            }
+            Ok(n) => {
+                if sock_write.write_all(&buf[..n]).await.is_err() {
+                    return true;
+                }
+            }
+            Err(_) => return true,
+        }
+    }
+}
+
+/// Forward app→client until the socket ends. Returns true when the end
+/// was an error (read or write), not a clean EOF.
+async fn pump_from_app(
+    sock_read: &mut tokio::net::tcp::OwnedReadHalf,
+    stdout: &mut tokio::io::Stdout,
+) -> bool {
+    let mut buf = vec![0u8; 65536];
+    loop {
+        match sock_read.read(&mut buf).await {
+            Ok(0) => return false,
+            Ok(n) => {
+                if stdout.write_all(&buf[..n]).await.is_err() {
+                    return true;
+                }
+                let _ = stdout.flush().await;
+            }
+            Err(_) => return true,
+        }
+    }
 }
 
 async fn answer_unavailable() -> i32 {
@@ -222,6 +272,98 @@ mod tests {
                 output.contains("querya-desktop") || output.contains("protocolVersion"),
                 "unexpected shim output: {output}"
             );
+            let _ = ctrl.stop_async().await;
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2731: the client's stdin EOF must not drop in-flight app→client
+    /// responses — the bounded drain forwards them before the exit. The
+    /// old `select!` returned on the first direction: N requests piped at
+    /// once made the loss certain (the process exited with answers still
+    /// sitting in the socket buffer).
+    #[test]
+    fn stdin_eof_drains_in_flight_responses() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        // The querya-mcp bin: walk UP from the test binary's dir (deps/
+        // or a build-script out-dir — CI builds --bins before the tests)
+        // to the profile dir's plain-named bin; a bare `cargo test --lib`
+        // run without the bin skips this.
+        let bin = std::env::current_exe().ok().and_then(|exe| {
+            let mut dir = exe.parent();
+            while let Some(d) = dir {
+                let candidate = d.join("querya-mcp");
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+                dir = d.parent();
+            }
+            None
+        });
+        let Some(bin) = bin else {
+            eprintln!("skip drain test: the querya-mcp bin is not built");
+            return;
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-drain-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("fixture.db");
+        let ep_path = dir.join("mcp-endpoint.json");
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch("CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1);")
+                .unwrap();
+        }
+
+        let registry = Arc::new(ConnectionRegistry::new());
+        registry
+            .connect(ConnectionConfig::Sqlite {
+                path: db_path.to_string_lossy().into_owned(),
+                id: Some("drain-sqlite".into()),
+                read_only: false,
+            })
+            .unwrap();
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = McpController::new(Arc::clone(&registry));
+            let _ = ctrl.start_async(Some(ep_path.clone())).await.unwrap();
+
+            let mut child = Command::new(&bin)
+                .env("QUERYA_MCP_ENDPOINT", &ep_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn querya-mcp");
+            let mut stdin = child.stdin.take().unwrap();
+            // 20 requests in one write, then EOF — the app answers while
+            // the client's stdin is already ending.
+            let mut reqs = String::new();
+            for id in 1..=20 {
+                reqs.push_str(&format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"initialize","params":{{"protocolVersion":"2025-11-25","capabilities":{{}},"clientInfo":{{"name":"shim-test","version":"0"}}}}}}"#
+                ));
+                reqs.push('\n');
+            }
+            use tokio::io::AsyncWriteExt as _;
+            stdin.write_all(reqs.as_bytes()).await.unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().await.unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let mut ids: Vec<i64> = text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter_map(|v| v.get("id")?.as_i64())
+                .collect();
+            ids.sort_unstable();
+            assert_eq!(ids, (1..=20).collect::<Vec<i64>>(), "shim output: {text}");
             let _ = ctrl.stop_async().await;
         });
 

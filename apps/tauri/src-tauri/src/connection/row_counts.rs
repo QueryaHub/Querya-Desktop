@@ -80,6 +80,9 @@ pub fn sqlite_counts(conn: &rusqlite::Connection) -> ConnectionResult<Vec<Relati
 /// the tree spans the sibling pools, so the counts must too. A denied
 /// sibling database is skipped: its relations stay searchable and only
 /// lose the count cell (the switcher's rows never fail on a count).
+/// Partition CHILDREN are excluded (#2731): the tree already reads them
+/// as not-a-relation (`NOT c.relispartition`, postgres_object_tree's
+/// Tables filter) — the two must not disagree on "relation".
 pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<RelationRowCount>> {
     let databases: Vec<String> = session.with_pool(|pool| {
         let pool = pool.clone();
@@ -105,6 +108,7 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
                  FROM pg_class c
                  JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE c.relkind IN ('r', 'p', 'v', 'm')
+                   AND NOT c.relispartition
                    AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
                    AND n.nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
                    AND n.nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'
