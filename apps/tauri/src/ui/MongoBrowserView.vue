@@ -707,7 +707,7 @@ async function confirmDelete() {
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   padding: 6px 8px;
 }
 
@@ -730,7 +730,7 @@ async function confirmDelete() {
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   padding: 6px 8px;
 }
 

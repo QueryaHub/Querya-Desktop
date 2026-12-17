@@ -435,7 +435,7 @@ async function onRun() {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -469,7 +469,7 @@ async function onRun() {
   font-size: 11px;
   text-align: left;
   border: none;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   padding: 4px 8px;
   cursor: pointer;
   background: transparent;
@@ -534,7 +534,7 @@ async function onRun() {
 
 .chip {
   padding: 1px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -550,7 +550,7 @@ async function onRun() {
 .docs {
   margin: 0;
   padding: 8px;
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
