@@ -2192,25 +2192,27 @@ fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
     // Canonical-path dedup: the tracked catalog ELF and the sidecar can be
     // the same file in dev builds. Membership canonicalizes anyway — the
     // dedup keeps the list honest, not the gate correct.
-    let mut seen: Vec<std::path::PathBuf> = Vec::new();
-    catalog.retain(|p| {
+    // #2724 #10: canonicalize ONCE and keep the canonical form — the old
+    // shape re-canonicalized every entry per `executable_in_catalog` call
+    // and probed a Vec (O(n²) syscalls for n entries).
+    let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+    let mut canonical: Vec<std::path::PathBuf> = Vec::with_capacity(catalog.len());
+    for p in catalog {
         let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        if seen.contains(&canon) {
-            false
-        } else {
-            seen.push(canon);
-            true
+        if seen.insert(canon.clone()) {
+            canonical.push(canon);
         }
-    });
-    Ok(catalog)
+    }
+    Ok(canonical)
 }
 
 /// Canonical-path membership: a symlink to a catalog binary is the same
-/// binary; unresolvable (not-yet-existing) paths compare as-is.
+/// binary; unresolvable (not-yet-existing) paths compare as-is. The
+/// catalog is already canonical (#2724 #10) — only the input pays a
+/// canonicalize.
 fn executable_in_catalog(path: &std::path::Path, catalog: &[std::path::PathBuf]) -> bool {
-    let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let target = canon(path);
-    catalog.iter().any(|allowed| canon(allowed) == target)
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    catalog.contains(&target)
 }
 
 #[tauri::command]
@@ -3135,8 +3137,11 @@ mod tests {
         std::fs::write(&real, b"#!/bin/sh\n").unwrap();
         let link = dir.join("link-ext");
         symlink(&real, &link).unwrap();
-        // The symlink to a catalog binary IS the catalog binary.
-        assert!(executable_in_catalog(&link, std::slice::from_ref(&real)));
+        // The symlink to a catalog binary IS the catalog binary. The
+        // catalog side is canonical (#2724 #10 contract) — on macOS the
+        // temp dir itself is a symlink (/var → /private/var).
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
+        assert!(executable_in_catalog(&link, std::slice::from_ref(&real_canon)));
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3161,9 +3166,14 @@ mod tests {
         let sub = dir.join("sub");
         std::fs::create_dir(&sub).unwrap();
         let roundabout = sub.join("..").join("ext");
+        // The catalog side arrives canonicalized (extension_catalog's
+        // contract since #2724 #10): Windows canonicalize prepends a
+        // `\\?\` verbatim prefix and re-cases, so the raw temp path never
+        // equals the canonicalized roundabout — only the canonical form does.
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
         assert!(executable_in_catalog(
             &roundabout,
-            std::slice::from_ref(&real)
+            std::slice::from_ref(&real_canon)
         ));
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir(&sub);

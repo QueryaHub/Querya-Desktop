@@ -390,14 +390,102 @@ pub fn catalog_directory() -> Option<PathBuf> {
     })
 }
 
+/// #2724 #1: the scan cache. Every IPC caller (palette sync, extension-host
+/// start, executable resolution, driver ensure_connected) re-ran the full
+/// discovery — two `read_dir`s plus one manifest read+parse+validate per
+/// extension — on EVERY call. The cache key is both directories' stamps
+/// (path + mtime + the children's name/mtime list — [`DirStamp`]) plus the
+/// app version the engines gate keys on: a repeat scan pays the stat round,
+/// never the manifest parses, and an installer that creates/removes
+/// extension directories invalidates through the directory's mtime AND the
+/// child list (the child list is the reliable half on Windows, where the
+/// root's mtime stayed put across a child creation).
+#[derive(PartialEq)]
+struct ScanKey {
+    install: Option<DirStamp>,
+    catalog: Option<DirStamp>,
+    app_version: String,
+}
+
+/// One directory's cache stamp: its own mtime PLUS its direct children's
+/// (name, mtime) list. The child list is what makes invalidation reliable:
+/// the Windows runner never moved the install root's mtime when a child
+/// directory appeared (the test waited 2 s across 40 stats), and a new
+/// extension is exactly the event the cache must notice. A child's mtime
+/// moving also catches in-place manifest rewrites where the FS reports
+/// them. Cost stays one `stat` per child — the manifests' read+parse+
+/// validate is what the cache eliminates.
+type DirStamp = (PathBuf, std::time::SystemTime, Vec<(String, Option<std::time::SystemTime>)>);
+
+fn dir_stamp(dir: Option<PathBuf>) -> Option<DirStamp> {
+    let dir = dir?;
+    // A missing directory stamps as UNIX_EPOCH: the first run caches the
+    // "no directory" shape, and the installer creating it later changes
+    // the stamp (a real mtime) instead of hitting the stale entry.
+    let mtime = std::fs::metadata(&dir)
+        .and_then(|m| m.modified())
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let mut children: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+            children.push((name, child_mtime));
+        }
+        // read_dir's order is the FS's, not a contract — sort for a
+        // stable key across calls.
+        children.sort();
+    }
+    Some((dir, mtime, children))
+}
+
+static SCAN_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<(ScanKey, RegistryScan)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
 /// The whole discovery (#2317): install directory FIRST, then the dev
 /// catalog — an installed id shadows the catalog copy (the install wins).
+/// Cached per (directory mtimes, app version) — #2724 #1.
 pub fn scan(app_version: &str) -> RegistryScan {
+    scan_cached(install_directory(), catalog_directory(), app_version)
+}
+
+/// The cached scan over explicit directories — the production entry point
+/// resolves them from the env/exe ([`scan`]); the test passes its own temp
+/// install dir, because `QUERYA_EXTENSIONS_DIR` is process-global and the
+/// parallel tests that clobber it made the env-driven scan flaky on the
+/// slower Windows CI runner.
+fn scan_cached(
+    install: Option<PathBuf>,
+    catalog: Option<PathBuf>,
+    app_version: &str,
+) -> RegistryScan {
+    let key = ScanKey {
+        install: dir_stamp(install.clone()),
+        catalog: dir_stamp(catalog.clone()),
+        app_version: app_version.to_owned(),
+    };
+    if let Some((cached_key, cached)) =
+        SCAN_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+    {
+        if *cached_key == key {
+            return cached.clone();
+        }
+    }
+    let scan = scan_uncached(install, catalog, app_version);
+    *SCAN_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, scan.clone()));
+    scan
+}
+
+fn scan_uncached(
+    install: Option<PathBuf>,
+    catalog: Option<PathBuf>,
+    app_version: &str,
+) -> RegistryScan {
     let mut scan = RegistryScan::default();
     let mut installed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (dir, source) in [
-        (install_directory(), Source::Install),
-        (catalog_directory(), Source::Catalog),
+        (install, Source::Install),
+        (catalog, Source::Catalog),
     ] {
         let Some(dir) = dir else { continue };
         let (installed, skipped, warnings) = scan_directory(&dir, source, app_version);
@@ -674,6 +762,51 @@ mod tests {
             all.iter()
                 .any(|r| r.contains("unknown capability flags: futureFlag")),
             "{all:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2724 #1: the scan cache — a repeat scan is a cache hit (no re-read),
+    /// and creating an extension directory moves the install directory's
+    /// mtime, which invalidates it. The loop absorbs coarse timestamp
+    /// granularity (a 1 s-resolution FS would otherwise flake).
+    #[test]
+    fn scan_is_cached_and_mtime_invalidated() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The explicit-directory entry (not `scan`): the env knob is
+        // process-global and the parallel catalog/driver tests clobber it
+        // — on the slower Windows runner the clobber outlasted the scan.
+        // The cache key carries the directory PATH, so this test's entry
+        // cannot collide with another test's.
+        let scan_here = || scan_cached(Some(dir.clone()), None, "0.1.0");
+
+        let first = scan_here();
+        assert!(
+            !first.installed.iter().any(|e| e.id == "late"),
+            "the new extension is not there yet: {first:?}"
+        );
+        // A cached repeat: same shape, same result.
+        let second = scan_here();
+        assert_eq!(first, second);
+
+        let ext = dir.join("late");
+        write_manifest(&ext, "late", "");
+        // The stamp moved — the child list gained "late" (deterministic)
+        // AND the directory's mtime should have; the next scan must see it.
+        // The retry loop only absorbs an FS that reports the new child with
+        // a delay — the key's child list invalidates on the first call.
+        for _ in 0..40 {
+            if scan_here().installed.iter().any(|e| e.id == "late") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let found = scan_here();
+        assert!(
+            found.installed.iter().any(|e| e.id == "late"),
+            "mtime invalidation must surface the new extension: {found:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

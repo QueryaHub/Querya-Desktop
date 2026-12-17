@@ -115,10 +115,17 @@ pub fn import_theme_bytes(
     let mut content = raw.clone();
     let mut scanned = scanned;
     if scanned.format == ThemeFormat::QueryaCustom {
+        // #2724 #10: one borrowed id index answers the collision walk —
+        // the old shape re-scanned the catalog per `-N` suffix.
+        let by_id: std::collections::HashMap<&str, &ThemeEntry> = existing
+            .themes
+            .iter()
+            .map(|t| (t.id.as_str(), t))
+            .collect();
         let logical_id = scanned.id.clone();
         let mut candidate = logical_id.clone();
         let mut suffix = 2;
-        while let Some(taken) = existing.themes.iter().find(|t| t.id == candidate) {
+        while let Some(taken) = by_id.get(candidate.as_str()).copied() {
             // The id is taken — but if the file under it is already the
             // rewrite of THIS source, it IS the import: dedupe onto it
             // instead of proliferating `-3`, `-4`… files (#2701).

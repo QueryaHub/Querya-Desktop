@@ -146,8 +146,8 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
                 continue;
             }
             let quoted_col = ctx.quoted(col_index);
-            let col_type = ctx.type_of(col_index);
-            let literal = format_literal(staged_val, input.dialect, col_type);
+            // #2724 #5: the classification was resolved once per plan.
+            let literal = format_literal(staged_val, input.dialect, ctx.kind_of(col_index));
             set_clauses.push(format!("{quoted_col} = {literal}"));
         }
         if set_clauses.is_empty() {
@@ -186,10 +186,8 @@ pub fn generate_plan(input: GeneratePlanInput<'_>) -> TableMutationPlan {
                 }
             }
             col_names.push(ctx.quoted(c).to_owned());
-            let col_type = ctx
-                .type_of(c)
-                .or_else(|| meta.map(|m| m.data_type.as_str()));
-            values.push(format_literal(cell_val, input.dialect, col_type));
+            // #2724 #5: type-map-or-meta cascade, precomputed per plan.
+            values.push(format_literal(cell_val, input.dialect, ctx.insert_kind_of(c)));
         }
         let sql = if col_names.is_empty() {
             match input.dialect {
@@ -334,11 +332,24 @@ struct PlanContext<'a> {
     norm: Vec<String>,
     /// Normalized PK names for WHERE matching.
     pk_norm: Vec<String>,
-    /// Normalized data-type keys → borrowed type names.
-    types: Vec<(String, &'a str)>,
     /// Resolved meta per column index — the exact→unquoted→normalized
     /// cascade of `lookup_column_meta`, resolved once per plan (#2280).
     metas_of: Vec<Option<&'a StagingColumnMeta>>,
+    /// #2724 #5: per-column [`ColumnKind`], classified from the column's
+    /// data type once per plan (the UPDATE and WHERE-fallback paths read
+    /// `column_data_types` only — the normalized-key lookup cascade).
+    kinds: Vec<Option<ColumnKind>>,
+    /// The INSERT path's cascade: the column's type OR the meta's data
+    /// type.
+    insert_kinds: Vec<Option<ColumnKind>>,
+    /// Per PRIMARY KEY entry: (column index, kind, is_text) — the WHERE's
+    /// PK branch cascade (`type_of(idx)` or the PK name's type), resolved
+    /// once per plan. `None` = the PK matches no column.
+    pk_where: Vec<Option<(usize, Option<ColumnKind>, bool)>>,
+    /// Per column: `is_text_type` on the column's own type — the WHERE
+    /// fallback branch's NULL-vs-quoted decision (a `char[]` is BOTH
+    /// array- and text-classified, so this is not `kinds`-derived).
+    where_text: Vec<bool>,
 }
 
 impl<'a> PlanContext<'a> {
@@ -348,17 +359,19 @@ impl<'a> PlanContext<'a> {
             .iter()
             .map(|c| quote_identifier(&unquote_identifier(c), input.dialect))
             .collect();
-        let norm = input
+        // The closures below capture these before the struct literal, so
+        // the item types are pinned here rather than inferred from it.
+        let norm: Vec<String> = input
             .columns
             .iter()
             .map(|c| normalize_identifier(c))
             .collect();
-        let pk_norm = input
+        let pk_norm: Vec<String> = input
             .primary_keys
             .iter()
             .map(|pk| normalize_identifier(pk))
             .collect();
-        let types = input
+        let types: Vec<(String, &'a str)> = input
             .column_data_types
             .map(|m| {
                 m.iter()
@@ -369,7 +382,7 @@ impl<'a> PlanContext<'a> {
         // The exact→unquoted→normalized cascade of the old
         // lookup_column_meta, resolved per column index once (#2280): a
         // case-variant meta key still resolves to the exact match first.
-        let metas_of = input
+        let metas_of: Vec<Option<&'a StagingColumnMeta>> = input
             .columns
             .iter()
             .map(|col| {
@@ -388,6 +401,47 @@ impl<'a> PlanContext<'a> {
                 })
             })
             .collect();
+        // #2724 #5: the `is_*_type` chain runs ONCE per column, not once
+        // per cell — the same cascades the call sites implemented inline.
+        let type_at = |i: usize| -> Option<&'a str> {
+            let key = norm.get(i)?;
+            types.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
+        };
+        let type_of_name = |col: &str| -> Option<&'a str> {
+            let key = normalize_identifier(col);
+            types.iter().find(|(k, _)| k == &key).map(|(_, v)| *v)
+        };
+        let kinds: Vec<Option<ColumnKind>> = (0..input.columns.len())
+            .map(|i| type_at(i).and_then(classify_type))
+            .collect();
+        let insert_kinds: Vec<Option<ColumnKind>> = (0..input.columns.len())
+            .map(|i| {
+                type_at(i)
+                    .or_else(|| metas_of[i].map(|m| m.data_type.as_str()))
+                    .and_then(classify_type)
+            })
+            .collect();
+        let pk_where = input
+            .primary_keys
+            .iter()
+            .enumerate()
+            .map(|(i, pk)| {
+                let col_idx = input
+                    .columns
+                    .iter()
+                    .position(|c| c == pk)
+                    .or_else(|| norm.iter().position(|c| c == &pk_norm[i]))?;
+                let col_type = type_at(col_idx).or_else(|| type_of_name(pk));
+                Some((
+                    col_idx,
+                    col_type.and_then(classify_type),
+                    col_type.is_some_and(is_text_type),
+                ))
+            })
+            .collect();
+        let where_text = (0..input.columns.len())
+            .map(|i| type_at(i).is_some_and(is_text_type))
+            .collect();
         Self {
             dialect: input.dialect,
             columns: input.columns,
@@ -395,32 +449,27 @@ impl<'a> PlanContext<'a> {
             quoted,
             norm,
             pk_norm,
-            types,
             metas_of,
+            kinds,
+            insert_kinds,
+            pk_where,
+            where_text,
         }
+    }
+
+    /// #2724 #5: the precomputed classification of the column at `idx`.
+    fn kind_of(&self, idx: usize) -> Option<ColumnKind> {
+        self.kinds.get(idx).copied().flatten()
+    }
+
+    /// The INSERT path's classification — the type-map entry or the
+    /// resolved meta's data type, once per plan (#2724 #5).
+    fn insert_kind_of(&self, idx: usize) -> Option<ColumnKind> {
+        self.insert_kinds.get(idx).copied().flatten()
     }
 
     fn quoted(&self, idx: usize) -> &str {
         &self.quoted[idx]
-    }
-
-    /// Data type for the column at `idx` — `lookup_data_type`'s semantics
-    /// through the per-plan normalized keys, borrowed instead of cloned.
-    fn type_of(&self, idx: usize) -> Option<&'a str> {
-        let key = self.norm.get(idx)?;
-        self.types.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
-    }
-
-    /// Data type for a raw column name (the PK fallback path).
-    fn type_of_name(&self, col: &str) -> Option<&'a str> {
-        let key = normalize_identifier(col);
-        self.types.iter().find(|(k, _)| k == &key).map(|(_, v)| *v)
-    }
-
-    /// Column index whose normalized name matches a normalized PK — the
-    /// normalized keys are cached, not recomputed per row (#2280).
-    fn pk_index(&self, pk_norm: &str) -> Option<usize> {
-        self.norm.iter().position(|c| c == pk_norm)
     }
 
     fn meta_of(&self, idx: usize) -> Option<&'a StagingColumnMeta> {
@@ -428,69 +477,108 @@ impl<'a> PlanContext<'a> {
     }
 }
 
-pub fn format_literal(value: &str, dialect: SqlDialect, data_type_name: Option<&str>) -> String {
+/// #2724 #5: the per-column type classification — resolved ONCE per plan
+/// ([`PlanContext`], #2280's resolve-once pattern) instead of re-running
+/// the `is_*_type` lowercase+substring chain per cell. The variants mirror
+/// the old chain's order; `Other` is the known-non-numeric residue
+/// (point, interval, …).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnKind {
+    Array,
+    Binary,
+    Text,
+    Bool,
+    Numeric,
+    Other,
+}
+
+/// The old `is_*_type` cascade of [`format_literal`], as one classification.
+/// An empty/absent type string is the UNTYPED path — `None`.
+fn classify_type(dt: &str) -> Option<ColumnKind> {
+    if dt.is_empty() {
+        return None;
+    }
+    Some(
+        if is_array_type(dt) {
+            ColumnKind::Array
+        } else if is_binary_type(dt) {
+            ColumnKind::Binary
+        } else if is_text_type(dt) {
+            ColumnKind::Text
+        } else if is_bool_type(dt) {
+            ColumnKind::Bool
+        } else if is_numeric_type(dt) {
+            ColumnKind::Numeric
+        } else {
+            ColumnKind::Other
+        },
+    )
+}
+
+pub fn format_literal(value: &str, dialect: SqlDialect, kind: Option<ColumnKind>) -> String {
     if value == NULL_SENTINEL {
         return "NULL".into();
     }
     let trimmed = value.trim();
 
-    if let Some(dt) = data_type_name.filter(|s| !s.is_empty()) {
-        if is_array_type(dt) {
-            if trimmed.eq_ignore_ascii_case("null") {
-                return "NULL".into();
+    if let Some(kind) = kind {
+        match kind {
+            ColumnKind::Array => {
+                if trimmed.eq_ignore_ascii_case("null") {
+                    return "NULL".into();
+                }
+                return format_string_literal(value, dialect);
             }
-            return format_string_literal(value, dialect);
-        }
-        if is_binary_type(dt) {
-            if trimmed.eq_ignore_ascii_case("null") {
-                return "NULL".into();
-            }
-            let mut hex = trimmed.to_string();
-            if hex.starts_with("\\x")
-                || hex.starts_with("\\X")
-                || hex.starts_with("0x")
-                || hex.starts_with("0X")
-            {
-                hex = hex[2..].to_string();
-            } else if (hex.starts_with("x'") || hex.starts_with("X'")) && hex.ends_with('\'') {
-                hex = hex[2..hex.len() - 1].to_string();
-            }
-            let clean: String = hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-            return match dialect {
-                SqlDialect::Postgres => format!("'\\x{clean}'::bytea"),
-                SqlDialect::Mysql | SqlDialect::Sqlite => format!("X'{clean}'"),
-            };
-        }
-        if is_text_type(dt) {
-            return format_string_literal(value, dialect);
-        }
-        if is_bool_type(dt) {
-            if trimmed.eq_ignore_ascii_case("null") {
-                return "NULL".into();
-            }
-            let lower = trimmed.to_ascii_lowercase();
-            if lower == "true" || trimmed == "1" {
-                return if matches!(dialect, SqlDialect::Sqlite) {
-                    "1".into()
-                } else {
-                    "TRUE".into()
+            ColumnKind::Binary => {
+                if trimmed.eq_ignore_ascii_case("null") {
+                    return "NULL".into();
+                }
+                let mut hex = trimmed.to_string();
+                if hex.starts_with("\\x")
+                    || hex.starts_with("\\X")
+                    || hex.starts_with("0x")
+                    || hex.starts_with("0X")
+                {
+                    hex = hex[2..].to_string();
+                } else if (hex.starts_with("x'") || hex.starts_with("X'")) && hex.ends_with('\'') {
+                    hex = hex[2..hex.len() - 1].to_string();
+                }
+                let clean: String = hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+                return match dialect {
+                    SqlDialect::Postgres => format!("'\\x{clean}'::bytea"),
+                    SqlDialect::Mysql | SqlDialect::Sqlite => format!("X'{clean}'"),
                 };
             }
-            if lower == "false" || trimmed == "0" {
-                return if matches!(dialect, SqlDialect::Sqlite) {
-                    "0".into()
-                } else {
-                    "FALSE".into()
-                };
+            ColumnKind::Text => return format_string_literal(value, dialect),
+            ColumnKind::Bool => {
+                if trimmed.eq_ignore_ascii_case("null") {
+                    return "NULL".into();
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                if lower == "true" || trimmed == "1" {
+                    return if matches!(dialect, SqlDialect::Sqlite) {
+                        "1".into()
+                    } else {
+                        "TRUE".into()
+                    };
+                }
+                if lower == "false" || trimmed == "0" {
+                    return if matches!(dialect, SqlDialect::Sqlite) {
+                        "0".into()
+                    } else {
+                        "FALSE".into()
+                    };
+                }
             }
-        }
-        if is_numeric_type(dt) {
-            if trimmed.eq_ignore_ascii_case("null") {
-                return "NULL".into();
+            ColumnKind::Numeric => {
+                if trimmed.eq_ignore_ascii_case("null") {
+                    return "NULL".into();
+                }
+                if is_plain_number(trimmed) {
+                    return trimmed.to_string();
+                }
             }
-            if is_plain_number(trimmed) {
-                return trimmed.to_string();
-            }
+            ColumnKind::Other => {}
         }
         // Known non-numeric type (point, interval, a stray "1.5" in a bool
         // column): the column decides — plain numbers get quoted here
@@ -673,26 +761,24 @@ fn build_where_clause(ctx: &PlanContext<'_>, row: &[String]) -> String {
     let mut clauses = Vec::new();
 
     if !ctx.primary_keys.is_empty() {
-        for (pk_idx, pk) in ctx.primary_keys.iter().enumerate() {
-            let col_idx = ctx
-                .columns
-                .iter()
-                .position(|c| c == pk)
-                .or_else(|| ctx.pk_index(&ctx.pk_norm[pk_idx]));
-            let Some(col_idx) = col_idx else { continue };
+        // #2724 #5: the PK column resolution and its type classification
+        // were resolved once per plan (`pk_where`).
+        for (pk_idx, _pk) in ctx.primary_keys.iter().enumerate() {
+            let Some((col_idx, kind, is_text)) = ctx.pk_where.get(pk_idx).copied().flatten()
+            else {
+                continue;
+            };
             if col_idx >= row.len() {
                 continue;
             }
             let val = &row[col_idx];
-            let col_type = ctx.type_of(col_idx).or_else(|| ctx.type_of_name(pk));
-            let is_text = col_type.is_some_and(is_text_type);
             if val == NULL_SENTINEL || (!is_text && (val == "NULL" || val == "null")) {
                 clauses.push(format!("{} IS NULL", ctx.quoted(col_idx)));
             } else {
                 clauses.push(format!(
                     "{} = {}",
                     ctx.quoted(col_idx),
-                    format_literal(val, ctx.dialect, col_type)
+                    format_literal(val, ctx.dialect, kind)
                 ));
             }
         }
@@ -701,15 +787,14 @@ fn build_where_clause(ctx: &PlanContext<'_>, row: &[String]) -> String {
     if clauses.is_empty() {
         for c in 0..ctx.columns.len() {
             let val = row.get(c).map(String::as_str).unwrap_or(NULL_SENTINEL);
-            let col_type = ctx.type_of(c);
-            let is_text = col_type.is_some_and(is_text_type);
+            let is_text = ctx.where_text.get(c).copied().unwrap_or(false);
             if val == NULL_SENTINEL || (!is_text && (val == "NULL" || val == "null")) {
                 clauses.push(format!("{} IS NULL", ctx.quoted(c)));
             } else {
                 clauses.push(format!(
                     "{} = {}",
                     ctx.quoted(c),
-                    format_literal(val, ctx.dialect, col_type)
+                    format_literal(val, ctx.dialect, ctx.kind_of(c))
                 ));
             }
         }
