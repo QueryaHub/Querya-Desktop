@@ -486,7 +486,10 @@ function parseValue(text: string): unknown {
       : parsed;
   }
   if (trimmed.startsWith("RegExp(") && trimmed.endsWith(")")) {
-    const args = trimmed.slice(7, -1).split(",");
+    // #2731: a naive split(",") cut `RegExp("a,b","i")` at the FIRST
+    // comma — the pattern kept "^a" and lost the rest. The shared
+    // top-level splitter keeps commas inside the quotes intact.
+    const args = splitTopLevelArguments(trimmed.slice(7, -1));
     const pattern = stripQuotes(args[0]!.trim());
     // Dart keeps the pattern and drops the options — the shell's RegExp.
     return { $regularExpression: { pattern, options: "" } };

@@ -127,6 +127,28 @@ describe("MongoMqlConsole (#2091)", () => {
     expect(wrapper.get("[data-testid='mongo-documents-table']").text()).toContain("a");
   });
 
+  it("a malformed document rides as raw text, not a failed run (#2731)", async () => {
+    // The console's twin of MongoBrowserView's guard: one unparseable
+    // document used to throw into the run-error slot and drop the result.
+    vi.mocked(mongoExecuteMql).mockResolvedValue({
+      documents: [
+        '{"_id":{"$oid":"507f1f77bcf86cd799439011"},"name":"a"}',
+        '{"broken":',
+      ],
+      summary: "Fetched 2 documents",
+      isMutation: false,
+      elapsedMs: 3,
+    });
+    const wrapper = await mountConsole();
+    await clickRun(wrapper);
+    expect(wrapper.get("[data-testid='mongo-mql-summary']").text()).toBe(
+      "Fetched 2 documents",
+    );
+    const table = wrapper.get("[data-testid='mongo-documents-table']").text();
+    expect(table).toContain("a");
+    expect(table).toContain('{"broken":');
+  });
+
   it("Ctrl+Enter runs the statement", async () => {
     vi.mocked(mongoExecuteMql).mockResolvedValue({
       documents: [],
