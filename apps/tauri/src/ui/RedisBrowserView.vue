@@ -1002,7 +1002,7 @@ watch(showCli, (open) => {
   color: var(--q-primary);
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -1020,7 +1020,7 @@ watch(showCli, (open) => {
   appearance: none;
   border: 0;
   padding: 6px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: transparent;
   color: var(--q-muted-foreground);
   cursor: pointer;
@@ -1094,7 +1094,7 @@ watch(showCli, (open) => {
   font-family: var(--q-font-mono);
   text-align: center;
   padding: 3px 4px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1125,7 +1125,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 12px;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1134,11 +1134,14 @@ watch(showCli, (open) => {
 .btn {
   font: inherit;
   font-size: 12px;
-  border: none;
-  border-radius: 4px;
+  /* Kit secondary glass recipe (#2726): borderless chips join the
+     material language of .q-btn--secondary instead of a bare 8% fill. */
+  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-sm);
   padding: 4px 10px;
   cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
 }
 
@@ -1152,6 +1155,9 @@ watch(showCli, (open) => {
  * resolves). Flutter filled buttons use the primary pair
  * --q-primary / --q-primary-foreground (tokens.css:124-125 / :154-155). */
 .btn.primary {
+  /* Kit primary on the .btn base: filled accent drops the glass edge. */
+  border-color: transparent;
+  box-shadow: none;
   background: var(--q-primary);
   color: var(--q-primary-foreground);
   font-weight: 600;
@@ -1192,7 +1198,7 @@ watch(showCli, (open) => {
   font-weight: 700;
   text-transform: uppercase;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   /* C60: dead #22d3ee fallback dropped (--q-accent always resolves). The
    * palette.type1-5 tint belongs to the deferred key-row chrome port. */
   background: color-mix(in srgb, var(--q-accent) 22%, transparent);
@@ -1230,7 +1236,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1245,7 +1251,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
 }
 
 .ttl-edit:hover {
@@ -1268,7 +1274,7 @@ watch(showCli, (open) => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1371,7 +1377,7 @@ th {
   gap: 8px;
   margin-bottom: 8px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-danger) 12%, transparent);
 }
 
@@ -1414,6 +1420,9 @@ th {
    aria-label, inherits the pane's type); the danger tint is the banner's
    danger@12 mix. */
 .btn.danger {
+  /* Tinted-danger chip keeps its own vocabulary, drops the glass edge. */
+  border-color: transparent;
+  box-shadow: none;
   background: color-mix(in srgb, var(--q-danger) 14%, transparent);
   color: var(--q-danger);
   font-weight: 600;
@@ -1448,7 +1457,7 @@ th {
   font-size: 12px;
   font-family: var(--q-font-mono);
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1469,7 +1478,7 @@ th {
   font-size: 13px;
   line-height: 1;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   flex-shrink: 0;
 }
 

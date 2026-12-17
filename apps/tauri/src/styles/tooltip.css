@@ -35,7 +35,7 @@
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
-  z-index: 3000;
+  z-index: var(--q-z-overlay);
   padding: 3px 8px;
   border-radius: var(--q-radius-control);
   background: var(--q-tip-bg);

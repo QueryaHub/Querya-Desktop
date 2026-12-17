@@ -193,7 +193,7 @@ const updateChip = computed(() => {
   font-size: 11px;
   color: var(--q-foreground);
   user-select: none;
-  z-index: 15;
+  z-index: var(--q-z-bar);
 }
 
 .left,
@@ -240,7 +240,7 @@ const updateChip = computed(() => {
      (#2143); the 14px icon keeps its size inside the larger box. */
   width: 24px;
   height: 24px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   cursor: pointer;
   font-size: 12px;
   line-height: 1;
@@ -252,7 +252,8 @@ const updateChip = computed(() => {
 }
 
 .icon-btn:hover {
-  background: var(--q-accent);
+  /* Kit ghost hover (#2726): foreground@8%, not the solid accent. */
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
   color: var(--q-foreground);
 }
 

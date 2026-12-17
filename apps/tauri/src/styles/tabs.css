@@ -40,6 +40,7 @@
   cursor: pointer;
   padding: 0 10px;
   position: relative;
+  /* Component-local: the active tab paints over the row's bottom border. */
   z-index: 1;
 }
 

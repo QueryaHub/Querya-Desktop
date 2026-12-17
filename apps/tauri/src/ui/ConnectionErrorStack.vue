@@ -63,7 +63,11 @@ const overflow = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 2100;
+  /* Toast layer on purpose: the error stack stays visible above every
+     dialog. Was z 2100 — a DOM-order tie with plain dialogs; #2726 made
+     the precedence over PreferencesDialog (the base dialog layer)
+     explicit. */
+  z-index: var(--q-z-toast);
   pointer-events: none;
 }
 
