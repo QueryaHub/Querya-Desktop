@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, reactive, ref, watch } from "vue";
+import { computed, markRaw, reactive, ref, watch } from "vue";
 import {
   dbListChildren,
   formatConnectionError,
@@ -218,18 +218,26 @@ function relationsOf(roots: TreeUiNode[]): TreeUiNode[] {
  * (Flutter `_expandedConnections` behavior).
  */
 export const useObjectTreeStore = defineStore("objectTree", () => {
-  const byConnection = reactive<Record<string, ConnTreeState>>({});
+  /* #2709 — a reactive Map, not a Record: a per-connection state slot is
+   * membership, and the Record made every key write a shape change (the
+   * proxy had to re-derive the key set). Missing-key gets ARE tracked, so
+   * the S9 stateOf-during-computed scar is unchanged. */
+  const byConnection = reactive(new Map<string, ConnTreeState>());
 
   function stateOf(connId: string): ConnTreeState {
-    if (!byConnection[connId]) byConnection[connId] = emptyState();
-    return byConnection[connId]!;
+    let st = byConnection.get(connId);
+    if (!st) {
+      st = emptyState();
+      byConnection.set(connId, st);
+    }
+    return st;
   }
 
   /** #2286 S9: read-only lookup for computeds — `stateOf` writes a key
    * during evaluation, which made every computed that touched it a
    * side-effecting computed. */
   function peek(connId: string): ConnTreeState | undefined {
-    return byConnection[connId];
+    return byConnection.get(connId);
   }
 
   /** #2705 — incremental relations index (tables/views wherever they hang:
@@ -306,7 +314,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
    * plain read (no stateOf write, #2286 S9).
    */
   function hasMultipleRootBranches(connId: string): boolean {
-    const st = byConnection[connId];
+    const st = byConnection.get(connId);
     if (!st) return false;
     return st.roots.filter(
       (r) => r.kind === "database" || r.kind === "schema",
@@ -334,10 +342,15 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   }
 
   /** #2723 — O(1) id resolution with the depth-first walk as fallback
-   * (a tree whose nodes predate the index, e.g. an injected test state). */
+   * (a tree whose nodes predate the index, e.g. an injected test state).
+   * The index holds the RAW nodes toUi built — wrapped here so a caller's
+   * mutation goes through the reactive proxy: Vue caches proxies per
+   * target, so this IS the object the tree templates read, and the write
+   * triggers (the raw-index mutation left the DOM stale until the next
+   * unrelated bump — #2709). */
   function nodeById(connId: string, id: string): TreeUiNode | null {
     const hit = nodeIndex.get(connId)?.get(id);
-    if (hit != null) return hit;
+    if (hit != null) return reactive(hit);
     return findNode(stateOf(connId).roots, id);
   }
 
@@ -426,7 +439,10 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       if (isRedis(connId) && node.kind === "database") {
         // #2624: the db row's children ARE the shaped key tree; `raw`
         // keeps the unshaped rows for a toolbar re-shape.
-        node.raw = raw;
+        /* #2709 — the raw rows feed reshapeRedis only (never a template):
+         * markRaw keeps them out of the deep proxy — the re-shape reads
+         * plain fields, the wrap cost nothing but allocated. */
+        node.raw = markRaw(raw);
         node.children = {
           s: "loaded",
           items: shapeRedisFor(
@@ -506,14 +522,14 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   function scheduleSweep(connId: string) {
     const gen = (sweepGen.get(connId) ?? 0) + 1;
     sweepGen.set(connId, gen);
-    const rootsAtSchedule = byConnection[connId]?.roots;
+    const rootsAtSchedule = byConnection.get(connId)?.roots;
     const idle: (cb: () => void) => void =
       typeof requestIdleCallback === "function"
         ? (cb) => requestIdleCallback(cb)
         : (cb) => setTimeout(cb, 0);
     idle(() => {
       if (sweepGen.get(connId) !== gen) return;
-      const st = byConnection[connId];
+      const st = byConnection.get(connId);
       const done =
         st && st.roots === rootsAtSchedule
           ? loadSubtree(connId, st.roots)
@@ -598,7 +614,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   }
 
   function drop(connId: string) {
-    delete byConnection[connId];
+    byConnection.delete(connId);
     // #2705 — the dropped connection's index must not outlive its tree.
     if (relIndex.delete(connId)) relRevision.value += 1;
     // #2723 — same for the id→node index.
@@ -613,7 +629,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
    * raw rows: the toolbar's pattern / mode / delimiter edits land here.
    * The db rows keep their expanded flag — only their items swap. */
   function reshapeRedis(connId: string) {
-    const st = byConnection[connId];
+    const st = byConnection.get(connId);
     if (!st?.loaded) return;
     for (const root of st.roots) {
       if (root.kind !== "database" || !root.raw) continue;
@@ -647,15 +663,15 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   // #2286 S9: plain reads — no state creation during computed evaluation.
   const roots = computed(() => {
     const id = nav.selectedConnectionId;
-    return (id ? byConnection[id]?.roots : undefined) ?? [];
+    return (id ? byConnection.get(id)?.roots : undefined) ?? [];
   });
   const loading = computed(() => {
     const id = nav.selectedConnectionId;
-    return (id ? byConnection[id]?.loading : undefined) ?? false;
+    return (id ? byConnection.get(id)?.loading : undefined) ?? false;
   });
   const error = computed(() => {
     const id = nav.selectedConnectionId;
-    return (id ? byConnection[id]?.error : undefined) ?? null;
+    return (id ? byConnection.get(id)?.error : undefined) ?? null;
   });
   /** #2705 — reads the incremental index instead of walking the tree;
    * the revision is the only tracked dep, so a sweep step that loads no

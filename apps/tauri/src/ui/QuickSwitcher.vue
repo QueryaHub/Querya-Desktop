@@ -186,7 +186,7 @@ const results = computed(() => {
       continue;
     }
     if (!isSqlDriver(c)) continue;
-    const st = tree.byConnection[c.id];
+    const st = tree.peek(c.id);
     if (!st?.loaded) continue;
     /* #2109 review: relationsOf spans every branch — on a multi-root
        server (PG databases / MySQL schemas) same-named relations need
@@ -251,7 +251,7 @@ watch(
     // the switcher never connects the world behind the user's back.
     for (const c of connections.items) {
       if (c.mock || !isSqlDriver(c)) continue;
-      const st = tree.byConnection[c.id];
+      const st = tree.peek(c.id);
       if (st?.loaded) {
         loadCounts(c.id);
       } else if (c.connected) {
