@@ -60,10 +60,15 @@ pub(crate) fn ip_policy(ip: &std::net::IpAddr, allow_local: bool) -> bool {
             if v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() {
                 return allow_local;
             }
-            // Private IPv4 (the Flutter _isPrivateIpv4 ranges).
+            // Private IPv4 (the Flutter _isPrivateIpv4 ranges) plus the
+            // CGNAT/shared space (RFC 6598, 100.64.0.0/10 — Tailscale and
+            // ISP CGNAT land here; a shared address is not a public
+            // origin). #2730 review round; the Flutter twin mirrors it.
             let [a, b, ..] = v4.octets();
-            let private =
-                a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168);
+            let private = a == 10
+                || (a == 172 && (16..=31).contains(&b))
+                || (a == 192 && b == 168)
+                || (a == 100 && (64..=127).contains(&b));
             !private || allow_local
         }
         std::net::IpAddr::V6(v6) => {
@@ -341,6 +346,12 @@ mod tests {
         assert!(!ip_policy(&v4([10, 0, 0, 1]), false));
         assert!(!ip_policy(&v4([172, 16, 0, 1]), false));
         assert!(!ip_policy(&v4([192, 168, 1, 1]), false));
+        // CGNAT (RFC 6598, 100.64.0.0/10): shared space is not public —
+        // and the /10 boundary holds (100.128.x stays outside).
+        assert!(!ip_policy(&v4([100, 64, 0, 1]), false));
+        assert!(!ip_policy(&v4([100, 127, 255, 255]), false));
+        assert!(ip_policy(&v4([100, 128, 0, 1]), false));
+        assert!(ip_policy(&v4([100, 64, 0, 1]), true));
         assert!(!ip_policy(&v4([127, 0, 0, 1]), false));
         assert!(!ip_policy(&v4([169, 254, 1, 1]), false));
         assert!(ip_policy(&v4([8, 8, 8, 8]), false));
