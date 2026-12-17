@@ -132,7 +132,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -174,7 +174,7 @@ h2 {
 .field textarea {
   min-height: 200px;
   resize: vertical;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control)
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);

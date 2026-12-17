@@ -437,15 +437,15 @@ async function confirmDelete() {
             data-testid="mongo-limit"
           />
         </label>
-        <button
-          type="button"
-          class="run"
+        <QueryaButton
+          variant="primary"
+          size="sm"
           data-testid="mongo-find"
           :disabled="!selectedColl || loadingDocs"
           @click="applyFilter"
         >
           Find
-        </button>
+        </QueryaButton>
         <QueryaButton
           variant="ghost"
           size="sm"
@@ -579,27 +579,27 @@ async function confirmDelete() {
           {{ total === null ? "?" : total }}
         </span>
         <span class="spacer" />
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          variant="secondary"
+          size="sm"
           :disabled="!canPrev"
           data-testid="mongo-prev-page"
           @click="goPrevPage"
         >
           ‹ Prev
-        </button>
+        </QueryaButton>
         <span data-testid="mongo-page-indicator">
           {{ currentPage }} / {{ totalPages ?? "?" }}
         </span>
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          variant="secondary"
+          size="sm"
           :disabled="!canNext"
           data-testid="mongo-next-page"
           @click="goNextPage"
         >
           Next ›
-        </button>
+        </QueryaButton>
       </footer>
       </template>
     </section>
@@ -655,8 +655,8 @@ async function confirmDelete() {
 .main {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  gap: 8px;
+  padding: 12px 16px;
   min-height: 0;
   overflow: auto;
 }
@@ -672,12 +672,12 @@ async function confirmDelete() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 8px 12px;
 }
 
 .toolbar h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 16px;
   font-weight: 600;
   margin-right: auto;
 }
@@ -685,34 +685,34 @@ async function confirmDelete() {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  font-size: 0.75rem;
+  gap: 3px;
+  font-size: 12px;
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
 .field.inline {
   flex-direction: row;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .field.narrow input {
-  width: 4.5rem;
+  width: 72px;
 }
 
 .field select,
 .field input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control)
+  padding: 6px 8px;
 }
 
 .field.inline input[type="text"] {
-  min-width: 12rem;
+  min-width: 192px;
   font-family: var(--q-font-mono);
 }
 
@@ -721,17 +721,17 @@ async function confirmDelete() {
 .new-coll-inline {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .new-coll-inline input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control)
+  padding: 6px 8px;
 }
 
 /* Row chrome reuses the connection-tree tokens (#2063 / audit C48):
@@ -749,8 +749,8 @@ async function confirmDelete() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.45rem;
+  font-size: 13px;
+  padding: 6px 7px;
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
@@ -766,73 +766,42 @@ async function confirmDelete() {
   font-weight: 600;
 }
 
-/* Audit C40 (docs/ui-audit-2026-12-08.md): --q-accent resolves in both
- * themes (#e4e4e7 light / #27272a dark), so #3b82f6 was dead and
- * #fff-on-accent measured ≈1.2:1 in light. Flutter filled buttons are the
- * primary pair: --q-primary / --q-primary-foreground (tokens.css:124-125
- * light #0e7490/#fff, :154-155 dark #22d3ee/#0a0a0a) — dead hex fallbacks
- * dropped. */
-.run {
-  font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  cursor: pointer;
-}
-
-.run:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+/* #2725: Find rides the kit primary sm — the local .run copy (flat border
+ * UNDER the primary fill = invisible, rem sizing, not-allowed cursor) is
+ * gone; the C40 primary-pair audit note lives on in button.css. */
 
 .meta {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 65%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.5rem;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--q-border);
-  font-size: 0.8rem;
+  font-size: 13px;
 }
 
 .spacer {
   margin-left: auto;
 }
 
-.page {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.page:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+/* #2725: Prev/Next ride the kit secondary sm — the local .page copy
+   (flat outline, 0.45/not-allowed disabled drift) is gone. */
 
 .docs {
   margin: 0;
-  padding: 0.75rem;
+  padding: 12px;
   border-radius: 8px;
   border: 1px solid var(--q-border);
   /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
    * muted token (#f4f4f5 light / #18181b dark), same 88/12 ratio. */
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -842,7 +811,7 @@ async function confirmDelete() {
 
 .muted {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -851,6 +820,6 @@ async function confirmDelete() {
   /* C60: the only error string in the app not on --q-danger — #ef4444
    * fails AA on white (tokens.css:44-56). */
   color: var(--q-danger);
-  font-size: 0.85rem;
+  font-size: 13px;
 }
 </style>
