@@ -1605,7 +1605,6 @@ export const useConnectionsStore = defineStore("connections", () => {
         // it, so every surface (the Connection menu, the panel ctx, the
         // palette commands) gets the same behaviour from the store.
         conn.connected = false;
-        byId.set(id, conn);
       } else {
         remove(id);
       }
@@ -1864,7 +1863,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     const conn = byId.get(connectionId);
     if (!conn) return;
     conn.folderId = folderId;
-    byId.set(connectionId, conn);
     if (conn.mock) return;
     try {
       await profilesUpsert(toProfile(conn));
@@ -1888,7 +1886,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (!conn) return;
     if (conn.mock) {
       conn.environment = environment;
-      byId.set(id, conn);
       return;
     }
     try {
@@ -1896,7 +1893,6 @@ export const useConnectionsStore = defineStore("connections", () => {
       // each carry their own tag, the last acknowledged write wins.
       await profilesUpsert(toProfile({ ...conn, environment }));
       conn.environment = environment;
-      byId.set(id, conn);
     } catch (err) {
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));
