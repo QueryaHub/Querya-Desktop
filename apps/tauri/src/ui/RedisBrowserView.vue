@@ -1007,7 +1007,7 @@ watch(showCli, (open) => {
   color: var(--q-primary);
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -1063,7 +1063,7 @@ watch(showCli, (open) => {
   font-family: var(--q-font-mono);
   text-align: center;
   padding: 3px 4px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1075,7 +1075,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 12px;
   padding: 4px 8px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1120,7 +1120,7 @@ watch(showCli, (open) => {
   font-weight: 700;
   text-transform: uppercase;
   padding: 2px 7px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   /* C60: dead #22d3ee fallback dropped (--q-accent always resolves). The
    * palette.type1-5 tint belongs to the deferred key-row chrome port. */
   background: color-mix(in srgb, var(--q-accent) 22%, transparent);
@@ -1158,7 +1158,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 3px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1173,7 +1173,7 @@ watch(showCli, (open) => {
   font: inherit;
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: var(--q-radius-sm);
+  border-radius: var(--q-radius-sm);;
   /* 24px hit-target floor (#2143/#2725) — the ~17px inline box was
      below it; the label keeps its size inside the larger box. */
   min-height: 24px;
@@ -1201,7 +1201,7 @@ watch(showCli, (open) => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 10px;
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
@@ -1304,7 +1304,7 @@ th {
   gap: 8px;
   margin-bottom: 8px;
   padding: 8px 10px;
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-danger) 12%, transparent);
 }
 
@@ -1372,7 +1372,7 @@ th {
   font-size: 12px;
   font-family: var(--q-font-mono);
   padding: 4px 8px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
@@ -1393,7 +1393,7 @@ th {
   font-size: 13px;
   line-height: 1;
   padding: 2px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   flex-shrink: 0;
 }
 

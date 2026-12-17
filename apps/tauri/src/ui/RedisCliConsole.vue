@@ -482,7 +482,7 @@ onMounted(() => {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -508,7 +508,7 @@ onMounted(() => {
 .entry {
   margin-bottom: 10px;
   padding: 8px;
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
@@ -542,7 +542,7 @@ onMounted(() => {
 .entry-latency {
   flex-shrink: 0;
   padding: 1px 5px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -598,7 +598,7 @@ onMounted(() => {
 .suggestion {
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -633,7 +633,7 @@ onMounted(() => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 6px 8px;
-  border-radius: var(--q-radius-sm)
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);
