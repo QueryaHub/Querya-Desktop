@@ -3137,8 +3137,11 @@ mod tests {
         std::fs::write(&real, b"#!/bin/sh\n").unwrap();
         let link = dir.join("link-ext");
         symlink(&real, &link).unwrap();
-        // The symlink to a catalog binary IS the catalog binary.
-        assert!(executable_in_catalog(&link, std::slice::from_ref(&real)));
+        // The symlink to a catalog binary IS the catalog binary. The
+        // catalog side is canonical (#2724 #10 contract) — on macOS the
+        // temp dir itself is a symlink (/var → /private/var).
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
+        assert!(executable_in_catalog(&link, std::slice::from_ref(&real_canon)));
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3163,9 +3166,14 @@ mod tests {
         let sub = dir.join("sub");
         std::fs::create_dir(&sub).unwrap();
         let roundabout = sub.join("..").join("ext");
+        // The catalog side arrives canonicalized (extension_catalog's
+        // contract since #2724 #10): Windows canonicalize prepends a
+        // `\\?\` verbatim prefix and re-cases, so the raw temp path never
+        // equals the canonicalized roundabout — only the canonical form does.
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
         assert!(executable_in_catalog(
             &roundabout,
-            std::slice::from_ref(&real)
+            std::slice::from_ref(&real_canon)
         ));
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir(&sub);
