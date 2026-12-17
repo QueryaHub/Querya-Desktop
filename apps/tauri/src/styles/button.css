@@ -1,6 +1,15 @@
 /**
  * QueryaButton — one control, four variants, three sizes (Flutter ui-kit).
  * Prefer <QueryaButton> / class="q-btn q-btn--*" over local .btn copies.
+ *
+ * Tooltips (#2725 codification): two systems, split by button shape —
+ *   · icon-only buttons  → data-tip + data-tip-pos (tooltip.css house
+ *     tooltip; there is no visible label to fall back on);
+ *   · labelled buttons   → the native title attribute (kit `title` prop),
+ *     which also serves as the accessible name.
+ * The disabled recipe is one language: opacity .5 + cursor:default
+ * (kit .q-btn:disabled) — raw buttons must not re-invent 0.45/0.6/
+ * not-allowed copies (#2725).
  */
 
 :root {

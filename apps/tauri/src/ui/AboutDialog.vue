@@ -109,10 +109,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <QueryaButton
         variant="secondary"
         size="sm"
-        :disabled="updates.checking"
+        :loading="updates.checking"
         @click="updates.runCheck(version)"
       >
-        {{ updates.checking ? "Checking…" : "Check for updates" }}
+        Check for updates
       </QueryaButton>
       <QueryaButton variant="primary" size="md" @click="emit('close')">
         OK
