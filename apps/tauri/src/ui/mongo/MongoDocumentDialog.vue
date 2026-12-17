@@ -4,7 +4,7 @@
 //! serves both: the editor pre-fills it with the document's own EJSON, and
 //! `$oid` / `$date` / `$binary` tags round-trip through
 //! `Bson::try_from` on the Rust side.
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import QueryaButton from "../QueryaButton.vue";
 
@@ -23,7 +23,7 @@ const props = withDefaults(
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: []; submit: [text: string] }>();
 
 const text = ref("");
@@ -72,17 +72,6 @@ function submit() {
   emit("submit", trimmed);
 }
 
-function onKey(e: KeyboardEvent) {
-  // C127 pattern: window-level Escape while open — an overlay keydown
-  // misses clicks that land on non-focusable copy.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
@@ -174,7 +163,7 @@ h2 {
 .field textarea {
   min-height: 200px;
   resize: vertical;
-  border-radius: var(--q-radius-control)
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);

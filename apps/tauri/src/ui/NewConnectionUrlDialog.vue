@@ -18,7 +18,7 @@ import {
  */
 const open = defineModel<boolean>("open", { required: true });
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => open.value, overlayRef);
+useFocusTrap(() => open.value, overlayRef, undefined, () => dismiss());
 const emit = defineEmits<{
   create: [payload: ParsedConnection];
 }>();
@@ -81,10 +81,7 @@ function onCreate() {
 
 function onKey(e: KeyboardEvent) {
   if (!open.value) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    dismiss();
-  } else if (e.key === "Enter") {
+  if (e.key === "Enter") {
     // Enter confirms; a focused button/link already handles Enter
     // natively — firing the primary action too would double-run it
     // (#2140, the NewConnectionDialog rule).

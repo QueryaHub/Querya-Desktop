@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import { QueryaIcon } from "./icons";
@@ -24,7 +24,7 @@ const props = defineProps<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => onCancel());
 const emit = defineEmits<{
   apply: [script: string];
   cancel: [];
@@ -110,23 +110,6 @@ function onCancel() {
   emit("cancel");
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    onCancel();
-  }
-}
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
-// The listener is window-level (C127 pattern) — register only while open.
-watch(
-  () => props.open,
-  (open) => {
-    if (open) window.addEventListener("keydown", onKey, true);
-    else window.removeEventListener("keydown", onKey, true);
-  },
-  { immediate: true },
-);
 </script>
 
 <template>

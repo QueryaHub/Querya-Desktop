@@ -12,7 +12,7 @@ import "./glass/glassShowcase.css";
 const props = defineProps<{ open: boolean }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{
   close: [];
   launchDemo: [];
@@ -71,10 +71,7 @@ function back() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     // The page control steps its own pages on arrows — the dialog
     // handler must not double-step when focus is inside it (#2626).
     const target = e.target as HTMLElement | null;

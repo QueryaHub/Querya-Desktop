@@ -6,7 +6,7 @@
  * overlay pattern is NewFolderDialog's (scrim, focus trap, window-level
  * Escape, C127).
  */
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import QueryaButton from "../QueryaButton.vue";
 
@@ -32,7 +32,7 @@ const emit = defineEmits<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
 const values = ref<Record<string, string>>({});
 const inputs = ref<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
@@ -63,13 +63,6 @@ function submit() {
   emit("close");
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open || e.key !== "Escape") return;
-  e.preventDefault();
-  emit("close");
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
