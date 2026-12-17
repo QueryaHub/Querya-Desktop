@@ -63,7 +63,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 <style scoped>
 /* Centred card (#2629) — the overlay delta every dialog repeats. */
 .overlay {
-  z-index: 2150;
+  z-index: calc(var(--q-z-dialog) + 50);
   place-items: center;
 }
 

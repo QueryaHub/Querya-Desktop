@@ -22,6 +22,7 @@ const emit = defineEmits<{
   align-self: stretch;
   cursor: col-resize;
   position: relative;
+  /* Component-local: the handle paints over the adjacent pane edges. */
   z-index: 3;
   background: transparent;
 }

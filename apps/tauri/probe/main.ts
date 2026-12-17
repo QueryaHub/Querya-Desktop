@@ -18,6 +18,8 @@ import { useConnectionsStore } from "../src/stores/connections";
 import { useObjectTreeStore } from "../src/stores/objectTree";
 import { useQueryResultStore } from "../src/stores/queryResult";
 import { useShellNavStore } from "../src/stores/shellNav";
+import { useGridFilterStore } from "../src/stores/gridFilter";
+import ResultGrid from "../src/ui/ResultGrid.vue";
 
 /* ------------------------------------------------------------------ */
 /* Tauri runtime shim — the same window contract the webview injects. */
@@ -63,6 +65,8 @@ const longTasks: number[] = [];
 let lastTs = 0;
 let bootTs = 0;
 let workloadRaf = 0;
+let gridApp: ReturnType<typeof createApp> | null = null;
+let gridHost: HTMLElement | null = null;
 
 function tick(ts: number) {
   if (lastTs !== 0) deltas.push(ts - lastTs);
@@ -155,6 +159,10 @@ const probeCommands = (): ProbeCommand[] =>
 const connections = useConnectionsStore(pinia);
 const tree = useObjectTreeStore(pinia);
 const nav = useShellNavStore(pinia);
+/* #2711/#2723: the grid's measurement surface — the driver feeds rows and
+   filter text through these stores while ResultGrid renders for real. */
+const queryResult = useQueryResultStore(pinia);
+const gridFilter = useGridFilterStore(pinia);
 
 /** flushPromises-equivalent: let every microtask + render round land. */
 async function settle(rounds = 3): Promise<void> {
@@ -432,7 +440,7 @@ const probe = {
    * the displayRows/Glide repaint path the front-allocation audit (#1)
    * changed. Yields between batches like the real stream does. */
   async streamGrid(batches: number, size: number): Promise<number> {
-    const query = useQueryResultStore();
+    const query = queryResult;
     const conn = connections.items[0];
     if (conn != null) nav.selectConnection(conn.id);
     nav.homeTab = "sql";
@@ -456,7 +464,26 @@ const probe = {
     return offset;
   },
 
-  stores: { connections, tree, nav, query: useQueryResultStore() },
+  /** #2711/#2723: mount the REAL ResultGrid (store-driven, no props) into a
+   * fixed overlay — the grid renders through the same Vue→React→Glide path
+   * the app uses. The driver feeds it via stores.queryResult/gridFilter. */
+  gridMount(width = 1200, height = 640): void {
+    if (gridApp) return;
+    gridHost = document.createElement("div");
+    gridHost.id = "grid-probe";
+    gridHost.style.cssText = `position:fixed;left:0;top:0;z-index:99998;width:${width}px;height:${height}px;background:#101418`;
+    document.body.append(gridHost);
+    gridApp = createApp(ResultGrid);
+    gridApp.use(pinia);
+    gridApp.mount(gridHost);
+  },
+  gridUnmount(): void {
+    gridApp?.unmount();
+    gridApp = null;
+    gridHost?.remove();
+    gridHost = null;
+  },
+  stores: { connections, tree, nav, queryResult, gridFilter },
   bootMs: () => bootTs,
 };
 

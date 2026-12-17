@@ -109,6 +109,15 @@ body {
   outline-offset: 2px;
 }
 
+/* Single focus rule (#2726): raw <button>s get the kit's inset ring too —
+   one outline language app-wide instead of the UA outset platform ring.
+   Kit rules (.q-btn/.q-select/.q-switch/.q-menu-item) and component rules
+   with their own outline outrank :where() and keep theirs. */
+:where(button):focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
+}
+
 /* Text selection (#2632) — one highlight language: the primary tint over
    the per-theme foreground, so light/dark need no second definition. */
 ::selection {
