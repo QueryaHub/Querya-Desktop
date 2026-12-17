@@ -172,9 +172,11 @@ describe("#2723 f1 — 50k-row stream, 256-row batches: replay profile", () => {
   let reported = false;
   it(
     "whole stream — Σ full-buffer re-map + filter eval per batch",
-    // 195 batches × full-buffer re-map ≈ 7.6 s per sample in jsdom — the
-    // bench runs dozens of samples, far past the 60 s default test timeout.
-    { timeout: 600_000 },
+    // 195 batches × full-buffer re-map ≈ 10.3 s per sample in jsdom — the
+    // bench runs its full sample count (tinybench defaults: 16 warmup + 64
+    // iterations ≈ 825 s), far past the 60 s default test timeout; the 600 s
+    // round measured 814 s wall and still timed out, so 1200 s.
+    { timeout: 1_200_000 },
     async ({ bench }) => {
     await bench(
       "whole stream — Σ full-buffer re-map + filter eval per batch",
