@@ -6,7 +6,6 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VueWrapper } from "@vue/test-utils";
 import {
-  mongoCollectionStats,
   mongoCountDocuments,
   mongoCreateCollection,
   mongoCreateIndex,
@@ -16,8 +15,6 @@ import {
   mongoExecuteMql,
   mongoFind,
   mongoInsertDocument,
-  mongoListCollections,
-  mongoListDatabases,
   mongoListIndexes,
   mongoReplaceDocument,
 } from "../api/mongo";
@@ -64,9 +61,6 @@ vi.mock("../api/mongo", () => ({
   mongoInsertDocument: vi.fn(),
   mongoReplaceDocument: vi.fn(),
   mongoDeleteDocument: vi.fn(),
-  mongoListDatabases: vi.fn(),
-  mongoListCollections: vi.fn(),
-  mongoCollectionStats: vi.fn(),
   mongoCreateCollection: vi.fn(),
   mongoDropCollection: vi.fn(),
   mongoDropIndex: vi.fn(),
@@ -134,8 +128,6 @@ async function mountBrowser() {
     database: "querya",
   });
 
-  vi.mocked(mongoListDatabases).mockResolvedValue(["querya", "admin"]);
-  vi.mocked(mongoListCollections).mockResolvedValue(["types_showcase", "users"]);
   const wrapper = mount(MongoBrowserView, {
     attachTo: document.body,
     global: { plugins: [pinia] },
@@ -166,10 +158,6 @@ beforeEach(() => {
   );
   vi.mocked(mongoReplaceDocument).mockResolvedValue(1);
   vi.mocked(mongoDeleteDocument).mockResolvedValue(1);
-  vi.mocked(mongoCollectionStats).mockResolvedValue([
-    { name: "types_showcase", count: 7, size: 2048 },
-    { name: "users", count: 100, size: null },
-  ]);
   vi.mocked(mongoCreateCollection).mockResolvedValue(undefined);
   vi.mocked(mongoDropCollection).mockResolvedValue(undefined);
   vi.mocked(mongoListIndexes).mockResolvedValue(SEEDED_INDEXES);
@@ -349,6 +337,26 @@ describe("pagination (#2090)", () => {
     expect(mongoFind).not.toHaveBeenCalled();
     expect(wrapper.get("[data-testid='mongo-error']").text()).toBe(
       "Limit must be a whole number between 1 and 1000.",
+    );
+  });
+
+  /* #2686 m9 — a page past the end is empty; the old range read
+     «skip–skip of M» for zero documents. */
+  it("an empty page past the end reads «0 of M»", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("1");
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([{ a: 1 }]));
+    vi.mocked(mongoCountDocuments).mockResolvedValue(2);
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([]));
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-pager']").text()).toContain(
+      "0 of 2",
     );
   });
 });

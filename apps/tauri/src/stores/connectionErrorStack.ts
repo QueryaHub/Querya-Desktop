@@ -76,14 +76,6 @@ export function renameInStack(
   });
 }
 
-/** Drop one connection's entries — a successful connect dismisses them. */
-export function withoutConnection(
-  list: readonly ConnectionErrorEntry[],
-  connectionId: string,
-): readonly ConnectionErrorEntry[] {
-  return list.filter((e) => e.connectionId !== connectionId);
-}
-
 /**
  * The two identities a stack entry can carry: the profile id a reconnect
  * failure pushed under, or the NAME a first-connect failure pushed under

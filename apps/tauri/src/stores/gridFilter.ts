@@ -6,7 +6,7 @@
  * `querya.grid.toggleFilter` command toggles the bar.
  */
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import { storeToRefs } from "pinia";
 import {
   cellToText,
@@ -86,8 +86,6 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
 
   const totalRowCount = computed(() => displayRows.value.length);
   const isFiltered = computed(() => text.value.trim() !== "");
-  /** Flutter `_showFilterBar || _filterText.isNotEmpty` — the palette row's active state. */
-  const active = computed(() => showBar.value || isFiltered.value);
 
   function toggleBar() {
     showBar.value = !showBar.value;
@@ -99,6 +97,12 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
    * result is dropped when its seq is stale; a new input supersedes it. */
   let seq = 0;
   let debounce: ReturnType<typeof setTimeout> | null = null;
+
+  // #2686 m7 — the pending keystroke's timer leaves with the store scope.
+  onScopeDispose(() => {
+    if (debounce) clearTimeout(debounce);
+    debounce = null;
+  });
 
   function applyIndices(indices: number[], rowsNow: string[][]) {
     const isFilteredResult = indices.length !== rowsNow.length;
@@ -195,11 +199,9 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     displayRows,
     totalRowCount,
     isFiltered,
-    active,
     toggleBar,
     setText,
     refresh,
-    clear,
     closeBar,
   };
 });

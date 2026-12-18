@@ -147,6 +147,16 @@ onUnmounted(unsubTheme);
         label="Tour slides"
       />
       <footer class="foot">
+        <!-- #2686 m5 — the slide advertises Ctrl/Cmd+,, so offer the
+             button the orphan openPreferences emit was waiting for. -->
+        <GlassButton
+          v-if="slide.title === 'Preferences'"
+          variant="glass"
+          size="sm"
+          @click="emit('openPreferences'); emit('close')"
+        >
+          Open Preferences
+        </GlassButton>
         <GlassButton
           v-if="index === slides.length - 2 || isLast"
           variant="glass"

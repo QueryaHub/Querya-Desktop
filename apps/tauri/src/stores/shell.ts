@@ -24,15 +24,10 @@ function readOpen(): boolean {
   return raw !== "0";
 }
 
-/** Shell chrome — Flutter MainScreen sidebar + ready flag. */
+/** Shell chrome — Flutter MainScreen sidebar. */
 export const useShellStore = defineStore("shell", () => {
-  const ready = ref(false);
   const sidebarOpen = ref(readOpen());
   const sidebarWidth = ref(readWidth());
-
-  function markReady() {
-    ready.value = true;
-  }
 
   function setSidebarOpen(open: boolean) {
     sidebarOpen.value = open;
@@ -50,8 +45,6 @@ export const useShellStore = defineStore("shell", () => {
   }
 
   return {
-    ready,
-    markReady,
     sidebarOpen,
     sidebarWidth,
     setSidebarOpen,

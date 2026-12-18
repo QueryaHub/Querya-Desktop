@@ -5,14 +5,6 @@ import {
   type SshTunnelForm,
 } from "./sshTunnel";
 
-export type SchemaObjectKind = "table" | "view";
-
-export type SchemaObject = {
-  name: string;
-  kind: SchemaObjectKind;
-  schema?: string | null;
-};
-
 /* "database" / "extension" / "foreign_data" (#2109 — Flutter pg_tree
  * parity: the PG tree grows a database level whose children include the
  * Extensions / Foreign data tool rows). */

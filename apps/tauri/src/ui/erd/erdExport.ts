@@ -30,12 +30,11 @@ import {
   columnBadges,
   estimateTableHeight,
   frameOf,
-  glyphUnits,
-  glyphWidth,
   headerSlotFor,
   tableSizes,
   widthOf,
 } from "./layout";
+import { glyphUnits, glyphWidth } from "../../lib/textWidth";
 
 /* ── Mermaid ─────────────────────────────────────────────────────────── */
 

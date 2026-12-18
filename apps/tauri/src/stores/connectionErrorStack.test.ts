@@ -9,7 +9,6 @@ import {
   pushUnique,
   renameInStack,
   splitVisible,
-  withoutConnection,
   type ConnectionErrorEntry,
 } from "./connectionErrorStack";
 
@@ -133,14 +132,3 @@ describe("connectionErrorStack — stack cap (#2655)", () => {
   });
 });
 
-describe("connectionErrorStack — dismiss on success (#2655)", () => {
-  it("withoutConnection drops only that connection's entries", () => {
-    const list = pushUnique(
-      pushUnique(pushUnique([], entry("pg1", "refused")), entry("pg2", "refused")),
-      entry("pg1", "auth failed"),
-    );
-    expect(list).toHaveLength(3);
-    const next = withoutConnection(list, "pg1");
-    expect(next.map((e) => e.connectionId)).toEqual(["pg2"]);
-  });
-});
