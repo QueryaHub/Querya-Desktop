@@ -328,8 +328,7 @@ impl SshTunnelRegistry {
         // Detached on purpose (join=false): a blocking caller may sit on a
         // runtime thread — `retire` joins there and parks the worker. The
         // `open` purge path detaches for the same reason.
-        let removed = self.take_live(id);
-        match removed {
+        match self.take_live(id)? {
             Some(live) => {
                 retire_async(live, false);
                 Ok(true)
@@ -363,12 +362,12 @@ impl SshTunnelRegistry {
         Ok(true)
     }
 
-    /// Remove the registry entry for `id` (the close/clear half).
-    fn take_live(&self, id: &str) -> Option<LiveTunnel> {
-        self.inner
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.remove(id))
+    /// Remove the registry entry for `id` (the close/clear half). The
+    /// poison propagates like every sibling lock — a silent `.ok()` would
+    /// hide a logic fault behind a false "already gone" (#2687 review).
+    fn take_live(&self, id: &str) -> Result<Option<LiveTunnel>, SshTunnelError> {
+        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
+        Ok(guard.remove(id))
     }
 
     pub fn list(&self) -> Result<Vec<SshTunnelInfo>, SshTunnelError> {
