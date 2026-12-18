@@ -157,7 +157,9 @@ impl JsonRpcStdioClient {
     }
 
     /// Pending-map size — the leak surface for tests (#2309): after a
-    /// failed or timed-out call the entry must be gone.
+    /// failed or timed-out call the entry must be gone. No production
+    /// caller reads it (#2688): the integration tests pin the leak
+    /// surface through it.
     pub async fn pending_len(&self) -> usize {
         self.pending.lock().await.len()
     }
