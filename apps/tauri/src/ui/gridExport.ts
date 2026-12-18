@@ -55,7 +55,9 @@ export function useGridExport() {
       await navigator.clipboard.writeText(
         formatResult(columns, rows, format),
       );
-      status.setDone(`Copied ${rows.length} rows as ${format.toUpperCase()}`);
+      // #2731 #19: the FILTER label, not `format.toUpperCase()` — the
+      // sqlDump format id rendered as the shouty "SQLDUMP".
+      status.setDone(`Copied ${rows.length} rows as ${FILTER[format]}`);
     } catch {
       status.setError("Clipboard unavailable");
     }

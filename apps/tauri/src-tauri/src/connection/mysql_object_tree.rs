@@ -5,8 +5,8 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::mysql::{decode_opt_text, decode_text, MysqlSession};
 use super::object_tree::{
-    column_id, named_object_id, parse_object_id, relation_id, schema_id, ObjectTreeProvider,
-    ParsedObjectId, SqlObjectKind, SqlObjectNode,
+    column_id, mysql_relation_kind, named_object_id, parse_object_id, relation_id, schema_id,
+    ObjectTreeProvider, ParsedObjectId, SqlObjectKind, SqlObjectNode,
 };
 use super::runtime;
 use std::sync::Arc;
@@ -139,11 +139,7 @@ impl MysqlObjectTree {
                 let relations: Vec<SqlObjectNode> = decoded
                     .into_iter()
                     .filter_map(|(name, table_type)| {
-                        let kind = match table_type.as_str() {
-                            "VIEW" | "SYSTEM VIEW" => SqlObjectKind::View,
-                            "BASE TABLE" => SqlObjectKind::Table,
-                            _ => return None,
-                        };
+                        let kind = mysql_relation_kind(&table_type)?;
                         Some(SqlObjectNode::new(
                             relation_id(DRIVER, None, kind, &schema, &name),
                             name,
