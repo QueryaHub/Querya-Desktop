@@ -676,7 +676,8 @@ export function parseErdNote(text: string): ErdNoteLine[] {
 
 /* #2723: the search re-lowered every table name per keystroke — names
    recur across keystrokes, so the lowered form is memoised. Bounded by
-   the catalog's table count (one entry per distinct name). */
+   distinct names across every schema opened this session (module-level,
+   never cleared; #2746 m3). */
 const loweredNameCache = new Map<string, string>();
 
 /** The tables whose name contains `query`, at most `limit`, best first. */

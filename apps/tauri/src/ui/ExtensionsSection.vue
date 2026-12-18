@@ -497,7 +497,7 @@ defineExpose({ loadInstalled, loadCatalog });
   justify-content: space-between;
   gap: 12px;
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: var(--q-surface);
   padding: 10px 12px;
 }

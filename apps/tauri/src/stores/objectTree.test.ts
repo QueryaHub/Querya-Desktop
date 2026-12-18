@@ -173,6 +173,26 @@ describe("redis key-tree shaping (#2624)", () => {
     expect(items.some((n) => n.kind === "folder")).toBe(true);
     expect(vi.mocked(dbListChildren).mock.calls.length).toBe(scans);
   });
+
+  /* #2746 m2 — the re-shape owns a fresh key tree: ids the new pattern
+     dropped must not keep index entries (the index silently grew with
+     every key ever displayed). */
+  it("#2746 m2: a re-shape prunes the dropped keys from the id index", async () => {
+    seed("redis");
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    await tree.expandNode("c1", db);
+    expect(tree.nodeById("c1", "redis:db:0:key:plain")).not.toBeNull();
+
+    useRedisDbStore().setPattern("c1", "session:*");
+    tree.reshapeRedis("c1");
+    expect(tree.nodeById("c1", "redis:db:0:key:plain")).toBeNull();
+    // The kept key still resolves through the index.
+    expect(tree.nodeById("c1", "redis:db:0:key:session:abc")?.name).toBe(
+      "session:abc",
+    );
+  });
 });
 
 describe("mongo collections ride the universal tree (#2624)", () => {
@@ -471,6 +491,21 @@ describe("store-tail tree drop (#2685)", () => {
       .mocked(dbListChildren)
       .mock.calls.filter((c) => c[1] === null).length;
     expect(rootFetches).toBeGreaterThanOrEqual(2);
+  });
+
+  /* #2746 m1 — the same orphan class for the id index: a drop() during
+     the roots fetch removes the connection; the orphaned completion must
+     not re-seed nodeIndex (the #2685 guard, one index over). */
+  it("#2746 m1: a drop during the roots fetch does not re-seed the id index", async () => {
+    const tree = useObjectTreeStore();
+    const first = tree.ensureLoaded("c1");
+    tree.drop("c1");
+    await first;
+    // The orphan's completion ran AFTER drop() — the state is gone and
+    // nodeById must resolve nothing (no resurrected Map entry), even
+    // though the orphaned toUi seeded ids.
+    expect(tree.peek("c1")).toBeUndefined();
+    expect(tree.nodeById("c1", "db:shop")).toBeNull();
   });
 });
 

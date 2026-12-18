@@ -1974,7 +1974,7 @@ h2 {
   gap: 6px;
   min-height: 138px;
   padding: 10px 8px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
   color: var(--q-foreground);
