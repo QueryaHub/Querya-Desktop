@@ -1354,6 +1354,27 @@ impl ExtensionHost {
             .map(|s| s.info.clone())
             .collect()
     }
+
+    /// #2687: liveness probe — `true` when a LIVE session is registered.
+    /// A dead-but-uncollected entry (the watchdog flagged it, stop() has
+    /// not drained it yet) does NOT count, so the driver manager's
+    /// `is_alive` never reports a corpse as alive.
+    pub async fn is_live(&self, session_id: &str) -> bool {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .is_some_and(|s| !s.dead.load(Ordering::SeqCst))
+    }
+
+    /// #2687 (tests): mark the session's child dead without reaping it —
+    /// the `is_alive` probe reads this flag.
+    #[cfg(test)]
+    pub async fn mark_dead(&self, session_id: &str) {
+        let guard = self.sessions.lock().await;
+        if let Some(session) = guard.get(session_id) {
+            session.dead.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[cfg(test)]
