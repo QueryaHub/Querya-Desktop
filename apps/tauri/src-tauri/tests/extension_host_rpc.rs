@@ -47,7 +47,10 @@ async fn echo_extension_handshake_ping_roundtrip_shutdown() {
     assert_eq!(info.extension_id, "querya.echo");
     assert_eq!(info.protocol_version, json!(1));
 
-    let pong = host.ping("echo-1").await.expect("ping");
+    let pong = host
+        .call("echo-1", "system.ping", None)
+        .await
+        .expect("ping");
     assert_eq!(pong, json!("pong"));
 
     let echoed = host
@@ -197,10 +200,13 @@ async fn chatty_stderr_extension_stays_responsive() {
         .expect("start with flooded stderr");
     assert_eq!(info.extension_id, "querya.echo");
 
-    let pong = tokio::time::timeout(Duration::from_secs(5), host.ping("flood-1"))
-        .await
-        .expect("ping must not stall behind a full stderr pipe")
-        .expect("ping");
+    let pong = tokio::time::timeout(
+        Duration::from_secs(5),
+        host.call("flood-1", "system.ping", None),
+    )
+    .await
+    .expect("ping must not stall behind a full stderr pipe")
+    .expect("ping");
     assert_eq!(pong, json!("pong"));
 
     // The ring buffer captured diagnostics and stays bounded. The poll
