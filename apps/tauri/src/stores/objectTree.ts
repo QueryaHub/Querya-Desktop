@@ -581,7 +581,11 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       if (!current()) return; // stale generation: its error lane lost the race
       // #2587 family: a dead tunnel replaces the opaque driver error and
       // un-marks the row — the tree's error lane is a surfacing site.
-      st.error = await useConnectionsStore().surfaceDriverError(err, connId);
+      const msg = await useConnectionsStore().surfaceDriverError(err, connId);
+      // The await above can straddle a newer loadRoots — re-check before
+      // the error lane writes over the fresh generation (#2686 m1 review).
+      if (!current()) return;
+      st.error = msg;
       st.roots = [];
       st.loaded = false;
       // #2723 — a failed roots load owns no index either.
