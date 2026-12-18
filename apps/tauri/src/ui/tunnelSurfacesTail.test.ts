@@ -72,10 +72,6 @@ vi.mock("../api/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/query")>()),
   dbExecuteQuery: vi.fn(),
 }));
-vi.mock("../api/redis", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../api/redis")>()),
-  redisKeyspace: vi.fn(),
-}));
 vi.mock("../api/extensions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/extensions")>()),
   extDriverCapabilities: vi.fn(),

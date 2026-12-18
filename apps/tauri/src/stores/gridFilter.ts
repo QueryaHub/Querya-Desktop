@@ -86,8 +86,6 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
 
   const totalRowCount = computed(() => displayRows.value.length);
   const isFiltered = computed(() => text.value.trim() !== "");
-  /** Flutter `_showFilterBar || _filterText.isNotEmpty` — the palette row's active state. */
-  const active = computed(() => showBar.value || isFiltered.value);
 
   function toggleBar() {
     showBar.value = !showBar.value;
@@ -195,11 +193,9 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
     displayRows,
     totalRowCount,
     isFiltered,
-    active,
     toggleBar,
     setText,
     refresh,
-    clear,
     closeBar,
   };
 });

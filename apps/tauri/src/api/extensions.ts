@@ -9,10 +9,6 @@ export type ExtensionSessionInfo = {
   executable: string;
 };
 
-export async function resolveHelloPanelExecutable(): Promise<string> {
-  return invoke<string>("ext_hello_panel_executable");
-}
-
 export async function extHostStart(opts: {
   sessionId: string;
   executable: string;
