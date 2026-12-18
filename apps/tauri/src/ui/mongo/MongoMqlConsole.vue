@@ -406,7 +406,7 @@ async function onRun() {
   background: var(--q-editor-bg);
   color: var(--q-foreground);
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   overflow: hidden;
 }
 

@@ -752,7 +752,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
   color: var(--q-primary);
   font-size: 18px;
@@ -848,7 +848,7 @@ h1 {
   gap: 12px;
   align-items: center;
   padding: 12px 16px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
 }

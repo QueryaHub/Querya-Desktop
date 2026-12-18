@@ -189,7 +189,7 @@ h2 {
   font-weight: 600;
   line-height: 1;
   padding: 3px 6px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-primary) 16%, transparent);
   color: var(--q-primary);
 }

@@ -529,7 +529,7 @@ async function copyPivotCsv() {
 .count-chip {
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-primary) 15%, transparent);
   color: var(--q-primary);
   font-size: 11px;
