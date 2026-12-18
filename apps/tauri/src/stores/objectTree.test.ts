@@ -473,3 +473,41 @@ describe("store-tail tree drop (#2685)", () => {
     expect(rootFetches).toBeGreaterThanOrEqual(2);
   });
 });
+
+/* #2686 m1 — refresh() during an in-flight load starts a second
+ * loadRoots; the last-STARTED generation must own the roots writes,
+ * not the last-ARRIVING one. */
+describe("concurrent refresh generation guard (#2686 m1)", () => {
+  beforeEach(() => {
+    pinia = createPinia();
+    setActivePinia(pinia);
+    useConnectionsStore().byId.set("c1", {
+      id: "c1",
+      name: "local pg",
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 5432,
+      database: "shop",
+      connected: true,
+    } as never);
+    vi.mocked(sshTunnelList).mockResolvedValue([]);
+  });
+
+  it("the last-started load's roots win even when the first arrives last", async () => {
+    const tree = useObjectTreeStore();
+    let releaseOld: (nodes: SqlObjectNode[]) => void = () => {};
+    const oldFetch = new Promise<SqlObjectNode[]>((r) => (releaseOld = r));
+    let rootCalls = 0;
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) => {
+      if (parentId !== null) return [];
+      return ++rootCalls === 1 ? oldFetch : [node("db:new", "new", "database")];
+    });
+    const first = tree.ensureLoaded("c1");
+    const second = tree.refresh("c1");
+    // The stale run's fetch settles only AFTER the fresh one is done.
+    releaseOld([node("db:old", "old", "database")]);
+    await Promise.all([first, second]);
+    expect(tree.peek("c1")!.roots.map((n) => n.name)).toEqual(["new"]);
+    expect(tree.peek("c1")!.loading).toBe(false);
+  });
+});
