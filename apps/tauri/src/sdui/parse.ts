@@ -239,14 +239,3 @@ export function parseSduiPanel(raw: unknown): SduiPanelNode {
   return parseSduiPanelWithDiagnostics(raw).panel;
 }
 
-/** Parse one node standalone; a skipped (broken) node throws here — the
- * liberal policy belongs to the whole-descriptor parse. */
-export function parseSduiNode(raw: unknown, path = "$"): SduiNode {
-  const ctx: Ctx = { diagnostics: [], depth: 0 };
-  const node = parseNode(raw, path, ctx);
-  if (!node) {
-    const why = ctx.diagnostics[0]?.message ?? "invalid node";
-    throw new SduiParseError(`${path}: ${why}`);
-  }
-  return node;
-}

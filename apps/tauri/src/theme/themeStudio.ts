@@ -139,14 +139,17 @@ export function studioDraftFromManifest(
     type: manifest.type,
     shadcnColors: { ...manifest.shadcnColors },
     editorColors: { ...manifest.editorColors },
-    tokenColors: manifest.tokenColors,
+    // #2731 #16: clone — the draft sharing the manifest's arrays by
+    // reference would let a future in-place edit write through to the
+    // parsed file.
+    tokenColors: [...manifest.tokenColors],
     description: manifest.description,
     author: manifest.author,
     version: manifest.version,
     homepage: manifest.homepage,
     license: manifest.license,
     preview: manifest.preview,
-    tags: manifest.tags,
+    tags: [...manifest.tags],
     readOnlySource: false,
   };
 }
@@ -234,7 +237,7 @@ export function studioDraftFromTheme(options: {
     type: theme.brightness === "light" ? "light" : "dark",
     shadcnColors,
     editorColors,
-    tokenColors: theme.tokenColors,
+    tokenColors: [...theme.tokenColors], // #2731 #16: no write-through
     description: null,
     author: null,
     version: null,

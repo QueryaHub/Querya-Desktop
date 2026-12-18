@@ -1,8 +1,8 @@
 import { glyphUnits } from "../../lib/textWidth";
 
 /** Flutter `ResultGridMetrics` — content-fit then spare fill. */
-export const MIN_COLUMN_WIDTH = 56;
-export const MAX_COLUMN_WIDTH = 280;
+const MIN_COLUMN_WIDTH = 56;
+const MAX_COLUMN_WIDTH = 280;
 export const COLUMN_WIDTH_SAMPLE_ROWS = 40;
 /** Glide row-marker gutter approximation when sizing against viewport. */
 export const ROW_MARKER_WIDTH = 52;
