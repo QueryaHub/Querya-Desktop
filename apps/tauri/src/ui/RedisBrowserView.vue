@@ -98,20 +98,33 @@ function rescan() {
 /** CLI completion keys — one scan when the console opens (the key list
    itself lives in the sidebar tree now). */
 const metas = ref<RedisKeyMeta[]>([]);
+/* #2686 m4 — a db/connection switch mid-scan cleared metas, then the
+   stale run's page wrote them back. Only the latest scan may write. */
+let scanSeq = 0;
 async function scanCliKeys() {
   const id = selectedConnectionId.value;
   if (!id) return;
+  const seq = ++scanSeq;
+  const found: RedisKeyMeta[] = [];
   try {
-    const page = await redisScanPage(id, {
-      db: activeDb.value,
-      cursor: 0,
-      pattern: "*",
-      count: 200,
-    });
-    metas.value = page.metas;
+    let cursor = 0;
+    // Bounded cursor loop: completion only ever needs a generous prefix
+    // of the keyspace — 2k keys, not a full walk of a 50k-key db.
+    while (found.length < 2000) {
+      const page = await redisScanPage(id, {
+        db: activeDb.value,
+        cursor,
+        pattern: "*",
+        count: 200,
+      });
+      found.push(...page.metas);
+      cursor = page.nextCursor;
+      if (cursor === 0) break;
+    }
   } catch {
-    metas.value = [];
+    found.length = 0;
   }
+  if (seq === scanSeq) metas.value = found;
 }
 
 const keyError = ref<string | null>(null);
