@@ -408,13 +408,17 @@ struct ScanKey {
 }
 
 /// One directory's cache stamp: its own mtime PLUS its direct children's
-/// (name, mtime) list. The child list is what makes invalidation reliable:
-/// the Windows runner never moved the install root's mtime when a child
-/// directory appeared (the test waited 2 s across 40 stats), and a new
-/// extension is exactly the event the cache must notice. A child's mtime
-/// moving also catches in-place manifest rewrites where the FS reports
-/// them. Cost stays one `stat` per child — the manifests' read+parse+
-/// validate is what the cache eliminates.
+/// (name, mtime) list PLUS each child directory's `manifest.json` mtime as
+/// a grandchild entry (`"<child>/manifest.json"`). The child list is what
+/// makes invalidation reliable: the Windows runner never moved the install
+/// root's mtime when a child directory appeared (the test waited 2 s across
+/// 40 stats), and a new extension is exactly the event the cache must
+/// notice. The grandchild stamps catch in-place manifest rewrites — a
+/// content-only rewrite (editor save, `fs::write` truncate-in-place, git
+/// checkout) moves the FILE's mtime but never the directory's, and no
+/// mainstream FS bumps a directory mtime on a content write (#2745 #1).
+/// Cost stays one `stat` per child plus one per manifest — the manifests'
+/// read+parse+validate is what the cache eliminates.
 type DirStamp = (PathBuf, std::time::SystemTime, Vec<(String, Option<std::time::SystemTime>)>);
 
 fn dir_stamp(dir: Option<PathBuf>) -> Option<DirStamp> {
@@ -430,6 +434,14 @@ fn dir_stamp(dir: Option<PathBuf>) -> Option<DirStamp> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let child_mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+            // Grandchild stamp (#2745 #1): only a present manifest.json —
+            // a missing one adds no entry, so a LATER creation still
+            // changes the key.
+            if let Ok(m) = std::fs::metadata(dir.join(&name).join("manifest.json")) {
+                if let Ok(t) = m.modified() {
+                    children.push((format!("{name}/manifest.json"), Some(t)));
+                }
+            }
             children.push((name, child_mtime));
         }
         // read_dir's order is the FS's, not a contract — sort for a
@@ -807,6 +819,55 @@ mod tests {
         assert!(
             found.installed.iter().any(|e| e.id == "late"),
             "mtime invalidation must surface the new extension: {found:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2745 #1: an IN-PLACE manifest rewrite (editor save, git checkout —
+    /// same path, new content) moves the file's mtime but never the
+    /// directory's; the grandchild manifest stamp is what invalidates the
+    /// cache. The mtime is pinned with `set_times` so a coarse-clock FS
+    /// cannot report the pre-edit stamp and flake.
+    #[test]
+    fn an_in_place_manifest_rewrite_invalidates_the_cache() {
+        let dir =
+            std::env::temp_dir().join(format!("querya-registry-inplace-{}", std::process::id()));
+        let ext = dir.join("edited");
+        write_manifest(&ext, "edited", "");
+        let scan_here = || scan_cached(Some(dir.clone()), None, "0.1.0");
+
+        let first = scan_here();
+        assert_eq!(first.installed.len(), 1, "{first:?}");
+        assert_eq!(first.installed[0].name.as_deref(), Some("edited"));
+        // A cached repeat, then the in-place edit: truncate-in-place write
+        // (what fs::write does) — the directory's own mtime never moves.
+        let repeat = scan_here();
+        assert_eq!(first, repeat);
+
+        std::fs::write(
+            ext.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"edited","name":"Renamed","version":"1.0.0","main":"querya-ext-edited"}"#,
+        )
+        .unwrap();
+        let manifest = std::fs::OpenOptions::new()
+            .write(true)
+            .open(ext.join("manifest.json"))
+            .unwrap();
+        let pinned = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+        manifest
+            .set_times(std::fs::FileTimes::new().set_modified(pinned))
+            .unwrap();
+
+        let after = scan_here();
+        assert_eq!(
+            after.installed.len(),
+            1,
+            "the rewrite must not drop the extension: {after:?}"
+        );
+        assert_eq!(
+            after.installed[0].name.as_deref(),
+            Some("Renamed"),
+            "the in-place manifest edit must invalidate the cache: {after:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
