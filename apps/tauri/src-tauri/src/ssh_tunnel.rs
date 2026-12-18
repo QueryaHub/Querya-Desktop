@@ -226,8 +226,10 @@ fn retire(live: LiveTunnel) {
     retire_async(live, false);
 }
 
-/// `join=true` (the `close` path): the caller waits for the disconnect
-/// thread, so `close` never returns with the sessions still unwinding.
+/// `join=true` (the `close_async` path): the caller waits for the
+/// disconnect thread, so `close_async` never returns with the sessions
+/// still unwinding. The synchronous `close` / purge paths keep `false` —
+/// they may run on a runtime thread, where joining would park a worker.
 fn retire_async(live: LiveTunnel, join: bool) {
     live.stop.store(true, Ordering::SeqCst);
     live.stop_notify.notify_waiters();
@@ -323,26 +325,50 @@ impl SshTunnelRegistry {
     }
 
     pub fn close(&self, id: &str) -> Result<bool, SshTunnelError> {
-        // Detached on purpose (join=false): a blocking caller must not
-        // park the runtime thread — `open` joins the thread instead, so a
-        // plain close→open cycle still drains the previous tunnel first.
-        crate::connection::runtime::block_on(self.close_async(id))
+        // Detached on purpose (join=false): a blocking caller may sit on a
+        // runtime thread — `retire` joins there and parks the worker. The
+        // `open` purge path detaches for the same reason.
+        let removed = self.take_live(id);
+        match removed {
+            Some(live) => {
+                retire_async(live, false);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
-    /// Joins the disconnect thread before returning (#2687) — for async
-    /// callers that must observe the tunnel fully retired.
+    /// Joins the disconnect thread before returning (#2687) — the async
+    /// counterpart of [`Self::close`] for callers that must observe the
+    /// tunnel fully retired. Safe from any context: the join happens on the
+    /// caller's thread only when one exists, else handed to a blocking-pool
+    /// thread like [`crate::connection::runtime::block_on_handed_off`].
     pub async fn close_async(&self, id: &str) -> Result<bool, SshTunnelError> {
-        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
-        let Some(live) = guard.remove(id) else {
+        let removed = {
+            let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
+            guard.remove(id)
+        };
+        let Some(live) = removed else {
             return Ok(false);
         };
-        // #2687: drop the registry lock BEFORE joining — the disconnect
-        // thread's retire path can re-lock `inner` (prune on death).
-        drop(guard);
-        // #2687: join the disconnect thread — close_async() must not
-        // return while the sessions still unwind.
-        retire_async(live, true);
+        // #2687: join the disconnect thread — close_async() must not return
+        // while the sessions still unwind. From inside a runtime context,
+        // `thread::join` on a blocking-pool helper is the safe drive (the
+        // runtime's own threads must not park on the join).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let _ = tokio::task::spawn_blocking(move || retire_async(live, true)).await;
+        } else {
+            retire_async(live, true);
+        }
         Ok(true)
+    }
+
+    /// Remove the registry entry for `id` (the close/clear half).
+    fn take_live(&self, id: &str) -> Option<LiveTunnel> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(id))
     }
 
     pub fn list(&self) -> Result<Vec<SshTunnelInfo>, SshTunnelError> {
