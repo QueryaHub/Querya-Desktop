@@ -510,4 +510,25 @@ describe("concurrent refresh generation guard (#2686 m1)", () => {
     expect(tree.peek("c1")!.roots.map((n) => n.name)).toEqual(["new"]);
     expect(tree.peek("c1")!.loading).toBe(false);
   });
+
+  /* Review (#2686 m1): the stale run's error lane must not write either —
+     surfaceDriverError's await straddles the fresh generation's success. */
+  it("a stale run failing after the fresh one succeeds keeps the fresh roots", async () => {
+    const tree = useObjectTreeStore();
+    let failOld: (e: Error) => void = () => {};
+    const oldFetch = new Promise<SqlObjectNode[]>((_r, rej) => (failOld = rej));
+    let rootCalls = 0;
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) => {
+      if (parentId !== null) return [];
+      return ++rootCalls === 1 ? oldFetch : [node("db:new", "new", "database")];
+    });
+    const first = tree.ensureLoaded("c1");
+    const second = tree.refresh("c1");
+    await second;
+    failOld(new Error("tunnel died late"));
+    await first;
+    expect(tree.peek("c1")!.roots.map((n) => n.name)).toEqual(["new"]);
+    expect(tree.peek("c1")!.error).toBe(null);
+    expect(tree.peek("c1")!.loading).toBe(false);
+  });
 });
