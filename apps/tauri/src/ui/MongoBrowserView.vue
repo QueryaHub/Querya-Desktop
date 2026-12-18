@@ -683,7 +683,7 @@ async function confirmDelete() {
   min-height: 0;
   height: 100%;
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   overflow: hidden;
   background: var(--q-surface);
 }

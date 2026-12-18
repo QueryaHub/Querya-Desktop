@@ -80,7 +80,11 @@ export const useRedisDbStore = defineStore("redisDb", () => {
   }
 
   /** Drop a connection's pick (disconnect / profile delete) — the browser
-   * falls back to the profile db. */
+   * falls back to the profile db. #2746 m5: test-only for now — production
+   * never calls clear(), and a pending reshape timer firing after the
+   * connection is gone is harmless (reshapeRedis early-returns on the
+   * missing byConnection entry). Wire it into the disconnect path if the
+   * per-dropped-connection ui Map leak ever matters. */
   function clear(connectionId: string) {
     selected.value.delete(connectionId);
     ui.value.delete(connectionId);
