@@ -1,3 +1,5 @@
+import { glyphUnits } from "../../lib/textWidth";
+
 /** Flutter `ResultGridMetrics` — content-fit then spare fill. */
 export const MIN_COLUMN_WIDTH = 56;
 export const MAX_COLUMN_WIDTH = 280;
@@ -5,13 +7,15 @@ export const COLUMN_WIDTH_SAMPLE_ROWS = 40;
 /** Glide row-marker gutter approximation when sizing against viewport. */
 export const ROW_MARKER_WIDTH = 52;
 
+/* #2686 m8 — CJK / emoji count as TWO glyph units (the px-per-char
+ * constant below is a Latin width), else CJK columns truncate. */
 function cellChars(value: unknown): number {
   if (value === null || value === undefined) return 4; // NULL
-  if (typeof value === "string") return value.length;
+  if (typeof value === "string") return glyphUnits(value);
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value).length;
   }
-  return JSON.stringify(value).length;
+  return glyphUnits(JSON.stringify(value));
 }
 
 /**
@@ -29,7 +33,7 @@ export function sizeGlideColumns(opts: {
 
   const sample = Math.min(rows.length, COLUMN_WIDTH_SAMPLE_ROWS);
   const widths = columns.map((title, c) => {
-    let maxChars = title.length;
+    let maxChars = glyphUnits(title);
     for (let r = 0; r < sample; r++) {
       const n = cellChars(rows[r]?.[c]);
       if (n > maxChars) maxChars = n;

@@ -53,6 +53,18 @@ describe("gridFilterEngine — predicate grammar (#2084)", () => {
     expect(match("status = ACTIVE name = ada")).toEqual([0]);
   });
 
+  /* #2686 m8 — IDENTIFIER_RE is ASCII-only, so a bare CJK column name
+     used to fail the column match and degrade the whole expression to
+     free text (which then matches nothing). */
+  it("a bare CJK column name parses as an identifier", () => {
+    const cols = ["id", "名前"];
+    const rows = [
+      ["1", "ユーザー名"],
+      ["2", "email"],
+    ];
+    expect(filterRowIndices("名前 = email", cols, rows)).toEqual([1]);
+  });
+
   it("IN / NOT IN lists (quoted and bare)", () => {
     expect(match("status IN ('ACTIVE', 'PENDING')")).toEqual([0, 2, 3, 4]);
     expect(match("status IN (ACTIVE)")).toEqual([0, 2, 4]);

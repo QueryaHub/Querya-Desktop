@@ -1,5 +1,6 @@
 import dagre from "@dagrejs/dagre";
 import { markRaw } from "vue";
+import { glyphUnits } from "../../lib/textWidth";
 import type { Edge, Node } from "@vue-flow/core";
 import type { ErdColumn, ErdSchema, ErdTable } from "../../api/connection";
 import {
@@ -63,34 +64,6 @@ const HEADER_CHAR_PX = 8.0;
 const NAME_CHAR_PX = 7.0;
 const TYPE_CHAR_PX = 6.3;
 
-/** #2704 m5: display width of one character in glyphs — CJK / fullwidth /
- * emoji count as TWO (the px estimates above are Latin widths; they
- * render at ~2× on those scripts). Surrogate-safe: iterates code points,
- * so a lone surrogate is never sliced in half. */
-export function glyphWidth(ch: string): number {
-  const cp = ch.codePointAt(0)!;
-  if (
-    (cp >= 0x1100 && cp <= 0x115f) ||
-    (cp >= 0x2e80 && cp <= 0xa4cf) ||
-    (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) ||
-    (cp >= 0xfe30 && cp <= 0xfe4f) ||
-    (cp >= 0xff00 && cp <= 0xff60) ||
-    (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f300 && cp <= 0x1f9ff)
-  ) {
-    return 2;
-  }
-  return 1;
-}
-
-/** m5: the width of `s` in glyph units (sum of glyphWidth over its code
- * points) — shared by the card sizing and the export's fit(). */
-export function glyphUnits(s: string): number {
-  let units = 0;
-  for (const ch of s) units += glyphWidth(ch);
-  return units;
-}
 
 /* #2705: the tip string and badge array are pure functions of the column
    — cache them on the column's identity so a card re-render (selection /
