@@ -116,12 +116,17 @@ pub fn import_theme_bytes(
     let mut scanned = scanned;
     if scanned.format == ThemeFormat::QueryaCustom {
         // #2724 #10: one borrowed id index answers the collision walk —
-        // the old shape re-scanned the catalog per `-N` suffix.
-        let by_id: std::collections::HashMap<&str, &ThemeEntry> = existing
-            .themes
-            .iter()
-            .map(|t| (t.id.as_str(), t))
-            .collect();
+        // the old shape re-scanned the catalog per `-N` suffix. The entry
+        // keeps the FIRST duplicate id, the old `.iter().find` shape's
+        // winner; a HashMap collect() would keep the last (#2745 #5).
+        let by_id: std::collections::HashMap<&str, &ThemeEntry> =
+            existing.themes.iter().fold(
+                std::collections::HashMap::new(),
+                |mut m, t| {
+                    m.entry(t.id.as_str()).or_insert(t);
+                    m
+                },
+            );
         let logical_id = scanned.id.clone();
         let mut candidate = logical_id.clone();
         let mut suffix = 2;
