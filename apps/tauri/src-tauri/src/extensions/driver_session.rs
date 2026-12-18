@@ -199,10 +199,27 @@ impl DriverSessionManager {
     /// #2396: liveness for the registry's tree cache — a driver
     /// connection's tree lives exactly as long as its session does; the
     /// dead-session eviction (#2375) makes this flip to false.
+    ///
+    /// #2687: the host's own `dead` flag is part of the answer — the
+    /// watchdog flips it the moment the child dies, while the manager's
+    /// entry only goes on the next dispatch eviction. Without this the
+    /// manager map (and the tree cache) keeps serving from a corpse
+    /// until a call happens to touch it.
     pub fn is_alive(&self, connection_id: &str) -> bool {
-        self.lock()
-            .map(|m| m.contains_key(connection_id))
-            .unwrap_or(false)
+        let session_id = self
+            .lock()
+            .ok()
+            .and_then(|m| m.get(connection_id).map(|e| e.session.session_id.clone()));
+        let Some(session_id) = session_id else {
+            return false;
+        };
+        // The host call is async — from this sync surface drive it on a
+        // blocking-pool thread (same shape as runtime::block_on_handed_off).
+        // The host is an Arc clone: the future owns it, no borrow escapes.
+        let host = Arc::clone(&self.host);
+        crate::connection::runtime::block_on_handed_off(async move {
+            host.is_live(&session_id).await
+        })
     }
 
     /// The serving driver id (#2396) — pinned at tree construction so the
@@ -867,6 +884,63 @@ mod tests {
         // The built-in refusal surfaces through the async entry point;
         // the shape check below runs in the tokio test.
         assert_eq!(p.driver, DriverKind::Postgres);
+    }
+
+    /// #2687: the host's `dead` flag flips the moment the watchdog reaps a
+    /// crashed child — `is_alive` must report false WITHOUT waiting for a
+    /// dispatch eviction, so the tree cache stops serving from the corpse.
+    #[tokio::test]
+    async fn is_alive_follows_the_host_dead_flag() {
+        let host = Arc::new(ExtensionHost::new());
+        let manager = DriverSessionManager::new(Arc::clone(&host));
+        // Register a fake live entry (no child needed): the map says
+        // alive, and so does is_alive while the host entry is live.
+        let p = profile("alive-probe", DriverKind::Extension("clickhouse".into()));
+        let session = DriverSession {
+            connection_id: "alive-probe".into(),
+            session_id: "probe-session".into(),
+            wire_id: 7,
+            extension_id: "queryahub.clickhouse-driver".into(),
+            driver_id: "clickhouse".into(),
+            server_version: None,
+        };
+        manager.lock().unwrap().insert(
+            "alive-probe".into(),
+            LiveEntry {
+                session: session.clone(),
+                profile: p,
+                password: None,
+                default_port: None,
+                connected_respawns: 0,
+            },
+        );
+        // The host has no session named "probe-session" yet → dead.
+        assert!(
+            !manager.is_alive("alive-probe"),
+            "a missing host session is not alive"
+        );
+        // Seed a LIVE host session under that id, then flip it dead.
+        host.start(
+            "probe-session".into(),
+            sidecar_for_tests(),
+            Vec::new(),
+            json!({ "pluginId": "querya.ext-echo" }),
+        )
+        .await
+        .expect("start probe child");
+        assert!(manager.is_alive("alive-probe"));
+        // A dead entry (the watchdog reaped the child) is not alive.
+        host.mark_dead("probe-session").await;
+        assert!(!manager.is_alive("alive-probe"), "a dead child is not alive");
+        // And a missing map entry is never alive.
+        assert!(!manager.is_alive("never-registered"));
+        let _ = host.stop("probe-session").await;
+    }
+
+    fn sidecar_for_tests() -> std::path::PathBuf {
+        let name = format!("querya-ext-echo{}", std::env::consts::EXE_SUFFIX);
+        crate::extensions::paths::sidecar_executable(&name)
+            .expect("echo sidecar — tauri-ci builds the package's bins before cargo test")
     }
 
     #[tokio::test]
