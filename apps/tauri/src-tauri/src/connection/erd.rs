@@ -182,10 +182,17 @@ impl ErdSchema {
         }
         let mut by_name: HashMap<&str, TableIndex<'_>> = HashMap::new();
         for t in self.tables.iter().filter(|t| !t.is_view) {
+            // or_insert keeps the FIRST duplicate column name — the old
+            // per-check `.find` shape's winner; a HashMap collect() would
+            // keep the last (#2745 #5).
+            let mut columns: HashMap<&str, &ErdColumn> = HashMap::new();
+            for c in &t.columns {
+                columns.entry(c.name.as_str()).or_insert(c);
+            }
             by_name.insert(
                 t.name.as_str(),
                 TableIndex {
-                    columns: t.columns.iter().map(|c| (c.name.as_str(), c)).collect(),
+                    columns,
                     pk_count: t.columns.iter().filter(|c| c.is_primary_key).count(),
                 },
             );
