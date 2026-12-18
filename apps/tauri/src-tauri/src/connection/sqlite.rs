@@ -33,9 +33,11 @@ pub struct SqliteSession {
     /// Set by `disconnect` before it interrupts: a stream published after
     /// the drain sees this and stops itself (#2022 review TOCTOU).
     disconnecting: Arc<AtomicBool>,
-    /// Cached streaming handle (#2279): open + busy_timeout + pragma were
-    /// per query; a re-run paid them again. Keyed by the read-only flag.
-    stream_cache: Arc<Mutex<Option<(bool, Connection)>>>,
+    /// Cached streaming handles (#2279): open + busy_timeout + pragma were
+    /// per query; a re-run paid them again. Keyed by (read-only flag) —
+    /// #2687: per SLOT, not one shared slot, so an alternating ro/rw
+    /// caller reuses both handles instead of re-opening the other one.
+    stream_cache: Arc<Mutex<[Option<Connection>; 2]>>,
     /// Opens performed into [stream_cache] — test-visible reuse counter.
     stream_opens: Arc<AtomicUsize>,
 }
@@ -57,6 +59,13 @@ impl SqliteSession {
             stream_cache: Arc::clone(&self.stream_cache),
             stream_opens: Arc::clone(&self.stream_opens),
         }
+    }
+
+    /// The cached streaming-handle slot for a read-only flag (0 = rw,
+    /// 1 = ro) — #2687.
+    #[inline]
+    fn stream_slot(&self, ro: bool) -> usize {
+        usize::from(ro)
     }
 
     /// Opens performed into the streaming-handle cache (#2279).
@@ -173,6 +182,10 @@ impl SqliteSession {
         // held for the stream: concurrent streams serialize here, while the
         // primary handle — and with it the UI grid — stays free (#2022).
         let ro = read_only || self.read_only;
+        // #2687: one cache slot PER (connection, ro/rw) flag — the old
+        // single slot re-opened the other handle on every ro/rw
+        // alternation.
+        let slot = self.stream_slot(ro);
         let mut cached = self
             .stream_cache
             .lock()
@@ -186,11 +199,7 @@ impl SqliteSession {
                 id: self.id.clone(),
             });
         }
-        let needs_open = match cached.as_ref() {
-            Some((flags, _)) => *flags != ro,
-            None => true,
-        };
-        if needs_open {
+        if cached[slot].is_none() {
             let conn = Connection::open_with_flags(
                 &self.path,
                 if ro {
@@ -207,10 +216,10 @@ impl SqliteSession {
             conn.execute_batch("PRAGMA cache_size = -16384")
                 .map_err(ConnectionError::from)?;
             self.stream_opens.fetch_add(1, Ordering::SeqCst);
-            *cached = Some((ro, conn));
+            cached[slot] = Some(conn);
         }
-        let stream_conn: &mut Connection = match cached.as_mut() {
-            Some((_, conn)) => conn,
+        let stream_conn: &mut Connection = match cached[slot].as_mut() {
+            Some(conn) => conn,
             None => unreachable!("cache filled above"),
         };
         let (result, _fired) = stream_with_deadline(
@@ -262,9 +271,12 @@ impl ConnectionSession for SqliteSession {
         {
             match self.stream_cache.lock() {
                 Ok(mut cache) => {
-                    if let Some((_, conn)) = cache.take() {
-                        if let Err((_, e)) = conn.close() {
-                            drain_error = Some(ConnectionError::from(e));
+                    // #2687: drain BOTH slots — the ro and rw handles.
+                    for slot in cache.iter_mut() {
+                        if let Some(conn) = slot.take() {
+                            if let Err((_, e)) = conn.close() {
+                                drain_error = Some(ConnectionError::from(e));
+                            }
                         }
                     }
                 }
@@ -354,7 +366,7 @@ pub fn open_sqlite_with_id(
         conn: Arc::new(Mutex::new(Some(conn))),
         stream_ctl: Arc::new(Mutex::new(Vec::new())),
         disconnecting: Arc::new(AtomicBool::new(false)),
-        stream_cache: Arc::new(Mutex::new(None)),
+        stream_cache: Arc::new(Mutex::new([None, None])),
         stream_opens: Arc::new(AtomicUsize::new(0)),
     })
 }

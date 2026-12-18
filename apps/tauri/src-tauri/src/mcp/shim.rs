@@ -14,7 +14,7 @@ pub const APP_NOT_RUNNING: &str = "Querya Desktop is not running or its MCP serv
 /// Returns the process exit code (0 = clean, 1 = unavailable / lost).
 pub async fn run_shim(endpoint_file: Option<PathBuf>) -> i32 {
     let path = endpoint_file.unwrap_or_else(McpEndpoint::default_path);
-    let endpoint = match McpEndpoint::read(&path) {
+    let endpoint = match McpEndpoint::read_strict(&path) {
         Ok(Some(ep)) => ep,
         Ok(None) => {
             eprintln!(
@@ -23,9 +23,12 @@ pub async fn run_shim(endpoint_file: Option<PathBuf>) -> i32 {
             );
             return answer_unavailable().await;
         }
+        // #2687: a corrupt endpoint file is a distinct outcome from
+        // "not running" — say so instead of printing the same message.
         Err(e) => {
             eprintln!(
-                "querya-mcp: {APP_NOT_RUNNING} (endpoint: {}: {e})",
+                "querya-mcp: the endpoint file is unreadable ({e}); \
+                 Querya Desktop may have died mid-write (endpoint: {})",
                 path.display()
             );
             return answer_unavailable().await;
