@@ -6,6 +6,9 @@ use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome
 // tests below — ungated they are unused imports on windows (-D warnings).
 #[cfg(unix)]
 use querya_desktop_tauri_lib::{ConnectionProfile, DriverKind, DriverSessionManager};
+// Same windows gate as the driver-session names above: only the
+// cfg(unix) fake-driver tests build db.query params.
+#[cfg(unix)]
 use querya_desktop_tauri_lib::extensions::driver_session::wire_connection_id;
 use serde_json::{json, Value};
 use std::path::PathBuf;
