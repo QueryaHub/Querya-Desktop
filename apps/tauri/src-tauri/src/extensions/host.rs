@@ -616,7 +616,14 @@ async fn handshake_extension(
             message: "system.handshake response without extensionId".into(),
         })?;
     // Protocol honesty (#2300): the child must DECLARE a supported version.
-    match handshake.get("protocolVersion").and_then(Value::as_i64) {
+    // #2687: a float 1.0 is the same protocol as 1 — rpc.rs:89-91 coerces
+    // float codes at the same boundary; coerce here too (parity).
+    let declared = handshake.get("protocolVersion").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .or_else(|| v.as_u64().map(|u| u as i64))
+    });
+    match declared {
         Some(SUPPORTED_PROTOCOL_VERSION) => {}
         other => {
             return Err(ExtHostError::Handshake {
