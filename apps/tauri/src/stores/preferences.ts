@@ -116,24 +116,28 @@ export const usePreferencesStore = defineStore("preferences", () => {
     { deep: true, immediate: true },
   );
 
-  // Cancel the pending write with the store's scope (pinia.dispose / HMR
-  // stop it). This does NOT cover tests that never dispose their pinia —
-  // there the leaked timer hits the guard above instead.
-  onScopeDispose(() => {
-    if (persistTimer !== null) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
-    }
-  });
-
   /* #2293 review: the debounced write dies with the tab — flush on
      pagehide so a flip inside the 150 ms window is not lost. */
-  window.addEventListener("pagehide", () => {
+  const flushOnPageHide = () => {
     if (persistTimer !== null) {
       clearTimeout(persistTimer);
       persistTimer = null;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
+  };
+  window.addEventListener("pagehide", flushOnPageHide);
+
+  // Cancel the pending write with the store's scope (pinia.dispose / HMR
+  // stop it). This does NOT cover tests that never dispose their pinia —
+  // there the leaked timer hits the guard above instead. #2686 m7: the
+  // pagehide listener leaves with the scope too — setActivePinia per test
+  // used to stack one window listener each.
+  onScopeDispose(() => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    window.removeEventListener("pagehide", flushOnPageHide);
   });
 
   function resetAppearance() {
