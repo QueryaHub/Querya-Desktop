@@ -15,7 +15,8 @@ void main() {
     ChartPoint('c', 2),
   ];
 
-  String build(QuickChartType t, [List<ChartPoint> p = points, String? title]) =>
+  String build(QuickChartType t,
+          [List<ChartPoint> p = points, String? title]) =>
       ChartSvg.build(points: p, type: t, colors: colors, title: title);
 
   test('hex drops alpha and pads', () {
@@ -97,6 +98,28 @@ void main() {
     expect(svg, contains('>3M</text>'));
     expect(svg, contains('<title>a: 1,500,000</title>'));
     expect(svg, isNot(contains('3000000')));
+  });
+
+  test('count data ticks at whole steps, not fractions', () {
+    final svg = build(QuickChartType.bar, const [
+      ChartPoint('a', 1),
+      ChartPoint('b', 0),
+      ChartPoint('c', 1),
+    ]);
+    expect(svg, contains('>1</text>'));
+    expect(svg, contains('>0</text>'));
+    for (final frac in ['0.2', '0.4', '0.6', '0.8']) {
+      expect(svg, isNot(contains('>$frac</text>')), reason: 'no $frac tick');
+    }
+  });
+
+  test('fractional aggregates keep fractional ticks', () {
+    final svg = build(QuickChartType.line, const [
+      ChartPoint('a', 0.5),
+      ChartPoint('b', 1.5),
+      ChartPoint('c', 1),
+    ]);
+    expect(svg, contains('0.3'));
   });
 
   test('the axes carry their names when given', () {

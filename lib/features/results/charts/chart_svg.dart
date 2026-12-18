@@ -59,6 +59,16 @@ class ChartSvg {
 
   static String _n(double v) => v.toStringAsFixed(2);
 
+  /// Smallest "nice" step (1, 2, or 5 × 10^k) that is at least [raw].
+  static double _niceStep(double raw) {
+    final magnitude = math
+        .pow(10, (math.log(raw) / math.ln10).floor())
+        .toDouble();
+    for (final m in const [1, 2, 5, 10]) {
+      if (magnitude * m >= raw) return magnitude * m;
+    }
+    return magnitude * 10;
+  }
 
   static String build({
     required List<ChartPoint> points,
@@ -70,10 +80,12 @@ class ChartSvg {
   }) {
     final b = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
-      ..writeln('<svg xmlns="http://www.w3.org/2000/svg" '
-          'width="${width.toInt()}" height="${height.toInt()}" '
-          'viewBox="0 0 ${width.toInt()} ${height.toInt()}" '
-          'font-family="sans-serif" font-size="${_fontSize.toInt()}">');
+      ..writeln(
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        'width="${width.toInt()}" height="${height.toInt()}" '
+        'viewBox="0 0 ${width.toInt()} ${height.toInt()}" '
+        'font-family="sans-serif" font-size="${_fontSize.toInt()}">',
+      );
     if (title != null) b.writeln('<title>${escape(title)}</title>');
     b.writeln('<rect width="100%" height="100%" fill="${colors.background}"/>');
     if (points.isNotEmpty) {
@@ -119,17 +131,35 @@ class ChartSvg {
     if (hi == lo) hi = lo + 1;
     double y(double v) => _top + plotH - (v - lo) / (hi - lo) * plotH;
 
-    const ticks = 5;
-    for (var i = 0; i <= ticks; i++) {
-      final v = lo + (hi - lo) * i / ticks;
+    // Integer data gets integer tick steps (1, 2, 5 × 10^k) so a count axis
+    // never reads "0.6 rows"; fractional aggregates keep the divided axis.
+    final integerData = points.every((p) => p.value == p.value.roundToDouble());
+    final Iterable<double> tickValues;
+    if (integerData) {
+      final step = math.max(1.0, _niceStep((hi - lo) / 5));
+      lo = (lo / step).floorToDouble() * step;
+      hi = (hi / step).ceilToDouble() * step;
+      final count = ((hi - lo) / step).round();
+      tickValues = [for (var i = 0; i <= count; i++) lo + step * i];
+    } else {
+      const ticks = 5;
+      tickValues = [
+        for (var i = 0; i <= ticks; i++) lo + (hi - lo) * i / ticks,
+      ];
+    }
+    for (final v in tickValues) {
       final py = y(v);
       b
-        ..writeln('<line x1="${_n(_left)}" y1="${_n(py)}" '
-            'x2="${_n(width - _right)}" y2="${_n(py)}" '
-            'stroke="${colors.grid}" stroke-width="1"/>')
-        ..writeln('<text x="${_n(_left - 6)}" y="${_n(py + 4)}" '
-            'text-anchor="end" fill="${colors.text}">'
-            '${escape(ChartFormat.compact(v))}</text>');
+        ..writeln(
+          '<line x1="${_n(_left)}" y1="${_n(py)}" '
+          'x2="${_n(width - _right)}" y2="${_n(py)}" '
+          'stroke="${colors.grid}" stroke-width="1"/>',
+        )
+        ..writeln(
+          '<text x="${_n(_left - 6)}" y="${_n(py + 4)}" '
+          'text-anchor="end" fill="${colors.text}">'
+          '${escape(ChartFormat.compact(v))}</text>',
+        );
     }
 
     final slot = plotW / points.length;
@@ -141,8 +171,8 @@ class ChartSvg {
     double xAt(int i) => offsets == null
         ? _left + slot * (i + 0.5)
         : spanDays == 0
-            ? _left + plotW / 2
-            : _left + plotW * offsets[i] / spanDays;
+        ? _left + plotW / 2
+        : _left + plotW * offsets[i] / spanDays;
     final labelY = height - bottom + nameH + 16;
     for (var i = 0; i < points.length; i++) {
       final cx = xAt(i);
@@ -150,10 +180,12 @@ class ChartSvg {
       if (bars) {
         final w = slot * 0.7;
         final top = math.min(py, zero);
-        b.writeln('<rect x="${_n(cx - w / 2)}" y="${_n(top)}" '
-            'width="${_n(w)}" height="${_n((py - zero).abs())}" '
-            'fill="$fill"><title>${escape(points[i].label)}: '
-            '${escape(ChartFormat.full(points[i].value))}</title></rect>');
+        b.writeln(
+          '<rect x="${_n(cx - w / 2)}" y="${_n(top)}" '
+          'width="${_n(w)}" height="${_n((py - zero).abs())}" '
+          'fill="$fill"><title>${escape(points[i].label)}: '
+          '${escape(ChartFormat.full(points[i].value))}</title></rect>',
+        );
       } else {
         line.add('${_n(cx)},${_n(py)}');
       }
@@ -166,36 +198,49 @@ class ChartSvg {
       final origin = ChartData.timeOrigin(points)!;
       final span = ChartData.timeSpan(points);
       for (var k = 0; k <= 6; k++) {
-        final at = origin.add(Duration(
-            microseconds:
-                (spanDays * Duration.microsecondsPerDay * k / 6).round()));
+        final at = origin.add(
+          Duration(
+            microseconds: (spanDays * Duration.microsecondsPerDay * k / 6)
+                .round(),
+          ),
+        );
         final x = spanDays == 0 ? _left + plotW / 2 : _left + plotW * k / 6;
-        b.writeln('<text x="${_n(x)}" y="${_n(labelY - nameH)}" '
-            'text-anchor="middle" fill="${colors.text}">'
-            '${escape(ChartData.timeTickLabel(at, span))}</text>');
+        b.writeln(
+          '<text x="${_n(x)}" y="${_n(labelY - nameH)}" '
+          'text-anchor="middle" fill="${colors.text}">'
+          '${escape(ChartData.timeTickLabel(at, span))}</text>',
+        );
       }
     }
     if (!bars) {
-      b.writeln('<polyline points="${line.join(' ')}" fill="none" '
-          'stroke="$fill" stroke-width="2"/>');
+      b.writeln(
+        '<polyline points="${line.join(' ')}" fill="none" '
+        'stroke="$fill" stroke-width="2"/>',
+      );
       if (points.length <= 50) {
         for (var i = 0; i < points.length; i++) {
           final cx = xAt(i);
-          b.writeln('<circle cx="${_n(cx)}" cy="${_n(y(points[i].value))}" '
-              'r="3" fill="$fill"><title>${escape(points[i].label)}: '
-              '${escape(ChartFormat.full(points[i].value))}</title></circle>');
+          b.writeln(
+            '<circle cx="${_n(cx)}" cy="${_n(y(points[i].value))}" '
+            'r="3" fill="$fill"><title>${escape(points[i].label)}: '
+            '${escape(ChartFormat.full(points[i].value))}</title></circle>',
+          );
         }
       }
     }
     if (xName != null) {
-      b.writeln('<text x="${_n(_left + plotW / 2)}" y="${_n(height - 8)}" '
-          'text-anchor="middle" fill="${colors.text}">${escape(xName)}</text>');
+      b.writeln(
+        '<text x="${_n(_left + plotW / 2)}" y="${_n(height - 8)}" '
+        'text-anchor="middle" fill="${colors.text}">${escape(xName)}</text>',
+      );
     }
     if (yName != null) {
       final cy = _top + plotH / 2;
-      b.writeln('<text x="12" y="${_n(cy)}" text-anchor="middle" '
-          'transform="rotate(-90 12 ${_n(cy)})" fill="${colors.text}">'
-          '${escape(yName)}</text>');
+      b.writeln(
+        '<text x="12" y="${_n(cy)}" text-anchor="middle" '
+        'transform="rotate(-90 12 ${_n(cy)})" fill="${colors.text}">'
+        '${escape(yName)}</text>',
+      );
     }
   }
 
@@ -210,23 +255,33 @@ class ChartSvg {
   ) {
     switch (plan.layout) {
       case XLabelLayout.horizontal:
-        b.writeln('<text x="${_n(cx)}" y="${_n(baseY)}" text-anchor="middle" '
-            'fill="${colors.text}">${escape(label)}</text>');
+        b.writeln(
+          '<text x="${_n(cx)}" y="${_n(baseY)}" text-anchor="middle" '
+          'fill="${colors.text}">${escape(label)}</text>',
+        );
       case XLabelLayout.wrapped:
         final lines = _wrap(label, plan.slot - ChartAxisLabels.gap);
-        b.write('<text x="${_n(cx)}" y="${_n(baseY)}" text-anchor="middle" '
-            'fill="${colors.text}">');
+        b.write(
+          '<text x="${_n(cx)}" y="${_n(baseY)}" text-anchor="middle" '
+          'fill="${colors.text}">',
+        );
         for (var l = 0; l < lines.length; l++) {
-          b.write('<tspan x="${_n(cx)}" dy="${l == 0 ? 0 : _fontSize * 1.3}">'
-              '${escape(lines[l])}</tspan>');
+          b.write(
+            '<tspan x="${_n(cx)}" dy="${l == 0 ? 0 : _fontSize * 1.3}">'
+            '${escape(lines[l])}</tspan>',
+          );
         }
         b.writeln('</text>');
       case XLabelLayout.rotated:
         final cut = ChartAxisLabels.ellipsize(
-            label, (plan.labelMaxWidth / _glyph).floor());
-        b.writeln('<text x="${_n(cx)}" y="${_n(baseY - 4)}" text-anchor="end" '
-            'transform="rotate(-45 ${_n(cx)} ${_n(baseY - 4)})" '
-            'fill="${colors.text}">${escape(cut)}</text>');
+          label,
+          (plan.labelMaxWidth / _glyph).floor(),
+        );
+        b.writeln(
+          '<text x="${_n(cx)}" y="${_n(baseY - 4)}" text-anchor="end" '
+          'transform="rotate(-45 ${_n(cx)} ${_n(baseY - 4)})" '
+          'fill="${colors.text}">${escape(cut)}</text>',
+        );
     }
   }
 
@@ -248,7 +303,10 @@ class ChartSvg {
   }
 
   static void _pie(
-      StringBuffer b, List<ChartPoint> points, ChartSvgColors colors) {
+    StringBuffer b,
+    List<ChartPoint> points,
+    ChartSvgColors colors,
+  ) {
     final total = points.fold<double>(0, (s, p) => s + p.value);
     if (total <= 0) return;
     const cx = 300.0;
@@ -258,19 +316,24 @@ class ChartSvg {
     for (var i = 0; i < points.length; i++) {
       final fill = colors.series[i % colors.series.length];
       final sweep = points[i].value / total * 2 * math.pi;
-      final tip = '<title>${escape(points[i].label)}: '
+      final tip =
+          '<title>${escape(points[i].label)}: '
           '${escape(ChartFormat.full(points[i].value))}</title>';
       if (points.length == 1) {
-        b.writeln('<circle cx="$cx" cy="$cy" r="$r" fill="$fill">$tip</circle>');
+        b.writeln(
+          '<circle cx="$cx" cy="$cy" r="$r" fill="$fill">$tip</circle>',
+        );
       } else {
         final x1 = cx + r * math.cos(angle);
         final y1 = cy + r * math.sin(angle);
         final x2 = cx + r * math.cos(angle + sweep);
         final y2 = cy + r * math.sin(angle + sweep);
         final large = sweep > math.pi ? 1 : 0;
-        b.writeln('<path d="M $cx $cy L ${_n(x1)} ${_n(y1)} '
-            'A $r $r 0 $large 1 ${_n(x2)} ${_n(y2)} Z" fill="$fill" '
-            'stroke="${colors.background}" stroke-width="1">$tip</path>');
+        b.writeln(
+          '<path d="M $cx $cy L ${_n(x1)} ${_n(y1)} '
+          'A $r $r 0 $large 1 ${_n(x2)} ${_n(y2)} Z" fill="$fill" '
+          'stroke="${colors.background}" stroke-width="1">$tip</path>',
+        );
       }
       angle += sweep;
     }
@@ -281,10 +344,14 @@ class ChartSvg {
       final fill = colors.series[i % colors.series.length];
       final pct = (points[i].value / total * 100).toStringAsFixed(1);
       b
-        ..writeln('<rect x="560" y="${_n(ly - 10)}" width="12" height="12" '
-            'fill="$fill"/>')
-        ..writeln('<text x="580" y="${_n(ly)}" fill="${colors.text}">'
-            '${escape(points[i].label)} ($pct%)</text>');
+        ..writeln(
+          '<rect x="560" y="${_n(ly - 10)}" width="12" height="12" '
+          'fill="$fill"/>',
+        )
+        ..writeln(
+          '<text x="580" y="${_n(ly)}" fill="${colors.text}">'
+          '${escape(points[i].label)} ($pct%)</text>',
+        );
     }
   }
 }
