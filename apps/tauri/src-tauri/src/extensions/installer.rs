@@ -408,7 +408,9 @@ fn validate_main(main: &str) -> Result<(), String> {
 fn id_hash(id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(id.as_bytes());
-    hex(&hasher.finalize()[..4])
+    // #2687: 16 bytes, not 4 — a 4-byte hash collides at a few thousand
+    // ids and a collision clobbered another extension's .installing dir.
+    hex(&hasher.finalize()[..16])
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), String> {

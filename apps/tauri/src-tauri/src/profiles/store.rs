@@ -313,6 +313,10 @@ pub enum ProfileStoreError {
     Io { message: String },
     Db { message: String },
     Invalid { message: String },
+    /// #2687: the store's mutex was poisoned by another task — a LOGIC
+    /// fault, not an IO failure (#2126: the UI branches on kind, and a
+    /// poisoned lock used to surface as `Io`, misrouting the logic fault).
+    Poisoned,
 }
 
 impl std::fmt::Display for ProfileStoreError {
@@ -321,6 +325,7 @@ impl std::fmt::Display for ProfileStoreError {
             Self::Io { message } | Self::Db { message } | Self::Invalid { message } => {
                 f.write_str(message)
             }
+            Self::Poisoned => f.write_str("profile store lock poisoned"),
         }
     }
 }
@@ -1092,9 +1097,10 @@ impl ProfileStore {
 
 /// Lock a store mutex, mapping the poison like every other `lock` here.
 fn locked<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, ProfileStoreError> {
-    m.lock().map_err(|_| ProfileStoreError::Io {
-        message: "profile store lock poisoned".into(),
-    })
+    // #2687: a poisoned lock is the Poisoned kind — the UI branches on it
+    // (#2126), and the old Io mapping misrouted the logic fault.
+    m.lock()
+        .map_err(|_| ProfileStoreError::Poisoned)
 }
 
 /// #2107: open + pragmas + migrations — the single open path shared by

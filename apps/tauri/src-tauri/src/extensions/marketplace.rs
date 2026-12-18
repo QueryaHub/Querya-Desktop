@@ -366,21 +366,9 @@ pub async fn install_from_marketplace(
     on_progress: Option<super::installer::ProgressCb<'_>>,
 ) -> Result<InstalledExtension, String> {
     report(on_progress, "fetch", 0.05);
-    // #2730: the index URL rides the trust gate like every marketplace URL.
-    gate_url(index_url, "registry index")?;
-    let response = client
-        .get(index_url)
-        .send()
-        .await
-        .map_err(|e| format!("registry index: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("registry index: HTTP {}", response.status()));
-    }
-    gate_response(&response, "registry index")?;
-    let doc: Value = response
-        .json()
-        .await
-        .map_err(|e| format!("registry index is not JSON: {e}"))?;
+    // #2687: the install path's own bare fetch became `fetch_index` — the
+    // retry + last-good-index parity (#2378) the download hop already had.
+    let doc = fetch_index(client, index_url).await?;
     let entries = parse_index(&doc, platform_key());
     if entries.is_empty() && doc.get("schema").and_then(Value::as_i64) != Some(SUPPORTED_SCHEMA) {
         return Err(format!(

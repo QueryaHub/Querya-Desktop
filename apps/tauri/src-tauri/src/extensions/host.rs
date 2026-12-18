@@ -238,17 +238,24 @@ pub struct ExtensionHost {
     /// `None` = no gate configured: every launch proceeds (the pre-#2563
     /// behaviour, and the driver path, which has no dialog yet).
     consent: Option<Arc<SandboxConsent>>,
+    /// #2687: serializes the dead-check→insert of `start` — two concurrent
+    /// starts of the same id both passed the dead-check and double-spawned
+    /// (the loser's collect killed the winner's live child). One start at a
+    /// time; the second re-checks under the lock and returns AlreadyRunning.
+    start_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Clone for ExtensionHost {
-    /// Clone = the SAME registry/generation/consent (every field is an
-    /// Arc) — a cheap handle for a concurrent `start` (#2563 tests drive
-    /// start from a spawned task).
+    /// Clone = the SAME registry/generation/consent/start-lock (every field
+    /// is an Arc or shared handle) — a cheap handle for a concurrent `start`
+    /// (#2563 tests drive start from a spawned task; #2687: the clone MUST
+    /// share the start lock, or the serialization it adds is per-handle).
     fn clone(&self) -> Self {
         Self {
             sessions: Arc::clone(&self.sessions),
             generation: Arc::clone(&self.generation),
             consent: self.consent.as_ref().map(Arc::clone),
+            start_lock: Arc::clone(&self.start_lock),
         }
     }
 }
@@ -471,6 +478,27 @@ impl ProcessGroup {
             Self::Job(job) => job.terminate(),
         }
     }
+
+    /// #2687: the pid-recycle guard — `sweep()` on a pid the kernel already
+    /// recycled kills a STRANGER's process group (the reap happens in the
+    /// watchdog, but the collect path in `start` sweeps the OLD entry's
+    /// group too, possibly long after that child was reaped). `getpgid`
+    /// answers 0 for the CALLER's own group and -1 (ESRCH) once the pid is
+    /// gone or recycled — either way the group is not the child's, so the
+    /// sweep skips. Windows has no such race: the Job Object outlives its
+    /// last member and `terminate` is idempotent.
+    #[cfg(unix)]
+    fn sweep_guarded(&self, pid: &Arc<AtomicUsize>) {
+        let pid = pid.load(Ordering::SeqCst) as u32;
+        if pid == 0 {
+            return;
+        }
+        let recycled = unsafe { libc::getpgid(pid as libc::pid_t) };
+        if recycled == 0 || recycled == -1 {
+            return;
+        }
+        self.sweep();
+    }
 }
 
 #[cfg(windows)]
@@ -588,7 +616,14 @@ async fn handshake_extension(
             message: "system.handshake response without extensionId".into(),
         })?;
     // Protocol honesty (#2300): the child must DECLARE a supported version.
-    match handshake.get("protocolVersion").and_then(Value::as_i64) {
+    // #2687: a float 1.0 is the same protocol as 1 — rpc.rs:89-91 coerces
+    // float codes at the same boundary; coerce here too (parity).
+    let declared = handshake.get("protocolVersion").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .or_else(|| v.as_u64().map(|u| u as i64))
+    });
+    match declared {
         Some(SUPPORTED_PROTOCOL_VERSION) => {}
         other => {
             return Err(ExtHostError::Handshake {
@@ -842,6 +877,12 @@ impl ExtensionHost {
         args: Vec<String>,
         handshake_params: Value,
     ) -> Result<ExtensionSessionInfo, ExtHostError> {
+        // #2687: one start at a time — the dead-check→insert below is the
+        // critical section. Two concurrent starts of the same id both passed
+        // the dead-check and double-spawned; the loser's collect then killed
+        // the winner's live child. The loser now re-checks under this lock
+        // and returns AlreadyRunning.
+        let _start = self.start_lock.lock().await;
         {
             let guard = self.sessions.lock().await;
             // A DEAD entry (crashed session awaiting stop()/restart) may be
@@ -1092,6 +1133,12 @@ impl ExtensionHost {
             // #2380: the group sweep — unix kills the old pid's group,
             // Windows terminates the old job (its last handle closes
             // with the entry: KILL_ON_JOB_CLOSE finishes the job).
+            // #2687: guarded on unix — the old child may already have been
+            // reaped and its pid recycled; kill(-pgid) on the stranger's
+            // group would SIGKILL an unrelated process.
+            #[cfg(unix)]
+            old.group.sweep_guarded(&old.pid);
+            #[cfg(not(unix))]
             old.group.sweep();
             let _ = std::fs::remove_dir_all(&old.scratch);
         }
@@ -1314,6 +1361,27 @@ impl ExtensionHost {
             .map(|s| s.info.clone())
             .collect()
     }
+
+    /// #2687: liveness probe — `true` when a LIVE session is registered.
+    /// A dead-but-uncollected entry (the watchdog flagged it, stop() has
+    /// not drained it yet) does NOT count, so the driver manager's
+    /// `is_alive` never reports a corpse as alive.
+    pub async fn is_live(&self, session_id: &str) -> bool {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .is_some_and(|s| !s.dead.load(Ordering::SeqCst))
+    }
+
+    /// #2687 (tests): mark the session's child dead without reaping it —
+    /// the `is_alive` probe reads this flag.
+    #[cfg(test)]
+    pub async fn mark_dead(&self, session_id: &str) {
+        let guard = self.sessions.lock().await;
+        if let Some(session) = guard.get(session_id) {
+            session.dead.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1477,6 +1545,48 @@ mod tests {
         assert_eq!(info.extension_id, "querya.ext-echo");
         assert_eq!(consent.state(), ConsentState::Fresh);
         host.stop("consent-2").await.expect("stop");
+        let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2687: two CONCURRENT starts of the same session id — the pre-fix
+    /// race let both pass the dead-check and double-spawn (the loser's
+    /// collect then killed the winner's live child). The start lock makes
+    /// the second one a clean AlreadyRunning; the first session survives.
+    #[tokio::test]
+    async fn concurrent_starts_of_one_id_reserve_one_session() {
+        let (_dir, exe) = fixture_dir("querya-race-start", false);
+        let host = ExtensionHost::new();
+        let h1 = host.clone();
+        let h2 = host.clone();
+        let exe1 = exe.clone();
+        let exe2 = exe.clone();
+        let (r1, r2) = tokio::join!(
+            h1.start(
+                "race-1".to_string(),
+                exe1,
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            ),
+            h2.start(
+                "race-1".to_string(),
+                exe2,
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            ),
+        );
+        let first = r1.expect("first start");
+        let second = r2.expect_err("second start must collide");
+        assert_eq!(
+            second,
+            ExtHostError::AlreadyRunning {
+                session_id: "race-1".into()
+            },
+            "the loser re-checks under the lock: {second:?}"
+        );
+        // The winner's child is alive and answers a ping.
+        assert_eq!(host.ping("race-1").await.expect("ping"), json!("pong"));
+        assert_eq!(first.extension_id, "querya.ext-echo");
+        host.stop("race-1").await.expect("stop");
         let _ = std::fs::remove_dir_all(_dir);
     }
 }

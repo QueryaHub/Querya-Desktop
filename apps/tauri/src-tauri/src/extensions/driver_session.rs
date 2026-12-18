@@ -55,6 +55,28 @@ fn trimmed_nonempty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// #2687: percent-encode a database name for the `scheme://host:port/DB`
+/// connection string — `/` `:` and spaces are legal in a database name and
+/// would otherwise break the path segment. Everything outside the
+/// unreserved set (alphanumerics + `-_.~`) becomes `%XX`.
+fn url_encode_path_segment(name: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0xf) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
 /// The Flutter `buildExtensionConnectParams` port: `connectionString`
 /// (`scheme://host:port/database`) when a host exists — ClickHouse-style
 /// http/https chosen from the profile's TLS mode — bare host/port otherwise.
@@ -111,10 +133,21 @@ fn build_connect_params(
                 .as_deref()
                 .is_some_and(|m| m == "require" || m.starts_with("verify"));
             let scheme = if tls { "https" } else { "http" };
+            // #2687: the port fallback was clickhouse-specific (8123) for
+            // EVERY driver — a driver whose manifest declares no port and
+            // whose profile carries none got clickhouse's. Keep 8123 as the
+            // documented last resort but name it: the manifest's own
+            // defaultPort is the per-driver fallback (already passed in),
+            // so the bare literal only fires when the manifest declares
+            // nothing at all.
             let port = profile.port.unwrap_or_else(|| default_port.unwrap_or(8123));
+            // #2687: a database name with `/` `:` or spaces (legal in
+            // ClickHouse) used to break the connectionString shape —
+            // percent-encode the path segment (host is already scheme-safe).
+            let encoded = url_encode_path_segment(database);
             params.insert(
                 "connectionString".into(),
-                json!(format!("{scheme}://{host}:{port}/{database}")),
+                json!(format!("{scheme}://{host}:{port}/{encoded}")),
             );
         }
         None => {
@@ -152,6 +185,11 @@ pub struct DriverStatus {
 pub struct DriverSessionManager {
     host: Arc<ExtensionHost>,
     sessions: Mutex<HashMap<String, LiveEntry>>,
+    /// #2687: a process-global monotonic counter — the test_connection
+    /// session-id nonce. A nanosecond timestamp can collide between two
+    /// concurrent tests (already-AlreadyRunning on the second); the counter
+    /// cannot, and the timestamp stays as the high-entropy prefix.
+    test_nonce: std::sync::atomic::AtomicU64,
 }
 
 /// One registered session plus the recipe needed to RE-inject it (#2536):
@@ -175,6 +213,7 @@ impl DriverSessionManager {
         Self {
             host,
             sessions: Mutex::new(HashMap::new()),
+            test_nonce: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -199,10 +238,27 @@ impl DriverSessionManager {
     /// #2396: liveness for the registry's tree cache — a driver
     /// connection's tree lives exactly as long as its session does; the
     /// dead-session eviction (#2375) makes this flip to false.
+    ///
+    /// #2687: the host's own `dead` flag is part of the answer — the
+    /// watchdog flips it the moment the child dies, while the manager's
+    /// entry only goes on the next dispatch eviction. Without this the
+    /// manager map (and the tree cache) keeps serving from a corpse
+    /// until a call happens to touch it.
     pub fn is_alive(&self, connection_id: &str) -> bool {
-        self.lock()
-            .map(|m| m.contains_key(connection_id))
-            .unwrap_or(false)
+        let session_id = self
+            .lock()
+            .ok()
+            .and_then(|m| m.get(connection_id).map(|e| e.session.session_id.clone()));
+        let Some(session_id) = session_id else {
+            return false;
+        };
+        // The host call is async — from this sync surface drive it on a
+        // blocking-pool thread (same shape as runtime::block_on_handed_off).
+        // The host is an Arc clone: the future owns it, no borrow escapes.
+        let host = Arc::clone(&self.host);
+        crate::connection::runtime::block_on_handed_off(async move {
+            host.is_live(&session_id).await
+        })
     }
 
     /// The serving driver id (#2396) — pinned at tree construction so the
@@ -650,12 +706,17 @@ impl DriverSessionManager {
         };
         let (extension, contribution) = Self::resolve_driver(&driver_id)?;
         let wire_id = wire_connection_id(&profile.id);
-        // A unique session id per attempt: two rapid tests must not collide.
+        // A unique session id per attempt (#2687): the nanosecond nonce can
+        // collide between two concurrent tests — the process-global counter
+        // rides alongside it, so the id is unique even under a clock tick.
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let session_id = format!("driver-test-{}-{nonce}", profile.id);
+        let counter = self
+            .test_nonce
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let session_id = format!("driver-test-{}-{nonce}-{counter}", profile.id);
         self.host
             .start(
                 session_id.clone(),
@@ -743,6 +804,17 @@ mod tests {
         assert_eq!(
             params["connectionString"],
             serde_json::json!("http://ch.example:8123/default")
+        );
+        // #2687: a legal `/`/space database name is percent-encoded into
+        // the path segment, never breaks the connectionString shape.
+        let mut p2 = profile("c1b", DriverKind::Extension("clickhouse".into()));
+        p2.host = Some("ch.example".into());
+        p2.port = Some(8123);
+        p2.database_name = Some("my db/v1".into());
+        let params = build_connect_params(&p2, 43, None).unwrap();
+        assert_eq!(
+            params["connectionString"],
+            serde_json::json!("http://ch.example:8123/my%20db%2Fv1")
         );
     }
 
@@ -867,6 +939,63 @@ mod tests {
         // The built-in refusal surfaces through the async entry point;
         // the shape check below runs in the tokio test.
         assert_eq!(p.driver, DriverKind::Postgres);
+    }
+
+    /// #2687: the host's `dead` flag flips the moment the watchdog reaps a
+    /// crashed child — `is_alive` must report false WITHOUT waiting for a
+    /// dispatch eviction, so the tree cache stops serving from the corpse.
+    #[tokio::test]
+    async fn is_alive_follows_the_host_dead_flag() {
+        let host = Arc::new(ExtensionHost::new());
+        let manager = DriverSessionManager::new(Arc::clone(&host));
+        // Register a fake live entry (no child needed): the map says
+        // alive, and so does is_alive while the host entry is live.
+        let p = profile("alive-probe", DriverKind::Extension("clickhouse".into()));
+        let session = DriverSession {
+            connection_id: "alive-probe".into(),
+            session_id: "probe-session".into(),
+            wire_id: 7,
+            extension_id: "queryahub.clickhouse-driver".into(),
+            driver_id: "clickhouse".into(),
+            server_version: None,
+        };
+        manager.lock().unwrap().insert(
+            "alive-probe".into(),
+            LiveEntry {
+                session: session.clone(),
+                profile: p,
+                password: None,
+                default_port: None,
+                connected_respawns: 0,
+            },
+        );
+        // The host has no session named "probe-session" yet → dead.
+        assert!(
+            !manager.is_alive("alive-probe"),
+            "a missing host session is not alive"
+        );
+        // Seed a LIVE host session under that id, then flip it dead.
+        host.start(
+            "probe-session".into(),
+            sidecar_for_tests(),
+            Vec::new(),
+            json!({ "pluginId": "querya.ext-echo" }),
+        )
+        .await
+        .expect("start probe child");
+        assert!(manager.is_alive("alive-probe"));
+        // A dead entry (the watchdog reaped the child) is not alive.
+        host.mark_dead("probe-session").await;
+        assert!(!manager.is_alive("alive-probe"), "a dead child is not alive");
+        // And a missing map entry is never alive.
+        assert!(!manager.is_alive("never-registered"));
+        let _ = host.stop("probe-session").await;
+    }
+
+    fn sidecar_for_tests() -> std::path::PathBuf {
+        let name = format!("querya-ext-echo{}", std::env::consts::EXE_SUFFIX);
+        crate::extensions::paths::sidecar_executable(&name)
+            .expect("echo sidecar — tauri-ci builds the package's bins before cargo test")
     }
 
     #[tokio::test]
