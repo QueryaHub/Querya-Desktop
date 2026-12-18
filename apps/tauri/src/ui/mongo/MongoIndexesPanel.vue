@@ -295,8 +295,8 @@ function sizeText(bytes: number | null): string {
 }
 
 .badge.ttl {
-  border-color: var(--q-warning, #b45309);
-  color: var(--q-warning, #b45309);
+  border-color: var(--q-warning);
+  color: var(--q-warning);
 }
 
 .cards {
