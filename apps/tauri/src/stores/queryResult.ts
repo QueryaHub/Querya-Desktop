@@ -432,7 +432,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
    * them; each goes to the driver on its own, like Flutter's per-statement
    * `delegate.executeQuery`), and the run stops at the first error with the
    * Flutter-parity surface «Statement k of n failed (line L): msg». The grid
-   * shows the first statement that returned columns — else the last
+   * shows the last statement that returned columns — else the last
    * statement — and the status bar carries the script summary.
    *
    * #2078: resolves with the FAILED statement's document offset (or null on
@@ -492,8 +492,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     const startedAt = Date.now();
     let affectedTotal = 0;
     let affectedKnown = false;
-    // Flutter's `shown` rule: the first result with columns wins; until one
-    // lands, the last column-less result stands in.
+    // Flutter's `shown` rule: the LAST result with columns wins (each
+    // column-bearing result replaces the shown one); until one lands, the
+    // last column-less result stands in.
     let shown: {
       columns: string[];
       rows: unknown[][];
