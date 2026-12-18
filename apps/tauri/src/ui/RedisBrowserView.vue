@@ -465,6 +465,10 @@ watch(selectedConnectionId, () => {
   view.value = null;
   stringEdit.value = "";
   metas.value = [];
+  // #2686 m4 review — the pane never re-scans on a connection switch, so
+  // invalidate the in-flight run here or its stale write lands on the
+  // cleared list.
+  scanSeq++;
 });
 
 /* The selected key's db re-targets the pane: the value reloads off the
@@ -473,6 +477,7 @@ watch(activeDb, () => {
   view.value = null;
   stringEdit.value = "";
   metas.value = [];
+  scanSeq++; // the re-scan below bumps again; this drops a scan from the OLD db
   if (showCli.value) void scanCliKeys();
 });
 
