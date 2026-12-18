@@ -475,7 +475,7 @@ onBeforeUnmount(() => {
 }
 
 .tab.active {
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 28%, transparent);
+  background: color-mix(in srgb, var(--q-accent) 28%, transparent);
   font-weight: 600;
 }
 

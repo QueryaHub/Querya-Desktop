@@ -33,7 +33,6 @@ const THEME_VARS: readonly (readonly [string, (t: QueryaTheme) => Color])[] = [
   ["--q-muted", (t) => t.colors.muted],
   ["--q-muted-foreground", (t) => t.colors.mutedForeground],
   ["--q-accent", (t) => t.colors.accent],
-  ["--q-accent-foreground", (t) => t.colors.accentForeground],
   ["--q-destructive", (t) => t.colors.destructive],
   ["--q-destructive-foreground", (t) => t.colors.destructiveForeground],
   ["--q-border", (t) => t.colors.border],

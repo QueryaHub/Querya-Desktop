@@ -378,7 +378,7 @@ const resultSummary = computed(() =>
 
 .warn {
   font-size: 11px;
-  color: var(--q-danger, #c44);
+  color: var(--q-danger);
   margin-left: auto;
 }
 
@@ -425,6 +425,6 @@ const resultSummary = computed(() =>
 }
 
 .error {
-  color: var(--q-danger, #c44);
+  color: var(--q-danger);
 }
 </style>

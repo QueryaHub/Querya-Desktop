@@ -1280,26 +1280,6 @@ th {
   margin: auto;
 }
 
-/* Empty keys pane — Flutter redis_keys_view.dart:313-335: centered muted
- * text with a 16px gap to the 'Continue scanning' secondary button, all
- * wrapped in a 48px padding. */
-.empty-state {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 48px;
-  text-align: center;
-}
-
-.empty-text {
-  margin: 0;
-  font-size: 12px;
-  color: var(--q-muted-foreground);
-}
-
 .err {
   margin: 0;
   font-size: 12px;
@@ -1318,12 +1298,6 @@ th {
   padding: 8px 10px;
   border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-danger) 12%, transparent);
-}
-
-/* Keys-pane banner inset — aligns with the 8px keys-toolbar padding.
- * Declared after .err.banner so the shorthand margin wins there. */
-.err.pad {
-  margin: 0 8px 6px;
 }
 
 .err-msg {
