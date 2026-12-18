@@ -187,6 +187,11 @@ function onTabKey(e: KeyboardEvent, id: string) {
 
 .tab {
   appearance: none;
+  position: relative;
+  /* #2767: the absolutely-positioned .q-tab-pill paints over in-flow
+     content — lift the button (and its label) above the pill, mirroring
+     .q-tab-btn in tabs.css. */
+  z-index: 1;
   border: 1px solid transparent;
   border-bottom: 0;
   background: transparent;
