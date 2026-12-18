@@ -1065,8 +1065,6 @@ onMounted(async () => {
     await bootMain();
   } catch {
     status.setError("IPC unavailable");
-  } finally {
-    shell.markReady();
   }
 });
 

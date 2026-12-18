@@ -542,8 +542,18 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     });
   }
 
+  /* #2686 m1 — per-connection load generation. refresh() during an
+     in-flight load starts a SECOND loadRoots; the inflight compare-and-
+     delete protects the job entry, but both runs write `st.roots` — the
+     last-ARRIVING one used to win over the last-STARTED one. The current
+     generation owns every roots/loading/error write below. */
+  const loadGen = new Map<string, number>();
+
   async function loadRoots(connId: string) {
     const st = stateOf(connId);
+    const gen = (loadGen.get(connId) ?? 0) + 1;
+    loadGen.set(connId, gen);
+    const current = () => loadGen.get(connId) === gen;
     st.loading = true;
     st.error = null;
     try {
@@ -552,7 +562,11 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       // one and re-seed from the fresh roots (children re-index as they
       // load; the walk fallback covers the gap).
       nodeIndex.delete(connId);
-      st.roots = toUi(await fetchChildren(connId, null), indexFor(connId));
+      const raw = await fetchChildren(connId, null);
+      // #2686 m1 — the current generation owns the write: a stale run's
+      // roots must not land over the fresh generation's.
+      if (!current()) return;
+      st.roots = toUi(raw, indexFor(connId));
       // #2650: connect loads the ROOT level only — children load on the
       // node's expand; the relations index follows in idle time.
       st.loaded = true;
@@ -564,9 +578,14 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       relRevision.value += 1;
       scheduleSweep(connId);
     } catch (err) {
+      if (!current()) return; // stale generation: its error lane lost the race
       // #2587 family: a dead tunnel replaces the opaque driver error and
       // un-marks the row — the tree's error lane is a surfacing site.
-      st.error = await useConnectionsStore().surfaceDriverError(err, connId);
+      const msg = await useConnectionsStore().surfaceDriverError(err, connId);
+      // The await above can straddle a newer loadRoots — re-check before
+      // the error lane writes over the fresh generation (#2686 m1 review).
+      if (!current()) return;
+      st.error = msg;
       st.roots = [];
       st.loaded = false;
       // #2723 — a failed roots load owns no index either.
@@ -575,13 +594,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       // generation's relations must not outlive the trees they came from.
       if (relIndex.delete(connId)) relRevision.value += 1;
     } finally {
-      st.loading = false;
+      // a stale generation must not clear the loading flag of a live one
+      if (current()) st.loading = false;
     }
-  }
-
-  async function loadFor(id: string | null, force = false) {
-    if (!id) return;
-    await ensureLoaded(id, force);
   }
 
   async function toggleExpand(connId: string, nodeId: string) {
@@ -720,7 +735,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     peek,
     hasMultipleRootBranches,
     ensureLoaded,
-    loadFor,
     expandNode,
     toggleExpand,
     retryNode,

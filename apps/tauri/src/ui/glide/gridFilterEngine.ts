@@ -58,7 +58,11 @@ const BETWEEN_RE = /^BETWEEN\s+/i;
 const AND_KW_RE = /^AND\s+/i;
 const LIKE_RE = /^(NOT\s+)?(ILIKE|LIKE)\s+/i;
 const COMPARISON_RE = /^(>=|<=|!=|<>|==|=|>|<|:)/;
-const IDENTIFIER_RE = /^[a-zA-Z_]\w*/;
+/* #2686 m8 — a bare CJK (or any non-ASCII) column name must parse as an
+   identifier, not degrade to free text: \w is ASCII-only, so the class
+   also accepts every non-ASCII code point (BMP range keeps the UTF-16
+   index math of matchAt intact — surrogate halves each match once). */
+const IDENTIFIER_RE = /^[a-zA-Z_\u0080-\uFFFF][\w\u0080-\uFFFF]*/;
 
 /* #2723 — the sticky variants used to be recompiled per matchAt call (the
    tokenize loop calls it per input position). Compiled once per source
@@ -682,6 +686,9 @@ function toNumberOrNull(s: string): number | null {
 }
 
 function isNullCell(cellValue: string): boolean {
+  // #2686 m9 — "" counts as NULL by DESIGN: Dart parity
+  // (grid_filter_engine.dart:357 `cellValue.isEmpty`), the staging
+  // buffer's rowsToStrings never emits "" for a real NULL anyway.
   return cellValue === "NULL" || cellValue === "null" || cellValue === "";
 }
 

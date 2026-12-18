@@ -138,6 +138,15 @@ const firstShown = computed(() =>
 );
 const lastShown = computed(() => skip.value + documents.value.length);
 
+/* #2686 m9 — an empty page past the end rendered "100–100 of M" for zero
+   documents; an empty page now reads «0 of M» like the zero-result case. */
+const rangeLabel = computed(() => {
+  const of = total.value === null ? "?" : total.value;
+  return documents.value.length === 0
+    ? `0 of ${of}`
+    : `${firstShown.value}–${lastShown.value} of ${of}`;
+});
+
 const dialogTitle = computed(() =>
   dialog.value.editing === null ? "Add document" : "Edit document",
 );
@@ -606,10 +615,7 @@ async function confirmDelete() {
         class="pager"
         data-testid="mongo-pager"
       >
-        <span class="muted">
-          {{ firstShown }}–{{ lastShown }} of
-          {{ total === null ? "?" : total }}
-        </span>
+        <span class="muted">{{ rangeLabel }}</span>
         <span class="spacer" />
         <QueryaButton
           size="sm"

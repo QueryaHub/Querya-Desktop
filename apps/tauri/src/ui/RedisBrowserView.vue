@@ -98,20 +98,33 @@ function rescan() {
 /** CLI completion keys — one scan when the console opens (the key list
    itself lives in the sidebar tree now). */
 const metas = ref<RedisKeyMeta[]>([]);
+/* #2686 m4 — a db/connection switch mid-scan cleared metas, then the
+   stale run's page wrote them back. Only the latest scan may write. */
+let scanSeq = 0;
 async function scanCliKeys() {
   const id = selectedConnectionId.value;
   if (!id) return;
+  const seq = ++scanSeq;
+  const found: RedisKeyMeta[] = [];
   try {
-    const page = await redisScanPage(id, {
-      db: activeDb.value,
-      cursor: 0,
-      pattern: "*",
-      count: 200,
-    });
-    metas.value = page.metas;
+    let cursor = 0;
+    // Bounded cursor loop: completion only ever needs a generous prefix
+    // of the keyspace — 2k keys, not a full walk of a 50k-key db.
+    while (found.length < 2000) {
+      const page = await redisScanPage(id, {
+        db: activeDb.value,
+        cursor,
+        pattern: "*",
+        count: 200,
+      });
+      found.push(...page.metas);
+      cursor = page.nextCursor;
+      if (cursor === 0) break;
+    }
   } catch {
-    metas.value = [];
+    found.length = 0;
   }
+  if (seq === scanSeq) metas.value = found;
 }
 
 const keyError = ref<string | null>(null);
@@ -452,6 +465,10 @@ watch(selectedConnectionId, () => {
   view.value = null;
   stringEdit.value = "";
   metas.value = [];
+  // #2686 m4 review — the pane never re-scans on a connection switch, so
+  // invalidate the in-flight run here or its stale write lands on the
+  // cleared list.
+  scanSeq++;
 });
 
 /* The selected key's db re-targets the pane: the value reloads off the
@@ -460,6 +477,7 @@ watch(activeDb, () => {
   view.value = null;
   stringEdit.value = "";
   metas.value = [];
+  scanSeq++; // the re-scan below bumps again; this drops a scan from the OLD db
   if (showCli.value) void scanCliKeys();
 });
 
