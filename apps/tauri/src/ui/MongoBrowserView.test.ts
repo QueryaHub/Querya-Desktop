@@ -339,6 +339,26 @@ describe("pagination (#2090)", () => {
       "Limit must be a whole number between 1 and 1000.",
     );
   });
+
+  /* #2686 m9 — a page past the end is empty; the old range read
+     «skip–skip of M» for zero documents. */
+  it("an empty page past the end reads «0 of M»", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("1");
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([{ a: 1 }]));
+    vi.mocked(mongoCountDocuments).mockResolvedValue(2);
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([]));
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-pager']").text()).toContain(
+      "0 of 2",
+    );
+  });
 });
 
 describe("document CRUD (#2090)", () => {

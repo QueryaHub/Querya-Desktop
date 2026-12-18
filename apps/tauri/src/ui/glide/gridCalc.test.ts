@@ -84,6 +84,8 @@ describe("formatNum (Dart GridSelectionCalcEngine.formatNum parity)", () => {
     expect(formatNum(3.14)).toBe("3.14");
     expect(formatNum(0.30000000000000004)).toBe("0.3");
     expect(formatNum(-2.5)).toBe("-2.5");
+    // #2686 m9 — "-0" is deliberate Dart parity (probe-confirmed), not a bug.
+    expect(formatNum(-0.00001)).toBe("-0");
   });
 });
 

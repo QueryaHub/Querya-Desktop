@@ -686,6 +686,9 @@ function toNumberOrNull(s: string): number | null {
 }
 
 function isNullCell(cellValue: string): boolean {
+  // #2686 m9 — "" counts as NULL by DESIGN: Dart parity
+  // (grid_filter_engine.dart:357 `cellValue.isEmpty`), the staging
+  // buffer's rowsToStrings never emits "" for a real NULL anyway.
   return cellValue === "NULL" || cellValue === "null" || cellValue === "";
 }
 
