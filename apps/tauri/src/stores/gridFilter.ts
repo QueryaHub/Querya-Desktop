@@ -6,7 +6,7 @@
  * `querya.grid.toggleFilter` command toggles the bar.
  */
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import { storeToRefs } from "pinia";
 import {
   cellToText,
@@ -97,6 +97,12 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
    * result is dropped when its seq is stale; a new input supersedes it. */
   let seq = 0;
   let debounce: ReturnType<typeof setTimeout> | null = null;
+
+  // #2686 m7 — the pending keystroke's timer leaves with the store scope.
+  onScopeDispose(() => {
+    if (debounce) clearTimeout(debounce);
+    debounce = null;
+  });
 
   function applyIndices(indices: number[], rowsNow: string[][]) {
     const isFilteredResult = indices.length !== rowsNow.length;
