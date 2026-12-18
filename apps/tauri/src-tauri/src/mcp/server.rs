@@ -1835,10 +1835,10 @@ mod tests {
         }
 
         // The fixture: two tables named `widget` under two schemas plus a
-        // materialized view — and a VIEW named `widget` inside mcp_walk_a,
-        // the same-name collision #2745 #2 pins: describe_table resolves
-        // the TABLE there, never the view. Dropped again below
-        // (best-effort).
+        // materialized view. The same-name table-vs-view collision #2745
+        // #2 cannot live here — pg keeps tables and views in ONE
+        // namespace — so the mysql walk test pins it. Dropped again
+        // below (best-effort).
         for statement in [
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
@@ -1846,7 +1846,6 @@ mod tests {
             "CREATE SCHEMA mcp_walk_b",
             "CREATE TABLE mcp_walk_a.widget (id INTEGER PRIMARY KEY, label TEXT)",
             "CREATE TABLE mcp_walk_b.widget (id TEXT PRIMARY KEY)",
-            "CREATE VIEW mcp_walk_a.widget AS SELECT id AS view_only_col FROM mcp_walk_a.widget",
             "CREATE MATERIALIZED VIEW mcp_walk_a.widget_counts AS SELECT count(*) AS total FROM mcp_walk_a.widget",
         ] {
             registry
@@ -1873,8 +1872,8 @@ mod tests {
         })));
         let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
         let tables = parsed["tables"].as_array().expect("tables array");
-        // Plain tables only — the same-named VIEW is a third `widget` row
-        // (it carries "kind": "view"); the walk lists all three.
+        // Plain tables only — the walk also collects views and
+        // materialized views (they carry "kind"), so filter those out.
         let widgets: Vec<_> = tables
             .iter()
             .filter(|t| t["name"] == "widget" && t.get("kind").is_none())
@@ -1901,11 +1900,9 @@ mod tests {
             );
         }
 
-        // describe_table resolves a same-named table by its schema — and
-        // the #2745 #2 collision: mcp_walk_a carries BOTH a table and a
-        // view named `widget`; the targeted path's Tables-first folder
-        // order must win, so the table's `label` shows and the view's
-        // `view_only_col` does not.
+        // describe_table resolves a same-named table by its schema — the
+        // table-vs-view collision itself (#2745 #2) cannot exist here
+        // (pg's ONE namespace), the mysql walk test pins it.
         let described = text_of(server.describe_table(Parameters(TableArgs {
             connection_id: id.as_str().to_owned(),
             table: "widget".into(),
@@ -1914,10 +1911,6 @@ mod tests {
         assert!(
             described.contains("label"),
             "mcp_walk_a.widget columns: {described}"
-        );
-        assert!(
-            !described.contains("view_only_col"),
-            "the table must beat the same-named view: {described}"
         );
         let other = text_of(server.describe_table(Parameters(TableArgs {
             connection_id: id.as_str().to_owned(),
@@ -1981,11 +1974,16 @@ mod tests {
         // The fixture lands in the connection's own database — the DDL
         // runs on the session's pool, whose default schema that is. The
         // foreign database (#2745 #4) proves the listing stays scoped
-        // while describe/sample resolve across it.
+        // while describe/sample resolve across it. The view named
+        // `mcp_walk_widget` is #2745 #2's collision: mysql keeps a table
+        // and a same-named view side by side (pg's ONE namespace
+        // forbids it), so the describe below must resolve the TABLE.
         for statement in [
             "DROP DATABASE IF EXISTS mcp_mysql_foreign",
+            "DROP VIEW IF EXISTS mcp_walk_widget",
             "DROP TABLE IF EXISTS mcp_walk_widget",
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
+            "CREATE VIEW mcp_walk_widget AS SELECT id AS view_only_col FROM mcp_walk_widget",
             "CREATE DATABASE mcp_mysql_foreign",
             "CREATE TABLE mcp_mysql_foreign.widget (id INT PRIMARY KEY, marker_col VARCHAR(32))",
         ] {
@@ -2042,6 +2040,12 @@ mod tests {
             described.contains("label"),
             "mcp_walk_widget columns: {described}"
         );
+        // #2745 #2: the TABLE must beat the same-named view — the
+        // table's `label` shows and the view's `view_only_col` does not.
+        assert!(
+            !described.contains("view_only_col"),
+            "the table must beat the same-named view: {described}"
+        );
 
         // #2745 #4: the cross-database resolve — the walk above never
         // listed the foreign database, but describe_table/sample_rows
@@ -2079,6 +2083,17 @@ mod tests {
         let _ = registry.execute_query(
             &id,
             "DROP DATABASE IF EXISTS mcp_mysql_foreign",
+            None,
+            None,
+            true,
+            false,
+            None,
+            None,
+            |_| Ok(()),
+        );
+        let _ = registry.execute_query(
+            &id,
+            "DROP VIEW IF EXISTS mcp_walk_widget",
             None,
             None,
             true,

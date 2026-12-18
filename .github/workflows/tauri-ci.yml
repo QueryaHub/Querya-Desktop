@@ -296,6 +296,12 @@ jobs:
           for _ in $(seq 1 60); do
             if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
               echo "MySQL is up"
+              # The entrypoint grants querya ALL only on querya.* — the
+              # MCP cross-database test (#2745 #4) creates and drops its
+              # foreign database AS querya (1044 otherwise, IF EXISTS or
+              # not). Scope the grant to that one database.
+              docker exec mysql-live mysql -uroot -proot \
+                -e "GRANT ALL PRIVILEGES ON mcp_mysql_foreign.* TO 'querya'@'%'"
               exit 0
             fi
             sleep 2
