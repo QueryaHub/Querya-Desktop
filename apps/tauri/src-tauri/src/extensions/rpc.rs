@@ -349,8 +349,10 @@ async fn read_lines<R>(
 }
 
 /// Decode one complete NDJSON line and resolve its pending request.
-/// `true` = end the stream (client closed mid-line, or a non-UTF-8 line —
-/// the old `lines()` behavior); `false` = keep reading.
+/// `true` = end the stream (the client closed mid-line); `false` = keep
+/// reading. #2687: a non-UTF-8 line is SKIPPED (the old `lines()` behavior
+/// ended the stream there — one bad line killed every later call); the
+/// stream now terminates on EOF like any other read end.
 async fn dispatch_line(
     line: Vec<u8>,
     pending: &Arc<Mutex<PendingMap>>,
@@ -359,11 +361,11 @@ async fn dispatch_line(
     if closed.load(Ordering::SeqCst) {
         return true;
     }
-    // #2687: a non-UTF-8 line used to END the stream (one bad line killed
-    // every later call); the reader now skips it and terminates on EOF like
-    // any other read end. The child's stdout is otherwise well-behaved
-    // bytes, so the skip only costs the bad line itself.
     let Ok(text) = String::from_utf8(line) else {
+        // #2687: skip, not terminal — the skipped line may carry an id the
+        // reader can no longer resolve; log it so a pending request that
+        // later times out stays diagnosable.
+        eprintln!("rpc: skipped a non-UTF-8 stdout line");
         return false;
     };
     let parsed = if text.len() > OFF_ISOLATE_DECODE_THRESHOLD_BYTES {
