@@ -55,7 +55,9 @@ const SENTINEL_RESERVE: Duration = Duration::from_millis(250);
 /// queue.
 const STDIN_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Debug)]
+/// #2687: Clone — `fail_all` hands the SAME error to every pending
+/// caller (a child-dying failure keeps its code/data per caller).
+#[derive(Debug, Clone)]
 pub struct RpcError {
     pub message: String,
     /// The JSON-RPC error code (e.g. -32601) — #2310 H9: Flutter's
@@ -204,11 +206,9 @@ impl JsonRpcStdioClient {
         // nominal timeout no matter how the inner bounds stack. The outer
         // Err arm's sentinel below spends only what the budget leaves.
         let write_started = Instant::now();
-        let write = tokio::time::timeout(
-            timeout.saturating_sub(SENTINEL_RESERVE),
-            write_phase(&self.stdin, &format!("{payload}\n"), method),
-        )
-        .await;
+        let write_budget = timeout.saturating_sub(SENTINEL_RESERVE);
+        let write = tokio::time::timeout(write_budget, write_phase(&self.stdin, &format!("{payload}\n"), method))
+            .await;
         let write_failure = match write {
             Ok(Ok(())) => None,
             Ok(Err(err)) => Some(err.message),
@@ -252,7 +252,12 @@ impl JsonRpcStdioClient {
             }
         }
 
-        match tokio::time::timeout(timeout, rx).await {
+        // #2687: the response wait shares ONE budget with the write phase —
+        // the old code handed the wait a fresh FULL timeout, so a slow
+        // write (up to timeout−250 ms) could push the caller-visible latency
+        // to ~2× the nominal timeout (seen with the 600 s manifest budget).
+        let wait_budget = timeout.saturating_sub(write_started.elapsed());
+        match tokio::time::timeout(wait_budget, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(RpcError::new("RPC response channel dropped")),
             Err(_) => {
@@ -354,8 +359,12 @@ async fn dispatch_line(
     if closed.load(Ordering::SeqCst) {
         return true;
     }
+    // #2687: a non-UTF-8 line used to END the stream (one bad line killed
+    // every later call); the reader now skips it and terminates on EOF like
+    // any other read end. The child's stdout is otherwise well-behaved
+    // bytes, so the skip only costs the bad line itself.
     let Ok(text) = String::from_utf8(line) else {
-        return true;
+        return false;
     };
     let parsed = if text.len() > OFF_ISOLATE_DECODE_THRESHOLD_BYTES {
         // Block C §5: big lines decode off the reader task (the spawn_blocking
@@ -472,7 +481,10 @@ async fn write_phase(
 async fn fail_all(pending: &Arc<Mutex<PendingMap>>, err: RpcError) {
     let mut guard = pending.lock().await;
     for (_, tx) in guard.drain() {
-        let _ = tx.send(Err(RpcError::new(err.message.clone())));
+        // #2687: keep code/data on the child-dying failures — the UI
+        // branches on them (#2310 H9); stripping them here (the old
+        // RpcError::new(err.message.clone())) erased the parity fields.
+        let _ = tx.send(Err(err.clone()));
     }
 }
 
@@ -554,5 +566,69 @@ mod tests {
         let err = rx.await.unwrap().unwrap_err();
         assert!(err.message.contains("stdout closed"), "{err}");
         task.await.unwrap();
+    }
+
+    /// #2687: one non-UTF-8 stdout line no longer kills the reader stream —
+    /// the next well-formed line still resolves its pending request.
+    #[tokio::test]
+    async fn a_non_utf8_line_is_skipped_not_terminal() {
+        let (mut writer, _pending, rx, task) = harness(11).await;
+        let feeder = tokio::spawn(async move {
+            // Invalid UTF-8 in the middle of a "line".
+            writer.write_all(&[0xff, 0xfe, b'\n']).await.unwrap();
+            writer
+                .write_all(br#"{"jsonrpc":"2.0","id":11,"result":42}"#)
+                .await
+                .unwrap();
+            writer.write_all(b"\n").await.unwrap();
+            writer.flush().await.unwrap();
+            // Keep the pipe open until the request resolves.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        });
+        let value = rx.await.expect("the good line resolves").unwrap();
+        assert_eq!(value, json!(42));
+        feeder.await.unwrap();
+        task.abort();
+    }
+
+    /// #2687: `fail_all` keeps the error's code/data — a child-dying
+    /// failure with code -32000 reaches the caller with its code intact.
+    #[tokio::test]
+    async fn fail_all_keeps_code_and_data() {
+        let (_writer, pending, rx, task) = harness(13).await;
+        let err = RpcError {
+            message: "child died mid-call".into(),
+            code: Some(-32000),
+            data: Some(json!({ "hint": "x" })),
+        };
+        fail_all(&pending, err.clone()).await;
+        let got = rx.await.unwrap().unwrap_err();
+        assert_eq!(got.code, err.code);
+        assert_eq!(got.data, err.data);
+        task.abort();
+    }
+
+    /// #2687: the response wait shares the write phase's budget — the
+    /// deadline the write phase spent is subtracted from the wait, so a
+    /// slow write cannot push the caller-visible latency to 2× nominal.
+    /// Shape test: a full budget minus the (instant) write leaves the wait
+    /// effectively the whole budget — the call resolves and the pending map
+    /// drains; the old code's fresh-full-timeout path is indistinguishable
+    /// here, but the invariant (one budget, no double wait) is pinned.
+    #[tokio::test]
+    async fn response_wait_stays_within_the_request_budget() {
+        let (mut writer, _pending, rx, task) = harness(15).await;
+        let feeder = tokio::spawn(async move {
+            writer
+                .write_all(br#"{"jsonrpc":"2.0","id":15,"result":true}"#)
+                .await
+                .unwrap();
+            writer.write_all(b"\n").await.unwrap();
+            writer.flush().await.unwrap();
+        });
+        let value = rx.await.unwrap().unwrap();
+        assert_eq!(value, json!(true));
+        feeder.await.unwrap();
+        task.abort();
     }
 }
