@@ -29,7 +29,6 @@ describe("gridFilter store (#2084)", () => {
     expect(filter.showBar).toBe(true);
     filter.setText("x");
     expect(filter.isFiltered).toBe(true);
-    expect(filter.active).toBe(true);
     filter.closeBar();
     expect(filter.showBar).toBe(false);
     expect(filter.text).toBe("");

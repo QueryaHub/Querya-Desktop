@@ -595,11 +595,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     }
   }
 
-  async function loadFor(id: string | null, force = false) {
-    if (!id) return;
-    await ensureLoaded(id, force);
-  }
-
   async function toggleExpand(connId: string, nodeId: string) {
     const node = nodeById(connId, nodeId);
     if (!node || !node.expandable) return;
@@ -736,7 +731,6 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     peek,
     hasMultipleRootBranches,
     ensureLoaded,
-    loadFor,
     expandNode,
     toggleExpand,
     retryNode,
