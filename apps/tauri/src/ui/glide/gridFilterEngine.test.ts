@@ -65,6 +65,13 @@ describe("gridFilterEngine — predicate grammar (#2084)", () => {
     expect(filterRowIndices("名前 = email", cols, rows)).toEqual([1]);
   });
 
+  /* #2686 m8 review — the widened identifier class must still stop at the
+     comparison operator in the spaceless form (no free-text swallow). */
+  it("a spaceless identifier stops at the operator", () => {
+    expect(match("id=1")).toEqual([0]);
+    expect(match("status=ACTIVE")).toEqual([0, 2, 4]);
+  });
+
   it("IN / NOT IN lists (quoted and bare)", () => {
     expect(match("status IN ('ACTIVE', 'PENDING')")).toEqual([0, 2, 3, 4]);
     expect(match("status IN (ACTIVE)")).toEqual([0, 2, 4]);
