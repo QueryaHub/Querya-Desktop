@@ -1835,10 +1835,12 @@ mod tests {
         }
 
         // The fixture: two tables named `widget` under two schemas plus a
-        // materialized view. The same-name table-vs-view collision #2745
-        // #2 cannot live here — pg keeps tables and views in ONE
-        // namespace — so the mysql walk test pins it. Dropped again
-        // below (best-effort).
+        // materialized view. The same-schema table-vs-view collision
+        // #2745 #2 cannot live here — pg keeps tables and views in ONE
+        // namespace — so the two-schemas fixture below pins the
+        // qualifier resolution, and the mysql walk test pins the
+        // cross-database same-name shape. Dropped again below
+        // (best-effort).
         for statement in [
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
@@ -1974,18 +1976,19 @@ mod tests {
         // The fixture lands in the connection's own database — the DDL
         // runs on the session's pool, whose default schema that is. The
         // foreign database (#2745 #4) proves the listing stays scoped
-        // while describe/sample resolve across it. The view named
-        // `mcp_walk_widget` is #2745 #2's collision: mysql keeps a table
-        // and a same-named view side by side (pg's ONE namespace
-        // forbids it), so the describe below must resolve the TABLE.
+        // while describe/sample resolve across it. A same-schema
+        // table-vs-view name collision is unreachable live — pg AND mysql
+        // each keep tables and views in one namespace — so #2745 #2's
+        // same-name shape lives CROSS-DATABASE here: the own database
+        // holds the table, the foreign one a same-named view, and the
+        // schema qualifier picks between them.
         for statement in [
             "DROP DATABASE IF EXISTS mcp_mysql_foreign",
-            "DROP VIEW IF EXISTS mcp_walk_widget",
             "DROP TABLE IF EXISTS mcp_walk_widget",
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
-            "CREATE VIEW mcp_walk_widget AS SELECT id AS view_only_col FROM mcp_walk_widget",
             "CREATE DATABASE mcp_mysql_foreign",
             "CREATE TABLE mcp_mysql_foreign.widget (id INT PRIMARY KEY, marker_col VARCHAR(32))",
+            "CREATE VIEW mcp_mysql_foreign.mcp_walk_widget AS SELECT id AS view_only_col FROM mcp_mysql_foreign.widget",
         ] {
             registry
                 .execute_query(&id, statement, None, None, true, false, None, None, |_| {
@@ -2040,11 +2043,12 @@ mod tests {
             described.contains("label"),
             "mcp_walk_widget columns: {described}"
         );
-        // #2745 #2: the TABLE must beat the same-named view — the
-        // table's `label` shows and the view's `view_only_col` does not.
+        // #2745 #2: the own database's TABLE must answer the qualified
+        // lookup — the foreign same-named VIEW's `view_only_col` does not
+        // leak into it.
         assert!(
             !described.contains("view_only_col"),
-            "the table must beat the same-named view: {described}"
+            "the foreign same-named view must not leak in: {described}"
         );
 
         // #2745 #4: the cross-database resolve — the walk above never
@@ -2070,6 +2074,17 @@ mod tests {
             foreign_described.contains("marker_col"),
             "the foreign database's table resolves: {foreign_described}"
         );
+        // #2745 #2: the foreign database's SAME-NAMED view resolves too —
+        // the schema qualifier is what picks between the two.
+        let foreign_view = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "mcp_walk_widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+        })));
+        assert!(
+            foreign_view.contains("view_only_col"),
+            "the foreign same-named view resolves: {foreign_view}"
+        );
         // An empty table — the sample itself is the assertion: the
         // qualification `mcp_mysql_foreign`.`widget` must run, not fail
         // with "table not found" or an unqualified lookup.
@@ -2091,17 +2106,7 @@ mod tests {
             None,
             |_| Ok(()),
         );
-        let _ = registry.execute_query(
-            &id,
-            "DROP VIEW IF EXISTS mcp_walk_widget",
-            None,
-            None,
-            true,
-            false,
-            None,
-            None,
-            |_| Ok(()),
-        );
+        // The foreign view drops with its database; the own table goes.
         let _ = registry.execute_query(
             &id,
             "DROP TABLE IF EXISTS mcp_walk_widget",
