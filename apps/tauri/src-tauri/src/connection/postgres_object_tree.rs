@@ -6,8 +6,8 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::object_tree::{
     column_id, database_id, db_tool_id, folder_id, named_object_id, parse_object_id,
-    relation_child_id, relation_id, schema_id, schemas_folder_id, DbToolKind, ObjectTreeProvider,
-    ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
+    pg_relation_kind, relation_child_id, relation_id, schema_id, schemas_folder_id, DbToolKind,
+    ObjectTreeProvider, ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
 };
 use super::postgres::PostgresSession;
 use super::runtime;
@@ -443,11 +443,7 @@ impl PostgresObjectTree {
                 .map(|r| {
                     let name: String = r.get(0);
                     let relkind: String = r.get(1);
-                    let kind = match relkind.as_str() {
-                        "v" => SqlObjectKind::View,
-                        "m" => SqlObjectKind::MaterializedView,
-                        _ => SqlObjectKind::Table,
-                    };
+                    let kind = pg_relation_kind(&relkind);
                     SqlObjectNode::new(
                         relation_id(DRIVER, Some(&db), kind, &schema_owned, &name),
                         name,

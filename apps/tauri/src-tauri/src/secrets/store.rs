@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Keyring service id — stable across Querya Tauri builds.
-pub const SERVICE: &str = "com.queryahub.querya-tauri";
+const SERVICE: &str = "com.queryahub.querya-tauri";
 
 fn password_account(profile_id: &str) -> String {
     format!("querya.tauri.v1.conn.{profile_id}.password")
@@ -130,12 +130,8 @@ impl SecretStore for MemorySecretStore {
 pub struct KeyringSecretStore;
 
 impl KeyringSecretStore {
-    pub fn new() -> Self {
-        Self
-    }
-
     pub fn shared() -> SharedSecretStore {
-        Arc::new(Self::new())
+        Arc::new(Self)
     }
 
     fn entry(profile_id: &str) -> Result<keyring::Entry, SecretError> {
@@ -144,12 +140,6 @@ impl KeyringSecretStore {
             return Err(SecretError::invalid("profile id is empty"));
         }
         keyring::Entry::new(SERVICE, &password_account(id)).map_err(Into::into)
-    }
-}
-
-impl Default for KeyringSecretStore {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -205,7 +195,7 @@ mod tests {
             eprintln!("skip keyring live test (QUERYA_SKIP_KEYRING)");
             return;
         }
-        let store = KeyringSecretStore::new();
+        let store = KeyringSecretStore;
         let id = format!(
             "test-{}",
             std::time::SystemTime::now()

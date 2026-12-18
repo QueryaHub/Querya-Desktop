@@ -236,7 +236,11 @@ function renderChart() {
 watch(
   () => [props.columns, props.revision] as const,
   (next, prev) => {
-    if (prev == null || prev[0] !== next[0]) recomputeDefaults();
+    // #2731 #12: a revision-only bump re-renders through watch #2 — the
+    // `series` computed recomputes behind the revision counter. Rendering
+    // here too rebuilt toEchartsOption up to 3× per streamed batch.
+    if (prev != null && prev[0] === next[0]) return;
+    recomputeDefaults();
     renderChart();
   },
 );
@@ -269,7 +273,9 @@ watch(themeTick, () => renderChart());
 
 onMounted(() => {
   recomputeDefaults();
-  bindHost(host.value);
+  // #2731 #13: no bindHost here — watch(host) already fires when the
+  // template ref is assigned, and the second call disposed + re-inited
+  // the chart and its ResizeObserver on every mount.
 });
 
 onBeforeUnmount(() => {
@@ -469,7 +475,7 @@ onBeforeUnmount(() => {
 }
 
 .tab.active {
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 28%, transparent);
+  background: color-mix(in srgb, var(--q-accent) 28%, transparent);
   font-weight: 600;
 }
 
