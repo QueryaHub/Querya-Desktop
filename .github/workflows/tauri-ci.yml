@@ -293,15 +293,27 @@ jobs:
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
             "${{ steps.images.outputs.mysql }}"
+          # Readiness must prove the REAL server: mysqladmin ping exits 0
+          # even on access denied, so the old probe passed while the
+          # image's bootstrap phase was still up and root's password had
+          # not landed (1045 on the GRANT below). The TCP probe only
+          # opens for the real server (the bootstrap one skips
+          # networking); SELECT 1 proves querya really authenticates.
           for _ in $(seq 1 60); do
-            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
+            if (exec 3<>/dev/tcp/127.0.0.1/3306) 2>/dev/null &&
+               docker exec mysql-live mysql -uquerya -pquerya -e "SELECT 1" >/dev/null 2>&1; then
               echo "MySQL is up"
-              # The entrypoint grants querya ALL only on querya.* — the
-              # MCP cross-database test (#2745 #4) creates and drops its
-              # foreign database AS querya (1044 otherwise, IF EXISTS or
-              # not). Scope the grant to that one database.
-              docker exec mysql-live mysql -uroot -proot \
-                -e "GRANT ALL PRIVILEGES ON mcp_mysql_foreign.* TO 'querya'@'%'"
+              break
+            fi
+            sleep 2
+          done
+          # The entrypoint grants querya ALL only on querya.* — the MCP
+          # cross-database test (#2745 #4) creates and drops its foreign
+          # database AS querya (1044 otherwise, IF EXISTS or not). Root
+          # auth can lag the bootstrap phase, hence the retry loop.
+          for _ in $(seq 1 30); do
+            if docker exec mysql-live mysql -uroot -proot \
+              -e "GRANT ALL PRIVILEGES ON mcp_mysql_foreign.* TO 'querya'@'%'"; then
               exit 0
             fi
             sleep 2
