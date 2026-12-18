@@ -44,6 +44,29 @@ pub enum SqlObjectKind {
     Key,
 }
 
+/// #2731 #14 — the ONE pg_class `relkind` → kind mapping. The relation
+/// tree and the row-count batch must not disagree on what a view is; a
+/// new relkind lands here and both follow.
+pub fn pg_relation_kind(relkind: &str) -> SqlObjectKind {
+    match relkind {
+        "v" => SqlObjectKind::View,
+        "m" => SqlObjectKind::MaterializedView,
+        _ => SqlObjectKind::Table,
+    }
+}
+
+/// #2731 #14 — the ONE MySQL `information_schema.TABLE_TYPE` → kind
+/// mapping. `None` = a type no relation node carries (the count batch
+/// degrades those to `Table`, the tree drops them).
+pub fn mysql_relation_kind(table_type: &str) -> Option<SqlObjectKind> {
+    match table_type {
+        "VIEW" | "SYSTEM VIEW" => Some(SqlObjectKind::View),
+        "BASE TABLE" => Some(SqlObjectKind::Table),
+        "MATERIALIZED VIEW" => Some(SqlObjectKind::MaterializedView),
+        _ => None,
+    }
+}
+
 /// Schema-level folder keys (Flutter `connections_panel_pg_tree` parity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
