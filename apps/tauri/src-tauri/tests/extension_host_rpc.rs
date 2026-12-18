@@ -6,6 +6,7 @@ use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome
 // tests below — ungated they are unused imports on windows (-D warnings).
 #[cfg(unix)]
 use querya_desktop_tauri_lib::{ConnectionProfile, DriverKind, DriverSessionManager};
+use querya_desktop_tauri_lib::extensions::driver_session::wire_connection_id;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -1141,6 +1142,7 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
     // Crashed and evicts the manager's entry (and stops the host — the
     // two layers stay in lockstep). If the watchdog's respawn wins the
     // race the query succeeds, so kill again until the eviction lands.
+    let wire = wire_connection_id("crashy");
     let mut evicted = false;
     for _ in 0..10 {
         if let Some(pid) = host.child_pid(&session.session_id).await {
@@ -1150,7 +1152,11 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
         // the pause a fast query round-trips the UNREAPED child (the kill
         // is pending, not delivered) and every iteration "succeeds".
         tokio::time::sleep(Duration::from_millis(120)).await;
-        if manager.query("crashy", "SELECT 1", None).await.is_err() {
+        if manager
+            .call("crashy", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
+            .await
+            .is_err()
+        {
             evicted = true;
             break;
         }
@@ -1170,7 +1176,7 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
     assert_eq!(again.connection_id, "crashy");
     assert!(
         manager
-            .query("crashy", "SELECT 1", None)
+            .call("crashy", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
             .await
             .is_ok(),
         "the reconnected session answers queries"
@@ -1226,7 +1232,13 @@ async fn respawned_driver_child_heals_instead_of_going_stale() {
     // The pre-fix shape: the call landed on the fresh child's plain
     // Rpc error, the session stayed stale, and ensure_connected kept
     // handing it back. The healed call answers instead.
-    let result = manager.query("staley", "SELECT 1", None).await;
+    let wire = wire_connection_id("staley");
+    let query = || async {
+        manager
+            .call("staley", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
+            .await
+    };
+    let result = query().await;
     assert!(result.is_ok(), "the healed session answers: {result:?}");
     assert!(
         manager.status("staley").connected,
@@ -1234,7 +1246,7 @@ async fn respawned_driver_child_heals_instead_of_going_stale() {
     );
     // The healed child keeps answering (the counter is recorded once —
     // no re-heal loop).
-    assert!(manager.query("staley", "SELECT 1", None).await.is_ok());
+    assert!(query().await.is_ok());
 
     std::env::remove_var("QUERYA_EXTENSIONS_DIR");
     let _ = std::fs::remove_dir_all(&root);
