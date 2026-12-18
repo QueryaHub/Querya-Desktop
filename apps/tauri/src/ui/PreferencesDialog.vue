@@ -1700,7 +1700,7 @@ onUnmounted(() => {
   font-weight: 600;
   line-height: 1;
   padding: 3px 5px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-muted-foreground) 50%, transparent);
   color: var(--q-foreground);
 }

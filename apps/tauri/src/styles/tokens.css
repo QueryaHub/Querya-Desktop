@@ -12,6 +12,9 @@
   --q-radius-control: 6px;
   --q-radius-sm: 4px;
   --q-radius-md: 8px;
+  /* #2746 m6 — the 10px step the #2726 normalization left raw (chips,
+     badges, small cards): now a token so the sizing system is total. */
+  --q-radius-base: 10px;
   --q-radius-lg: 12px;
   /* QueryaControlMetrics.surfaceRadius (querya_control_tokens.dart:25) —
      dialog cards (#2071). */
