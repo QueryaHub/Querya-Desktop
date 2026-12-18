@@ -505,20 +505,6 @@ impl DriverSessionManager {
             .ok_or_else(|| format!("no live driver session for connection {connection_id:?}"))
     }
 
-    /// `db.query` — the Flutter `query()` param shape (sql, optional limit).
-    pub async fn query(
-        &self,
-        connection_id: &str,
-        sql: &str,
-        limit: Option<usize>,
-    ) -> Result<Value, String> {
-        let mut params = json!({ "connectionId": self.wire(connection_id)?, "sql": sql });
-        if let Some(limit) = limit {
-            params["limit"] = json!(limit);
-        }
-        self.dispatch(connection_id, "db.query", params).await
-    }
-
     /// `db.getSchemaTree` — the tree surface's root call.
     pub async fn get_schema_tree(&self, connection_id: &str) -> Result<Value, String> {
         self.dispatch(
@@ -602,39 +588,6 @@ impl DriverSessionManager {
             .await
     }
 
-    /// `db.mutate` — the staging apply path (Flutter `mutate()` parity:
-    /// `mutations` is the row-mutation list).
-    pub async fn mutate(
-        &self,
-        connection_id: &str,
-        database: &str,
-        schema: Option<&str>,
-        table_name: &str,
-        mutations: &Value,
-    ) -> Result<Value, String> {
-        let mut params = json!({
-            "connectionId": self.wire(connection_id)?,
-            "database": database,
-            "tableName": table_name,
-            "mutations": mutations,
-        });
-        if let Some(schema) = trimmed_nonempty(schema) {
-            params["schema"] = json!(schema);
-        }
-        self.dispatch(connection_id, "db.mutate", params).await
-    }
-
-    /// `db.cancelQuery` — RECOMMENDED: Flutter treats `success || cancelled`
-    /// as the answer; the TS store folds it.
-    pub async fn cancel_query(&self, connection_id: &str, query_id: &str) -> Result<Value, String> {
-        self.dispatch(
-            connection_id,
-            "db.cancelQuery",
-            json!({ "connectionId": self.wire(connection_id)?, "queryId": query_id }),
-        )
-        .await
-    }
-
     /// `commands.execute` — the palette command path (#2379 consumes it).
     pub async fn execute_command(
         &self,
@@ -675,16 +628,6 @@ impl DriverSessionManager {
             .await;
         let _ = self.host.stop(&session.session_id).await;
         Ok(())
-    }
-
-    /// `restart` — clean disconnect, then `ensure_connected` again.
-    pub async fn restart(
-        &self,
-        profile: &ConnectionProfile,
-        password: Option<&str>,
-    ) -> Result<DriverSession, String> {
-        self.disconnect(&profile.id).await?;
-        self.ensure_connected(profile, password).await
     }
 
     /// The ephemeral `testConnection` parity: spawn, inject, connect, read
@@ -1009,7 +952,7 @@ mod tests {
         manager.disconnect("never-opened").await.unwrap();
         // A call with nothing live reports the missing session.
         let err = manager
-            .query("never-opened", "SELECT 1", None)
+            .call("never-opened", "db.query", json!({}))
             .await
             .unwrap_err();
         assert!(err.contains("no live driver session"), "{err}");
@@ -1079,8 +1022,13 @@ mod tests {
         );
 
         // The required surface: db.query answers, the tree root loads.
+        let wire = wire_connection_id("clickhouse-live");
         let result = manager
-            .query("clickhouse-live", "SELECT 1", Some(10))
+            .call(
+                "clickhouse-live",
+                "db.query",
+                json!({ "connectionId": wire, "sql": "SELECT 1", "limit": 10 }),
+            )
             .await
             .expect("db.query");
         assert!(result.is_object(), "db.query answers an object: {result}");
@@ -1117,10 +1065,13 @@ mod tests {
         // The command surface: a table, then the driver's own palette
         // command against it (commands.execute).
         manager
-            .query(
+            .call(
                 "clickhouse-live",
-                "CREATE TABLE IF NOT EXISTS default.querya_driver_test (x UInt64) ENGINE = MergeTree ORDER BY x",
-                None,
+                "db.query",
+                json!({
+                    "connectionId": wire,
+                    "sql": "CREATE TABLE IF NOT EXISTS default.querya_driver_test (x UInt64) ENGINE = MergeTree ORDER BY x",
+                }),
             )
             .await
             .expect("CREATE TABLE");
@@ -1139,7 +1090,11 @@ mod tests {
         // (HTTP_LENGTH_REQUIRED on 24.8), so the probe pins the wire, not
         // the driver's quirk. The UI layer owns the fallback either way.
         let _cancel = manager
-            .cancel_query("clickhouse-live", "querya-cancel-probe")
+            .call(
+                "clickhouse-live",
+                "db.cancelQuery",
+                json!({ "connectionId": wire, "queryId": "querya-cancel-probe" }),
+            )
             .await;
 
         // getTableSchema/mutate are RECOMMENDED — this driver does not
@@ -1153,10 +1108,10 @@ mod tests {
             "the clickhouse driver has no db.getTableSchema"
         );
         let _ = manager
-            .query(
+            .call(
                 "clickhouse-live",
-                "DROP TABLE IF EXISTS default.querya_driver_test",
-                None,
+                "db.query",
+                json!({ "connectionId": wire, "sql": "DROP TABLE IF EXISTS default.querya_driver_test" }),
             )
             .await;
 

@@ -136,8 +136,6 @@ pub enum ExtHostError {
     /// `QUERYA_HELLO_PANEL_BIN` used to empty the catalog and every
     /// spawn answered the opaque NotInCatalog (#2310 M12).
     Catalog { message: String },
-    /// Waiting for the child's exit status failed.
-    Exit { message: String },
 }
 
 impl std::fmt::Display for ExtHostError {
@@ -160,8 +158,7 @@ impl std::fmt::Display for ExtHostError {
             | Self::Protocol { message }
             | Self::Crashed { message }
             | Self::Manifest { message }
-            | Self::Catalog { message }
-            | Self::Exit { message } => f.write_str(message),
+            | Self::Catalog { message } => f.write_str(message),
             Self::Rpc { message, .. } => f.write_str(message),
         }
     }
@@ -1255,8 +1252,16 @@ impl ExtensionHost {
             })
     }
 
-    pub async fn ping(&self, session_id: &str) -> Result<Value, ExtHostError> {
-        self.call(session_id, "system.ping", None).await
+    /// The current child pid of a session (#2299's group-kill target;
+    /// updated on every auto-restart) — TEST surface only (#2688): the
+    /// crash/restart tests kill the child by pid. The sandbox may put the
+    /// child in a PID namespace, so host-visible pids come from HERE, not
+    /// from the child; no UI consumer reads it.
+    pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .map(|s| s.pid.load(Ordering::SeqCst) as u32)
     }
 
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
@@ -1337,17 +1342,6 @@ impl ExtensionHost {
         guard
             .get(session_id)
             .map(|s| s.respawns.load(Ordering::SeqCst))
-    }
-
-    /// The current child pid of a session (#2299's group-kill target;
-    /// updated on every auto-restart). Exposed for tests and UI
-    /// diagnostics — the sandbox may put the child in a PID namespace,
-    /// so host-visible pids come from HERE, not from the child.
-    pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
-        let guard = self.sessions.lock().await;
-        guard
-            .get(session_id)
-            .map(|s| s.pid.load(Ordering::SeqCst) as u32)
     }
 
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
@@ -1584,7 +1578,12 @@ mod tests {
             "the loser re-checks under the lock: {second:?}"
         );
         // The winner's child is alive and answers a ping.
-        assert_eq!(host.ping("race-1").await.expect("ping"), json!("pong"));
+        assert_eq!(
+            host.call("race-1", "system.ping", None)
+                .await
+                .expect("ping"),
+            json!("pong")
+        );
         assert_eq!(first.extension_id, "querya.ext-echo");
         host.stop("race-1").await.expect("stop");
         let _ = std::fs::remove_dir_all(_dir);
