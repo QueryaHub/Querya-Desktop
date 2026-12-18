@@ -248,7 +248,11 @@ impl ManifestSandbox {
 }
 
 /// The recognized capability flags — the documented vocabulary (#2304,
-/// parity with `ExtensionCapabilities` in the Flutter model).
+/// parity with `ExtensionCapabilities` in the Flutter model). TEST-ONLY
+/// anchor (#2688): no production code reads it; the parity test below
+/// pins the known set so a flag the other host does not know cannot
+/// silently land in ITS `extra`.
+#[cfg(test)]
 pub const KNOWN_CAPABILITIES: &[&str] = &["databaseDriver", "sduiForms", "sduiPanels"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
