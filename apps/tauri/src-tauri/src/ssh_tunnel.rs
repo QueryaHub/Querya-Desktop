@@ -27,6 +27,10 @@ use uuid::Uuid;
 /// survives instead of dying with `InactivityTimeout` after 5 minutes.
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(300);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
+/// #2687: transient accept-error budget — a failing accept retries with a
+/// short backoff; only persistent failures kill the listener.
+const MAX_ACCEPT_RETRIES: u32 = 3;
+const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(500);
 
 /// One ProxyJump hop of the chain (#2102): dialled through the previous
 /// hop's direct-tcpip channel and authenticated with its OWN credentials
@@ -219,6 +223,12 @@ struct LiveTunnel {
 
 /// Stop a tunnel's tasks — `close` AND the dead purge (#2034) share it.
 fn retire(live: LiveTunnel) {
+    retire_async(live, false);
+}
+
+/// `join=true` (the `close` path): the caller waits for the disconnect
+/// thread, so `close` never returns with the sessions still unwinding.
+fn retire_async(live: LiveTunnel, join: bool) {
     live.stop.store(true, Ordering::SeqCst);
     live.stop_notify.notify_waiters();
     live.accept_task.abort();
@@ -226,16 +236,20 @@ fn retire(live: LiveTunnel) {
     let sessions = live.sessions;
     // Disconnect off the caller's thread so `close` is safe from inside
     // `runtime::block_on` (nested block_on panics). The chain unwinds
-    // bastion-first — each intermediate session keeps its own channel.
-    std::thread::spawn(move || {
+    // bastion-first — `sessions` is jump-hosts-first (open order), so
+    // reverse it: each intermediate session keeps its own channel.
+    let joined = std::thread::spawn(move || {
         crate::connection::runtime::block_on(async move {
-            for session in sessions {
+            for session in sessions.into_iter().rev() {
                 let _ = session
                     .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
                     .await;
             }
         });
     });
+    if join {
+        let _ = joined.join();
+    }
 }
 
 /// In-memory tunnel registry managed by Tauri.
@@ -309,11 +323,25 @@ impl SshTunnelRegistry {
     }
 
     pub fn close(&self, id: &str) -> Result<bool, SshTunnelError> {
+        // Detached on purpose (join=false): a blocking caller must not
+        // park the runtime thread — `open` joins the thread instead, so a
+        // plain close→open cycle still drains the previous tunnel first.
+        crate::connection::runtime::block_on(self.close_async(id))
+    }
+
+    /// Joins the disconnect thread before returning (#2687) — for async
+    /// callers that must observe the tunnel fully retired.
+    pub async fn close_async(&self, id: &str) -> Result<bool, SshTunnelError> {
         let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
         let Some(live) = guard.remove(id) else {
             return Ok(false);
         };
-        retire(live);
+        // #2687: drop the registry lock BEFORE joining — the disconnect
+        // thread's retire path can re-lock `inner` (prune on death).
+        drop(guard);
+        // #2687: join the disconnect thread — close_async() must not
+        // return while the sessions still unwind.
+        retire_async(live, true);
         Ok(true)
     }
 
@@ -524,7 +552,13 @@ async fn open_tunnel(
     let accept_task = {
         let dead = Arc::clone(&dead);
         let last_error = Arc::clone(&last_error);
+        // #2687: the backoff sleep stays wakeable by close.
+        let accept_notify_retry = Arc::clone(&accept_notify);
         tokio::spawn(async move {
+            // #2687: a transient accept error no longer kills the listener —
+            // bounded retries with backoff; the tunnel dies only when the
+            // errors persist (the status stays honest via `dead`).
+            let mut accept_fails = 0u32;
             loop {
                 if stop_flag.load(Ordering::SeqCst) {
                     break;
@@ -534,6 +568,7 @@ async fn open_tunnel(
                     _ = accept_notify.notified() => break,
                     accepted = listener.accept() => match accepted {
                         Ok((socket, origin)) => {
+                            accept_fails = 0;
                             let handle = Arc::clone(&handle);
                             let remote_host = remote_host.clone();
                             let relay_dead = Arc::clone(&dead);
@@ -564,15 +599,28 @@ async fn open_tunnel(
                             });
                         }
                         Err(e) => {
-                            // #2034: the accept loop itself died.
+                            // #2034/#2687: surface the error, but a transient
+                            // failure (EMFILE, ECONNABORTED) retries instead of
+                            // killing the listener — the watcher still flags a
+                            // real session death. Bounded: after MAX_ACCEPT_
+                            // RETRIES the tunnel dies as before.
                             eprintln!("ssh tunnel accept error: {e}");
-                            dead.store(true, Ordering::SeqCst);
                             if let Ok(mut guard) = last_error.lock() {
                                 if guard.is_none() {
                                     *guard = Some(format!("accept: {e}"));
                                 }
                             }
-                            break;
+                            accept_fails += 1;
+                            if accept_fails >= MAX_ACCEPT_RETRIES {
+                                dead.store(true, Ordering::SeqCst);
+                                break;
+                            }
+                            // Retry, but wake on close while backing off.
+                            let _ = tokio::time::timeout(
+                                ACCEPT_RETRY_BACKOFF,
+                                accept_notify_retry.notified(),
+                            )
+                            .await;
                         }
                     },
                 }
