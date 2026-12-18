@@ -62,7 +62,7 @@ const COMPARISON_RE = /^(>=|<=|!=|<>|==|=|>|<|:)/;
    identifier, not degrade to free text: \w is ASCII-only, so the class
    also accepts every non-ASCII code point (BMP range keeps the UTF-16
    index math of matchAt intact — surrogate halves each match once). */
-const IDENTIFIER_RE = /^[a-zA-Z_-￿][\w-￿]*/;
+const IDENTIFIER_RE = /^[a-zA-Z_\u0080-\uFFFF][\w\u0080-\uFFFF]*/;
 
 /* #2723 — the sticky variants used to be recompiled per matchAt call (the
    tokenize loop calls it per input position). Compiled once per source
