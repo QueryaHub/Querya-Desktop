@@ -18,6 +18,9 @@ export function formatCount(n: number, entry: PluralEntry = str.row): string {
  * copies drifted from). */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  /* #2686 m9 — the TB cap is DELIBERATE Dart parity: sqlite_overview_tab's
+     _formatBytes walks the same unit list, so a petabyte-scale database
+     reads "1024.0 TB" on BOTH sides. Extending to PB here would diverge. */
   const units = ["B", "KB", "MB", "GB", "TB"];
   let size = bytes;
   let idx = 0;
