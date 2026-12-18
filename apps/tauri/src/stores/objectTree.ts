@@ -363,6 +363,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     delimiter: string,
   ): TreeUiNode[] {
     const index = indexFor(connId);
+    // #2746 m2 — a re-shape owns a fresh key tree: prune the index so ids
+    // the pattern/mode/delimiter dropped don't keep entries forever.
+    index.clear();
     const re = globToRegExp(pattern.trim() || "*");
     const matched = raw.filter((n) => re.test(n.name));
     if (mode !== "tree") {
@@ -566,6 +569,11 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       // #2686 m1 — the current generation owns the write: a stale run's
       // roots must not land over the fresh generation's.
       if (!current()) return;
+      // #2746 m1 — drop-during-load guard: indexFor() re-creates the Map,
+      // so an orphaned completion whose connection was dropped mid-load
+      // would re-seed an index nothing deletes (the #2685 orphan class).
+      // relIndex gets the same guard via collectRelations' membership check.
+      if (!byConnection.has(connId)) return;
       st.roots = toUi(raw, indexFor(connId));
       // #2650: connect loads the ROOT level only — children load on the
       // node's expand; the relations index follows in idle time.
@@ -743,5 +751,8 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     relationsFor,
     reshapeRedis,
     treeSectionLabel,
+    // #2746 — the index resolution seam, exposed so tests can pin the
+    // index's lifecycle (seed on load, prune on re-shape).
+    nodeById,
   };
 });
