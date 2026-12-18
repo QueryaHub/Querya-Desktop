@@ -325,8 +325,16 @@ impl QueryaMcpServer {
     /// each `list_children` is one catalog query, so the targeted shape
     /// replaces the whole-catalog walk for the three SQL drivers:
     /// sqlite/mysql (root → schema → relations), pg (database → schemas →
-    /// relation folders → relations). Table beats a same-named view
-    /// (Tables folder first — the tree's own listing order, #2282).
+    /// relation folders → relations). A same-named table beats a view/
+    /// materialized view because this path checks the Tables folder
+    /// BEFORE Views/MaterializedViews — the targeted path's own priority.
+    /// That is NOT the walk's order: the walk is LIFO DFS, so it pops
+    /// siblings in reverse listing order and can resolve the VIEW/MV
+    /// first; #2282's Tables-first listing order belongs to the folder
+    /// tree itself (list_schema_folders), not to either resolution (#2745 #2).
+    /// A failing `list_children` falls through to the walk instead of
+    /// failing the whole call — the walk tolerates a broken subtree the
+    /// same way (#2745 #3).
     fn resolve_table_targeted(
         &self,
         id: &ConnectionId,
@@ -341,16 +349,22 @@ impl QueryaMcpServer {
                 .into_iter()
                 .find(|n| n.kind.is_relation() && n.name == table)
         };
-        let list = |parent: String| {
+        let list = |parent: &str| {
             self.registry
-                .list_children(id, Some(&parent))
+                .list_children(id, Some(parent))
                 .map_err(|e| e.to_string())
         };
         let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
         match driver {
             DriverKind::Sqlite => {
                 let parent = schema_id(DriverKind::Sqlite, None, want_schema.unwrap_or("main"));
-                Ok(first_match(list(parent)?))
+                Ok(match list(&parent) {
+                    Ok(nodes) => first_match(nodes),
+                    Err(e) => {
+                        eprintln!("mcp targeted resolve: skipping {parent:?}: {e}");
+                        None
+                    }
+                })
             }
             DriverKind::Mysql => {
                 let Ok(own) = self
@@ -359,8 +373,16 @@ impl QueryaMcpServer {
                 else {
                     return Ok(None);
                 };
+                // A foreign `schema` resolves that database directly —
+                // the walk only lists the own one (#2745 #4).
                 let parent = schema_id(DriverKind::Mysql, None, want_schema.unwrap_or(&own));
-                Ok(first_match(list(parent)?))
+                Ok(match list(&parent) {
+                    Ok(nodes) => first_match(nodes),
+                    Err(e) => {
+                        eprintln!("mcp targeted resolve: skipping {parent:?}: {e}");
+                        None
+                    }
+                })
             }
             DriverKind::Postgres => {
                 let Ok(own) = self
@@ -378,7 +400,14 @@ impl QueryaMcpServer {
                     Some(s) => {
                         for folder in RELATION_FOLDERS {
                             let fid = folder_id(DriverKind::Postgres, Some(&own), s, folder);
-                            if let Some(node) = first_match(list(fid)?) {
+                            let nodes = match list(&fid) {
+                                Ok(nodes) => nodes,
+                                Err(e) => {
+                                    eprintln!("mcp targeted resolve: skipping folder {fid}: {e}");
+                                    continue;
+                                }
+                            };
+                            if let Some(node) = first_match(nodes) {
                                 return Ok(Some(node));
                             }
                         }
@@ -388,7 +417,14 @@ impl QueryaMcpServer {
                         // No schema given: the own database's schema nodes,
                         // then each one's relation folders.
                         let schemas = schemas_folder_id(DriverKind::Postgres, &own);
-                        for schema_node in list(schemas)? {
+                        let schema_nodes = match list(&schemas) {
+                            Ok(nodes) => nodes,
+                            Err(e) => {
+                                eprintln!("mcp targeted resolve: listing schemas {schemas:?}: {e}");
+                                return Ok(None);
+                            }
+                        };
+                        for schema_node in schema_nodes {
                             if schema_node.kind != SqlObjectKind::Schema {
                                 continue;
                             }
@@ -399,7 +435,14 @@ impl QueryaMcpServer {
                                     &schema_node.name,
                                     folder,
                                 );
-                                if let Some(node) = first_match(list(fid)?) {
+                                let nodes = match list(&fid) {
+                                    Ok(nodes) => nodes,
+                                    Err(e) => {
+                                        eprintln!("mcp targeted resolve: skipping folder {fid}: {e}");
+                                        continue;
+                                    }
+                                };
+                                if let Some(node) = first_match(nodes) {
                                     return Ok(Some(node));
                                 }
                             }
@@ -631,6 +674,9 @@ struct TableArgs {
     table: String,
     /// Schema from `list_tables` — disambiguates same-named relations
     /// under several schemas (pg/mysql); omit to take the first match.
+    /// On mysql a FOREIGN database name resolves here too (#2745 #4):
+    /// `list_tables` only shows the connection's own database, but
+    /// describe/sample accept any database name and qualify rows from it.
     #[serde(default)]
     schema: Option<String>,
 }
@@ -651,6 +697,9 @@ struct SampleRowsArgs {
     table: String,
     /// Schema from `list_tables` — disambiguates same-named relations
     /// under several schemas (pg/mysql); omit to take the first match.
+    /// On mysql a FOREIGN database name resolves here too (#2745 #4):
+    /// `list_tables` only shows the connection's own database, but
+    /// describe/sample accept any database name and qualify rows from it.
     #[serde(default)]
     schema: Option<String>,
     /// Number of rows, 1-100 (default 20).
@@ -1786,7 +1835,10 @@ mod tests {
         }
 
         // The fixture: two tables named `widget` under two schemas plus a
-        // materialized view; dropped again below (best-effort).
+        // materialized view — and a VIEW named `widget` inside mcp_walk_a,
+        // the same-name collision #2745 #2 pins: describe_table resolves
+        // the TABLE there, never the view. Dropped again below
+        // (best-effort).
         for statement in [
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
@@ -1794,6 +1846,7 @@ mod tests {
             "CREATE SCHEMA mcp_walk_b",
             "CREATE TABLE mcp_walk_a.widget (id INTEGER PRIMARY KEY, label TEXT)",
             "CREATE TABLE mcp_walk_b.widget (id TEXT PRIMARY KEY)",
+            "CREATE VIEW mcp_walk_a.widget AS SELECT id AS view_only_col FROM mcp_walk_a.widget",
             "CREATE MATERIALIZED VIEW mcp_walk_a.widget_counts AS SELECT count(*) AS total FROM mcp_walk_a.widget",
         ] {
             registry
@@ -1820,7 +1873,12 @@ mod tests {
         })));
         let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
         let tables = parsed["tables"].as_array().expect("tables array");
-        let widgets: Vec<_> = tables.iter().filter(|t| t["name"] == "widget").collect();
+        // Plain tables only — the same-named VIEW is a third `widget` row
+        // (it carries "kind": "view"); the walk lists all three.
+        let widgets: Vec<_> = tables
+            .iter()
+            .filter(|t| t["name"] == "widget" && t.get("kind").is_none())
+            .collect();
         assert_eq!(widgets.len(), 2, "both widget tables: {listed}");
         for schema in ["mcp_walk_a", "mcp_walk_b"] {
             assert!(
@@ -1843,7 +1901,11 @@ mod tests {
             );
         }
 
-        // describe_table resolves a same-named table by its schema.
+        // describe_table resolves a same-named table by its schema — and
+        // the #2745 #2 collision: mcp_walk_a carries BOTH a table and a
+        // view named `widget`; the targeted path's Tables-first folder
+        // order must win, so the table's `label` shows and the view's
+        // `view_only_col` does not.
         let described = text_of(server.describe_table(Parameters(TableArgs {
             connection_id: id.as_str().to_owned(),
             table: "widget".into(),
@@ -1852,6 +1914,10 @@ mod tests {
         assert!(
             described.contains("label"),
             "mcp_walk_a.widget columns: {described}"
+        );
+        assert!(
+            !described.contains("view_only_col"),
+            "the table must beat the same-named view: {described}"
         );
         let other = text_of(server.describe_table(Parameters(TableArgs {
             connection_id: id.as_str().to_owned(),
@@ -1913,10 +1979,15 @@ mod tests {
         }
 
         // The fixture lands in the connection's own database — the DDL
-        // runs on the session's pool, whose default schema that is.
+        // runs on the session's pool, whose default schema that is. The
+        // foreign database (#2745 #4) proves the listing stays scoped
+        // while describe/sample resolve across it.
         for statement in [
+            "DROP DATABASE IF EXISTS mcp_mysql_foreign",
             "DROP TABLE IF EXISTS mcp_walk_widget",
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
+            "CREATE DATABASE mcp_mysql_foreign",
+            "CREATE TABLE mcp_mysql_foreign.widget (id INT PRIMARY KEY, marker_col VARCHAR(32))",
         ] {
             registry
                 .execute_query(&id, statement, None, None, true, false, None, None, |_| {
@@ -1972,6 +2043,50 @@ mod tests {
             "mcp_walk_widget columns: {described}"
         );
 
+        // #2745 #4: the cross-database resolve — the walk above never
+        // listed the foreign database, but describe_table/sample_rows
+        // accept its name and resolve (sample_rows qualifies it).
+        let text_of = |result: Result<CallToolResult, String>| -> String {
+            result
+                .expect("tool call")
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text(text) => text.text.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+        let foreign_described = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+        })));
+        assert!(
+            foreign_described.contains("marker_col"),
+            "the foreign database's table resolves: {foreign_described}"
+        );
+        // An empty table — the sample itself is the assertion: the
+        // qualification `mcp_mysql_foreign`.`widget` must run, not fail
+        // with "table not found" or an unqualified lookup.
+        let _sampled = text_of(server.sample_rows(Parameters(SampleRowsArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+            rows: None,
+        })));
+
+        let _ = registry.execute_query(
+            &id,
+            "DROP DATABASE IF EXISTS mcp_mysql_foreign",
+            None,
+            None,
+            true,
+            false,
+            None,
+            None,
+            |_| Ok(()),
+        );
         let _ = registry.execute_query(
             &id,
             "DROP TABLE IF EXISTS mcp_walk_widget",
