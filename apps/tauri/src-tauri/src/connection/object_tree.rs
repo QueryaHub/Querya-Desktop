@@ -58,6 +58,12 @@ pub fn pg_relation_kind(relkind: &str) -> SqlObjectKind {
 /// #2731 #14 — the ONE MySQL `information_schema.TABLE_TYPE` → kind
 /// mapping. `None` = a type no relation node carries (the count batch
 /// degrades those to `Table`, the tree drops them).
+///
+/// #2784 note: the pre-#14 tree mapping DROPPED "MATERIALIZED VIEW"
+/// (only the count batch carried it); a driver/engine that reports the
+/// type now grows tree nodes it never had. Dormant on MySQL proper
+/// (information_schema.TABLES never reports it there) — the intended
+/// single-source consequence of #14.
 pub fn mysql_relation_kind(table_type: &str) -> Option<SqlObjectKind> {
     match table_type {
         "VIEW" | "SYSTEM VIEW" => Some(SqlObjectKind::View),
