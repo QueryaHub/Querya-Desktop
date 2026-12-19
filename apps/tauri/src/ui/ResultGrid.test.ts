@@ -44,13 +44,8 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-if (typeof globalThis.ResizeObserver !== "function") {
-  (globalThis as Record<string, unknown>).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-}
+// ResizeObserver: vitest.setup.ts installs the functional one before the
+// file body, so the old per-file never-firing stub here was dead code. (#2775)
 
 import ResultGrid from "./ResultGrid.vue";
 import { useQueryResultStore } from "../stores/queryResult";
