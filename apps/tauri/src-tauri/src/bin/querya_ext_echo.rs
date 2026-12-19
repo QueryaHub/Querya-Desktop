@@ -53,7 +53,16 @@ fn main() {
     // `--exit-after N --exit-code C`: answer N requests, then exit with C
     // — a crash the host must tell apart from "method not found" (#2299).
     let exit_after = num_flag(&args, "--exit-after");
-    let exit_code = num_flag(&args, "--exit-code").unwrap_or(3) as i32;
+    // #2784: `as i32` silently wrapped 4294967297 to 1 — the last path
+    // escaping the loud policy (#2731 #17). A value beyond i32::MAX now
+    // exits 2 with a message that names the cap.
+    let exit_code = match num_flag(&args, "--exit-code") {
+        None => 3,
+        Some(v) => i32::try_from(v).unwrap_or_else(|_| {
+            eprintln!("ext_echo: --exit-code expects a number ≤ i32::MAX, got {v}");
+            std::process::exit(2)
+        }),
+    };
     // `--sleeper`: spawn a `sleep 300` grandchild inheriting stdio — the
     // pipes stay open past the child, so only a GROUP kill releases them
     // (#2299: stop() kills the grandchildren too). The pid lands in
