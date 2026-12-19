@@ -870,4 +870,38 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// #2776: pin the accept-liveness wire shape — a healthy host reports
+    /// `dead: false` / `error: None`. Forcing the exhausted-retry path
+    /// needs an injectable listener error; the flag wiring itself mirrors
+    /// the ssh twin whose `dead_tunnel_surfaces_in_list` pins the other
+    /// side.
+    #[test]
+    fn status_reports_accept_liveness_fields() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-liveness-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = McpController::new(Arc::new(ConnectionRegistry::new()));
+            let status = ctrl
+                .start_async(Some(dir.join("mcp-endpoint.json")))
+                .await
+                .expect("start mcp");
+            let McpStatus::Running { dead, error, .. } = status else {
+                panic!("expected a running host");
+            };
+            assert!(!dead, "a fresh host must not report a dead accept loop");
+            assert!(error.is_none());
+            ctrl.stop_async().await.expect("stop");
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
