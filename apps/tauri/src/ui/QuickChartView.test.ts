@@ -71,13 +71,16 @@ describe("QuickChartView mount (#2731 #13)", () => {
     expect(initCalls).toHaveLength(1);
   });
 
-  it("a themeTick-free idle mount renders once, not twice", async () => {
+  it("a themeTick-free idle mount binds once — the 2 option builds are the known redundant watch #2 rebuild", async () => {
     await flushPromises();
     await nextTick();
-    // One option build for the initial render (watch #2 via the series
-    // dep) — the old double-bindHost path re-inited AND re-rendered.
-    expect(setOptionCalls.length).toBeGreaterThanOrEqual(1);
+    // #2784: pin the count instead of `>= 1` (which could not fail). Two
+    // setOption calls: bindHost's renderChart, then watch #2 firing once
+    // when onMounted's recomputeDefaults dirties the series dep. Known
+    // redundant rebuild — dedupe is a possible follow-up, not a regression.
+    expect(setOptionCalls).toHaveLength(2);
     expect(initCalls).toHaveLength(1);
+    expect(disposeCount).toBe(0);
   });
 });
 
