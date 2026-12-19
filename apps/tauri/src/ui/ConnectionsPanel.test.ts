@@ -42,6 +42,14 @@ vi.mock("../api/folders", () => ({
   foldersDelete: vi.fn(async () => true),
 }));
 
+/* #2779 MIN-4: moveToFolder is WRITE-FIRST — the drag&drop rows only move
+ * once the persist acknowledges, and the node env has no __TAURI_INTERNALS__
+ * (the real profiles_upsert invoke would reject). Stub just that wire. */
+vi.mock("../api/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/connection")>()),
+  profilesUpsert: vi.fn(async (p: { id: string }) => p),
+}));
+
 const PG: LiveConnection = {
   id: "pg1",
   driver: "postgres",

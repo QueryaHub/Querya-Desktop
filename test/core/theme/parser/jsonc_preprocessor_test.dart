@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +35,19 @@ void main() {
       expect(stripJsonc(input), '{"a": 1}');
     });
 
+    // #2779 MIN-1 — the lookahead skips comments too (the Rust/TS ports'
+    // #2702 fix): a comma before `/* c */ }` must still drop, else the
+    // strip output keeps it and json.decode rejects the theme.
+    test('a trailing comma before a comment still drops', () {
+      final blockOut = stripJsonc('{"a": 1, /* c */ }');
+      expect(jsonDecode(blockOut), {'a': 1});
+      final lineOut = stripJsonc('{"a": 1, // line\n}');
+      expect(jsonDecode(lineOut), {'a': 1});
+      // A comma NOT before the closer still stays.
+      final midOut = stripJsonc('{"a": 1, /* c */ "b": 2}');
+      expect(jsonDecode(midOut), {'a': 1, 'b': 2});
+    });
+
     test('parses invalid-trailing-comma.jsonc fixture via manifest', () {
       final raw = File('test/fixtures/themes/invalid-trailing-comma.jsonc')
           .readAsStringSync();
@@ -64,7 +78,9 @@ void main() {
     test('comments and trailing commas around many strings', () {
       final input = StringBuffer('{\n');
       for (var i = 0; i < 200; i++) {
-        input.write('  // token $i\n  "k$i": "#${i.toRadixString(16).padLeft(6, '0')}",\n');
+        input.write(
+          '  // token $i\n  "k$i": "#${i.toRadixString(16).padLeft(6, '0')}",\n',
+        );
       }
       input.write('}');
       final cleaned = stripJsonc(input.toString());
