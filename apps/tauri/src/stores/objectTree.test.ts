@@ -536,6 +536,34 @@ describe("store-tail tree drop (#2685)", () => {
     expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
     expect(tree.relationsFor("c1")).toEqual([]);
   });
+
+  /* #2778 m1 review — drop + RE-ADD during the child fetch: a membership-
+     only guard would pass the orphan (the connection is back under the
+     same id), so the state identity is the proof — the fresh generation's
+     indexes keep only what that generation seeded itself. */
+  it("#2778 m1 review: a drop + re-add during a child fetch does not leak into the fresh generation", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    tree.drop("c1");
+    // A NEW generation — stateOf builds a fresh ConnTreeState, so the
+    // orphan's captured identity no longer matches.
+    await tree.ensureLoaded("c1");
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    // The orphaned table seeded NEITHER index: a membership-only guard
+    // would have let it land in the fresh generation's relIndex/nodeIndex.
+    expect(tree.relationsFor("c1")).toEqual([]);
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+  });
 });
 
 /* #2686 m1 — refresh() during an in-flight load starts a second

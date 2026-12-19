@@ -441,15 +441,21 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
 
   async function fetchIntoNode(connId: string, node: TreeUiNode) {
     node.children = { s: "loading" };
+    /* #2778 m1 — drop-during-child-fetch guard, mirroring loadRoots's
+     * m1 (one level down): indexFor()/collectRelations() re-create the
+     * per-connection maps, so an orphaned completion — a connection
+     * dropped while its children were in flight, by a user expand OR
+     * the #2650 idle sweep — must not re-seed a nodeIndex/relIndex
+     * entry nothing deletes (#2685 orphan class). Security review:
+     * membership alone (`has`) would also pass a drop+RE-ADD — the
+     * state identity captured here changes on drop AND on re-add
+     * (stateOf builds a fresh ConnTreeState), so the orphan can never
+     * land in a successor generation's index. */
+    const stAtStart = peek(connId);
+    const owned = () => stAtStart != null && byConnection.get(connId) === stAtStart;
     try {
       const raw = await fetchChildren(connId, node.id);
-      /* #2778 m1 — drop-during-child-fetch guard, mirroring loadRoots's
-       * m1 (one level down): indexFor()/collectRelations() re-create the
-       * per-connection maps, so an orphaned completion — a connection
-       * dropped while its children were in flight, by a user expand OR
-       * the #2650 idle sweep — must not re-seed a nodeIndex/relIndex
-       * entry nothing deletes (#2685 orphan class). */
-      if (!byConnection.has(connId)) return;
+      if (!owned()) return;
       if (isRedis(connId) && node.kind === "database") {
         // #2624: the db row's children ARE the shaped key tree; `raw`
         // keeps the unshaped rows for a toolbar re-shape.
@@ -476,7 +482,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     } catch (err) {
       // #2778 m1 — the error lane re-seeds relIndex too (a retried
       // relation node must come back); the same drop guard covers it.
-      if (!byConnection.has(connId)) return;
+      if (!owned()) return;
       node.children = { s: "error", message: formatConnectionError(err) };
       // #2705 review — a retried RELATION node was evicted from the index
       // before its re-fetch; when the re-fetch fails the node must come
