@@ -1,5 +1,9 @@
 import type { EChartsOption } from "echarts";
-import type { ChartSeries, QuickChartType } from "./chartData";
+import type {
+  ChartAggregation,
+  ChartSeries,
+  QuickChartType,
+} from "./chartData";
 
 /** Fallbacks mirroring --q-chart-1..5 (tokens.css / querya_theme.dart) for
  * environments without the stylesheet (tests, SSR). */
@@ -32,6 +36,8 @@ export function toEchartsOption(opts: {
   series: ChartSeries;
   title: string;
   dark: boolean;
+  /** The chart's aggregation; whole ticks apply to none/count (#2781). */
+  aggregation?: ChartAggregation;
   /**
    * Entry-animation duration in ms; 0 disables it. The caller derives this
    * from the motion level — echarts otherwise animates ~1000ms no matter
@@ -39,7 +45,7 @@ export function toEchartsOption(opts: {
    */
   animationMs: number;
 }): EChartsOption {
-  const { type, series, title, dark, animationMs } = opts;
+  const { type, series, title, dark, animationMs, aggregation } = opts;
   const text = dark ? "#e2e8f0" : "#1e293b";
   const muted = dark ? "#94a3b8" : "#64748b";
   /* Split lines paint borderSubtle at full opacity (ChartSvg grid lines:
@@ -48,6 +54,14 @@ export function toEchartsOption(opts: {
   const palette = chartPalette();
   const labels = series.points.map((p) => p.label);
   const values = series.points.map((p) => p.value);
+  /* Integer count data gets whole tick steps so a Y axis never reads
+     "0.6 rows" (chart_svg.dart parity: integerData → step 1/2/5 × 10^k;
+     minInterval 1 lets ECharts pick the same nice steps, floored at 1).
+     Fractional aggregates (AVG) keep the divided axis (#2781). */
+  const integerDataset =
+    values.length > 0 &&
+    values.every((v) => Number.isInteger(v)) &&
+    (aggregation == null || aggregation === "none" || aggregation === "count");
 
   const base: EChartsOption = {
     backgroundColor: "transparent",
@@ -108,6 +122,7 @@ export function toEchartsOption(opts: {
     },
     yAxis: {
       type: "value",
+      ...(integerDataset ? { minInterval: 1 } : {}),
       axisLabel: { color: muted, fontSize: 10 },
       splitLine: { lineStyle: { color: grid, opacity: 1 } },
     },
