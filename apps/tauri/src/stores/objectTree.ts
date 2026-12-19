@@ -443,6 +443,13 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
     node.children = { s: "loading" };
     try {
       const raw = await fetchChildren(connId, node.id);
+      /* #2778 m1 — drop-during-child-fetch guard, mirroring loadRoots's
+       * m1 (one level down): indexFor()/collectRelations() re-create the
+       * per-connection maps, so an orphaned completion — a connection
+       * dropped while its children were in flight, by a user expand OR
+       * the #2650 idle sweep — must not re-seed a nodeIndex/relIndex
+       * entry nothing deletes (#2685 orphan class). */
+      if (!byConnection.has(connId)) return;
       if (isRedis(connId) && node.kind === "database") {
         // #2624: the db row's children ARE the shaped key tree; `raw`
         // keeps the unshaped rows for a toolbar re-shape.
@@ -467,6 +474,9 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
       // the sweep's per-node assignment must not re-walk the whole tree.
       collectRelations(connId, [node]);
     } catch (err) {
+      // #2778 m1 — the error lane re-seeds relIndex too (a retried
+      // relation node must come back); the same drop guard covers it.
+      if (!byConnection.has(connId)) return;
       node.children = { s: "error", message: formatConnectionError(err) };
       // #2705 review — a retried RELATION node was evicted from the index
       // before its re-fetch; when the re-fetch fails the node must come
