@@ -188,12 +188,12 @@
   --q-tree-schema-icon: color-mix(in srgb, var(--q-primary) 60%, transparent);
   --q-tree-db-icon: color-mix(in srgb, var(--q-primary) 70%, transparent);
 
-  /* Loading / error row insets — QueryaTreeTokens.errorNested (24) /
-   * errorConnection (28), querya_tree_tokens.dart:27-30. */
+  /* Loading / error row insets — QueryaTreeTokens.errorNested (24),
+   * querya_tree_tokens.dart:30. */
   --q-tree-error-nested: 24px;
 
-  /* Inline spinner — QueryaTreeTokens.spinnerNested/Connection + stroke
-   * (querya_tree_tokens.dart:35-38; connection_tree_loading_row.dart). */
+  /* Inline spinner — QueryaTreeTokens.spinnerNested (10) + spinnerStroke
+   * (querya_tree_tokens.dart:36,38; connection_tree_loading_row.dart). */
   --q-tree-spinner-nested: 10px;
   --q-tree-spinner-stroke: 1.5px;
 
