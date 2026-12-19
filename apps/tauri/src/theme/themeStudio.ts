@@ -139,10 +139,11 @@ export function studioDraftFromManifest(
     type: manifest.type,
     shadcnColors: { ...manifest.shadcnColors },
     editorColors: { ...manifest.editorColors },
-    // #2731 #16: clone — the draft sharing the manifest's arrays by
-    // reference would let a future in-place edit write through to the
-    // parsed file.
-    tokenColors: [...manifest.tokenColors],
+    // #2731 #16: clone — deep per rule (array AND elements incl. scopes),
+    // so even an in-place draft.tokenColors[0].x = … cannot write through
+    // to the parsed file (#2784: a shallow [...arr] only isolated
+    // array-level reassignment; readonly guards element-level writes).
+    tokenColors: manifest.tokenColors.map((t) => ({ ...t, scopes: [...t.scopes] })),
     description: manifest.description,
     author: manifest.author,
     version: manifest.version,
@@ -237,7 +238,8 @@ export function studioDraftFromTheme(options: {
     type: theme.brightness === "light" ? "light" : "dark",
     shadcnColors,
     editorColors,
-    tokenColors: [...theme.tokenColors], // #2731 #16: no write-through
+    // #2731 #16: deep clone, no write-through (#2784 — elements included).
+    tokenColors: theme.tokenColors.map((t) => ({ ...t, scopes: [...t.scopes] })),
     description: null,
     author: null,
     version: null,
