@@ -971,7 +971,10 @@ function getWorker(): Worker {
       entry?.resolve(ev.data.indices);
     });
     dead.addEventListener("error", (ev: ErrorEvent) => {
-      if (worker === dead) worker = null;
+      // A stale event after a resetFilterWorker() replacement is a
+      // no-op — failPending() must not reject the FRESH worker's entries.
+      if (worker !== dead) return;
+      worker = null;
       dead.terminate();
       failPending(ev.error ?? new Error(ev.message || "filter worker failed"));
     });
