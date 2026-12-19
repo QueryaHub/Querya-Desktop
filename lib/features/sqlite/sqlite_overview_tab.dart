@@ -13,6 +13,25 @@ import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 const _summaryChipHeight = 88.0;
 
+String _formatBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var size = bytes.toDouble();
+  var idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx++;
+  }
+  return '${size.toStringAsFixed(idx == 0 ? 0 : 2)} ${units[idx]}';
+}
+
+/// «N pages · X page size» — each value carries its own unit so the card
+/// never reads as a broken fraction (#2769).
+String formatPagesValue(int pageCount, int pageSize) {
+  final pages = '$pageCount ${pageCount == 1 ? 'page' : 'pages'}';
+  return '$pages · ${_formatBytes(pageSize)} page size';
+}
+
 /// Overview tab (`Overview / Database Info`) for SQLite workspace home.
 class SqliteOverviewTab extends material.StatefulWidget {
   const SqliteOverviewTab({
@@ -113,18 +132,6 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
         });
       }
     }
-  }
-
-  static String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var size = bytes.toDouble();
-    var idx = 0;
-    while (size >= 1024 && idx < units.length - 1) {
-      size /= 1024;
-      idx++;
-    }
-    return '${size.toStringAsFixed(idx == 0 ? 0 : 2)} ${units[idx]}';
   }
 
   int _getFileSizeOnDisk() {
@@ -347,7 +354,8 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
         const Gap(12),
         chip('Database Size', size, material.Icons.data_usage_rounded),
         const Gap(12),
-        chip('Pages / Page Size', '$pageCount / $pageSize B', material.Icons.find_in_page_rounded),
+        chip('Pages / Page Size', formatPagesValue(pageCount, pageSize),
+            material.Icons.find_in_page_rounded),
         const Gap(12),
         chip('Journal Mode', journal, material.Icons.history_rounded),
       ],
