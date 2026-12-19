@@ -340,7 +340,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--q-space-2);
   min-width: 0;
-  padding: 0 4px 0 2px;
+  padding-block: 0;
+  padding-inline: 2px 4px;
   flex: 0 0 auto;
 }
 

@@ -77,16 +77,23 @@ function clampToViewport() {
   };
 }
 
-/** C121: a submenu whose right edge leaves the window opens leftward. */
+/** C121: a submenu whose trailing edge leaves the window opens the other
+ * way — the trailing edge is the inline END, so the check follows the
+ * resolved direction (RTL mirrors: it overflows LEFT and flips right). */
 watch(submenu, async (id) => {
   subLeft.value = false;
   if (!id) return;
   await nextTick();
   const sub = root.value?.querySelector<HTMLElement>(".sub");
   if (!sub) return;
-  if (sub.getBoundingClientRect().right > window.innerWidth - 8) {
-    subLeft.value = true;
-  }
+  const rect = sub.getBoundingClientRect();
+  const rtl =
+    getComputedStyle(root.value ?? document.documentElement).direction ===
+    "rtl";
+  const overflow = rtl
+    ? 8 - rect.left
+    : rect.right - (window.innerWidth - 8);
+  if (overflow > 0) subLeft.value = true;
 });
 
 function onSelect(item: CtxItem) {

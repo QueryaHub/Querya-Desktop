@@ -503,7 +503,8 @@ select {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  padding: 3px 24px 3px 6px;
+  padding-block: 3px;
+  padding-inline: 6px 24px;
   color: var(--q-foreground);
 }
 

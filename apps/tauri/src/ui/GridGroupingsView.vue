@@ -461,7 +461,8 @@ async function copyPivotCsv() {
   max-width: 160px;
   /* Material (glass card + chevron) rides .q-select (#2660); the right
      pad clears the chevron glyph. */
-  padding: 3px 24px 3px 6px;
+  padding-block: 3px;
+  padding-inline: 6px 24px;
   color: var(--q-foreground);
 }
 
@@ -539,7 +540,8 @@ async function copyPivotCsv() {
 .subgrid {
   max-height: 220px;
   overflow: auto;
-  margin: 8px 12px 8px 28px;
+  margin-block: 8px;
+  margin-inline: 28px 12px;
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
 }

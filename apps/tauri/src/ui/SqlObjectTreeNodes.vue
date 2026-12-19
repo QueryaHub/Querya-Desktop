@@ -787,6 +787,19 @@ function settleKids(html: HTMLElement, done: () => void) {
   background-repeat: no-repeat;
 }
 
+/* #2754: the gradient tile has no logical direction, so the RTL mirror
+   of the padding-inline-start indent rides an explicit override — the
+   tile anchors to the inline end and paints leftward. Dormant until a
+   locale #2 sets dir=rtl. */
+[dir="rtl"] .kids {
+  background-image: repeating-linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px var(--q-tree-indent)
+  );
+  background-position: right var(--q-tree-guide-inset) top;
+}
+
 /* ConnectionTreeLoadingRow.nested — spinner 10px stroke 1.5 + Gap(6) +
  * "Loading…" 12px muted, padding left 24 / top+bottom 2
  * (connection_tree_loading_row.dart:9-52; QueryaTreeTokens
@@ -796,7 +809,9 @@ function settleKids(html: HTMLElement, done: () => void) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px 2px var(--q-tree-error-nested);
+  padding-block: 2px;
+  padding-inline: 4px;
+  padding-inline-start: var(--q-tree-error-nested);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -827,7 +842,9 @@ function settleKids(html: HTMLElement, done: () => void) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 4px 4px 8px var(--q-tree-error-nested);
+  padding-block: 4px 8px;
+  padding-inline: 4px;
+  padding-inline-start: var(--q-tree-error-nested);
 }
 
 .err-title {
@@ -860,7 +877,9 @@ function settleKids(html: HTMLElement, done: () => void) {
 /* "Database is empty" — 12px muted, left 12 / top 4 / bottom 4
  * (connections_panel_sqlite.dart:338-344). */
 .empty-db-row {
-  padding: 4px 4px 4px 12px;
+  padding-block: 4px;
+  padding-inline: 4px;
+  padding-inline-start: 12px;
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -869,11 +888,12 @@ function settleKids(html: HTMLElement, done: () => void) {
   /* "Show N more" extends the capped leaf list — align it with the leaf
    * rows one band in (--depth is inherited from the group's node; the
    * leafList − indent offset matches .node-row.leaf). */
-  padding: 2px 8px 2px
-    calc(
-      (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
-        var(--q-tree-indent)
-    );
+  padding-block: 2px;
+  padding-inline: 8px;
+  padding-inline-start: calc(
+    (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
+      var(--q-tree-indent)
+  );
   font-size: 11px;
 }
 

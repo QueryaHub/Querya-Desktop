@@ -1538,7 +1538,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 16px 12px 20px;
+  padding-block: 16px 12px;
+  padding-inline: 20px 16px;
   border-bottom: 1px solid var(--q-border-hairline);
   flex: 0 0 auto;
 }
@@ -1795,7 +1796,8 @@ onUnmounted(() => {
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  padding: 0 32px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 32px;
   font-size: 14px;
 }
 
@@ -2238,7 +2240,8 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 16px 14px 20px;
+  padding-block: 12px 14px;
+  padding-inline: 20px 16px;
   border-top: 1px solid var(--q-border-hairline);
 }
 
