@@ -123,6 +123,9 @@ bit-vec = "0.8"
 # tokio-rustls-comp enables — the same rustls 0.23 already in the tree
 # (sqlx tls-rustls-ring / mongodb), so no second crypto backend.
 redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
+# Wave D (#2775): "3.10.1" → "3.11" is an intentional tightening — the lock
+# already resolved 3.11.0, and 3.11 is what the sqlx-0.9/rustls closure is
+# tested against; the floor now reads as a real requirement, not a typo'd pin.
 mongodb = "3.11"
 russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
