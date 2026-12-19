@@ -107,6 +107,7 @@ describe("QuickChartView streamed batches (#2731 #12)", () => {
     await nextTick();
 
     const columnsRef = ref([...COLUMNS]);
+    wrapper.unmount(); // #2784: the beforeEach mount — reassigning it leaked
     wrapper = mount(
       defineComponent({
         setup: () => {

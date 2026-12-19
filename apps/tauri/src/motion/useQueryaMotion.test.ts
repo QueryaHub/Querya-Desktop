@@ -3,7 +3,7 @@
 //! the localStorage persistence + `data-motion` DOM write, and the
 //! duration/easing scaling per level.
 import { defineComponent, h } from "vue";
-import { mount } from "@vue/test-utils";
+import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { provideQueryaMotion, useQueryaMotion } from "./useQueryaMotion";
 
@@ -31,7 +31,13 @@ beforeEach(() => {
   delete document.documentElement.dataset.motion;
 });
 
+// #2784 hygiene: every mount is unmounted — the composable's matchMedia
+// listener leaked across tests otherwise (harmless under the stub, but
+// the leak was the point of the count).
+const mounted: VueWrapper[] = [];
+
 afterEach(() => {
+  while (mounted.length) mounted.pop()?.unmount();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.motion;
 });
@@ -53,6 +59,7 @@ function mountWithProvider() {
     },
   });
   const wrapper = mount(Parent, { attachTo: document.body });
+  mounted.push(wrapper);
   return { wrapper, api: () => captured! };
 }
 
