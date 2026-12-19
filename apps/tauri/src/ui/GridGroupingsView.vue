@@ -459,8 +459,7 @@ async function copyPivotCsv() {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  /* Material (glass card + chevron) rides .q-select (#2660); the right
-     pad clears the chevron glyph. */
+  /* Material (glass card + chevron) rides .q-select (#2660); the inline-END pad clears the chevron glyph. */
   padding-block: 3px;
   padding-inline: 6px 24px;
   color: var(--q-foreground);

@@ -372,6 +372,17 @@ function treeState(connId: string) {
   background-repeat: no-repeat;
 }
 
+/* #2754: RTL mirror of the guide (SqlObjectTreeNodes .kids /
+   ConnectionsPanel .folder-kids) — dormant until dir=rtl lands. */
+[dir="rtl"] .tree {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
+}
+
 .tree-header {
   display: flex;
   align-items: center;
