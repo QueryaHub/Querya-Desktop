@@ -1817,6 +1817,38 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     expect(deletes.length).toBe(2);
   });
 
+  /* #2779 MIN-5 — the EDIT path round-trips the persisted fields the
+     dialog does not own: profiles_upsert is a full-row replacement, so a
+     from-scratch literal used to re-stamp created_at, reset sort_order
+     and erase connection_string on every driver edit. */
+  it("an EDIT preserves created_at / sort_order / connection_string (#2779 MIN-5)", async () => {
+    vi.mocked(profilesList).mockResolvedValue([
+      {
+        ...driverProfile,
+        sort_order: 7,
+        created_at: "111",
+        connection_string: "clickhouse://persisted",
+      },
+    ]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.connectExtensionDriver({ ...connectOpts, id: "ch1" });
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "ch1",
+        sort_order: 7,
+        created_at: "111",
+        connection_string: "clickhouse://persisted",
+      }),
+    );
+    // The CREATE path still stamps fresh values.
+    await store.connectExtensionDriver({ ...connectOpts });
+    const created = vi.mocked(profilesUpsert).mock.calls.at(-1)![0];
+    expect(created.created_at).not.toBe("111");
+    expect(created.sort_order).toBe(0);
+    expect(created.connection_string).toBeNull();
+  });
+
   it("a deletion during the failed EDIT leaves no orphaned profile", async () => {
     vi.mocked(profilesList).mockResolvedValue([driverProfile]);
     const store = useConnectionsStore();

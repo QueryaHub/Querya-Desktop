@@ -1337,30 +1337,20 @@ export const useConnectionsStore = defineStore("connections", () => {
   }) {
     const status = useShellStatusStore();
     const now = nowEpochSeconds();
-    const profile: ConnectionProfile = {
-      id: opts.id ?? `conn-${crypto.randomUUID()}`,
-      driver: opts.driverId,
-      name:
-        opts.name.trim() ||
-        `${opts.user}@${opts.host}:${opts.port}`,
-      host: opts.host,
-      port: opts.port,
-      username: opts.user,
-      database_name: opts.database,
-      extension_id: opts.extensionId,
-      driver_options:
-        opts.safeMode == null
-          ? null
-          : JSON.stringify({ safeMode: opts.safeMode }),
-      // The dialog has no environment field (#2105 — the Connection menu
-      // owns the tag): an EDIT preserves the persisted tag, a create
-      // starts untagged.
-      environment: (opts.id && byId.get(opts.id)?.environment) || null,
-      folder_id: opts.folderId ?? null,
-      sort_order: 0,
-      created_at: now,
-      updated_at: now,
-      read_only: false,
+    // #2109 gate parity: capture the delete epoch BEFORE ANY await below
+    // — a remove() mid-flight must still trip the tail's gate (including
+    // the MIN-5 profilesList await). The dialog passes no initiating
+    // generation (a fresh row goes live even when a tree click bumped
+    // selectGen mid-connect).
+    const entry = connectEntryGates(opts.id);
+    // #2448: the deleted-run compensation — remove() landed mid-flight
+    // (the delete epoch moved) and this run's upsert resurrected the
+    // profile of a gone row; the DB keeps no orphan (profiles_delete also
+    // clears the keyring slots). A no-op while the epoch stands.
+    const compensateDeletedRun = async (id: string) => {
+      if ((deleteEpoch.get(id) ?? 0) === entry.epoch) return;
+      await profilesDelete(id).catch(() => undefined);
+      sessionPasswords.delete(id);
     };
     // #2448: the live row the persisted profile materializes into — the
     // success tail and the failed-edit compensation share the mapping.
@@ -1379,25 +1369,50 @@ export const useConnectionsStore = defineStore("connections", () => {
       driverOptions: p.driver_options ?? null,
       connected: true,
     });
-    // #2109 gate parity: capture the delete epoch BEFORE the awaits below
-    // — a remove() mid-flight must still trip the tail's gate. The
-    // dialog passes no initiating generation (a fresh row goes live even
-    // when a tree click bumped selectGen mid-connect).
-    const entry = connectEntryGates(opts.id);
-    // #2448: the deleted-run compensation — remove() landed mid-flight
-    // (the delete epoch moved) and this run's upsert resurrected the
-    // profile of a gone row; the DB keeps no orphan (profiles_delete also
-    // clears the keyring slots). A no-op while the epoch stands.
-    const compensateDeletedRun = async (id: string) => {
-      if ((deleteEpoch.get(id) ?? 0) === entry.epoch) return;
-      await profilesDelete(id).catch(() => undefined);
-      sessionPasswords.delete(id);
-    };
     status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
     // #2103 parity for the edit path: the live session belongs to the
     // pre-edit config — close it so ext_driver_start respawns.
     await closeStaleSession(opts.id);
     try {
+      /* #2779 MIN-5: profiles_upsert is a FULL-row replacement, and an
+         EDIT must round-trip the persisted fields the dialog does not own
+         (store.rs: "every round-tripping caller carries it") — a
+         from-scratch literal re-stamped created_at, reset sort_order and
+         erased connection_string on every driver edit. The built-in
+         drivers merge over `store.get(&existing_id)` on the Rust side;
+         this is the one round-tripping caller that runs in TS. The read
+         is INSIDE the try: a failed list fails the edit (status bar +
+         error card) instead of silently wiping the persisted fields. */
+      const existing =
+        opts.id != null
+          ? ((await profilesList()).find((p) => p.id === opts.id) ?? null)
+          : null;
+      const profile: ConnectionProfile = {
+        id: opts.id ?? `conn-${crypto.randomUUID()}`,
+        driver: opts.driverId,
+        name:
+          opts.name.trim() ||
+          `${opts.user}@${opts.host}:${opts.port}`,
+        host: opts.host,
+        port: opts.port,
+        username: opts.user,
+        database_name: opts.database,
+        extension_id: opts.extensionId,
+        driver_options:
+          opts.safeMode == null
+            ? null
+            : JSON.stringify({ safeMode: opts.safeMode }),
+        // The dialog has no environment field (#2105 — the Connection menu
+        // owns the tag): an EDIT preserves the persisted tag, a create
+        // starts untagged.
+        environment: (opts.id && byId.get(opts.id)?.environment) || null,
+        folder_id: opts.folderId ?? null,
+        connection_string: existing?.connection_string ?? null,
+        sort_order: existing?.sort_order ?? 0,
+        created_at: existing?.created_at ?? now,
+        updated_at: now,
+        read_only: false,
+      };
       const saved = await profilesUpsert(profile);
       if (opts.password) {
         await profilesSetPassword(saved.id, opts.password);
