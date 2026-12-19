@@ -507,6 +507,91 @@ describe("store-tail tree drop (#2685)", () => {
     expect(tree.peek("c1")).toBeUndefined();
     expect(tree.nodeById("c1", "db:shop")).toBeNull();
   });
+
+  /* #2778 m1 — the same orphan class one level down: a drop() while a
+     CHILD fetch is in flight. The #2746 m1 guard covers only the
+     loadRoots lane; fetchIntoNode re-seeds nodeIndex (indexFor) and
+     relIndex (collectRelations) through the same indexFor()/collect-
+     Relations recreations, so the orphaned child completion must return
+     before its index writes. */
+  it("#2778 m1: a drop during a child fetch does not re-seed the indexes", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    tree.drop("c1");
+    // The orphan's child completion lands AFTER drop() — it carries a
+    // relation node, so an unguarded collectRelations would re-seed
+    // relIndex with a detached subtree.
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    expect(tree.peek("c1")).toBeUndefined();
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+    expect(tree.relationsFor("c1")).toEqual([]);
+  });
+
+  /* #2778 m1 review — drop + RE-ADD during the child fetch: a membership-
+     only guard would pass the orphan (the connection is back under the
+     same id), so the state identity is the proof — the fresh generation's
+     indexes keep only what that generation seeded itself. */
+  it("#2778 m1 review: a drop + re-add during a child fetch does not leak into the fresh generation", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    tree.drop("c1");
+    // A NEW generation — stateOf builds a fresh ConnTreeState, so the
+    // orphan's captured identity no longer matches.
+    await tree.ensureLoaded("c1");
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    // The orphaned table seeded NEITHER index: a membership-only guard
+    // would have let it land in the fresh generation's relIndex/nodeIndex.
+    expect(tree.relationsFor("c1")).toEqual([]);
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+  });
+
+  /* #2778 m1 review round 2 — refresh() during the child fetch: a forced
+     loadRoots keeps the SAME state object (only loadGen bumps and st.roots
+     swaps), so the state-identity gate alone passes the stale completion.
+     The child-level mirror of the #2686 m1 refresh test. */
+  it("#2778 m1 review: a refresh during a child fetch does not seed stale nodes into the fresh generation", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    // A force refresh — new loadGen, SAME ConnTreeState.
+    await tree.refresh("c1");
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    // The stale child completion seeded NEITHER index: the identity-only
+    // gate would have let it ride the unchanged state object.
+    expect(tree.relationsFor("c1")).toEqual([]);
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+    // The fresh generation's own roots survived.
+    expect(tree.peek("c1")!.roots.map((n) => n.id)).toEqual(["db:shop"]);
+  });
 });
 
 /* #2686 m1 — refresh() during an in-flight load starts a second

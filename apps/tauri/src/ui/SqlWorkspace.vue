@@ -254,7 +254,7 @@ onMounted(() => {
 });
 
 // Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
-// announces itself as "Showing first N row(s) (result capped)." — the bar
+// announces itself as "Showing first N row/rows (result capped)." — the bar
 // renders it at 14px w600 (`.small().semiBold()`), not as an 11px "truncated"
 // chip (#2064).
 const resultSummary = computed(() =>

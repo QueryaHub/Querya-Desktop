@@ -77,13 +77,15 @@
   /* z-index scale (#2726) — the ONE layer ladder for chrome and overlays,
      replacing the ~13-value ad-hoc stack. bar: title/status bars · drop:
      panels anchored to a bar · menu: context menus · dialog: modal dialogs
-     (PreferencesDialog is the BASE dialog layer, calc(var(--q-z-dialog) -
-     100) — dialogs open over it, #2390/#2374 dialog-over-dialog) · toast:
-     toasts + above-dialog notices (ConnectionErrorStack) + the special
-     modals that ride over every dialog (About, Welcome tour, the glass
-     showcases) · overlay:
-     tooltips, startup recovery. Component-local stacking inside a panel
-     (1–5) stays literal — it never crosses layers. */
+     — every dialog rides the SAME --q-z-dialog value (#2778: the explicit
+     steps an earlier wave gave PreferencesDialog / the confirm +1 / ToS +50
+     flattened in the token reconciliation 1819e087; same-z ties resolve by
+     DOM/mount order, stable and declared acceptable in 1c1d95e2 — e.g.
+     About deliberately stays in the dialog family, so a later-mounted
+     ConfirmDialog paints over it) · toast: toasts + above-dialog notices
+     (ConnectionErrorStack, the SqlQueryHistory copy toast) · overlay: tooltips,
+     startup recovery, Welcome tour + the glass showcases. Component-local
+     stacking inside a panel (1–5) stays literal — it never crosses layers. */
   --q-z-bar: 20;
   --q-z-drop: 50;
   --q-z-menu: 1000;

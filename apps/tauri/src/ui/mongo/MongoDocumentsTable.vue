@@ -4,6 +4,8 @@
 //! Cells go through `mongoCellText`, so a Binary, a regex and a Decimal read
 //! the way the shell writes them instead of flattening to `[object Object]`.
 import { computed, ref, watch } from "vue";
+import { formatCount } from "../../lib/format";
+import { str } from "../../lib/strings";
 import QueryaButton from "../QueryaButton.vue";
 import {
   mongoCellText,
@@ -109,7 +111,7 @@ function selectRow(index: number) {
         </span>
       </template>
       <span v-else class="muted">
-        {{ documents.length }} row{{ documents.length === 1 ? "" : "s" }} ·
+        {{ formatCount(documents.length, str.row) }} ·
         click a row to select it
       </span>
     </div>

@@ -8,6 +8,8 @@
 //! parity). Destructive statements (update / delete / drop) confirm
 //! through the shared #2104 store — no second modal here.
 import { computed, ref } from "vue";
+import { formatCount } from "../../lib/format";
+import { str } from "../../lib/strings";
 import { mongoExecuteMql } from "../../api/mongo";
 import { useConnectionsStore } from "../../stores/connections";
 import { useConfirmStore } from "../../stores/confirm";
@@ -376,9 +378,7 @@ async function onRun() {
           {{ result.elapsedMs }} ms
         </span>
         <span class="chip">
-          {{ result.documents.length }} row{{
-            result.documents.length === 1 ? "" : "s"
-          }}
+          {{ formatCount(result.documents.length, str.row) }}
         </span>
       </div>
       <p v-if="runError !== null" class="err" data-testid="mongo-mql-error">

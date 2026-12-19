@@ -7,6 +7,8 @@
  * group hides its sub-groups (multi-level) or raw rows (leaf).
  */
 import { computed, reactive, ref, watch } from "vue";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { SUBTABLE_VIEWPORT, windowRows, type RowWindow } from "./gridWindow";
@@ -334,7 +336,7 @@ async function copyPivotCsv() {
               {{ row.cat.aggValue!.toFixed(2) }}
             </span>
             <span class="count-chip" data-testid="groupings-count-chip">
-              {{ row.cat.count }} row{{ row.cat.count === 1 ? "" : "s" }} ({{
+              {{ formatCount(row.cat.count, str.row) }} ({{
                 row.cat.percentage.toFixed(1)
               }}%)
             </span>

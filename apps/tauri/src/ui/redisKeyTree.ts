@@ -1,5 +1,5 @@
 import type { RedisKeyMeta } from "../api/redis";
-import { userCollator } from "../lib/collator";
+import { userTotalOrder } from "../lib/collator";
 
 /**
  * The Redis key tree engine (#2089) — a port of Flutter's
@@ -66,15 +66,12 @@ type MutableFolder = {
  * the shared collator (#2729) — code-unit `<` (the old Dart-compareTo
  * parity) agreed with the engine but broke on CJK/accented names.
  * Collator-equal names fall back to a code-unit tie-break so the order
- * is total (the engine's scan order must not leak into the tree). */
+ * is total (the engine's scan order must not leak into the tree) —
+ * #2778 lifted that fallback into the shared userTotalOrder. */
 function sortByLowerName<T>(items: T[], nameOf: (item: T) => string): T[] {
   return [...items]
     .map((item) => ({ lower: nameOf(item).toLowerCase(), item }))
-    .sort(
-      (a, b) =>
-        userCollator.compare(a.lower, b.lower) ||
-        (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0),
-    )
+    .sort((a, b) => userTotalOrder(a.lower, b.lower))
     .map((keyed) => keyed.item);
 }
 
