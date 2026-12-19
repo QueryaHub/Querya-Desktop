@@ -1294,6 +1294,27 @@ describe("connections store — URI round-trip (#2101 follow-up)", () => {
     );
   });
 
+  /* #2779 MIN-4 — moveToFolder is WRITE-FIRST like setEnvironment: a
+     rejected upsert leaves the row in its OLD folder (no row/DB drift
+     until the restart), and the failure names itself on the status bar. */
+  it("a failed move keeps the row in its old folder (#2779 MIN-4)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.moveToFolder("pg1", "folder-1");
+    expect(store.byId.get("pg1")?.folderId).toBe("folder-1");
+    vi.mocked(profilesUpsert).mockRejectedValueOnce(new Error("lock busy"));
+    await store.moveToFolder("pg1", "folder-2");
+    expect(store.byId.get("pg1")?.folderId).toBe("folder-1");
+    expect(useShellStatusStore().statusMessage).toContain("lock busy");
+  });
+
   it("round-trips the URI through fromProfile/toProfile", () => {
     const conn = fromProfile({ ...pgProfile, connection_string: URI });
     expect(conn?.connectionString).toBe(URI);

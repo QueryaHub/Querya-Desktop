@@ -1876,13 +1876,21 @@ export const useConnectionsStore = defineStore("connections", () => {
     return reauthTarget.value;
   }
 
+  /** #2779 MIN-4: the same WRITE-FIRST contract as setEnvironment below —
+   * the row mutates only once the DB acknowledged, so a failed upsert
+   * cannot leave the row in the new folder while the DB keeps the old one
+   * (drift until restart; hydrate does not overwrite an existing byId).
+   * The payload snapshots THIS move's folder, like the environment write. */
   async function moveToFolder(connectionId: string, folderId: string | null) {
     const conn = byId.get(connectionId);
     if (!conn) return;
-    conn.folderId = folderId;
-    if (conn.mock) return;
+    if (conn.mock) {
+      conn.folderId = folderId;
+      return;
+    }
     try {
-      await profilesUpsert(toProfile(conn));
+      await profilesUpsert(toProfile({ ...conn, folderId }));
+      conn.folderId = folderId;
     } catch (err) {
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));
