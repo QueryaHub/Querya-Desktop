@@ -35,6 +35,8 @@ const pos = ref({ x: 0, y: 0 });
 let restoreFocus: HTMLElement | null = null;
 
 const style = computed(() => ({
+  /* Physical on purpose: pos.x is a raw clientX cursor coordinate —
+     the popover anchors where the pointer is, not an inline edge. */
   left: `${pos.value.x}px`,
   top: `${pos.value.y}px`,
 }));
@@ -281,14 +283,14 @@ onUnmounted(() => {
 
 .sub {
   position: absolute;
-  left: calc(100% - 4px);
+  inset-inline-start: calc(100% - 4px);
   top: -4px;
   min-width: 160px;
 }
 
 /* C121: near the right edge the submenu opens leftward instead. */
 .sub--left {
-  left: auto;
-  right: calc(100% - 4px);
+  inset-inline-start: auto;
+  inset-inline-end: calc(100% - 4px);
 }
 </style>

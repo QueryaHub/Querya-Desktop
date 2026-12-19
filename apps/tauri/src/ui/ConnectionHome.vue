@@ -934,7 +934,7 @@ h1 {
 .stats-grid dd {
   margin: 0;
   color: var(--q-foreground);
-  text-align: right;
+  text-align: end;
   word-break: break-word;
 }
 
@@ -949,7 +949,7 @@ h1 {
 }
 
 .stats-table th {
-  text-align: left;
+  text-align: start;
   font-weight: var(--q-weight-semibold);
   color: var(--q-muted-foreground);
   padding: 6px 8px;

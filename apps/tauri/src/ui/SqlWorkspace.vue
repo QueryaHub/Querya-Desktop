@@ -379,7 +379,7 @@ const resultSummary = computed(() =>
 .warn {
   font-size: 11px;
   color: var(--q-danger);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .editor-pane {

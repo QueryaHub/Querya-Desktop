@@ -1364,15 +1364,17 @@ const actions = createErdActions({
      the canvas without overlapping (top-left vs top-centre). */
   z-index: 5;
   top: 12px;
-  left: 12px;
+  inset-inline-start: 12px;
 }
 
 .banner {
   position: absolute;
   z-index: 5;
   top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* RTL-safe centring (App.vue .toast-host): auto inline margins. */
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
   padding: 6px 12px;
   border-radius: var(--q-radius-sm);
   background: var(--q-surface);

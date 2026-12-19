@@ -1050,7 +1050,7 @@ watch(showCli, (open) => {
 .view-mode {
   display: inline-flex;
   gap: 2px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* Tree-only controls row: the delimiter field + expand/collapse-all. */
@@ -1234,7 +1234,7 @@ table {
 
 th,
 td {
-  text-align: left;
+  text-align: start;
   padding: 6px 8px;
   border-bottom: 1px solid var(--q-border-hairline);
   vertical-align: top;
@@ -1266,7 +1266,7 @@ th {
 .idx {
   display: inline-block;
   min-width: 28px;
-  margin-right: 8px;
+  margin-inline-end: 8px;
   color: var(--q-muted-foreground);
 }
 

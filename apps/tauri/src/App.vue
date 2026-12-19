@@ -1273,8 +1273,11 @@ onUnmounted(() => {
 .toast-host {
   position: fixed;
   bottom: 48px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* RTL-safe centring: auto inline margins + max-content width (the
+     translateX(-50%) of a 50% start inset centres wrong in RTL). */
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1328,11 +1331,11 @@ onUnmounted(() => {
 .skip-link:focus-visible {
   position: fixed;
   top: var(--q-space-2);
-  left: 50%;
-  transform: translateX(-50%);
-  width: auto;
+  /* RTL-safe centring (see .toast-host): auto inline margins. */
+  inset-inline: 0;
+  width: max-content;
   height: auto;
-  margin: 0;
+  margin: 0 auto;
   clip: auto;
   clip-path: none;
   overflow: visible;

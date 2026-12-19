@@ -715,7 +715,7 @@ async function confirmDelete() {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .field {
@@ -780,7 +780,7 @@ async function confirmDelete() {
  * dead (docs/ui-audit-2026-12-08.md C48/C60). */
 .col {
   width: 100%;
-  text-align: left;
+  text-align: start;
   border: none;
   background: transparent;
   color: var(--q-foreground);
@@ -824,7 +824,7 @@ async function confirmDelete() {
 }
 
 .spacer {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .docs {

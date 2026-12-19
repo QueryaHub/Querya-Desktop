@@ -105,7 +105,7 @@ h2 {
 .candidates button {
   width: 100%;
   justify-content: flex-start;
-  text-align: left;
+  text-align: start;
 }
 
 footer {

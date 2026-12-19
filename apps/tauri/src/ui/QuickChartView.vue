@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
 .exports {
   display: inline-flex;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 label {

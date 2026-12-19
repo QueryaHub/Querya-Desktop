@@ -206,7 +206,7 @@ function badgeColor(b: string): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: right;
+  text-align: end;
 }
 
 .badge {
