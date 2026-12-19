@@ -72,13 +72,16 @@ export function useGridExport() {
       filters: [{ name: FILTER[format], extensions: [ext] }],
     });
     if (!path) return; // cancelled — no status write (Flutter parity)
-    const body = formatResult(
-      columns,
-      rows,
-      format,
-      staging.target?.tableName ?? "export_table",
-    );
     try {
+      // #2778 — the body stays INSIDE the try: hoisting it above (the
+      // #2731 BOM commit) let a build-time throw escape saveAs as an
+      // unhandled rejection instead of status.setError.
+      const body = formatResult(
+        columns,
+        rows,
+        format,
+        staging.target?.tableName ?? "export_table",
+      );
       await invoke("write_text_file", {
         path,
         // #2731: the UTF-8 BOM is how Windows Excel detects the encoding —
