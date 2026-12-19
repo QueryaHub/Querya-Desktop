@@ -44,13 +44,10 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-if (typeof globalThis.ResizeObserver !== "function") {
-  (globalThis as Record<string, unknown>).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-}
+// The functional RO comes from vitest.setup.ts (setupFiles run before each
+// file's body) — this per-file stub was unreachable dead code; kept the
+// shape as the documented guard rationale. (#2775)
+void globalThis.ResizeObserver;
 /* jsdom has no layout: the #2078 reveal's codemirror measure calls
    `Range.getClientRects()` on a stray rAF after the test — without the
    polyfill (the useFocusTrap.test.ts precedent) that rejection is an

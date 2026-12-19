@@ -53,13 +53,10 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-if (typeof globalThis.ResizeObserver !== "function") {
-  (globalThis as Record<string, unknown>).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-}
+// The functional RO comes from vitest.setup.ts (setupFiles run before each
+// file's body) — this per-file stub was unreachable dead code; kept the
+// shape as the documented guard rationale. (#2775)
+void globalThis.ResizeObserver;
 
 const ENTRY: SqlHistoryEntry = {
   id: 1,
