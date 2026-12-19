@@ -44,10 +44,8 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-// The functional RO comes from vitest.setup.ts (setupFiles run before each
-// file's body) — this per-file stub was unreachable dead code; kept the
-// shape as the documented guard rationale. (#2775)
-void globalThis.ResizeObserver;
+// ResizeObserver: vitest.setup.ts installs the functional one before the
+// file body, so the old per-file never-firing stub here was dead code. (#2775)
 /* jsdom has no layout: the #2078 reveal's codemirror measure calls
    `Range.getClientRects()` on a stray rAF after the test — without the
    polyfill (the useFocusTrap.test.ts precedent) that rejection is an
