@@ -9,7 +9,7 @@
  * are unit-testable without a canvas (#1362 parity).
  */
 import type { ErdSchema, ErdTable } from "../../api/connection";
-import { userCollator } from "../../lib/collator";
+import { userTotalOrder } from "../../lib/collator";
 
 /** How much of each card the diagram shows (#1278 parity). */
 export type ErdDetail = "names" | "keys" | "all";
@@ -248,7 +248,7 @@ function viewToJson(v: ErdSavedViewDoc): Record<string, unknown> {
     name: v.name,
     // #2729: the shared collator — these id orders are user-visible
     // (saved-view tables), not engine parity.
-    tables: [...v.tables].sort(userCollator.compare),
+    tables: [...v.tables].sort(userTotalOrder),
     layout: layoutFromJson(v.layout, false),
   };
 }
@@ -262,8 +262,8 @@ function layoutFromJson(
     positions: Object.fromEntries(
       Object.entries(s.positions).map(([k, p]) => [k, [round1(p.x), round1(p.y)]]),
     ),
-    collapsed: [...s.collapsed].sort(userCollator.compare),
-    hidden: [...s.hidden].sort(userCollator.compare),
+    collapsed: [...s.collapsed].sort(userTotalOrder),
+    hidden: [...s.hidden].sort(userTotalOrder),
     detail: s.detail,
   };
   if (s.scale != null) json.scale = s.scale;
