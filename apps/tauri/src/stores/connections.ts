@@ -463,6 +463,23 @@ export const useConnectionsStore = defineStore("connections", () => {
     );
   }
 
+  /* #2779 MAJ-1: the catch-tail delete gate. remove() filtered the stack
+     BEFORE this run's reject lands, and the gone id never matches
+     entryBelongsTo again — an ungated push resurrected the deleted
+     connection's card until the restart. Push only while the run's
+     delete epoch still stands (the same epoch connectTailGate compares);
+     a generation-less first connect (no id) can never be deleted
+     mid-flight and keeps its card. */
+  function pushConnectionErrorIfLive(
+    id: string | null | undefined,
+    name: string,
+    message: string,
+    epoch: number,
+  ) {
+    if (id != null && (deleteEpoch.get(id) ?? 0) !== epoch) return;
+    pushConnectionError(id ?? name, name, message);
+  }
+
   /* #2109 review (security round): remove() bumps a per-id epoch —
    * byId alone cannot tell whether a connection was deleted during an
    * in-flight connect, because that connect's own upsert would refill
@@ -833,7 +850,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const msg = formatConnectionError(err);
       // #2684: a superseded run's failure does not repaint the winner.
       if (tailOwnsStatusPaint(entry)) status.setError(msg);
-      pushConnectionError(opts?.id ?? name, name, msg);
+      pushConnectionErrorIfLive(opts?.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1012,7 +1029,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const msg = formatConnectionError(err);
       // #2684: a superseded run's failure does not repaint the winner.
       if (tailOwnsStatusPaint(entry)) status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1143,7 +1160,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const msg = formatConnectionError(err);
       // #2684: a superseded run's failure does not repaint the winner.
       if (tailOwnsStatusPaint(entry)) status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1295,7 +1312,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const msg = formatConnectionError(err);
       // #2684: a superseded run's failure does not repaint the winner.
       if (tailOwnsStatusPaint(entry)) status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1440,7 +1457,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       const msg = formatConnectionError(err);
       // #2684: a superseded run's failure does not repaint the winner.
       if (tailOwnsStatusPaint(entry)) status.setError(msg);
-      pushConnectionError(opts.id ?? opts.name, opts.name, msg);
+      pushConnectionErrorIfLive(opts.id, opts.name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1487,7 +1504,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       } catch (err) {
         const msg = formatConnectionError(err);
         status.setError(msg);
-        pushConnectionError(conn.id, conn.name, msg);
+        pushConnectionErrorIfLive(conn.id, conn.name, msg, initiatingEpoch);
         throw err;
       }
       // The row can be removed DURING the start await — a detached row
