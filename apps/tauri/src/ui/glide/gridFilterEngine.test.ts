@@ -163,6 +163,50 @@ describe("worker offload (#2084)", () => {
     resetFilterWorker();
   });
 
+  /* #2779 MIN-3 — a crashed/terminated worker answers NOTHING: the parked
+     request must REJECT (the store falls back to the synchronous filter),
+     and the dead worker must be dropped so the next filter recreates it. */
+  it("a worker error rejects the parked request and drops the worker", async () => {
+    const rows = Array.from({ length: kFilterWorkerThreshold + 10 }, (_, i) => [
+      String(i),
+    ]);
+    const post = vi.fn();
+    const onEvent = vi.fn();
+    const terminate = vi.fn();
+    const worker = {
+      postMessage: post,
+      addEventListener: onEvent,
+      terminate,
+    } as unknown as Worker;
+    const Ctor = vi.fn(function () {
+      return worker;
+    });
+    vi.stubGlobal("Worker", Ctor);
+    resetFilterWorker();
+
+    const pending = filterRowIndicesAdaptive("id = 7", ["id"], rows);
+    expect(post).toHaveBeenCalledOnce();
+    // addEventListener("message", …) is calls[0], ("error", …) calls[1].
+    const errorHandler = onEvent.mock
+      .calls[1]![1] as (ev: { error?: Error; message?: string }) => void;
+    errorHandler({ error: new Error("worker OOM") });
+    await expect(pending).rejects.toThrow("worker OOM");
+    expect(terminate).toHaveBeenCalledOnce();
+
+    // The next filter gets a FRESH worker, not the dead one.
+    const second = filterRowIndicesAdaptive("id = 8", ["id"], rows);
+    expect(Ctor).toHaveBeenCalledTimes(2);
+    const messageHandler = onEvent.mock
+      .calls[2]![1] as (ev: { data: { id: number; indices: number[] } }) => void;
+    // The ids come from the module-global counter — read the real one.
+    const secondId = post.mock.calls[1]![0].id as number;
+    messageHandler({ data: { id: secondId, indices: [8] } });
+    expect(await second).toEqual([8]);
+
+    vi.unstubAllGlobals();
+    resetFilterWorker();
+  });
+
   it("returns the identity index list for empty text (no worker)", async () => {
     const rows = [["a"], ["b"]];
     const post = vi.fn();
