@@ -89,8 +89,7 @@ export type ExtHostError =
   | { kind: "rpc"; message: string; code?: number | null; data?: unknown }
   | { kind: "crashed"; message: string }
   | { kind: "manifest"; message: string }
-  | { kind: "catalog"; message: string }
-  | { kind: "exit"; message: string };
+  | { kind: "catalog"; message: string };
 
 /// Recent stderr lines from the extension child (#2301; #2023's ring
 /// buffer) — bounded diagnostics, oldest first. Empty when the session
