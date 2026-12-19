@@ -90,10 +90,6 @@ const CHUNK_GROUPS = Object.entries(
   }, {}),
 ).map(([chunk, pkgs]) => ({ name: chunk, test: vendorGroupRe(pkgs) }));
 
-// #2775: named export — the guard test (src/viteConfig.test.ts) imports the
-// chunk table directly; the default keeps vite's own config-file discovery.
-export { VENDOR_PACKAGES, CHUNK_GROUPS };
-
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [vue()],
