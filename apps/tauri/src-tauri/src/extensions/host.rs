@@ -481,9 +481,12 @@ impl ProcessGroup {
     /// watchdog, but the collect path in `start` sweeps the OLD entry's
     /// group too, possibly long after that child was reaped). `getpgid`
     /// answers 0 for the CALLER's own group and -1 (ESRCH) once the pid is
-    /// gone or recycled — either way the group is not the child's, so the
-    /// sweep skips. Windows has no such race: the Job Object outlives its
-    /// last member and `terminate` is idempotent.
+    /// GONE — the guard closes that common case. Remainder (#2776): a pid
+    /// RECYCLED by a live process answers with the stranger's pgid
+    /// (nonzero, ≠ -1), and if that stranger is its own group leader the
+    /// sweep kills the stranger's group — rare (recycle-between-reap-and-
+    /// collect), accepted best-effort. Windows has no such race: the Job
+    /// Object outlives its last member and `terminate` is idempotent.
     #[cfg(unix)]
     fn sweep_guarded(&self, pid: &Arc<AtomicUsize>) {
         let pid = pid.load(Ordering::SeqCst) as u32;
