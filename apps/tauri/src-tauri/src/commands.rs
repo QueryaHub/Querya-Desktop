@@ -2084,12 +2084,14 @@ pub fn ssh_tunnel_open(
     tunnels.open(request)
 }
 
+/// #2776: the async twin — joins the disconnect thread so the UI sees the
+/// tunnel fully retired. Close itself stays detached for blocking callers.
 #[tauri::command]
-pub fn ssh_tunnel_close(
+pub async fn ssh_tunnel_close(
     id: String,
     tunnels: State<'_, crate::ssh_tunnel::SshTunnelRegistry>,
 ) -> Result<bool, crate::ssh_tunnel::SshTunnelError> {
-    tunnels.close(&id)
+    tunnels.close_async(&id).await
 }
 
 /// The registry's live view (#2540) — `list` merges the liveness flags,
