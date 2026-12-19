@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useGridFilterStore } from "./gridFilter";
 import { useQueryResultStore } from "./queryResult";
 import { useGridStagingStore } from "./gridStaging";
-import { kFilterWorkerThreshold } from "../ui/glide/gridFilterEngine";
+import {
+  kFilterWorkerThreshold,
+  resetFilterWorker,
+} from "../ui/glide/gridFilterEngine";
 
 function seedRows(rows: unknown[][], columns = ["id", "name"]) {
   const query = useQueryResultStore();
@@ -157,5 +160,42 @@ describe("gridFilter store (#2084)", () => {
     expect(filter.filteredRows).toEqual([["7", "name7"]]);
 
     vi.unstubAllGlobals();
+  });
+
+  /* #2779 MIN-3 — a worker crash/termination rejects the adaptive promise;
+     the store must fall back to the SYNCHRONOUS filter so the match set
+     never silently sticks on the old rows. */
+  it("falls back to the synchronous filter when the worker errors", async () => {
+    const rows = Array.from({ length: kFilterWorkerThreshold + 5 }, (_, i) => [
+      String(i),
+      `name${i}`,
+    ]);
+    seedRows(rows, ["id", "name"]);
+    const filter = useGridFilterStore();
+    resetFilterWorker();
+
+    const post = vi.fn();
+    const onEvent = vi.fn();
+    const worker = {
+      postMessage: post,
+      addEventListener: onEvent,
+      terminate: vi.fn(),
+    } as unknown as Worker;
+    vi.stubGlobal("Worker", vi.fn(function () {
+      return worker;
+    }));
+
+    filter.setText("name = name7");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(post).toHaveBeenCalledOnce();
+    // addEventListener("message", …) is calls[0], ("error", …) calls[1].
+    const errorHandler = onEvent.mock
+      .calls[1]![1] as (ev: { error?: Error }) => void;
+    errorHandler({ error: new Error("worker died") });
+    await flushPromises();
+    expect(filter.filteredRows).toEqual([["7", "name7"]]);
+
+    vi.unstubAllGlobals();
+    resetFilterWorker();
   });
 });

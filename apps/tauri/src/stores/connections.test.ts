@@ -1294,6 +1294,27 @@ describe("connections store — URI round-trip (#2101 follow-up)", () => {
     );
   });
 
+  /* #2779 MIN-4 — moveToFolder is WRITE-FIRST like setEnvironment: a
+     rejected upsert leaves the row in its OLD folder (no row/DB drift
+     until the restart), and the failure names itself on the status bar. */
+  it("a failed move keeps the row in its old folder (#2779 MIN-4)", async () => {
+    const store = useConnectionsStore();
+    await store.connectPostgres({
+      name: "prod",
+      host: "db.example.com",
+      port: 5432,
+      database: "app",
+      user: "u",
+      password: "p",
+    });
+    await store.moveToFolder("pg1", "folder-1");
+    expect(store.byId.get("pg1")?.folderId).toBe("folder-1");
+    vi.mocked(profilesUpsert).mockRejectedValueOnce(new Error("lock busy"));
+    await store.moveToFolder("pg1", "folder-2");
+    expect(store.byId.get("pg1")?.folderId).toBe("folder-1");
+    expect(useShellStatusStore().statusMessage).toContain("lock busy");
+  });
+
   it("round-trips the URI through fromProfile/toProfile", () => {
     const conn = fromProfile({ ...pgProfile, connection_string: URI });
     expect(conn?.connectionString).toBe(URI);
@@ -1796,6 +1817,65 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     expect(deletes.length).toBe(2);
   });
 
+  /* #2779 MIN-5 — the EDIT path round-trips the persisted fields the
+     dialog does not own: profiles_upsert is a full-row replacement, so a
+     from-scratch literal used to re-stamp created_at, reset sort_order
+     and erase connection_string on every driver edit. */
+  it("an EDIT preserves created_at / sort_order / connection_string (#2779 MIN-5)", async () => {
+    vi.mocked(profilesList).mockResolvedValue([
+      {
+        ...driverProfile,
+        sort_order: 7,
+        created_at: "111",
+        connection_string: "clickhouse://persisted",
+      },
+    ]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.connectExtensionDriver({ ...connectOpts, id: "ch1" });
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "ch1",
+        sort_order: 7,
+        created_at: "111",
+        connection_string: "clickhouse://persisted",
+      }),
+    );
+    // The CREATE path still stamps fresh values.
+    await store.connectExtensionDriver({ ...connectOpts });
+    const created = vi.mocked(profilesUpsert).mock.calls.at(-1)![0];
+    expect(created.created_at).not.toBe("111");
+    expect(created.sort_order).toBe(0);
+    expect(created.connection_string).toBeNull();
+  });
+
+  /* #2779 review — the dialog's safeMode OVERLAYS the persisted bag:
+     keys the dialog does not own survive, and the persisted read_only
+     rides the round trip instead of being reset. */
+  it("an EDIT merges safeMode over the persisted options bag (#2779 review)", async () => {
+    vi.mocked(profilesList).mockResolvedValue([
+      {
+        ...driverProfile,
+        driver_options: '{"safeMode":true,"keepMe":1}',
+        read_only: true,
+      },
+    ]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.connectExtensionDriver({
+      ...connectOpts,
+      id: "ch1",
+      safeMode: false,
+    });
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "ch1",
+        driver_options: '{"safeMode":false,"keepMe":1}',
+        read_only: true,
+      }),
+    );
+  });
+
   it("a deletion during the failed EDIT leaves no orphaned profile", async () => {
     vi.mocked(profilesList).mockResolvedValue([driverProfile]);
     const store = useConnectionsStore();
@@ -2172,5 +2252,43 @@ describe("connections store — error stack (#2655)", () => {
     vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
     await store.connectPostgres({ ...pgOpts, id: "pg1" });
     expect(store.errorStack).toHaveLength(0);
+  });
+
+  /* #2779 MAJ-1 — the repro: a slow/black-hole PG, Connect, delete the
+     connection while it still says "Connecting…", then the reject lands.
+     remove() filtered the stack BEFORE the catch arrived, and the gone id
+     never matches entryBelongsTo again — the ungated push used to leave a
+     zombie card until the restart. */
+  it("a connect failure after a mid-flight remove() leaves no zombie card", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.connectPostgres({ ...pgOpts, id: "pg1" });
+    await store.disconnect("pg1");
+
+    let rejectRun!: (e: Error) => void;
+    const parked = new Promise<never>((_r, rej) => (rejectRun = rej));
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(
+      parked as unknown as ReturnType<typeof profilesConnectPostgres>,
+    );
+    const run = store.connectPostgres({ ...pgOpts, id: "pg1" });
+    // The delete lands while the connect is still in flight.
+    await store.removeConnection("pg1");
+    rejectRun(refused);
+    await expect(run).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(0);
+  });
+
+  /* The control: the same failure WITHOUT the mid-flight remove keeps its
+     card — the gate only silences deleted rows. */
+  it("a connect failure on a surviving row still pushes the card", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.connectPostgres({ ...pgOpts, id: "pg1" });
+    await store.disconnect("pg1");
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(refused);
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(1);
   });
 });

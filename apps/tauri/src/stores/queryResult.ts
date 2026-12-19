@@ -350,8 +350,13 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         });
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
-      // #2081: one history entry per successful run, with the text that ran
-      // — Flutter generic_sql_workspace's recordSqlQueryHistory parity.
+      // #2081: one history entry per run WITHOUT a surfaced error, with
+      // the text that ran — Flutter generic_sql_workspace's
+      // recordSqlQueryHistory parity. #2779 MIN-7: the chosen rule is
+      // "history = runs that finished clean", NOT "runs that resolved" —
+      // a mid-stream `error` event (the promise RESOLVES, error.value is
+      // set) is skipped just like a rejected run, so a half-streamed
+      // result never lands in the history picker as if it succeeded.
       // Fire-and-forget: a failed persist must not fail the run.
       if (!error.value) {
         // #2039: the `historyMax` preference rides the record as the prune
