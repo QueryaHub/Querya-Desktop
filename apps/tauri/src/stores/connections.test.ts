@@ -2173,4 +2173,42 @@ describe("connections store — error stack (#2655)", () => {
     await store.connectPostgres({ ...pgOpts, id: "pg1" });
     expect(store.errorStack).toHaveLength(0);
   });
+
+  /* #2779 MAJ-1 — the repro: a slow/black-hole PG, Connect, delete the
+     connection while it still says "Connecting…", then the reject lands.
+     remove() filtered the stack BEFORE the catch arrived, and the gone id
+     never matches entryBelongsTo again — the ungated push used to leave a
+     zombie card until the restart. */
+  it("a connect failure after a mid-flight remove() leaves no zombie card", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.connectPostgres({ ...pgOpts, id: "pg1" });
+    await store.disconnect("pg1");
+
+    let rejectRun!: (e: Error) => void;
+    const parked = new Promise<never>((_r, rej) => (rejectRun = rej));
+    vi.mocked(profilesConnectPostgres).mockReturnValueOnce(
+      parked as unknown as ReturnType<typeof profilesConnectPostgres>,
+    );
+    const run = store.connectPostgres({ ...pgOpts, id: "pg1" });
+    // The delete lands while the connect is still in flight.
+    await store.removeConnection("pg1");
+    rejectRun(refused);
+    await expect(run).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(0);
+  });
+
+  /* The control: the same failure WITHOUT the mid-flight remove keeps its
+     card — the gate only silences deleted rows. */
+  it("a connect failure on a surviving row still pushes the card", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockResolvedValue({ ...pgProfile });
+    await store.connectPostgres({ ...pgOpts, id: "pg1" });
+    await store.disconnect("pg1");
+    vi.mocked(profilesConnectPostgres).mockRejectedValueOnce(refused);
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(1);
+  });
 });
