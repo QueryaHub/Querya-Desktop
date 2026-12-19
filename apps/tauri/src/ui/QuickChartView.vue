@@ -497,8 +497,7 @@ label {
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
-/* Material (glass card + chevron) rides .q-select (#2660); the right
-   pad clears the chevron glyph. */
+/* Material (glass card + chevron) rides .q-select (#2660); the inline-END pad clears the chevron glyph. */
 select {
   font: inherit;
   font-size: 12px;
