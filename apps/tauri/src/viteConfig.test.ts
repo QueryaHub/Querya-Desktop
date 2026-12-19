@@ -39,8 +39,8 @@ const transitivesOf = (pkg: string): string[] => {
     "m",
   ).exec(snapshotSection);
   if (!block) return [];
-  return [...block[0].matchAll(/^ {6}'?([^:\n]+)'?: \{/gm)].map((m) =>
-    (m[1] ?? "").replace(/\(.*\)$/, ""),
+  return [...block[0].matchAll(/^ {6}'?([^:(\n]+?)'?(?:\([^)]*\))?: /gm)].map(
+    (m) => m[1] ?? "",
   );
 };
 
@@ -55,6 +55,9 @@ describe("vendor→chunk table vs the lock (#2775)", () => {
   });
 
   it("every transitive of a listed package resolves in the lock", () => {
+    // Vacuity guard: the block matcher must actually find dependency lists,
+    // otherwise a lock-format change would pass the loop below silently.
+    expect(transitivesOf("echarts").length).toBeGreaterThan(0);
     const missing: string[] = [];
     for (const [pkg] of VENDOR_PACKAGES) {
       for (const t of transitivesOf(pkg)) {
@@ -66,20 +69,52 @@ describe("vendor→chunk table vs the lock (#2775)", () => {
     );
   });
 
-  it("the chunk table names the expected chunks", () => {
-    // The wave D closure: a row losing its chunk label (or a chunk losing
-    // all its rows) fails here rather than regrouping silently.
-    const byChunk = new Map<string, string[]>();
-    for (const [pkg, chunk] of VENDOR_PACKAGES) {
-      const list = byChunk.get(chunk) ?? [];
-      list.push(pkg);
-      byChunk.set(chunk, list);
-    }
-    expect([...byChunk.keys()].sort()).toEqual(
-      ["codemirror", "echarts", "glide", "react", "vue", "vue-flow"].sort(),
-    );
-    expect(byChunk.get("vue")).toContain("@vue/runtime-dom");
-    expect(byChunk.get("glide")).toContain("@glideapps/glide-data-grid");
-    expect(byChunk.get("codemirror")).toContain("@lezer/lr");
+  it("the chunk table is the pinned wave D closure", () => {
+    // Exact pin of the whole table: a row dropped, added or relabelled by a
+    // reformat/migration fails here instead of hiding under a soft floor.
+    const pinned = VENDOR_PACKAGES.map(([pkg, chunk]) => `${chunk}:${pkg}`);
+    expect(pinned).toHaveLength(42);
+    expect(pinned).toContain("vue:vue");
+    expect(pinned).toContain("vue:@vue/runtime-dom");
+    expect(pinned).toContain("vue:@vue/runtime-core");
+    expect(pinned).toContain("vue:@vue/reactivity");
+    expect(pinned).toContain("vue:@vue/shared");
+    expect(pinned).toContain("react:react");
+    expect(pinned).toContain("react:react-dom");
+    expect(pinned).toContain("react:scheduler");
+    expect(pinned).toContain("glide:@glideapps/glide-data-grid");
+    expect(pinned).toContain("glide:@linaria/core");
+    expect(pinned).toContain("glide:@linaria/logger");
+    expect(pinned).toContain("glide:@linaria/react");
+    expect(pinned).toContain("glide:@linaria/tags");
+    expect(pinned).toContain("glide:@linaria/utils");
+    expect(pinned).toContain("glide:@emotion/is-prop-valid");
+    expect(pinned).toContain("glide:@emotion/memoize");
+    expect(pinned).toContain("glide:canvas-hypertxt");
+    expect(pinned).toContain("glide:classnames");
+    expect(pinned).toContain("glide:marked");
+    expect(pinned).toContain("glide:prop-types");
+    expect(pinned).toContain("glide:react-easy-swipe");
+    expect(pinned).toContain("glide:react-number-format");
+    expect(pinned).toContain("glide:react-responsive-carousel");
+    expect(pinned).toContain("glide:lodash");
+    expect(pinned).toContain("echarts:zrender");
+    expect(pinned).toContain("echarts:echarts");
+    expect(pinned).toContain("codemirror:@codemirror/commands");
+    expect(pinned).toContain("codemirror:@codemirror/lang-sql");
+    expect(pinned).toContain("codemirror:@codemirror/language");
+    expect(pinned).toContain("codemirror:@codemirror/state");
+    expect(pinned).toContain("codemirror:@codemirror/view");
+    expect(pinned).toContain("codemirror:@codemirror/autocomplete");
+    expect(pinned).toContain("codemirror:@codemirror/streamparser");
+    expect(pinned).toContain("codemirror:@lezer/common");
+    expect(pinned).toContain("codemirror:@lezer/highlight");
+    expect(pinned).toContain("codemirror:@lezer/lr");
+    expect(pinned).toContain("codemirror:crelt");
+    expect(pinned).toContain("codemirror:style-mod");
+    expect(pinned).toContain("codemirror:w3c-keyname");
+    expect(pinned).toContain("vue-flow:@vue-flow/core");
+    expect(pinned).toContain("vue-flow:@vue-flow/background");
+    expect(pinned).toContain("vue-flow:@vue-flow/controls");
   });
 });
