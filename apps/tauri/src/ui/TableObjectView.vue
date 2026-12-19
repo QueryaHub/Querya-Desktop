@@ -595,7 +595,7 @@ watch(
 }
 
 .badge {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -648,7 +648,7 @@ watch(
   font-size: 11px;
   font-family: var(--q-font-mono);
   color: var(--q-muted-foreground);
-  border-left: 2px solid var(--q-border);
+  border-inline-start: 2px solid var(--q-border);
   padding: 4px 8px;
   margin-bottom: 8px;
 }

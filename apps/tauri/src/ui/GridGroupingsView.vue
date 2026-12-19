@@ -459,9 +459,9 @@ async function copyPivotCsv() {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  /* Material (glass card + chevron) rides .q-select (#2660); the right
-     pad clears the chevron glyph. */
-  padding: 3px 24px 3px 6px;
+  /* Material (glass card + chevron) rides .q-select (#2660); the inline-END pad clears the chevron glyph. */
+  padding-block: 3px;
+  padding-inline: 6px 24px;
   color: var(--q-foreground);
 }
 
@@ -490,7 +490,7 @@ async function copyPivotCsv() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -539,7 +539,8 @@ async function copyPivotCsv() {
 .subgrid {
   max-height: 220px;
   overflow: auto;
-  margin: 8px 12px 8px 28px;
+  margin-block: 8px;
+  margin-inline: 28px 12px;
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
 }
@@ -553,7 +554,7 @@ async function copyPivotCsv() {
 .subgrid th,
 .subgrid td {
   padding: 3px 8px;
-  text-align: left;
+  text-align: start;
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
 }

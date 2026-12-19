@@ -552,7 +552,7 @@ defineExpose({ loadInstalled, loadCatalog });
 
 .skipped ul {
   margin: 4px 0 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 11px;
   color: var(--q-muted-foreground);
 }

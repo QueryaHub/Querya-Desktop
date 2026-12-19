@@ -275,7 +275,7 @@ function treeState(connId: string) {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   /* Flutter shell content Padding(h8, v6) — root tile
    * (connections_panel_sidebar.dart:153-155). */
   padding: 6px 8px;
@@ -360,7 +360,8 @@ function treeState(connId: string) {
  * (QueryaTreeIndentGuide parity, #2063). */
 .tree {
   margin: 2px 0 8px;
-  padding: 6px 0 4px var(--q-tree-under-connection);
+  padding-block: 6px 4px;
+  padding-inline: var(--q-tree-under-connection) 0;
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,
@@ -369,6 +370,17 @@ function treeState(connId: string) {
   background-position: var(--q-tree-guide-inset) 0;
   background-size: 1px 100%;
   background-repeat: no-repeat;
+}
+
+/* #2754: RTL mirror of the guide (SqlObjectTreeNodes .kids /
+   ConnectionsPanel .folder-kids) — dormant until dir=rtl lands. */
+[dir="rtl"] .tree {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
 }
 
 .tree-header {

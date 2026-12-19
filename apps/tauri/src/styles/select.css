@@ -30,6 +30,14 @@
   border-color: var(--q-border-strong);
 }
 
+/* #2754: the chevron glyph is a physical background anchor, so RTL
+   mirrors it to the inline-start edge — consumers reserve the chevron
+   clearance with padding-inline-END, which follows the same direction.
+   Dormant until a locale #2 sets dir=rtl. */
+[dir="rtl"] .q-select {
+  background-position: left 8px center;
+}
+
 .q-select:focus-visible {
   outline: var(--q-focus-ring);
   outline-offset: -2px;

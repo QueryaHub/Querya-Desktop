@@ -223,7 +223,7 @@ onUnmounted(() => {
 .scale-pct {
   flex: 0 0 44px;
   width: 44px;
-  text-align: right;
+  text-align: end;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

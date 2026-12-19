@@ -282,8 +282,8 @@ onUnmounted(() => {
   min-height: var(--q-titlebar-h);
   padding: 0 var(--q-space-1);
   border-radius: 0;
-  border-left: 0;
-  border-right: 0;
+  border-inline-start: 0;
+  border-inline-end: 0;
   border-top: 0;
   user-select: none;
   transition-property: background-color, border-color, backdrop-filter;
@@ -300,7 +300,7 @@ onUnmounted(() => {
 .region--start {
   justify-content: flex-start;
   gap: 6px;
-  padding-left: var(--q-space-2);
+  padding-inline-start: var(--q-space-2);
   overflow: visible;
 }
 
@@ -310,7 +310,7 @@ onUnmounted(() => {
 
 .region--end {
   justify-content: flex-end;
-  padding-right: 0;
+  padding-inline-end: 0;
   /* The Flutter Gap(8) between the environment badge and the controls. */
   gap: 8px;
 }
@@ -340,7 +340,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--q-space-2);
   min-width: 0;
-  padding: 0 4px 0 2px;
+  padding-block: 0;
+  padding-inline: 2px 4px;
   flex: 0 0 auto;
 }
 
@@ -430,6 +431,6 @@ onUnmounted(() => {
 
 /* macOS Overlay: content starts after the system lights. */
 .titlebar[data-native-traffic="true"] .region--start {
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 </style>

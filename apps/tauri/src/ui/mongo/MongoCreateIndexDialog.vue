@@ -291,7 +291,8 @@ h2 {
 .key-row select {
   font: inherit;
   font-size: 13px;
-  padding: 6px 24px 6px 8px;
+  padding-block: 6px;
+  padding-inline: 8px 24px;
 }
 
 .remove {

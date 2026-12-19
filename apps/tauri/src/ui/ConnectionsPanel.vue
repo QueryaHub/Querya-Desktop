@@ -880,7 +880,7 @@ onUnmounted(() => {
   /* Glass chrome (#2612 wave 1): the panel material is `.q-glass-bar`
    * (--q-glass-* tokens); the right border keeps the Flutter
    * colors.border@0.28 width 1 (#2063). */
-  border-right: 1px solid var(--q-border-hairline);
+  border-inline-end: 1px solid var(--q-border-hairline);
 }
 
 .servers-header {
@@ -888,7 +888,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   /* Flutter connections_panel header: LTRB(20, serversHeaderTop=12, 16, 12). */
-  padding: 12px 16px 12px 20px;
+  padding-block: 12px;
+  padding-inline: 20px 16px;
 }
 
 /* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85.
@@ -1134,7 +1135,7 @@ onUnmounted(() => {
  * gap covers the first 2px, so 6px of margin completes the 8px (#2063). */
 .folder-ico {
   color: var(--q-primary);
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
 /* Flutter folder name: 13px foreground at the DEFAULT weight (:330-337)
@@ -1215,7 +1216,7 @@ onUnmounted(() => {
    * Padding(bottom: 4) wraps the row AND its expanded kids
    * (connections_panel_sidebar.dart:299-302, #2063). */
   margin: 0;
-  padding-left: var(--q-tree-folder-indent);
+  padding-inline-start: var(--q-tree-folder-indent);
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,
@@ -1224,6 +1225,17 @@ onUnmounted(() => {
   background-position: var(--q-tree-guide-inset) 0;
   background-size: 1px 100%;
   background-repeat: no-repeat;
+}
+
+/* #2754: RTL mirror of the guide (see SqlObjectTreeNodes .kids) —
+   anchors to the inline end. Dormant until dir=rtl lands. */
+[dir="rtl"] .folder-kids {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
 }
 
 /* Expanded connection: the object tree sits one under-connection band

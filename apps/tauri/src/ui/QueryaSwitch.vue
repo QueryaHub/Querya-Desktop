@@ -73,7 +73,7 @@ function toggle() {
 .q-switch__thumb {
   position: absolute;
   top: 50%;
-  left: 4px;
+  inset-inline-start: 4px;
   width: 16px;
   height: 16px;
   border-radius: 999px;
@@ -83,7 +83,7 @@ function toggle() {
      sheen language — the ON toggle stops reading as a flat kit solid. */
   box-shadow: inset 0 1px 0 var(--q-glass-highlight);
   transition:
-    left var(--q-motion-fast) var(--q-motion-ease-enter),
+    inset-inline-start var(--q-motion-fast) var(--q-motion-ease-enter),
     width var(--q-motion-fast) var(--q-motion-ease-enter),
     height var(--q-motion-fast) var(--q-motion-ease-enter),
     background-color var(--q-motion-fast) var(--q-motion-ease-enter);
@@ -91,7 +91,7 @@ function toggle() {
 
 /* 52 - 2×1 border - 4 inset - 24 thumb = 22 from the padding edge. */
 .q-switch.on .q-switch__thumb {
-  left: 22px;
+  inset-inline-start: 22px;
   width: 24px;
   height: 24px;
   background: var(--q-primary-foreground);

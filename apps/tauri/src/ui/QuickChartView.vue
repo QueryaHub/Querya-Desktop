@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
 .exports {
   display: inline-flex;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 label {
@@ -497,13 +497,13 @@ label {
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
-/* Material (glass card + chevron) rides .q-select (#2660); the right
-   pad clears the chevron glyph. */
+/* Material (glass card + chevron) rides .q-select (#2660); the inline-END pad clears the chevron glyph. */
 select {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  padding: 3px 24px 3px 6px;
+  padding-block: 3px;
+  padding-inline: 6px 24px;
   color: var(--q-foreground);
 }
 
