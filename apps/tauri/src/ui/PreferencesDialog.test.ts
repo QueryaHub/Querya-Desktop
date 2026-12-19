@@ -628,6 +628,8 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     sessionCount: 1,
     endpointPath: "/ep/mcp-endpoint.json",
     token,
+    dead: false,
+    error: null,
   });
 
   const entry = (over: Partial<McpActivityEntry> = {}): McpActivityEntry => ({

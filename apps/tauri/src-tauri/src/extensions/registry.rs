@@ -437,6 +437,10 @@ fn dir_stamp(dir: Option<PathBuf>) -> Option<DirStamp> {
             // Grandchild stamp (#2745 #1): only a present manifest.json —
             // a missing one adds no entry, so a LATER creation still
             // changes the key.
+            // shortcut: stamps are FS mtimes (~1s tick) — two in-place
+            // manifest rewrites inside one tick leave the cache stale;
+            // fine for a registry cache, revisit with content hashes if
+            // same-tick churn ever matters (#2776).
             if let Ok(m) = std::fs::metadata(dir.join(&name).join("manifest.json")) {
                 if let Ok(t) = m.modified() {
                     children.push((format!("{name}/manifest.json"), Some(t)));

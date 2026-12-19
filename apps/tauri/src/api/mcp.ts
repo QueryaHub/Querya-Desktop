@@ -8,6 +8,11 @@ export type McpStatus =
       endpointPath: string;
       /** The live handshake token (#2098): the pane shows and copies it. */
       token: string;
+      /** #2776 (sshTunnel `dead` convention): the accept loop died after
+       * MAX_ACCEPT_RETRIES — key liveness off this, not the port. */
+      dead: boolean;
+      /** The first accept error that killed the loop (#2776), if any. */
+      error: string | null;
     }
   | { kind: "stopped"; endpointPath: string };
 

@@ -309,6 +309,10 @@ mod tests {
         // or a build-script out-dir — CI builds --bins before the tests)
         // to the profile dir's plain-named bin; a bare `cargo test --lib`
         // run without the bin skips this.
+        // Environmental failure mode (#2776): the walk-up silently accepts
+        // a FOREIGN checkout's stale bin — the drain test then FAILS
+        // (empty output) until `cargo build --bins` refreshes it. CI is
+        // green because it builds --bins before the tests.
         let bin = std::env::current_exe().ok().and_then(|exe| {
             let mut dir = exe.parent();
             while let Some(d) = dir {
