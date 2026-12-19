@@ -273,7 +273,7 @@ function sizeText(bytes: number | null): string {
 }
 
 .spacer {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .badge {

@@ -171,7 +171,7 @@ function selectRow(index: number) {
 }
 
 .sel {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .scroller {
@@ -189,7 +189,7 @@ function selectRow(index: number) {
 
 .grid th,
 .grid td {
-  text-align: left;
+  text-align: start;
   padding: 5px 10px;
   /* Table rules ride the hairline step (#2635); zebra stays a fill. */
   border-bottom: 1px solid var(--q-border-hairline);

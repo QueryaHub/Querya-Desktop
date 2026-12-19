@@ -198,7 +198,8 @@ function onTabKey(e: KeyboardEvent, id: string) {
   color: var(--q-muted-foreground);
   font: inherit;
   font-size: var(--q-text-sm);
-  padding: 0.35rem 0.55rem 0.45rem 0.75rem;
+  padding-block: 0.35rem 0.45rem;
+  padding-inline: 0.75rem 0.55rem;
   border-radius: var(--q-radius-md) var(--q-radius-md) 0 0;
   display: inline-flex;
   align-items: center;

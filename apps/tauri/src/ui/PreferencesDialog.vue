@@ -1538,7 +1538,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 16px 12px 20px;
+  padding-block: 16px 12px;
+  padding-inline: 20px 16px;
   border-bottom: 1px solid var(--q-border-hairline);
   flex: 0 0 auto;
 }
@@ -1567,7 +1568,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  margin-left: 20px;
+  margin-inline-start: 20px;
   border-radius: var(--q-radius-control);
   background: var(--q-glass-bg);
   border: 1px solid var(--q-glass-border);
@@ -1641,7 +1642,7 @@ onUnmounted(() => {
 .rail {
   overflow: auto;
   padding: 10px 8px;
-  border-right: 1px solid var(--q-border-hairline);
+  border-inline-end: 1px solid var(--q-border-hairline);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1659,7 +1660,7 @@ onUnmounted(() => {
   font: inherit;
   cursor: pointer;
   color: var(--q-foreground);
-  text-align: left;
+  text-align: start;
 }
 
 /* Glass pills (#2652/#2660): hover = the same foreground step the kit
@@ -1795,7 +1796,8 @@ onUnmounted(() => {
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  padding: 0 32px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 32px;
   font-size: 14px;
 }
 
@@ -1885,7 +1887,7 @@ onUnmounted(() => {
    extensions-section's voice. */
 .theme-skips {
   margin: 6px 0 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 12px;
   line-height: 1.4;
   color: var(--q-muted-foreground);
@@ -1910,7 +1912,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   width: 100%;
-  text-align: left;
+  text-align: start;
   /* Kit secondary glass recipe (#2726) — flat-outline retired. */
   border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
@@ -2238,7 +2240,8 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 16px 14px 20px;
+  padding-block: 12px 14px;
+  padding-inline: 20px 16px;
   border-top: 1px solid var(--q-border-hairline);
 }
 

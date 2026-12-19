@@ -464,7 +464,7 @@ async function onRun() {
   font: inherit;
   font-family: var(--q-font-mono);
   font-size: 11px;
-  text-align: left;
+  text-align: start;
   border: none;
   border-radius: var(--q-radius-sm);
   padding: 4px 8px;

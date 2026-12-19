@@ -9,6 +9,8 @@
 .q-tab-pill {
   position: absolute;
   top: 0;
+  /* Physical left on purpose: the pill rides a JS translateX of
+     offsetLeft (useSlidingPill) — physical geometry, not an inline edge. */
   left: 0;
   height: 100%;
   width: 0;

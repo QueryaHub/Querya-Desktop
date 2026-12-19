@@ -177,7 +177,7 @@ h2 {
   border-radius: var(--q-radius-md);
   border: 1px solid color-mix(in srgb, var(--q-primary) 30%, transparent);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
-  text-align: left;
+  text-align: start;
   display: flex;
   flex-direction: column;
   align-items: flex-start;

@@ -119,7 +119,7 @@ li {
   align-items: baseline;
   gap: 6px;
   width: 100%;
-  text-align: left;
+  text-align: start;
   border: none;
   background: transparent;
   color: var(--q-foreground);
@@ -166,6 +166,6 @@ li {
 /* Kit button (#2725) — the class only carries the row's layout gap;
    the material language is the kit's own. */
 .edit {
-  margin-right: 8px;
+  margin-inline-end: 8px;
 }
 </style>
