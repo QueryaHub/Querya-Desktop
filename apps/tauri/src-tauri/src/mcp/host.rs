@@ -102,6 +102,12 @@ pub enum McpStatus {
         /// The live handshake token (#2098): the UI shows / copies it and
         /// Regenerate replaces it.
         token: String,
+        /// #2776 (ssh `SshTunnelInfo` twin): the accept loop died after
+        /// MAX_ACCEPT_RETRIES — the port still answers from the backlog,
+        /// but no session takes the connection.
+        dead: bool,
+        /// The first accept error that killed the loop (#2776), if any.
+        error: Option<String>,
     },
     Stopped {
         endpoint_path: String,
@@ -156,6 +162,12 @@ struct RunningHost {
     sessions: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// #2098: the live token, for the UI's Access-token row.
     token: String,
+    /// #2776 (ssh twin): set when the accept loop dies after
+    /// MAX_ACCEPT_RETRIES — `status` reports it so the UI does not claim
+    /// a healthy listener while shims queue in an unaccepted backlog.
+    dead: Arc<AtomicBool>,
+    /// The first accept error (#2776), mirrored from `ssh_tunnel.rs`.
+    last_error: Arc<Mutex<Option<String>>>,
 }
 
 /// Starts / stops the in-process MCP loopback server.
@@ -212,6 +224,9 @@ impl McpController {
                 session_count: h.session_count.load(Ordering::SeqCst) as u32,
                 endpoint_path: h.endpoint_path.display().to_string(),
                 token: h.token.clone(),
+                // #2776: merge the liveness flags, like ssh_tunnel's list().
+                dead: h.dead.load(Ordering::SeqCst),
+                error: h.last_error.lock().ok().and_then(|g| g.clone()),
             }),
             None => Ok(McpStatus::Stopped {
                 endpoint_path: path.display().to_string(),
@@ -298,6 +313,10 @@ impl McpController {
         // #2687: the backoff sleep stays wakeable by stop.
         let accept_notify_retry = Arc::clone(&accept_notify);
         let sessions = Arc::clone(&session_count);
+        // #2776 (ssh twin #2687): accept-loop observability — a dead loop
+        // must not report Running with an intact endpoint file.
+        let dead = Arc::new(AtomicBool::new(false));
+        let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let accept_token = token.clone();
         let registry = Arc::clone(&self.registry);
         // #2098: the activity backend + emitter travel with every session.
@@ -312,6 +331,8 @@ impl McpController {
             .map(|slot| slot.clone())
             .map_err(|_| McpError::Poisoned)?;
 
+        let dead_accept = Arc::clone(&dead);
+        let last_error_accept = Arc::clone(&last_error);
         let accept_task = tokio::spawn(async move {
             // #2687: bounded retries on transient accept errors (#2034 pattern).
             let mut accept_fails = 0u32;
@@ -359,8 +380,17 @@ impl McpController {
                         // the listener must not die on one Err.
                         Err(e) => {
                             eprintln!("mcp accept error: {e}");
+                            // #2776 (ssh twin): first-wins error text +
+                            // the dead flag on exhaustion — status() then
+                            // reports the loop's death instead of hiding it.
+                            if let Ok(mut guard) = last_error_accept.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(format!("accept: {e}"));
+                                }
+                            }
                             accept_fails += 1;
                             if accept_fails >= MAX_ACCEPT_RETRIES {
+                                dead_accept.store(true, Ordering::SeqCst);
                                 break;
                             }
                             let _ = tokio::time::timeout(
@@ -384,6 +414,8 @@ impl McpController {
             accept_task,
             sessions: session_tasks,
             token,
+            dead,
+            last_error,
         });
         drop(guard);
         self.status()
