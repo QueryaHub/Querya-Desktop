@@ -378,7 +378,11 @@ const mcpLiveLabel = computed(() => {
   if (!st) return mcpStoppedLabel;
   if (st.kind === "running") {
     const sessions = st.sessionCount === 1 ? "" : "s";
-    return `Running · port ${st.port} · ${st.sessionCount} session${sessions}`;
+    const base = `Running · port ${st.port} · ${st.sessionCount} session${sessions}`;
+    // #2776: a dead accept loop must not read as healthy (sshTunnel parity).
+    return st.dead
+      ? `${base} · listener dead${st.error ? ` (${st.error})` : ""}`
+      : base;
   }
   return mcpStoppedLabel;
 });
