@@ -6,7 +6,7 @@
  * display rows), exactly like the Dart engine's `List<List<String>>`.
  */
 
-import { userCollator } from "../lib/collator";
+import { userTotalOrder } from "../lib/collator";
 
 export const GROUPING_AGG_TYPES = ["count", "sum", "avg", "min", "max"] as const;
 export type GroupingAggType = (typeof GROUPING_AGG_TYPES)[number];
@@ -150,7 +150,7 @@ function buildSubGroups(
         break;
       case "key":
         // The shared collator (#2729) — the group-key list is user-visible.
-        cmp = userCollator.compare(a.groupKey, b.groupKey);
+        cmp = userTotalOrder(a.groupKey, b.groupKey);
         break;
       case "aggregate": {
         const aVal = a.aggValue ?? a.count;

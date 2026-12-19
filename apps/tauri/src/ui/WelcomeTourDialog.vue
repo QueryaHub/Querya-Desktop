@@ -19,7 +19,12 @@ const emit = defineEmits<{
   openPreferences: [];
 }>();
 
-const slides = [
+/* #2778 — a slide's action rides a field, not the visible title copy:
+   the openPreferences button used to key on `title === "Preferences"`,
+   which a title edit silently orphaned. */
+type TourSlide = { title: string; body: string; action?: "preferences" };
+
+const slides: TourSlide[] = [
   {
     title: "Welcome to Querya",
     body: "A lightweight desktop client for SQL and NoSQL — built around Fluid Motion and Liquid Glass.",
@@ -35,6 +40,7 @@ const slides = [
   {
     title: "Preferences",
     body: "Ctrl/Cmd+, opens Preferences — theme, Fluid Motion, editor, data grid limits, and more.",
+    action: "preferences",
   },
   {
     title: "Demo playground",
@@ -148,9 +154,10 @@ onUnmounted(unsubTheme);
       />
       <footer class="foot">
         <!-- #2686 m5 — the slide advertises Ctrl/Cmd+,, so offer the
-             button the orphan openPreferences emit was waiting for. -->
+             button the orphan openPreferences emit was waiting for.
+             #2778 — keyed on the slide's action field, not the title copy. -->
         <GlassButton
-          v-if="slide.title === 'Preferences'"
+          v-if="slide.action === 'preferences'"
           variant="glass"
           size="sm"
           @click="emit('openPreferences'); emit('close')"

@@ -485,8 +485,12 @@ function onListKey(e: KeyboardEvent) {
   // The nested object tree owns its own roving walk (#2142) — a press
   // inside it must not also move the panel's row focus.
   if (active && active.closest(".tree")) return;
-  const idx = active ? targets.indexOf(active) : -1;
+  let idx = active ? targets.indexOf(active) : -1;
   const li = active?.closest("li");
+  /* #2778 — a focused chevron (Tab-reachable, not a walk target) left
+     idx === -1, so ArrowDown/ArrowUp both jumped to row 1. Anchor the
+     walk on the focused element's own row before the fallback. */
+  if (idx === -1 && li) idx = targets.findIndex((t) => li.contains(t));
   const chev = li?.querySelector<HTMLElement>(".chev");
   switch (e.key) {
     case "ArrowDown":
