@@ -143,14 +143,23 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
       return;
     }
     debounce = setTimeout(() => {
-      void filterRowIndicesAdaptive(
-        text.value,
-        columns.value,
-        rowsNow,
-      ).then((indices) => {
-        if (mySeq !== seq) return; // a newer keystroke owns the result
-        applyIndices(indices, rowsNow);
-      });
+      /* #2779 review: snapshot the inputs WHERE THE REQUEST IS BUILT —
+         the catch fallback must evaluate the SAME text/columns the
+         worker was sent, not whatever the refs drifted to meanwhile. */
+      const sentText = text.value;
+      const sentColumns = columns.value;
+      void filterRowIndicesAdaptive(sentText, sentColumns, rowsNow)
+        .then((indices) => {
+          if (mySeq !== seq) return; // a newer keystroke owns the result
+          applyIndices(indices, rowsNow);
+        })
+        // #2779 MIN-3: a worker crash/termination rejects — fall back to
+        // the SYNCHRONOUS filter so the match set never silently sticks
+        // on the old rows.
+        .catch(() => {
+          if (mySeq !== seq) return;
+          applyIndices(filterRowIndices(sentText, sentColumns, rowsNow), rowsNow);
+        });
     }, FILTER_DEBOUNCE_MS);
   }
 
@@ -169,12 +178,20 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
       recomputeSync();
       return;
     }
-    void filterRowIndicesAdaptive(text.value, columns.value, rowsNow).then(
-      (indices) => {
+    // #2779 review: the same input snapshot as setText — the catch
+    // fallback mirrors the request the worker was sent.
+    const sentText = text.value;
+    const sentColumns = columns.value;
+    void filterRowIndicesAdaptive(sentText, sentColumns, rowsNow)
+      .then((indices) => {
         if (mySeq !== seq) return;
         applyIndices(indices, rowsNow);
-      },
-    );
+      })
+      // #2779 MIN-3: the worker-crash fallback (see setText).
+      .catch(() => {
+        if (mySeq !== seq) return;
+        applyIndices(filterRowIndices(sentText, sentColumns, rowsNow), rowsNow);
+      });
   }
 
   function clear() {

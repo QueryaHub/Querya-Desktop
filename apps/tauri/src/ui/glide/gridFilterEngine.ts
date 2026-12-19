@@ -941,18 +941,41 @@ type FilterWorkerResponse = { id: number; indices: number[] };
 
 let worker: Worker | null = null;
 let nextId = 1;
-const pending = new Map<number, (indices: number[]) => void>();
+const pending = new Map<
+  number,
+  { resolve: (indices: number[]) => void; reject: (err: unknown) => void }
+>();
+
+/** #2779 MIN-3: a crashed/terminated worker answers NOTHING — reject every
+ * parked request so the caller can fall back to the synchronous filter
+ * instead of the grid silently sticking on the old match set, and drop the
+ * dead worker so the next filter recreates it. */
+function failPending(err: unknown) {
+  const parked = [...pending.values()];
+  pending.clear();
+  for (const p of parked) p.reject(err);
+}
 
 function getWorker(): Worker {
   if (!worker) {
-    worker = new Worker(new URL("./filter.worker.ts", import.meta.url), {
+    // #2779 review: capture the constructed worker in a local — the
+    // error listener retires ONLY its own instance (`worker === dead`
+    // guard), so a stale event after a resetFilterWorker() replacement
+    // cannot null the fresh worker.
+    const dead = new Worker(new URL("./filter.worker.ts", import.meta.url), {
       type: "module",
     });
-    worker.addEventListener("message", (ev: MessageEvent<FilterWorkerResponse>) => {
-      const resolve = pending.get(ev.data.id);
+    dead.addEventListener("message", (ev: MessageEvent<FilterWorkerResponse>) => {
+      const entry = pending.get(ev.data.id);
       pending.delete(ev.data.id);
-      resolve?.(ev.data.indices);
+      entry?.resolve(ev.data.indices);
     });
+    dead.addEventListener("error", (ev: ErrorEvent) => {
+      if (worker === dead) worker = null;
+      dead.terminate();
+      failPending(ev.error ?? new Error(ev.message || "filter worker failed"));
+    });
+    worker = dead;
   }
   return worker;
 }
@@ -975,9 +998,9 @@ export function filterRowIndicesAdaptive(
   if (rows.length < threshold) {
     return Promise.resolve(filterRowIndices(filterText, columns, rows));
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const id = nextId++;
-    pending.set(id, resolve);
+    pending.set(id, { resolve, reject });
     const request: FilterWorkerRequest = {
       id,
       filterText,
@@ -992,5 +1015,5 @@ export function filterRowIndicesAdaptive(
 export function resetFilterWorker(): void {
   worker?.terminate();
   worker = null;
-  pending.clear();
+  failPending(new Error("filter worker reset"));
 }
