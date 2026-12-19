@@ -37,9 +37,34 @@ String stripJsonc(String input) {
     }
 
     if (ch == ',') {
+      // #2779 MIN-1: the lookahead skips comments too — a trailing comma
+      // followed by `/* c */ }` must still drop, else the strip output
+      // keeps the comma and json.decode rejects it (#2702 fixed the Rust
+      // and TS ports; this closes the 1:1-port divergence).
       var j = i + 1;
-      while (j < len && _isWhitespace(input[j])) {
-        j++;
+      for (;;) {
+        while (j < len && _isWhitespace(input[j])) {
+          j++;
+        }
+        if (j + 1 < len && input[j] == '/' && input[j + 1] == '/') {
+          j += 2;
+          while (j < len && input[j] != '\n') {
+            j++;
+          }
+          continue;
+        }
+        if (j + 1 < len && input[j] == '/' && input[j + 1] == '*') {
+          j += 2;
+          while (j < len) {
+            if (input[j] == '*' && j + 1 < len && input[j + 1] == '/') {
+              j += 2;
+              break;
+            }
+            j++;
+          }
+          continue;
+        }
+        break;
       }
       if (j < len && (input[j] == '}' || input[j] == ']')) {
         i++;
