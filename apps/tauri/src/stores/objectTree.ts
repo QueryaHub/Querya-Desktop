@@ -449,10 +449,17 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
      * entry nothing deletes (#2685 orphan class). Security review:
      * membership alone (`has`) would also pass a drop+RE-ADD — the
      * state identity captured here changes on drop AND on re-add
-     * (stateOf builds a fresh ConnTreeState), so the orphan can never
-     * land in a successor generation's index. */
+     * (stateOf builds a fresh ConnTreeState). Review round 2: the
+     * identity still misses a REFRESH (loadRoots keeps the same state
+     * object and swaps `st.roots`), so the load generation is the
+     * second dimension — loadRoots bumps it on every fresh roots load,
+     * including force refreshes (#2686 m1's lane, at child level). */
     const stAtStart = peek(connId);
-    const owned = () => stAtStart != null && byConnection.get(connId) === stAtStart;
+    const genAtStart = loadGen.get(connId);
+    const owned = () =>
+      stAtStart != null &&
+      byConnection.get(connId) === stAtStart &&
+      loadGen.get(connId) === genAtStart;
     try {
       const raw = await fetchChildren(connId, node.id);
       if (!owned()) return;

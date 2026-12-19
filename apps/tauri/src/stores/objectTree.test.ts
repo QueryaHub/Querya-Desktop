@@ -564,6 +564,34 @@ describe("store-tail tree drop (#2685)", () => {
     expect(tree.relationsFor("c1")).toEqual([]);
     expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
   });
+
+  /* #2778 m1 review round 2 — refresh() during the child fetch: a forced
+     loadRoots keeps the SAME state object (only loadGen bumps and st.roots
+     swaps), so the state-identity gate alone passes the stale completion.
+     The child-level mirror of the #2686 m1 refresh test. */
+  it("#2778 m1 review: a refresh during a child fetch does not seed stale nodes into the fresh generation", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    // A force refresh — new loadGen, SAME ConnTreeState.
+    await tree.refresh("c1");
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    // The stale child completion seeded NEITHER index: the identity-only
+    // gate would have let it ride the unchanged state object.
+    expect(tree.relationsFor("c1")).toEqual([]);
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+    // The fresh generation's own roots survived.
+    expect(tree.peek("c1")!.roots.map((n) => n.id)).toEqual(["db:shop"]);
+  });
 });
 
 /* #2686 m1 — refresh() during an in-flight load starts a second
