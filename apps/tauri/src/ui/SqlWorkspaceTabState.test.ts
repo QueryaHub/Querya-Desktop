@@ -82,10 +82,8 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-// The functional RO comes from vitest.setup.ts (setupFiles run before each
-// file's body) — this per-file stub was unreachable dead code; kept the
-// shape as the documented guard rationale. (#2775)
-void globalThis.ResizeObserver;
+// ResizeObserver: vitest.setup.ts installs the functional one before the
+// file body, so the old per-file never-firing stub here was dead code. (#2775)
 
 const PG: LiveConnection = {
   id: "pg1",
