@@ -1849,6 +1849,33 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     expect(created.connection_string).toBeNull();
   });
 
+  /* #2779 review — the dialog's safeMode OVERLAYS the persisted bag:
+     keys the dialog does not own survive, and the persisted read_only
+     rides the round trip instead of being reset. */
+  it("an EDIT merges safeMode over the persisted options bag (#2779 review)", async () => {
+    vi.mocked(profilesList).mockResolvedValue([
+      {
+        ...driverProfile,
+        driver_options: '{"safeMode":true,"keepMe":1}',
+        read_only: true,
+      },
+    ]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    await store.connectExtensionDriver({
+      ...connectOpts,
+      id: "ch1",
+      safeMode: false,
+    });
+    expect(profilesUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "ch1",
+        driver_options: '{"safeMode":false,"keepMe":1}',
+        read_only: true,
+      }),
+    );
+  });
+
   it("a deletion during the failed EDIT leaves no orphaned profile", async () => {
     vi.mocked(profilesList).mockResolvedValue([driverProfile]);
     const store = useConnectionsStore();

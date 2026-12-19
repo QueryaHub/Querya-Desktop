@@ -162,6 +162,31 @@ function fileName(path: string): string {
 }
 
 /**
+ * #2779 review: the edit dialog's safeMode overlays the PERSISTED driver
+ * options bag — the bag may carry keys the dialog does not own, so a
+ * from-scratch `{ safeMode }` literal would drop them (profiles_upsert is
+ * a full-row replacement). The persisted bag merges UNDER the new flag;
+ * an unparsable/absent bag degrades to a bare `{ safeMode }`.
+ */
+function mergeOptionsBag(
+  persisted: string | null | undefined,
+  safeMode: boolean,
+): string {
+  let base: Record<string, unknown> = {};
+  if (persisted) {
+    try {
+      const parsed: unknown = JSON.parse(persisted);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* degrade to the bare overlay */
+    }
+  }
+  return JSON.stringify({ ...base, safeMode });
+}
+
+/**
  * #2101: the #1257 fields name — the URI-less fallback the connect
  * helpers use when the name arrives empty. Flutter's form shape:
  * `'PostgreSQL localhost:5432/querya'` (connection_default_name.dart's
@@ -1399,19 +1424,25 @@ export const useConnectionsStore = defineStore("connections", () => {
         database_name: opts.database,
         extension_id: opts.extensionId,
         /* #2779 review: the dialog's safeMode OVERLAYS the persisted
-           options bag — a dialog that carries no safeMode keeps the bag
-           instead of wiping it (full-row replacement). */
+           options bag — the bag may carry keys the dialog does not own,
+           and a dialog that carries no safeMode keeps the bag instead of
+           wiping it (full-row replacement). */
         driver_options:
           opts.safeMode == null
             ? (existing?.driver_options ?? null)
-            : JSON.stringify({ safeMode: opts.safeMode }),
+            : mergeOptionsBag(existing?.driver_options, opts.safeMode),
         // The dialog has no environment field (#2105 — the Connection menu
         // owns the tag): an EDIT preserves the persisted tag, a create
-        // starts untagged. #2779 review: ONE snapshot — the fresh read
-        // wins, the live row is the fallback (no mixed sources).
+        // starts untagged. #2779 review: ONE snapshot — when the fresh
+        // read FOUND the row it is the only source (a null tag means
+        // untagged, not "ask the live row"); the byId fallback only
+        // covers a read that missed the row.
         environment:
-          (existing?.environment ??
-            (opts.id ? byId.get(opts.id)?.environment : undefined)) || null,
+          existing != null
+            ? (existing.environment ?? null)
+            : ((opts.id
+                ? byId.get(opts.id)?.environment
+                : undefined) ?? null),
         folder_id: opts.folderId ?? null,
         connection_string: existing?.connection_string ?? null,
         sort_order: existing?.sort_order ?? 0,
