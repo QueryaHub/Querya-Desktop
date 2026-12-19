@@ -507,6 +507,35 @@ describe("store-tail tree drop (#2685)", () => {
     expect(tree.peek("c1")).toBeUndefined();
     expect(tree.nodeById("c1", "db:shop")).toBeNull();
   });
+
+  /* #2778 m1 — the same orphan class one level down: a drop() while a
+     CHILD fetch is in flight. The #2746 m1 guard covers only the
+     loadRoots lane; fetchIntoNode re-seeds nodeIndex (indexFor) and
+     relIndex (collectRelations) through the same indexFor()/collect-
+     Relations recreations, so the orphaned child completion must return
+     before its index writes. */
+  it("#2778 m1: a drop during a child fetch does not re-seed the indexes", async () => {
+    let releaseChild: (nodes: SqlObjectNode[]) => void = () => {};
+    const childFetch = new Promise<SqlObjectNode[]>((r) => (releaseChild = r));
+    vi.mocked(dbListChildren).mockImplementation(async (_id, parentId) =>
+      parentId === null
+        ? [node("db:shop", "shop", "database", { expandable: true })]
+        : childFetch,
+    );
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1");
+    const db = tree.peek("c1")!.roots[0]!;
+    const expand = tree.expandNode("c1", db);
+    tree.drop("c1");
+    // The orphan's child completion lands AFTER drop() — it carries a
+    // relation node, so an unguarded collectRelations would re-seed
+    // relIndex with a detached subtree.
+    releaseChild([node("db:shop:sch:users", "users", "table")]);
+    await expand;
+    expect(tree.peek("c1")).toBeUndefined();
+    expect(tree.nodeById("c1", "db:shop:sch:users")).toBeNull();
+    expect(tree.relationsFor("c1")).toEqual([]);
+  });
 });
 
 /* #2686 m1 — refresh() during an in-flight load starts a second
