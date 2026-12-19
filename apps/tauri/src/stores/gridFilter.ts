@@ -155,9 +155,11 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
         })
         // #2779 MIN-3: a worker crash/termination rejects — fall back to
         // the SYNCHRONOUS filter so the match set never silently sticks
-        // on the old rows.
-        .catch(() => {
+        // on the old rows. #2779 review: the rejection is LOGGED, not
+        // swallowed (queryResult's historyRecord precedent).
+        .catch((err) => {
           if (mySeq !== seq) return;
+          console.warn("querya.gridFilter: worker failed, sync fallback", err);
           applyIndices(filterRowIndices(sentText, sentColumns, rowsNow), rowsNow);
         });
     }, FILTER_DEBOUNCE_MS);
@@ -188,8 +190,9 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
         applyIndices(indices, rowsNow);
       })
       // #2779 MIN-3: the worker-crash fallback (see setText).
-      .catch(() => {
+      .catch((err) => {
         if (mySeq !== seq) return;
+        console.warn("querya.gridFilter: worker failed, sync fallback", err);
         applyIndices(filterRowIndices(sentText, sentColumns, rowsNow), rowsNow);
       });
   }
