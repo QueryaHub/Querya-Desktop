@@ -484,7 +484,7 @@ h2 {
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -566,9 +566,11 @@ h2 {
 /* #2510: the copy success toast — floats over the list, reverts in 2s. */
 .toast {
   position: fixed;
-  left: 50%;
+  /* RTL-safe centring (App.vue .toast-host): auto inline margins. */
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
   bottom: 28px;
-  transform: translateX(-50%);
   z-index: var(--q-z-toast);
   padding: 8px 14px;
   border-radius: var(--q-radius-sm);

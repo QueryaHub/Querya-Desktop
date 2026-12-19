@@ -880,7 +880,7 @@ onUnmounted(() => {
   /* Glass chrome (#2612 wave 1): the panel material is `.q-glass-bar`
    * (--q-glass-* tokens); the right border keeps the Flutter
    * colors.border@0.28 width 1 (#2063). */
-  border-right: 1px solid var(--q-border-hairline);
+  border-inline-end: 1px solid var(--q-border-hairline);
 }
 
 .servers-header {
@@ -1134,7 +1134,7 @@ onUnmounted(() => {
  * gap covers the first 2px, so 6px of margin completes the 8px (#2063). */
 .folder-ico {
   color: var(--q-primary);
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
 /* Flutter folder name: 13px foreground at the DEFAULT weight (:330-337)
@@ -1215,7 +1215,7 @@ onUnmounted(() => {
    * Padding(bottom: 4) wraps the row AND its expanded kids
    * (connections_panel_sidebar.dart:299-302, #2063). */
   margin: 0;
-  padding-left: var(--q-tree-folder-indent);
+  padding-inline-start: var(--q-tree-folder-indent);
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,

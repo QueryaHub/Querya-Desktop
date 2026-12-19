@@ -58,7 +58,7 @@ const overflow = computed(() =>
 <style scoped>
 .err-stack {
   position: fixed;
-  right: 16px;
+  inset-inline-end: 16px;
   bottom: calc(var(--q-statusbar-h, 26px) + 16px);
   display: flex;
   flex-direction: column;

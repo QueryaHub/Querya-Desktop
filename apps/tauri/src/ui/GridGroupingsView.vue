@@ -490,7 +490,7 @@ async function copyPivotCsv() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -553,7 +553,7 @@ async function copyPivotCsv() {
 .subgrid th,
 .subgrid td {
   padding: 3px 8px;
-  text-align: left;
+  text-align: start;
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
 }

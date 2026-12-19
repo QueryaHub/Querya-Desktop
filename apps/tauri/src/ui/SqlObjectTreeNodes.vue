@@ -574,7 +574,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   align-items: center;
   gap: 2px;
   /* Flutter QueryaTreeTokens.indent — 16px per level (was 10px). */
-  padding-left: calc(var(--depth, 0) * var(--q-tree-indent));
+  padding-inline-start: calc(var(--depth, 0) * var(--q-tree-indent));
   border-radius: var(--q-tree-row-radius);
   /* Selection / hover cross-fade — Flutter _selectionChrome AnimatedContainer
    * (querya_connection_tree_row.dart:328-356): motionDuration(fast) 120ms +
@@ -591,7 +591,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * past their group row (pg_tree.dart:890 QueryaTreeIndentGuide(leading:
  * leafList − indent)), which lands them at the leafList 26px indent. */
 .node-row.leaf {
-  padding-left: calc(
+  padding-inline-start: calc(
     var(--depth, 0) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
       var(--q-tree-indent)
   );
@@ -680,7 +680,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   /* Leaf + folder row labels are 11px (pg_tree.dart:844-849, 931-934);
    * schema / database rows are 12px (.schema-row / .db-row below). */
   font-size: 11px;
-  text-align: left;
+  text-align: start;
   /* Leaf-row verticalPadding 2 (pg_tree.dart:935); group rows override. */
   padding: 2px 4px;
   border-radius: var(--q-tree-row-radius);

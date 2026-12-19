@@ -42,7 +42,7 @@
   font: inherit;
   font-size: 14px;
   color: var(--q-foreground);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -76,8 +76,8 @@
 
 /* QueryaMenuItem trailing hint: `.xSmall().muted()`. */
 .q-menu-kbd {
-  margin-left: auto;
-  padding-left: 12px;
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
   font-size: 10px;
   color: var(--q-muted-foreground);
   white-space: nowrap;

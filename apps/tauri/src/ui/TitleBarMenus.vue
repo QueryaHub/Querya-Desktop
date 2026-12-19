@@ -458,7 +458,7 @@ onUnmounted(() => {
 .drop {
   position: absolute;
   top: calc(100% - 2px);
-  left: 0;
+  inset-inline-start: 0;
   z-index: var(--q-z-drop);
   min-width: 220px;
 }
@@ -467,6 +467,6 @@ onUnmounted(() => {
    label's flex:1 already pushes it right; the rule pins its size. */
 .q-menu-check {
   flex: 0 0 auto;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 </style>

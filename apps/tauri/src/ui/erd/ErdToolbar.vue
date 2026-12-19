@@ -341,7 +341,7 @@ const detailLabels: Record<ErdDetail, string> = {
   position: absolute;
   z-index: var(--q-z-drop);
   top: calc(100% + 4px);
-  left: 0;
+  inset-inline-start: 0;
   min-width: 190px;
 }
 </style>

@@ -275,7 +275,7 @@ function treeState(connId: string) {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   /* Flutter shell content Padding(h8, v6) — root tile
    * (connections_panel_sidebar.dart:153-155). */
   padding: 6px 8px;

@@ -128,7 +128,7 @@ function onKey(e: KeyboardEvent) {
   background: transparent;
   color: var(--q-foreground);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
