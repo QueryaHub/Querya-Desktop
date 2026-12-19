@@ -156,17 +156,21 @@ function recomputeDefaults() {
   topN.value = chartType.value === "pie" ? PIE_TOP_N : DEFAULT_TOP_N;
 }
 
+/** Lines never aggregate; the others use the chosen aggregation (#2781). */
+const seriesAggregation = computed<ChartAggregation>(
+  () => (chartType.value === "line" ? "none" : aggregation.value),
+);
+
 const series = computed(() => {
   if (valueCol.value == null) {
     return { points: [], droppedRows: 0 };
   }
-  const agg = chartType.value === "line" ? "none" : aggregation.value;
   return buildChartSeries({
     rows: stringRows.value,
     labelColumn: labelCol.value,
     valueColumn: valueCol.value,
     type: chartType.value,
-    aggregation: agg,
+    aggregation: seriesAggregation.value,
     topN: chartType.value === "line" ? null : topN.value,
   });
 });
@@ -179,8 +183,7 @@ const title = computed(() => {
       ? "(row #)"
       : (props.columns[labelCol.value] ?? "X");
   const base = `${y} by ${x}`;
-  const agg =
-    chartType.value === "line" ? "none" : aggregation.value;
+  const agg = seriesAggregation.value;
   return agg === "none" ? base : `${base} (${agg})`;
 });
 
@@ -222,6 +225,7 @@ function renderChart() {
       title: title.value,
       dark: dark.value,
       animationMs: animationMs.value,
+      aggregation: seriesAggregation.value,
     }),
     fresh,
   );
