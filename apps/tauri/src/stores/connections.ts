@@ -1398,20 +1398,26 @@ export const useConnectionsStore = defineStore("connections", () => {
         username: opts.user,
         database_name: opts.database,
         extension_id: opts.extensionId,
+        /* #2779 review: the dialog's safeMode OVERLAYS the persisted
+           options bag — a dialog that carries no safeMode keeps the bag
+           instead of wiping it (full-row replacement). */
         driver_options:
           opts.safeMode == null
-            ? null
+            ? (existing?.driver_options ?? null)
             : JSON.stringify({ safeMode: opts.safeMode }),
         // The dialog has no environment field (#2105 — the Connection menu
         // owns the tag): an EDIT preserves the persisted tag, a create
-        // starts untagged.
-        environment: (opts.id && byId.get(opts.id)?.environment) || null,
+        // starts untagged. #2779 review: ONE snapshot — the fresh read
+        // wins, the live row is the fallback (no mixed sources).
+        environment:
+          (existing?.environment ??
+            (opts.id ? byId.get(opts.id)?.environment : undefined)) || null,
         folder_id: opts.folderId ?? null,
         connection_string: existing?.connection_string ?? null,
         sort_order: existing?.sort_order ?? 0,
         created_at: existing?.created_at ?? now,
         updated_at: now,
-        read_only: false,
+        read_only: existing?.read_only ?? false,
       };
       const saved = await profilesUpsert(profile);
       if (opts.password) {
