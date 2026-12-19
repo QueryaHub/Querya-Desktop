@@ -16,6 +16,8 @@
 export type PluralEntry = { one: string; other: string };
 
 export const str = {
+  change: { one: "change", other: "changes" },
+  statement: { one: "statement", other: "statements" },
   row: { one: "row", other: "rows" },
   column: { one: "col", other: "cols" },
   document: { one: "document", other: "documents" },

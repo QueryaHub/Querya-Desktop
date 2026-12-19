@@ -15,6 +15,7 @@ import {
   type GridPalette,
 } from "./glide/queryaGlideTheme";
 import { sortRowsWithIndices, type GridSortOrder } from "./glide/gridSorting";
+import { plural, str } from "../lib/strings";
 import GridStagingToolbar from "./GridStagingToolbar.vue";
 import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
 import { useGridExport } from "./gridExport";
@@ -382,7 +383,7 @@ onBeforeUnmount(() => {
       :data-staging-dirty="isDirty ? 'true' : 'false'"
       :aria-label="
         isDirty
-          ? `Query results, ${changeCount} staged change(s)`
+          ? `Query results, ${changeCount} staged ${plural(str.change, changeCount)}`
           : 'Query results'
       "
       @contextmenu.prevent="onGridContextMenu"
