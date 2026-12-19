@@ -888,7 +888,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   /* Flutter connections_panel header: LTRB(20, serversHeaderTop=12, 16, 12). */
-  padding: 12px 16px 12px 20px;
+  padding-block: 12px;
+  padding-inline: 20px 16px;
 }
 
 /* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85.
@@ -1224,6 +1225,17 @@ onUnmounted(() => {
   background-position: var(--q-tree-guide-inset) 0;
   background-size: 1px 100%;
   background-repeat: no-repeat;
+}
+
+/* #2754: RTL mirror of the guide (see SqlObjectTreeNodes .kids) —
+   anchors to the inline end. Dormant until dir=rtl lands. */
+[dir="rtl"] .folder-kids {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
 }
 
 /* Expanded connection: the object tree sits one under-connection band

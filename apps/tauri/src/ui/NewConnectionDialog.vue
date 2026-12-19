@@ -1927,7 +1927,8 @@ h2 {
 .filter select {
   height: var(--q-control-h-lg);
   /* Material (glass card + chevron) rides .q-select (#2660). */
-  padding: 0 32px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 32px;
   font: inherit;
   font-size: 14px;
 }
@@ -2109,7 +2110,8 @@ h2 {
 .field select,
 .form-body label select {
   height: 36px;
-  padding: 0 32px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 32px;
   font: inherit;
   font-weight: 400;
 }

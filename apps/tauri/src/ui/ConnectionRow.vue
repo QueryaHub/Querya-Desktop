@@ -360,7 +360,8 @@ function treeState(connId: string) {
  * (QueryaTreeIndentGuide parity, #2063). */
 .tree {
   margin: 2px 0 8px;
-  padding: 6px 0 4px var(--q-tree-under-connection);
+  padding-block: 6px 4px;
+  padding-inline: var(--q-tree-under-connection) 0;
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,

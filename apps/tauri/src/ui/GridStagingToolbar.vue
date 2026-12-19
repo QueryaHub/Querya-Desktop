@@ -129,7 +129,8 @@ function onApply() {
   align-items: center;
   gap: 8px;
   height: 38px;
-  padding: 0 8px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 8px;
   flex-shrink: 0;
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
   border-bottom: 1px solid var(--q-border-hairline);

@@ -262,7 +262,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
         // dialog's edited script): any 0-row statement keeps the user's
         // edits instead of wiping the buffer silently.
         applyError.value =
-          `${result.unmatchedStatements} of ${result.statementsApplied} ${plural(str.statement, result.unmatchedStatements)} matched no rows — your edits are kept.`;
+          `${result.unmatchedStatements} of ${result.statementsApplied} ${plural(str.statement, result.statementsApplied)} matched no rows — your edits are kept.`;
         return null;
       }
       buf.revertAll();
