@@ -1254,3 +1254,19 @@ async fn respawned_driver_child_heals_instead_of_going_stale() {
     std::env::remove_var("QUERYA_EXTENSIONS_DIR");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// #2784: a `--exit-code` beyond i32::MAX exits LOUD (2) with a message
+/// naming the cap — the old `as i32` cast wrapped 4294967297 to 1 silently,
+/// the last path escaping the loud policy (#2731 #17).
+#[test]
+fn exit_code_beyond_i32_max_exits_loud() {
+    let out = std::process::Command::new(echo_bin())
+        .args(["--exit-code", "4294967297"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("spawn echo bin");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "loud exit 2, stderr: {stderr}");
+    assert!(stderr.contains("i32::MAX"), "the message names the cap");
+}
