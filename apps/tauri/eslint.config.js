@@ -1,4 +1,4 @@
-// ESLint 9 flat config (#2664) — a second guard of the house rules on top of
+// ESLint 10 flat config (#2664) — a second guard of the house rules on top of
 // vue-tsc + vitest + the policy-gate tests. House rules (tokens-only /
 // kit-class) stay with the policy-gate vitest tests on purpose: eslint does
 // not duplicate them.
