@@ -261,15 +261,15 @@ watch(
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 16px 20px 24px;
-  gap: 12px;
+  padding: var(--q-space-4) var(--q-space-5) var(--q-space-6);
+  gap: var(--q-space-3);
 }
 
 .head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--q-space-3);
 }
 
 .titles h2 {
@@ -289,7 +289,7 @@ watch(
 .list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--q-space-3);
   overflow: auto;
   min-height: 0;
 }
@@ -306,11 +306,11 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .card h3 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--q-space-2);
   font-size: 13px;
   font-weight: var(--q-weight-semibold);
 }
@@ -321,7 +321,7 @@ watch(
 
 .ddl {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px var(--q-space-3);
   border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 35%, transparent);
   font-family: var(--q-font-mono);
@@ -334,7 +334,7 @@ watch(
 .meta {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px 16px;
+  gap: var(--q-space-2) var(--q-space-4);
   margin: 0;
 }
 
@@ -351,7 +351,7 @@ watch(
 }
 
 .meta-line {
-  margin: 0 0 8px;
+  margin: 0 0 var(--q-space-2);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -368,7 +368,7 @@ watch(
 .ext-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   padding: 6px 0;
 }
 
@@ -403,13 +403,13 @@ watch(
 
 /* #2109 — FDW section headers: small + semiBold (querya_text small). */
 .section-title {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   font-size: 12px;
   font-weight: var(--q-weight-semibold);
 }
 
 .state {
-  padding: 24px 0;
+  padding: var(--q-space-6) 0;
   font-size: 13px;
 }
 

@@ -208,7 +208,7 @@ const updateChip = computed(() => {
 .right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   min-width: 0;
 }
 
@@ -343,6 +343,6 @@ const updateChip = computed(() => {
 .metrics {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 </style>

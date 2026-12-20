@@ -970,8 +970,8 @@ watch(showCli, (open) => {
 .crumbs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
+  gap: var(--q-space-2);
+  min-height: var(--q-control-h-lg);
   padding: 0 10px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--q-foreground) 5%, transparent);
@@ -1018,7 +1018,7 @@ watch(showCli, (open) => {
   background: transparent;
   color: var(--q-primary);
   cursor: pointer;
-  padding: 4px 6px;
+  padding: var(--q-space-1) 6px;
   border-radius: var(--q-radius-sm);
   font: inherit;
   font-size: 12px;
@@ -1039,7 +1039,7 @@ watch(showCli, (open) => {
 .keys-toolbar {
   display: flex;
   gap: 6px;
-  padding: 8px;
+  padding: var(--q-space-2);
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
@@ -1058,7 +1058,7 @@ watch(showCli, (open) => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px 8px;
+  padding: 0 var(--q-space-2) var(--q-space-2);
   flex-shrink: 0;
 }
 
@@ -1073,7 +1073,7 @@ watch(showCli, (open) => {
   font-size: 12px;
   font-family: var(--q-font-mono);
   text-align: center;
-  padding: 3px 4px;
+  padding: 3px var(--q-space-1);
   border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
@@ -1085,7 +1085,7 @@ watch(showCli, (open) => {
   min-width: 0;
   font: inherit;
   font-size: 12px;
-  padding: 4px 8px;
+  padding: var(--q-space-1) var(--q-space-2);
   border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
@@ -1098,14 +1098,14 @@ watch(showCli, (open) => {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px var(--q-space-3);
 }
 
 .value-hdr {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: var(--q-space-2);
   flex-shrink: 0;
 }
 
@@ -1117,7 +1117,7 @@ watch(showCli, (open) => {
 .title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   min-width: 0;
 }
 
@@ -1151,7 +1151,7 @@ watch(showCli, (open) => {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   flex-wrap: wrap;
 }
 
@@ -1235,7 +1235,7 @@ table {
 th,
 td {
   text-align: start;
-  padding: 6px 8px;
+  padding: 6px var(--q-space-2);
   border-bottom: 1px solid var(--q-border-hairline);
   vertical-align: top;
   word-break: break-word;
@@ -1259,19 +1259,19 @@ th {
 }
 
 .members li {
-  padding: 5px 4px;
+  padding: 5px var(--q-space-1);
   border-bottom: 1px solid var(--q-border-guide);
 }
 
 .idx {
   display: inline-block;
   min-width: 28px;
-  margin-inline-end: 8px;
+  margin-inline-end: var(--q-space-2);
   color: var(--q-muted-foreground);
 }
 
 .empty {
-  margin: 12px;
+  margin: var(--q-space-3);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -1293,9 +1293,9 @@ th {
 .err.banner {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
+  gap: var(--q-space-2);
+  margin-bottom: var(--q-space-2);
+  padding: var(--q-space-2) 10px;
   border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-danger) 12%, transparent);
 }
@@ -1346,7 +1346,7 @@ th {
 .add-bar {
   display: flex;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: var(--q-space-2);
   flex-shrink: 0;
   align-items: center;
 }
@@ -1357,7 +1357,7 @@ th {
   font: inherit;
   font-size: 12px;
   font-family: var(--q-font-mono);
-  padding: 4px 8px;
+  padding: var(--q-space-1) var(--q-space-2);
   border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
