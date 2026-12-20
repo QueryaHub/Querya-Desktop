@@ -13,7 +13,9 @@ use regex::Regex;
 use sqlparser::ast::{
     Expr, ObjectName, ObjectType, Query, Select, SetExpr, Statement, TableFactor, Visit, Visitor,
 };
-use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+use sqlparser::dialect::{
+    ClickHouseDialect, GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+};
 use sqlparser::parser::Parser;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -383,11 +385,18 @@ fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<State
                 driver: DriverKind::Mongo,
             });
         }
-        DriverKind::Extension(id) => {
-            return Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Extension(id),
-            });
-        }
+        // #2634: the extension SQL lane — parse with the dialect the driver
+        // id names (the same family axis `dialectFamily` computes on the TS
+        // side; an unknown driver takes Generic), so the relaxed gate and
+        // the destructive classification keep working for driver sessions.
+        // The driver's own safe-mode precheck stays the wire gate.
+        DriverKind::Extension(ref id) => match id.as_str() {
+            "clickhouse" => Parser::parse_sql(&ClickHouseDialect {}, sql),
+            "postgres" | "postgresql" => Parser::parse_sql(&PostgreSqlDialect {}, sql),
+            "mysql" | "mariadb" => Parser::parse_sql(&MySqlDialect {}, sql),
+            "sqlite" => Parser::parse_sql(&SQLiteDialect {}, sql),
+            _ => Parser::parse_sql(&GenericDialect {}, sql),
+        },
     };
 
     match primary {
