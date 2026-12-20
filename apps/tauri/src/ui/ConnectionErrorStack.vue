@@ -36,7 +36,7 @@ const overflow = computed(() =>
     <div
       v-for="entry in visible"
       :key="entry.key"
-      class="err-toast"
+      class="err-toast q-toast-card"
       data-testid="connection-error-toast"
     >
       <span class="err-name">{{ entry.name }}</span>
@@ -58,11 +58,11 @@ const overflow = computed(() =>
 <style scoped>
 .err-stack {
   position: fixed;
-  inset-inline-end: 16px;
-  bottom: calc(var(--q-statusbar-h) + 16px);
+  inset-inline-end: var(--q-space-4);
+  bottom: calc(var(--q-statusbar-h) + var(--q-space-4));
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--q-space-2);
   z-index: var(--q-z-toast);
   pointer-events: none;
 }
@@ -71,40 +71,15 @@ const overflow = computed(() =>
   pointer-events: auto;
 }
 
-/* #2655: the fixed toast scale — one token width for EVERY entry; the
-   message wraps inside the card instead of resizing it per instance. */
+/* #2655/#2663 B3: the material + card geometry ride the .q-toast-card kit
+   recipe (glass.css); what stays scoped is this surface's own layout and
+   the danger tint the kit's glass border does not carry. */
 .err-toast {
-  width: var(--q-toast-w);
-  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 14px;
-  border-radius: var(--q-radius-md);
-  font-size: 13px;
-  line-height: 1.4;
   overflow-wrap: anywhere;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
-  /* Glass overlay material (#2612 wave 1) — same contract as .toast:
-     strong tint + blur, solid card where the engine cannot blur. */
-  background: var(--q-glass-bg-strong);
-  color: var(--q-foreground);
-  border: 1px solid var(--q-glass-border);
-  border-color: color-mix(
-    in srgb,
-    var(--q-danger) 45%,
-    var(--q-glass-border)
-  );
-  backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(
-    var(--q-glass-saturate)
-  );
-}
-
-@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .err-toast {
-    background: var(--q-surface);
-  }
+  border-color: color-mix(in srgb, var(--q-danger) 45%, var(--q-glass-border));
 }
 
 .err-name {
@@ -119,7 +94,8 @@ const overflow = computed(() =>
   align-self: flex-end;
   width: var(--q-toast-w);
   box-sizing: border-box;
-  padding: 4px 14px;
+  /* #2663 B4 — the 4px block pad is on the space ladder; 14px is not. */
+  padding: var(--q-space-1) 14px;
   border-radius: var(--q-radius-md);
   border: 1px solid var(--q-glass-border);
   background: var(--q-glass-bg-strong);

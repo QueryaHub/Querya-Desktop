@@ -1162,7 +1162,7 @@ onUnmounted(() => {
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="toast"
+        class="toast q-toast-card"
         :class="`toast--${toast.variant}`"
       >
         {{ toast.text }}
@@ -1285,32 +1285,12 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
+/* #2655/#2663 B3: the fixed toast scale + the whole glass-popup material
+   (width, card geometry, tint, blur, the @supports-not solid fallback)
+   ride the .q-toast-card kit recipe in glass.css. What stays scoped is
+   this surface's own width clamp. */
 .toast {
-  /* #2655: the fixed toast scale — the one token width every popup card
-     rides; long messages wrap inside instead of resizing per instance. */
-  width: var(--q-toast-w);
   max-width: min(480px, 90vw);
-  padding: 10px 14px;
-  border-radius: var(--q-radius-md);
-  font-size: 13px;
-  line-height: 1.4;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
-  /* Glass overlay material (#2612 wave 1) — the toast is a popup over
-     content; strong tint + the glass.css @supports-not fallback keep it
-     readable on both paths. */
-  background: var(--q-glass-bg-strong);
-  color: var(--q-foreground);
-  border: 1px solid var(--q-glass-border);
-  backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-}
-
-/* Same no-backdrop fallback contract as glass.css: solid card when the
-   engine cannot blur (the semi-transparent tint needs the blur to read). */
-@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .toast {
-    background: var(--q-surface);
-  }
 }
 
 .toast--error {
