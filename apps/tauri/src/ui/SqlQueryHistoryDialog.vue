@@ -578,7 +578,9 @@ h2 {
   background: var(--q-surface);
   color: var(--q-foreground);
   font-size: 12px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  /* #2663 B4 — the elevation token; the glass toast-card recipe (.q-toast-card)
+     owns this shadow for the popup cards, this surface chip just rides the token. */
+  box-shadow: var(--q-shadow-md);
 }
 
 footer {

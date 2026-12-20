@@ -81,7 +81,8 @@
  * above, which is exactly the fallback the issue's risk note asks for. */
 .q-glass,
 .q-glass-card,
-.q-dialog-card {
+.q-dialog-card,
+.q-toast-card {
   corner-shape: squircle;
 }
 
@@ -132,6 +133,40 @@
   .q-glass-bar,
   .q-glass-card {
     background: var(--q-glass-bg-strong);
+  }
+}
+
+/**
+ * #2663 B3 — the toast-card recipe: ONE glass popup card for the floating
+ * notification surfaces (App.vue's command toast, ConnectionErrorStack's
+ * error cards). This was the THIRD hand-copy of the glass-popup recipe
+ * (box-shadow literal + padding + --q-glass-bg-strong + the @supports
+ * solid fallback). The kit owns the material and the shared card geometry;
+ * consumers keep what is theirs — variant border tints, per-surface
+ * max-width, and their own layout (flex/wrap).
+ */
+.q-toast-card {
+  width: var(--q-toast-w);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: var(--q-radius-md);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: var(--q-shadow-md);
+  color: var(--q-foreground);
+  background: var(--q-glass-bg-strong);
+  border: 1px solid var(--q-glass-border);
+  backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(
+    var(--q-glass-saturate)
+  );
+}
+
+/* Same no-backdrop fallback contract as glass.css: solid card when the
+   engine cannot blur (the semi-transparent tint needs the blur to read). */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-toast-card {
+    background: var(--q-surface);
   }
 }
 

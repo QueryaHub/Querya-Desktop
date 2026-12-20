@@ -292,7 +292,7 @@ h2 {
   font: inherit;
   font-size: 13px;
   padding-block: 6px;
-  padding-inline: 8px 24px;
+  padding-inline-start: 8px;
 }
 
 .remove {

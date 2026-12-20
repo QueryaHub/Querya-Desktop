@@ -93,6 +93,10 @@
   --q-z-toast: 2200;
   --q-z-overlay: 3000;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
+  /* #2663 B4 — the toast-card elevation: was a raw literal copied into
+     every floating card (App .toast, .err-toast, the history copy-toast);
+     now ONE token the .q-toast-card kit recipe and the surface toasts ride. */
+  --q-shadow-md: 0 4px 16px rgb(0 0 0 / 0.18);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
      first, per-OS fallbacks, the generic `monospace`, THEN the CJK tail
