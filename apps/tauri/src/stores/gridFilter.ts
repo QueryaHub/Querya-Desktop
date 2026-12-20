@@ -12,7 +12,7 @@ import {
   cellToText,
   filterRowIndices,
   filterRowIndicesAdaptive,
-  kFilterWorkerThreshold,
+  kFilterWorkerCellThreshold,
 } from "../ui/glide/gridFilterEngine";
 import { useQueryResultStore } from "./queryResult";
 import { useGridStagingStore } from "./gridStaging";
@@ -138,7 +138,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
       filteredIndices.value = null;
       return;
     }
-    if (rowsNow.length < kFilterWorkerThreshold) {
+    if (rowsNow.length * columns.value.length < kFilterWorkerCellThreshold) {
       recomputeSync();
       return;
     }
@@ -176,7 +176,7 @@ export const useGridFilterStore = defineStore("gridFilter", () => {
       return;
     }
     const mySeq = ++seq;
-    if (rowsNow.length < kFilterWorkerThreshold) {
+    if (rowsNow.length * columns.value.length < kFilterWorkerCellThreshold) {
       recomputeSync();
       return;
     }

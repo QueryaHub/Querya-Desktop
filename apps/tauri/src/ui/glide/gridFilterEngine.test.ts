@@ -5,9 +5,19 @@ import { describe, expect, it, vi } from "vitest";
 import {
   filterRowIndices,
   filterRowIndicesAdaptive,
-  kFilterWorkerThreshold,
+  kFilterWorkerCellThreshold,
   resetFilterWorker,
 } from "./gridFilterEngine";
+
+/* #2713 f2 — the worker gate counts payload CELLS (rows × cols), not
+   rows: build gate-crossing matrices at the audit's 20-column shape. */
+const GATE_COLS = 20;
+const gateRows = (rowCount: number): string[][] =>
+  Array.from({ length: rowCount }, (_, i) =>
+    Array.from({ length: GATE_COLS }, (_, c) =>
+      c === 0 ? String(i) : `x${i}_${c}`,
+    ),
+  );
 
 const COLUMNS = ["id", "name", "status"];
 const ROWS: string[][] = [
@@ -127,18 +137,29 @@ describe("gridFilterEngine — predicate grammar (#2084)", () => {
 });
 
 describe("worker offload (#2084)", () => {
-  it("stays synchronous below the 3000-row threshold", async () => {
-    const rows = Array.from({ length: kFilterWorkerThreshold - 1 }, (_, i) => [
-      String(i),
-    ]);
-    const indices = await filterRowIndicesAdaptive("id = 5", ["id"], rows);
+  it("stays synchronous below the cell-count gate", async () => {
+    // floor((200k-1)/20) rows × 20 cols = 199_980 cells < the gate.
+    const rows = gateRows(Math.floor((kFilterWorkerCellThreshold - 1) / GATE_COLS));
+    const post = vi.fn();
+    vi.stubGlobal("Worker", vi.fn(function () {
+      return { postMessage: post, addEventListener: vi.fn(), terminate: vi.fn() };
+    }));
+    resetFilterWorker();
+    const indices = await filterRowIndicesAdaptive(
+      "id = 5",
+      Array.from({ length: GATE_COLS }, (_, c) => (c === 0 ? "id" : `c${c}`)),
+      rows,
+    );
     expect(indices).toEqual([5]);
+    expect(post).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    resetFilterWorker();
   });
 
-  it("offloads to the worker at or above the threshold", async () => {
-    const rows = Array.from({ length: kFilterWorkerThreshold + 10 }, (_, i) => [
-      String(i),
-    ]);
+  it("offloads to the worker at or above the cell-count gate", async () => {
+    // Exactly the gate: 10_000 rows × 20 cols = 200_000 cells.
+    const rows = gateRows(kFilterWorkerCellThreshold / GATE_COLS);
+    const cols = Array.from({ length: GATE_COLS }, (_, c) => (c === 0 ? "id" : `c${c}`));
     const post = vi.fn();
     const onMessage = vi.fn();
     const worker = {
@@ -150,7 +171,7 @@ describe("worker offload (#2084)", () => {
     vi.stubGlobal("Worker", Ctor);
     resetFilterWorker();
 
-    const pending = filterRowIndicesAdaptive("id = 7", ["id"], rows);
+    const pending = filterRowIndicesAdaptive("id = 7", cols, rows);
     expect(Ctor).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledOnce();
     // Resolve through the worker's message listener.
@@ -167,9 +188,8 @@ describe("worker offload (#2084)", () => {
      request must REJECT (the store falls back to the synchronous filter),
      and the dead worker must be dropped so the next filter recreates it. */
   it("a worker error rejects the parked request and drops the worker", async () => {
-    const rows = Array.from({ length: kFilterWorkerThreshold + 10 }, (_, i) => [
-      String(i),
-    ]);
+    const rows = gateRows(kFilterWorkerCellThreshold / GATE_COLS + 1);
+    const cols = Array.from({ length: GATE_COLS }, (_, c) => (c === 0 ? "id" : `c${c}`));
     const post = vi.fn();
     const onEvent = vi.fn();
     const terminate = vi.fn();
@@ -184,7 +204,7 @@ describe("worker offload (#2084)", () => {
     vi.stubGlobal("Worker", Ctor);
     resetFilterWorker();
 
-    const pending = filterRowIndicesAdaptive("id = 7", ["id"], rows);
+    const pending = filterRowIndicesAdaptive("id = 7", cols, rows);
     expect(post).toHaveBeenCalledOnce();
     // addEventListener("message", …) is calls[0], ("error", …) calls[1].
     const errorHandler = onEvent.mock
@@ -194,7 +214,7 @@ describe("worker offload (#2084)", () => {
     expect(terminate).toHaveBeenCalledOnce();
 
     // The next filter gets a FRESH worker, not the dead one.
-    const second = filterRowIndicesAdaptive("id = 8", ["id"], rows);
+    const second = filterRowIndicesAdaptive("id = 8", cols, rows);
     expect(Ctor).toHaveBeenCalledTimes(2);
     const messageHandler = onEvent.mock
       .calls[2]![1] as (ev: { data: { id: number; indices: number[] } }) => void;

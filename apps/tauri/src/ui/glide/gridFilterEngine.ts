@@ -7,12 +7,18 @@
  *
  * The engine is a plain module (no DOM, no Vue) so the worker thread can
  * import it: `filterRowIndicesAdaptive` runs the evaluation synchronously
- * below `threshold` rows and offloads to a Web Worker above it — the
+ * below the worker gate and offloads to a Web Worker at or above it — the
  * Flutter `foundation.compute` isolate threshold parity.
  */
 
-/** Default threshold for offloading filtering to a worker (Flutter `kFilterIsolateThreshold`). */
-export const kFilterWorkerThreshold = 3000;
+/** #2713 f2 — the worker gate counts CELLS (rows × cols), not rows: the
+ * structuredClone cost is measured per cell (~18–20 ms per 100k cells at
+ * 5k×20, gridRenderPerf.bench), while the sync free-text worst case is
+ * ~3.4 ms per 100k cells — below the gate the clone outweighs the
+ * offload, so small payloads stay on the main thread. 200k cells = 10k
+ * rows at the audit's 20-column shape (the issue's 10–15k-row window,
+ * generalised across column counts). */
+export const kFilterWorkerCellThreshold = 200_000;
 
 // -----------------------------------------------------------------------------
 // Cell coercion — the staging buffer's `rowsToStrings` semantics (NULL →
@@ -985,20 +991,21 @@ function getWorker(): Worker {
 
 /**
  * Adaptively evaluates [filterText] against [rows]: synchronously below
- * `threshold` rows, offloaded to a Web Worker at or above it (Flutter
- * `filterRowIndicesAdaptive` / `foundation.compute` parity, #2084).
+ * `cellThreshold` payload cells (rows × cols, #2713 f2), offloaded to a
+ * Web Worker at or above it (Flutter `filterRowIndicesAdaptive` /
+ * `foundation.compute` parity, #2084).
  */
 export function filterRowIndicesAdaptive(
   filterText: string,
   columns: readonly string[],
   rows: readonly (readonly string[])[],
-  threshold: number = kFilterWorkerThreshold,
+  cellThreshold: number = kFilterWorkerCellThreshold,
 ): Promise<number[]> {
   const trimmed = filterText.trim();
   if (trimmed === "" || columns.length === 0 || rows.length === 0) {
     return Promise.resolve(rows.map((_, i) => i));
   }
-  if (rows.length < threshold) {
+  if (rows.length * columns.length < cellThreshold) {
     return Promise.resolve(filterRowIndices(filterText, columns, rows));
   }
   return new Promise((resolve, reject) => {
