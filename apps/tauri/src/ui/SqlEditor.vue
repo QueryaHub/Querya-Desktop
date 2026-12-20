@@ -54,20 +54,14 @@ function syntaxExtension() {
   return syntaxHighlighting(buildEditorHighlightStyle(currentEditorTheme()));
 }
 
-/* #2384/#1358: the compartment swap is scheduled at the END of the theme
- * fade window — withThemeFade publishes its duration as `--q-theme-dur` on
- * the root before mutating `data-theme`, and #2288-style jank comes from
- * doing view work per fade frame instead of once on the final frame. */
+/* #2384/#1358: the compartment swap lands at the END of the theme fade
+ * window — subscribeThemeChanges defers its callback by `--q-theme-dur`
+ * (#2765), the same final-frame gate #2288-style jank comes from doing
+ * view work per fade frame instead of once on the final frame. The swap
+ * itself is synchronous on that callback; no per-frame view work. */
 let unsubTheme: (() => void) | null = null;
-let pendingSwap: number | undefined;
 function onThemeChange() {
-  const durMs =
-    parseFloat(document.documentElement.style.getPropertyValue("--q-theme-dur")) ||
-    0;
-  window.clearTimeout(pendingSwap);
-  pendingSwap = window.setTimeout(() => {
-    view?.dispatch({ effects: syntax.reconfigure(syntaxExtension()) });
-  }, durMs);
+  view?.dispatch({ effects: syntax.reconfigure(syntaxExtension()) });
 }
 
 const theme = EditorView.theme({
@@ -253,7 +247,6 @@ watch(
 onBeforeUnmount(() => {
   unsubTheme?.();
   unsubTheme = null;
-  window.clearTimeout(pendingSwap);
   view?.destroy();
   view = null;
 });
