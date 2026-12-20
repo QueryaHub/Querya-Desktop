@@ -665,6 +665,7 @@ impl ConnectionRegistry {
         );
         // #2036: the watcher polls the UI cancel flag while the call
         // blocks; `done` stops it once the query answered.
+        let timeout_query_id = query_id.clone();
         let done = Arc::new(AtomicBool::new(false));
         if let Some(cancel) = cancel {
             let cancel = Arc::clone(cancel);
@@ -706,11 +707,24 @@ impl ConnectionRegistry {
                 }),
             );
             match budget {
-                Some(budget) => tokio::time::timeout(budget, fut)
-                    .await
-                    .unwrap_or_else(|_elapsed| {
+                Some(budget) => match tokio::time::timeout(budget, fut).await {
+                    Ok(result) => result,
+                    Err(_elapsed) => {
+                        // The dropped future would leave the server-side
+                        // query running — KILL QUERY it instead of orphaning.
+                        let _ = runtime
+                            .call(
+                                connection_id.as_str(),
+                                "db.cancelQuery",
+                                serde_json::json!({
+                                    "connectionId": wire,
+                                    "queryId": timeout_query_id,
+                                }),
+                            )
+                            .await;
                         Err(format!("query timed out after {}s", budget.as_secs()))
-                    }),
+                    }
+                },
                 None => fut.await,
             }
         });
