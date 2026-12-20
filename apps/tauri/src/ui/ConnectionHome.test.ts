@@ -38,16 +38,15 @@ function relation(
   };
 }
 
-/** The home with one selected (mock) PG connection and the given
- * relations already in its object tree. */
-function home(...relations: TreeUiNode[]): VueWrapper {
+/** Mount the home with `conn` selected and `relations` in its tree. */
+function homeWith(conn: LiveConnection, relations: TreeUiNode[] = []) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const connections = useConnectionsStore();
-  connections.items.push({ ...CONN });
-  connections.byId.set(CONN.id, CONN);
-  useShellNavStore().selectConnection(CONN.id);
-  useObjectTreeStore().byConnection.set(CONN.id, {
+  connections.items.push({ ...conn });
+  connections.byId.set(conn.id, conn);
+  useShellNavStore().selectConnection(conn.id);
+  useObjectTreeStore().byConnection.set(conn.id, {
     roots: relations,
     loading: false,
     error: null,
@@ -56,6 +55,12 @@ function home(...relations: TreeUiNode[]): VueWrapper {
   const wrapper = mount(ConnectionHome, { global: { plugins: [pinia] } });
   mounted.push(wrapper);
   return wrapper;
+}
+
+/** The home with one selected (mock) PG connection and the given
+ * relations already in its object tree. */
+function home(...relations: TreeUiNode[]): VueWrapper {
+  return homeWith(CONN, relations);
 }
 
 // #2612: HomeTabStrip (and its liquid-glass) mounts through
@@ -103,5 +108,30 @@ describe("ConnectionHome count chips (#2623)", () => {
     );
     expect(wrapper.get(".tables-card .count").text()).toBe("1");
     expect(wrapper.get(".tables-card .count.muted").text()).toBe("1 view");
+  });
+});
+const SQLITE: LiveConnection = {
+  id: "lite1",
+  driver: "sqlite",
+  name: "demo",
+  path: "/tmp/demo.db",
+  mock: true,
+};
+
+/** The Pages chip's value with its template whitespace collapsed. */
+function pagesChipText(wrapper: VueWrapper): string {
+  const chip = wrapper
+    .findAll(".chip")
+    .find((c) => c.find(".chip-l").text() === "Pages / Page Size")!;
+  return chip.get(".chip-v").text().replace(/\s+/g, " ");
+}
+
+describe("ConnectionHome pages chip (#2805)", () => {
+  it("renders «N pages · X page size», not the broken fraction", async () => {
+    const wrapper = homeWith(SQLITE);
+    await flushPromises();
+    // The mock overview reports 0 pages / 0 B — the old copy read
+    // "0 / 0 B"; the ported format keeps a unit on each value.
+    expect(pagesChipText(wrapper)).toBe("0 pages · 0 B page size");
   });
 });

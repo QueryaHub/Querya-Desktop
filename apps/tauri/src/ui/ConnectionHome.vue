@@ -20,7 +20,7 @@ import {
 import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatPagesValue } from "../lib/format";
 import { useRedisDbStore } from "../stores/redisDb";
 import { useWorkspaceStore } from "../stores/workspace";
 import QueryaButton from "./QueryaButton.vue";
@@ -149,10 +149,13 @@ const sizeLabel = computed(() => {
   return formatBytes(info.page_count * info.page_size);
 });
 
+/* #2805 — the «N pages · X page size» port of flutter's
+   formatPagesValue (#2769/#2782): the broken "0 / 0 B" fraction is gone
+   and each value carries its own unit. */
 const pagesLabel = computed(() => {
   const info = overview.value;
   if (!info) return "—";
-  return `${info.page_count} / ${info.page_size} B`;
+  return formatPagesValue(info.page_count, info.page_size);
 });
 
 /* C15: a slow overview from the old connection used to land after the
