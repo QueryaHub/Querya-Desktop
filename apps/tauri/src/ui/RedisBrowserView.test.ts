@@ -474,5 +474,10 @@ describe("RedisBrowserView glass material (#2624)", () => {
     expect(wrapper.get("[data-testid='redis-crumbs']").classes()).toContain(
       "q-glass-bar",
     );
+    // The content-level toolbars stay flat on the pane surface (#2624
+    // review): chrome rides the material, content rows do not.
+    expect(
+      wrapper.get("[data-testid='redis-keys-toolbar']").classes(),
+    ).not.toContain("q-glass-bar");
   });
 });
