@@ -270,6 +270,16 @@ impl DriverSessionManager {
             .map(|e| e.session.driver_id.clone())
     }
 
+    /// #2807: the manifest family of a driver id — the contribution's
+    /// `family` field (#2485's axis), `None` when the driver names none
+    /// (the driver id IS its own family) or no installed extension
+    /// contributes it.
+    pub fn family_of_driver(&self, driver_id: &str) -> Option<String> {
+        Self::resolve_driver(driver_id)
+            .ok()
+            .and_then(|(_, contribution)| contribution.family)
+    }
+
     pub fn status(&self, connection_id: &str) -> DriverStatus {
         let session = self.session(connection_id);
         DriverStatus {
@@ -866,6 +876,36 @@ mod tests {
             err.contains("nope") && err.contains("no installed extension"),
             "{err}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2807: the manifest family axis resolves through the runtime —
+    /// `family_of_driver` names the contribution's `family` when the
+    /// manifest does (the #2485 axis), `None` when it does not (the
+    /// driver id IS its own family) or when nothing contributes it.
+    #[test]
+    fn the_manifest_family_axis_resolves_through_the_runtime() {
+        let root = temp_root("family-axis");
+        let ext_dir = root.join("tidb-driver");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(
+            ext_dir.join("manifest.json"),
+            r#"{"manifestVersion":1,"id":"querya.tidb-driver","name":"TiDB","version":"1.0.0","type":"database_driver","main":"bin/tidb_rpc_server","contributions":{"drivers":[{"driverId":"tidb","family":"mysql"},{"driverId":"bare"}]}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(ext_dir.join("bin")).unwrap();
+        std::fs::write(ext_dir.join("bin").join("tidb_rpc_server"), "x").unwrap();
+
+        std::env::set_var("QUERYA_EXTENSIONS_DIR", &root);
+        let manager = DriverSessionManager::new(Arc::new(ExtensionHost::new()));
+        assert_eq!(
+            manager.family_of_driver("tidb").as_deref(),
+            Some("mysql"),
+            "the manifest family rides the axis"
+        );
+        assert_eq!(manager.family_of_driver("bare"), None);
+        assert_eq!(manager.family_of_driver("nope"), None);
+        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
         let _ = std::fs::remove_dir_all(&root);
     }
 

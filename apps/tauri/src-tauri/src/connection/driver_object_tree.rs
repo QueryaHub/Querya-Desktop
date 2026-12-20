@@ -462,6 +462,86 @@ mod tests {
                 assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
             }
 
+            // #2807: the DDL lane — registry.object_ddl serves
+            // db.getObjectDDL for extension drivers (the #2634 floor →
+            // live). The probe table's node id follows the driver's own
+            // convention (`table.<db>.<table>`).
+            let probe_wire = crate::extensions::driver_session::wire_connection_id(
+                "clickhouse-tree-live",
+            );
+            let probe = |sql: &str| {
+                serde_json::json!({
+                    "connectionId": probe_wire,
+                    "sql": sql,
+                    "limit": 1,
+                })
+            };
+            let create = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("CREATE TABLE IF NOT EXISTS default.querya_ddl_probe (x UInt64) ENGINE = MergeTree ORDER BY x"),
+                )
+                .await;
+            assert!(create.is_ok(), "db.query CREATE TABLE: {create:?}");
+            // The object id comes from the LIVE tree, not a hardcoded
+            // convention string — the DDL lane rides the id the tree
+            // serves (the security review's pin for the nodeType
+            // differential: the driver reads the type from the id).
+            let mut probe_id: Option<String> = None;
+            let mut frontier: Vec<String> = {
+                let reg = Arc::clone(&registry);
+                let cid_for_roots = cid.clone();
+                watchdog("ddl tree roots", budget, move || {
+                    reg.list_children(&cid_for_roots, None)
+                })
+                .into_iter()
+                .map(|node| node.id)
+                .collect()
+            };
+            for _depth in 0..3 {
+                let mut next: Vec<String> = vec![];
+                for parent in std::mem::take(&mut frontier) {
+                    let reg = Arc::clone(&registry);
+                    let cid_for_expand = cid.clone();
+                    let children = watchdog("ddl tree expand", budget, move || {
+                        reg.list_children(&cid_for_expand, Some(&parent))
+                    });
+                    for node in children {
+                        if node.name == "querya_ddl_probe" {
+                            probe_id = Some(node.id);
+                            break;
+                        }
+                        next.push(node.id);
+                    }
+                    if probe_id.is_some() {
+                        break;
+                    }
+                }
+                if probe_id.is_some() || next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+            let probe_id =
+                probe_id.expect("the live tree serves the probe table's node");
+            let reg_for_ddl = Arc::clone(&registry);
+            let cid_for_ddl = cid.clone();
+            let ddl = watchdog("object_ddl", budget, move || {
+                reg_for_ddl.object_ddl(&cid_for_ddl, &probe_id)
+            });
+            assert!(
+                ddl.to_uppercase().contains("CREATE TABLE"),
+                "the driver's DDL text: {ddl}"
+            );
+            let _ = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("DROP TABLE IF EXISTS default.querya_ddl_probe"),
+                )
+                .await;
+
             // #2634 data lane: the registry resolves the driver's kind
             // through the runtime, and execute_query rides db.query —
             // the same QueryEvent stream the built-in streamers emit.
