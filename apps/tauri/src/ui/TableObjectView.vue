@@ -131,6 +131,13 @@ const fallback = ref<FallbackData | null>(null);
 const PREVIEW_LIMIT = 200;
 const limitTruncated = ref(false);
 
+/** #2711 F4 (security review): the round-trip keeps a SUCCESSFUL load's
+ * rows, but a FAILED load must retry on return — the error meta line and
+ * the shell status are a dead end without it. Covers both failure lanes
+ * (the stream's `error` event AND the promise reject), which `query.error`
+ * alone does not. */
+const loadFailed = ref(false);
+
 /** #2403: the driver's payload bounds the render — the wire shape is
  * driver-defined, so peak DOM/string allocation rides these constants
  * instead of the response size (security review). */
@@ -270,6 +277,7 @@ async function loadTableData() {
   schemaError.value = null;
   fallback.value = null;
   limitTruncated.value = false; // #2040 — this load decides the badge
+  loadFailed.value = false; // #2711 F4 — this load decides the retry gate
 
   if (c?.mock) {
     const demo = findDemoObject(obj.name);
@@ -368,6 +376,7 @@ async function loadTableData() {
     );
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
+    loadFailed.value = true; // #2711 F4 — the round-trip retries this load
     // #2587: un-mark a row whose tunnel died mid preview-run.
     const death = await connections.surfaceDriverError(
       err,
@@ -411,6 +420,17 @@ watch(
   },
   { immediate: true },
 );
+
+/* #2711 F4 (security review): the round-trip keeps a SUCCESSFUL load's
+   rows, but a FAILED one retries on return — otherwise the error is a
+   dead end without re-selecting the object. Both failure lanes: the
+   local `loadFailed` (promise reject) and `query.error` (the stream's
+   `error` event; cleared by every reset()). */
+watch(objectTab, (tab) => {
+  if (tab === "data" && (loadFailed.value || error.value != null)) {
+    void loadTableData();
+  }
+});
 </script>
 
 <template>

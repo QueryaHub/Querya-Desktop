@@ -15,6 +15,7 @@ import {
   useConnectionsStore,
   type LiveConnection,
 } from "../stores/connections";
+import { useObjectTreeStore } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 import QuickSwitcher from "./QuickSwitcher.vue";
 
@@ -105,6 +106,13 @@ async function openSwitcher(initialQuery?: string) {
   // The open watcher → ensureLoaded → loadCounts chains resolve here.
   await flushPromises();
   await flushPromises();
+  // #2711: the relations index fills in the store's IDLE sweep (#2650) —
+  // flushPromises rounds do not guarantee the idle callback landed, so a
+  // pre-filled query could race it (the flake the initialQuery test hit).
+  const tree = useObjectTreeStore();
+  for (let i = 0; i < 40 && tree.relationsFor(LIVE.id).length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
   return wrapper;
 }
 
