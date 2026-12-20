@@ -8,7 +8,7 @@
 //!   • #2723 f1 — the 50k-row stream replay profile (256-row batches, the
 //!     Rust DEFAULT_BATCH): cellToText + refresh calls per batch;
 //!   • worker clone — structuredClone cost 5k×20 vs 10k×20 on the main
-//!     thread (the ≥3000-row worker threshold's per-dispatch payload);
+//!     thread (#2713 f2's 200k-cell gate: 10k×20 sits exactly at it);
 //!   • #2713 f3 — the selectionValues extraction the eager per-step path
 //!     paid (one drag band vs a full-grid selection).
 //! Run: `pnpm vitest bench`. jsdom timings are a scope proxy (no real frame
@@ -19,7 +19,7 @@ import { createPinia, setActivePinia } from "pinia";
 import {
   cellToText,
   filterRowIndices,
-  kFilterWorkerThreshold,
+  kFilterWorkerCellThreshold,
 } from "./glide/gridFilterEngine";
 import { damagedCells } from "./glide/gridDamage";
 import { selectionValues } from "./glide/gridCalc";
@@ -222,13 +222,14 @@ describe("#2723 f1 — 50k-row stream, 256-row batches: replay profile", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Worker clone — above kFilterWorkerThreshold every filter refresh      */
-/* copies the whole row matrix twice: rows.map(r => [...r]) on the main  */
-/* thread, then structuredClone inside postMessage. Per dispatch, both   */
-/* sizes; the stream replays it once per batch above the threshold.     */
+/* Worker clone — #2713 f2 gates the worker on payload CELLS            */
+/* (rows × cols ≥ kFilterWorkerCellThreshold); at/above the gate every  */
+/* dispatch copies the whole row matrix twice: rows.map(r => [...r]) on */
+/* the main thread, then structuredClone inside postMessage. Both sizes  */
+/* below stay measured — they are what the sync path avoids paying.     */
 /* ------------------------------------------------------------------ */
 
-describe(`worker clone — structuredClone at the ${kFilterWorkerThreshold}-row threshold`, () => {
+describe(`worker clone — structuredClone at the ${kFilterWorkerCellThreshold}-cell gate (10k rows × 20 cols)`, () => {
   const m5 = RAW_5K.map((row) => row.map(cellToText));
   const m10 = makeRawRows(10_000).map((row) => row.map(cellToText));
 
