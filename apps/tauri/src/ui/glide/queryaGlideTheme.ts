@@ -153,9 +153,29 @@ export function buildQueryaGlideTheme(): Partial<Theme> {
  * (#2385): a palette override that keeps the mode (dark→dark) leaves
  * `data-theme` untouched, so the canvas consumers would never repaint
  * without watching it too.
+ *
+ * #2765 (AnimatedQueryaTheme parity): while a `withThemeFade` window is
+ * open the repaint lands at the window's END — the canvas consumers read
+ * the token vars, which carry their FINAL values from t=0, so an immediate
+ * repaint would snap Glide/ECharts to the new palette mid-cross-fade while
+ * the DOM chrome still animates. The duration is `--q-theme-dur` (published
+ * by withThemeFade before the mutation); unset or 0 → repaint immediately.
+ * Rapid changes coalesce into the last window's end (the #1358 final-frame
+ * analog SqlEditor carried on its own until now).
  */
 export function subscribeThemeChanges(onChange: () => void): () => void {
   const root = document.documentElement;
+  let pending: number | undefined;
+  const fire = () => {
+    const durMs =
+      parseFloat(root.style.getPropertyValue("--q-theme-dur")) || 0;
+    window.clearTimeout(pending);
+    if (durMs <= 0) {
+      onChange();
+      return;
+    }
+    pending = window.setTimeout(onChange, durMs);
+  };
   const mo = new MutationObserver((mutations) => {
     if (
       mutations.some(
@@ -164,16 +184,17 @@ export function subscribeThemeChanges(onChange: () => void): () => void {
           m.attributeName === "data-palette",
       )
     )
-      onChange();
+      fire();
   });
   mo.observe(root, {
     attributes: true,
     attributeFilter: ["data-theme", "data-palette"],
   });
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  const onMq = () => onChange();
+  const onMq = () => fire();
   mq.addEventListener("change", onMq);
   return () => {
+    window.clearTimeout(pending);
     mo.disconnect();
     mq.removeEventListener("change", onMq);
   };
