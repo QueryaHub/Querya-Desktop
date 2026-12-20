@@ -7,8 +7,9 @@ import { useUpdatesStore } from "./updates";
 
 vi.mock("../api/updates", () => ({ checkForUpdates: vi.fn() }));
 
-// The node test env has no localStorage/document and the updates store
-// builds the preferences store, which touches both at setup (#2131).
+// The updates store builds the preferences store, which touches
+// localStorage/document at setup (#2131); jsdom ships both, the stubs
+// below are belt-and-braces (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

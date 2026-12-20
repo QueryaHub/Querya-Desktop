@@ -106,7 +106,8 @@ import { useGridStagingStore } from "./gridStaging";
 import { useShellStatusStore } from "./shellStatus";
 
 // The preferences store reads localStorage and touches document.documentElement
-// at setup (its immediate watch); the node test env has neither.
+// at setup (its immediate watch); jsdom ships both, the stubs below are
+// belt-and-braces (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
