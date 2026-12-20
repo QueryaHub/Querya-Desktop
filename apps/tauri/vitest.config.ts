@@ -16,7 +16,10 @@ export default defineConfig({
         // #2593: the glass package's entry imports its stylesheet — node's
         // ESM loader cannot, so vitest must inline it through vite's
         // transform pipeline instead of externalizing it.
-        inline: ["@bitoflab/liquid-glass-vue"],
+        // #2622: tauri-plugin-liquid-glass-api@0.1.6's dist/index.js imports
+        // "./types" WITHOUT the .js extension — strict node ESM cannot resolve
+        // it either, so the wrapper gets the same inline treatment.
+        inline: ["@bitoflab/liquid-glass-vue", "tauri-plugin-liquid-glass-api"],
       },
     },
   },
