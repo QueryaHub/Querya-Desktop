@@ -5,7 +5,7 @@ import { useObjectTreeStore } from "./objectTree";
 /** #2624 — the redis key-tree toolbar state (MATCH pattern, Flat/Tree
  * mode, delimiter): the sidebar tree shapes its leaves from it and the
  * browser toolbar edits it. */
-export type RedisTreeUi = {
+type RedisTreeUi = {
   pattern: string;
   mode: "flat" | "tree";
   delimiter: string;

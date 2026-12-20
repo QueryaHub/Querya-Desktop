@@ -465,7 +465,7 @@ export function objectPrefixQuery(query: string): string | null {
 /// One palette contribution's run contract (#2379): the palette calls it
 /// with the entry; the app owns target resolution (the flutter
 /// `ExtensionCommandSync._invoke` parity lives in App.vue).
-export type ExtensionCommandRun = (entry: PaletteCommandEntry) => void;
+type ExtensionCommandRun = (entry: PaletteCommandEntry) => void;
 
 /// Build the extension-sourced palette commands from the sync surface
 /// (#2379): id = the contribution id, subtitle = the category (the sync

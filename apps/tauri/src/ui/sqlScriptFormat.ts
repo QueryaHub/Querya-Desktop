@@ -76,7 +76,7 @@ const SQL_KEYWORDS = new Set([
 const SQL_WORD = /[A-Za-z_][A-Za-z0-9_]*/g;
 
 /** The Dart `SqlLexicalScanner` segment kinds. */
-export type SegmentKind =
+type SegmentKind =
   | "code"
   | "string"
   | "quotedIdentifier"

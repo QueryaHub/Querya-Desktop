@@ -141,7 +141,7 @@ export async function mongoDeleteDocument(
 /// #2091: the MQL console's executor result — Flutter `MongoQueryResult`
 /// on the wire: each document as the JSON text the server wrote, plus the
 /// human summary and the elapsed milliseconds.
-export type MongoMqlResult = {
+type MongoMqlResult = {
   documents: string[];
   summary: string;
   isMutation: boolean;

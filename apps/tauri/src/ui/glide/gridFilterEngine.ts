@@ -541,7 +541,7 @@ function likeToRegExp(pattern: string, caseSensitive: boolean): RegExp {
   return new RegExp(out, caseSensitive ? "" : "i");
 }
 
-export class PredicateNode {
+class PredicateNode {
   readonly colIndex: number;
   readonly op: string;
   readonly targetValue: string;
@@ -703,7 +703,7 @@ function isNullCell(cellValue: string): boolean {
 // AST
 // -----------------------------------------------------------------------------
 
-export abstract class FilterAstNode {
+abstract class FilterAstNode {
   abstract evaluate(
     row: readonly string[],
     lowerColumns: readonly string[],

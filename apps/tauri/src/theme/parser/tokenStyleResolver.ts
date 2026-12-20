@@ -12,7 +12,7 @@ import { parseVsCodeColor } from "./color";
 import type { Color } from "./color";
 import type { TokenColorRule } from "./vscodeThemeManifest";
 
-export interface TokenTextStyle {
+interface TokenTextStyle {
   readonly color: Color;
   readonly italic: boolean;
   readonly bold: boolean;

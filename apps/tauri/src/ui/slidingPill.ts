@@ -11,7 +11,7 @@ import { onBeforeUnmount, type Ref } from "vue";
 import { QueryaSpring, springsEnabled } from "../motion/tokens";
 import type { QueryaMotionLevel } from "../motion/types";
 
-export type PillRect = { left: number; width: number };
+type PillRect = { left: number; width: number };
 
 export function useSlidingPill(
   pill: Ref<HTMLElement | null>,

@@ -113,7 +113,7 @@ function dbmlDefault(value: string): string {
   return `\`${v.replace(/`/g, "'")}\``;
 }
 
-export type DbmlOptions = {
+type DbmlOptions = {
   /** `#rrggbb` header color per table name (the on-screen tint). */
   headerColors?: Record<string, string>;
   /** The header colors the user picked per table (palette slot names) —
@@ -262,7 +262,7 @@ export function readToken(name: string, fallback: string): string {
   return styles.getPropertyValue(name).trim() || fallback;
 }
 
-export function svgExportColors(): ErdSvgColors {
+function svgExportColors(): ErdSvgColors {
   return {
     background: readToken("--q-canvas", "#fafafa"),
     card: readToken("--q-card", "#ffffff"),
@@ -409,7 +409,7 @@ function fit(s: string, avail: number, charPx: number): string {
   return `${[...s].slice(0, keep).join("")}…`;
 }
 
-export type SvgOptions = {
+type SvgOptions = {
   /** Live card positions (the canvas nodes' top-left corners). */
   positions: Map<string, Pt>;
   colors?: ErdSvgColors;
@@ -715,12 +715,12 @@ export type PdfPaper = { width: number; height: number };
 export const PDF_A4: PdfPaper = { width: 595.28, height: 841.89 };
 export const PDF_A3: PdfPaper = { width: 841.89, height: 1190.55 };
 /** The page margin of PdfPagePlan (points). */
-export const PDF_MARGIN = 28;
+const PDF_MARGIN = 28;
 
 /** Where a picture of `contentW×contentH` goes on a `paper` page: the page
  * (landscape when the picture is wider than tall), the picture fitted
  * inside the margin and centred (PdfPagePlan.fit). */
-export type PdfPagePlan = {
+type PdfPagePlan = {
   pageWidth: number;
   pageHeight: number;
   x: number;

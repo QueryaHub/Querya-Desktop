@@ -23,9 +23,9 @@ export type SurfaceSnapshot = {
   status: ShellStatus;
 };
 
-export type WorkspaceTabKind = "welcome" | "sql" | "result";
+type WorkspaceTabKind = "welcome" | "sql" | "result";
 
-export type WorkspaceTab = {
+type WorkspaceTab = {
   id: string;
   title: string;
   kind: WorkspaceTabKind;

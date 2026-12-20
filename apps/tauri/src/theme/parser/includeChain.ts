@@ -31,7 +31,7 @@ export const INCLUDE_MAX_DEPTH = 5;
 /** Reader contract: resolved path → raw file content; rejects when missing. */
 export type ThemeFileReader = (path: string) => Promise<string>;
 
-export type IncludeChainResult =
+type IncludeChainResult =
   | { readonly ok: true; /** The merged document as JSON text. */
     readonly raw: string }
   | { readonly ok: false; /** Per-entry skip reason (M5 culture). */

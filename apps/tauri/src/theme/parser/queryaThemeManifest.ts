@@ -24,7 +24,7 @@ export class QueryaThemeManifestParseException extends Error {
   }
 }
 
-export interface QueryaThemeManifestInit {
+interface QueryaThemeManifestInit {
   readonly schema?: string;
   readonly id?: string;
   readonly name?: string;
