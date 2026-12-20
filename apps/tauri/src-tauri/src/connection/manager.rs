@@ -724,30 +724,32 @@ impl ConnectionRegistry {
                 )
                 .await
             };
+            // Both kill-failure modes reach the returned message: a wire
+            // failure names the cause, the cleanup deadline names itself —
+            // a clean timeout stays clean.
+            let kill_note = || async {
+                match kill().await {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(wire)) => Some(format!(" (cancelQuery failed: {wire})")),
+                    Err(_cleanup) => Some(" (cancelQuery timed out after 5s)".to_owned()),
+                }
+            };
             match budget {
                 Some(budget) => match tokio::time::timeout(budget, fut).await {
                     // The inner RPC timeout also lands here as an Err —
                     // any error exit kills the server-side query: KILL
                     // QUERY on a finished id is a no-op, on a running one
                     // it ends the orphan.
-                    Ok(result) => {
-                        if result.is_err() {
-                            let _ = kill().await;
-                        }
-                        result
-                    }
+                    Ok(result) => match result {
+                        Ok(value) => Ok(value),
+                        Err(wire) => Err(wire + &kill_note().await.unwrap_or_default()),
+                    },
                     Err(_elapsed) => {
                         // The dropped future would leave the server-side
                         // query running — KILL QUERY it instead of orphaning.
-                        match kill().await {
-                            Ok(_) => {
-                                Err(format!("query timed out after {}s", budget.as_secs()))
-                            }
-                            Err(cause) => Err(format!(
-                                "query timed out after {}s (cancelQuery failed: {cause})",
-                                budget.as_secs()
-                            )),
-                        }
+                        let mut message = format!("query timed out after {}s", budget.as_secs());
+                        message += &kill_note().await.unwrap_or_default();
+                        Err(message)
                     }
                 },
                 None => fut.await,
