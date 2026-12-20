@@ -71,14 +71,14 @@ describe("QuickChartView mount (#2731 #13)", () => {
     expect(initCalls).toHaveLength(1);
   });
 
-  it("a themeTick-free idle mount binds once — the 2 option builds are the known redundant watch #2 rebuild", async () => {
+  it("a themeTick-free idle mount binds once — one setOption after the #2787 watch #2 dedupe", async () => {
     await flushPromises();
     await nextTick();
-    // #2784: pin the count instead of `>= 1` (which could not fail). Two
-    // setOption calls: bindHost's renderChart, then watch #2 firing once
-    // when onMounted's recomputeDefaults dirties the series dep. Known
-    // redundant rebuild — dedupe is a possible follow-up, not a regression.
-    expect(setOptionCalls).toHaveLength(2);
+    // #2784 pinned the 2-build idle mount (bindHost's renderChart + watch
+    // #2 firing when onMounted's recomputeDefaults dirtied its deps).
+    // #2787 deduped that first watch #2 trigger, so the single remaining
+    // build is bindHost's renderChart.
+    expect(setOptionCalls).toHaveLength(1);
     expect(initCalls).toHaveLength(1);
     expect(disposeCount).toBe(0);
   });
