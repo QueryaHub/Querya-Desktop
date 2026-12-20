@@ -1897,6 +1897,38 @@ describe("connections store — extension-driver review edges (#2448)", () => {
     // removeConnection's delete + the failed-run compensation.
     expect(deletes.length).toBe(2);
   });
+
+  /* #2663 C10 — upsert's rename migration pinned: the failed-EDIT path
+     re-materializes the row under the NEW name before the start failure
+     propagates, so the old-name card must follow the row (renameInStack)
+     instead of orphaning under the name nothing carries anymore. */
+  it("a rename migrates the failure card instead of orphaning it (#2663 C10)", async () => {
+    vi.mocked(profilesList).mockResolvedValue([driverProfile]);
+    const store = useConnectionsStore();
+    await store.hydrate();
+    vi.mocked(extDriverStart).mockRejectedValueOnce(new Error("start boom"));
+    await expect(
+      store.connectExtensionDriver({ ...connectOpts, id: "ch1" }),
+    ).rejects.toThrow("start boom");
+    expect(store.errorStack).toHaveLength(1);
+    expect(store.errorStack[0].name).toBe("analytics");
+
+    // The same id comes back renamed — the failed EDIT's upsert migrates
+    // the card, and the second failure adds its own card under the new name.
+    vi.mocked(extDriverStart).mockRejectedValueOnce(new Error("start again"));
+    await expect(
+      store.connectExtensionDriver({
+        ...connectOpts,
+        name: "renamed",
+        id: "ch1",
+      }),
+    ).rejects.toThrow("start again");
+    expect(store.errorStack.map((e) => e.name)).toEqual([
+      "renamed",
+      "renamed",
+    ]);
+    expect(store.errorStack[0].message).toContain("start boom");
+  });
 });
 
 describe("connections store — recents persistence (#2108)", () => {
@@ -2290,5 +2322,19 @@ describe("connections store — error stack (#2655)", () => {
       store.connectPostgres({ ...pgOpts, id: "pg1" }),
     ).rejects.toThrow();
     expect(store.errorStack).toHaveLength(1);
+  });
+
+  /* #2663 C10 — remove()'s teardown pinned: the deleted row's card leaves
+     the stack in the SAME call (the entryBelongsTo filter in remove()),
+     not only via the mid-flight push gate above. */
+  it("remove() tears the deleted connection's card off the stack", async () => {
+    const store = useConnectionsStore();
+    vi.mocked(profilesConnectPostgres).mockRejectedValue(refused);
+    await expect(
+      store.connectPostgres({ ...pgOpts, id: "pg1" }),
+    ).rejects.toThrow();
+    expect(store.errorStack).toHaveLength(1);
+    await store.removeConnection("pg1");
+    expect(store.errorStack).toHaveLength(0);
   });
 });
