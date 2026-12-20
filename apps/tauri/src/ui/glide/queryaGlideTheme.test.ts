@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyPalette, applyTheme, withThemeFade } from "../../theme/queryaTheme";
 import { subscribeThemeChanges } from "./queryaGlideTheme";
 
-// The node test env has no matchMedia (subscribeThemeChanges reads the OS
-// preference) — the editorHighlightStyle.test.ts precedent supplies the stub.
+// subscribeThemeChanges reads the OS preference through matchMedia; jsdom
+// ships it and the guard below never fires — the stub is belt-and-braces
+// (the editorHighlightStyle.test.ts precedent, #2792).
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
