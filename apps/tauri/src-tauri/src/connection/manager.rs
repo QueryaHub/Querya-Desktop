@@ -706,23 +706,48 @@ impl ConnectionRegistry {
                     "queryId": query_id,
                 }),
             );
+            // #2634 review: the kill is best-effort with its OWN short
+            // deadline — its latency never exceeds the timeout it reports —
+            // and its failure folds into the returned message so the
+            // orphaning path stays diagnosable.
+            let kill = || async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    runtime.call(
+                        connection_id.as_str(),
+                        "db.cancelQuery",
+                        serde_json::json!({
+                            "connectionId": wire,
+                            "queryId": timeout_query_id,
+                        }),
+                    ),
+                )
+                .await
+            };
             match budget {
                 Some(budget) => match tokio::time::timeout(budget, fut).await {
-                    Ok(result) => result,
+                    // The inner RPC timeout also lands here as an Err —
+                    // any error exit kills the server-side query: KILL
+                    // QUERY on a finished id is a no-op, on a running one
+                    // it ends the orphan.
+                    Ok(result) => {
+                        if result.is_err() {
+                            let _ = kill().await;
+                        }
+                        result
+                    }
                     Err(_elapsed) => {
                         // The dropped future would leave the server-side
                         // query running — KILL QUERY it instead of orphaning.
-                        let _ = runtime
-                            .call(
-                                connection_id.as_str(),
-                                "db.cancelQuery",
-                                serde_json::json!({
-                                    "connectionId": wire,
-                                    "queryId": timeout_query_id,
-                                }),
-                            )
-                            .await;
-                        Err(format!("query timed out after {}s", budget.as_secs()))
+                        match kill().await {
+                            Ok(_) => {
+                                Err(format!("query timed out after {}s", budget.as_secs()))
+                            }
+                            Err(cause) => Err(format!(
+                                "query timed out after {}s (cancelQuery failed: {cause})",
+                                budget.as_secs()
+                            )),
+                        }
                     }
                 },
                 None => fut.await,
