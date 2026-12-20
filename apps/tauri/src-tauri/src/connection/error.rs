@@ -3,6 +3,11 @@ use serde::Serialize;
 use sqlx::Error as SqlxError;
 use std::fmt;
 
+/// Budget for the #2698 recovery probe — mirrors the pool's 8s acquire
+/// budget, so a black-hole server cannot make the error path outlive the
+/// failure it is explaining (security review).
+const PROBE_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// #2698: sqlx's pool retries refused connects until the acquire budget
 /// expires and then surfaces a bare `PoolTimedOut` — the real cause
 /// (refused, DNS, auth) is swallowed. Probe once with a direct connect to
@@ -17,13 +22,19 @@ where
     Fut: std::future::Future<Output = Result<C, SqlxError>>,
 {
     match e {
-        SqlxError::PoolTimedOut => match probe().await {
-            Ok(_) => ConnectionError::driver(
-                driver,
-                "server is reachable, but the pool opened no connection in time",
-            ),
-            Err(cause) => ConnectionError::driver(driver, cause.to_string()),
-        },
+        SqlxError::PoolTimedOut => {
+            match tokio::time::timeout(PROBE_BUDGET, probe()).await {
+                Ok(Ok(_)) => ConnectionError::driver(
+                    driver,
+                    "server is reachable, but the pool opened no connection in time",
+                ),
+                Ok(Err(cause)) => ConnectionError::driver(driver, cause.to_string()),
+                Err(_) => ConnectionError::driver(
+                    driver,
+                    "server timed out — no response within 8s",
+                ),
+            }
+        }
         other => ConnectionError::driver(driver, other.to_string()),
     }
 }
@@ -222,6 +233,23 @@ mod tests {
         match err {
             ConnectionError::Driver { message, .. } => {
                 assert!(message.contains("reachable"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A black-hole probe must not outlive the budget — elapsed maps to the
+    /// timeout phrase instead of hanging the error path (security review).
+    #[test]
+    fn pool_error_probe_elapsed_maps_to_timeout() {
+        let err = crate::connection::runtime::block_on(pool_error(
+            DriverKind::Postgres,
+            SqlxError::PoolTimedOut,
+            std::future::pending::<Result<(), SqlxError>>,
+        ));
+        match err {
+            ConnectionError::Driver { message, .. } => {
+                assert!(message.contains("timed out"), "{message}");
             }
             other => panic!("{other:?}"),
         }

@@ -793,6 +793,45 @@ export function isAuthError(err: unknown): boolean {
   return AUTH_ERROR_MARKERS.some((marker) => lower.includes(marker));
 }
 
+/** Strips the trailing `(os error N)` noise rust io::Error leaves in bodies. */
+function stripOsErrorNoise(message: string): string {
+  return message.replace(/\s*\(os error \d+\)/gi, "").trim();
+}
+
+/**
+ * #2698: human cause body for a driver error. Drivers leak raw Display —
+ * sqlx's `PoolTimedOut` (which on the Rust side now carries the probe's
+ * cause), reqwest's url dump, mongo's server-selection topology dump,
+ * os-error tails. Map the known shapes to cause-first phrases; anything
+ * unrecognized passes through minus the os-error noise.
+ */
+export function humanizeDriverBody(message: string): string {
+  const m = message.trim();
+  // reqwest / the clickhouse driver: "HTTP request error: error sending
+  // request for url (http://host:port/)" — name the failed request.
+  const httpSend = /error sending request for url\s*\(([^)]*)\)/i.exec(m);
+  if (httpSend) return `http request failed: ${stripOsErrorNoise(httpSend[1])}`;
+  // mongodb server-selection dump: "Server selection timeout: No available
+  // servers. Topology: { Type: …, Servers: [ { …, Error: <cause> } ] }" —
+  // keep the cause, drop the topology dump.
+  if (/server selection timeout/i.test(m)) {
+    const cause = /\bError:\s*([^\]}]+)/i.exec(m)?.[1];
+    return cause
+      ? `server timed out — ${humanizeDriverBody(cause)}`
+      : "server timed out";
+  }
+  // sqlx pool budget expired (the pg/mysql connect path recovers the cause
+  // behind it — this is the residual shape from query/tree paths).
+  if (/pool timed out while waiting for an open connection/i.test(m)) {
+    return "server timed out";
+  }
+  if (/connection refused/i.test(m)) return "server refused connection";
+  if (/(?:connect|socket|handshake|stream)[^.]*timed out|timed out (?:connecting|while connecting)/i.test(m)) {
+    return "server timed out";
+  }
+  return stripOsErrorNoise(m);
+}
+
 export function formatConnectionError(err: unknown): string {
   if (typeof err === "string") return err;
   if (isConnectionError(err)) {
@@ -804,7 +843,7 @@ export function formatConnectionError(err: unknown): string {
       case "needs_confirmation":
         return err.message;
       case "driver":
-        return `${err.driver}: ${err.message}`;
+        return `${err.driver}: ${humanizeDriverBody(err.message)}`;
       case "not_found":
       case "already_connected":
       case "disconnected":
