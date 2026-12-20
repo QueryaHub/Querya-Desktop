@@ -63,7 +63,6 @@ const VENDOR_PACKAGES: ReadonlyArray<readonly [pkg: string, chunk: string]> = [
   ["style-mod", "codemirror"],
   ["w3c-keyname", "codemirror"],
   ["@vue-flow/core", "vue-flow"],
-  ["@vue-flow/background", "vue-flow"],
   ["@vue-flow/controls", "vue-flow"],
 ];
 
