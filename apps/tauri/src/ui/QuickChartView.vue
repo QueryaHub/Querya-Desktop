@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
@@ -249,9 +256,19 @@ watch(
   },
 );
 
-watch([chartType, labelCol, valueCol, aggregation, topN, series], () =>
-  renderChart(),
-);
+/* #2787: onMounted's recomputeDefaults dirties this watch's deps, and its
+   first trigger re-rendered the option bindHost had just drawn. Arm the
+   skip so that one redundant setOption collapses; the watcher consumes it,
+   and the nextTick reset clears a stale arm when the defaults pass changed
+   nothing (no numeric columns → the watcher never fires). */
+let defaultsRenderSkips = false;
+watch([chartType, labelCol, valueCol, aggregation, topN, series], () => {
+  if (defaultsRenderSkips) {
+    defaultsRenderSkips = false;
+    return;
+  }
+  renderChart();
+});
 
 // A motion-level change re-renders so the new animation duration applies.
 watch(() => motion.level.value, () => renderChart());
@@ -280,6 +297,12 @@ onMounted(() => {
   // #2731 #13: no bindHost here — watch(host) already fires when the
   // template ref is assigned, and the second call disposed + re-inited
   // the chart and its ResizeObserver on every mount.
+  // #2787: the defaults pass above is what dirties watch #2's deps — skip
+  // that one trigger instead of rebuilding the option bindHost just drew.
+  defaultsRenderSkips = true;
+  nextTick(() => {
+    defaultsRenderSkips = false;
+  });
 });
 
 onBeforeUnmount(() => {
