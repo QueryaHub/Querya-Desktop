@@ -23,6 +23,7 @@ Index of Querya Desktop documentation, grouped by audience.
 - [Theme import](theme-import.md) — supported `colors` keys and merge behavior.
 - [Custom theme JSON](theme-custom-json.md) — `querya.theme.v1` schema and fallback rules.
 - [Performance baseline](perf-baseline.md) — per-milestone DevTools checklist.
+- [GTK4 / webkitgtk-6.0 decision](tauri-gtk4-decision.md) — #2640: dependency-wave decision (wait for tauri#14684), XWayland-fallback as the native-Wayland 120 Hz path.
 
 ## For release managers
 
