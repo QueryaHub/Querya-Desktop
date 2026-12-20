@@ -105,14 +105,37 @@ describe("subscribeThemeChanges repaint signal (#2385)", () => {
     // The fade window is open; the observer batch (data-theme + data-palette
     // mutations) delivers as ONE callback — not one call per attribute.
     await flushMutations();
-    expect(calls).toBe(1);
+    // #2765: the repaint is deferred to the window's END — mid-fade the
+    // canvas consumers would snap to the final tokens while the DOM chrome
+    // still animates (the #1358 final-frame analog for Glide/ECharts).
+    expect(calls).toBe(0);
     expect(root.classList.contains("q-theme-anim")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(321);
+    expect(calls).toBe(1);
 
     // The fade's own scaffolding (class removal + custom property cleanup at
     // the window end) is outside the attribute filter → no second repaint.
-    await vi.advanceTimersByTimeAsync(381);
+    await vi.advanceTimersByTimeAsync(60);
     expect(calls).toBe(1);
     expect(root.classList.contains("q-theme-anim")).toBe(false);
+  });
+
+  it("defers the repaint to the window end and coalesces rapid windows (#2765)", async () => {
+    applyTheme("dark");
+    unsub = subscribeThemeChanges(onChange);
+
+    withThemeFade(320, () => applyTheme("light"));
+    await flushMutations();
+    await vi.advanceTimersByTimeAsync(100);
+    // A second window restarts the gate — the first deadline must not fire
+    // mid-window (one repaint, at the LAST window's end).
+    withThemeFade(320, () => applyTheme("dark"));
+    await flushMutations();
+    await vi.advanceTimersByTimeAsync(319);
+    expect(calls).toBe(0);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(calls).toBe(1);
   });
 
   it("unsubscribes", async () => {
