@@ -182,6 +182,16 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(fb.text()).toContain("MergeTree");
     expect(fb.text()).toContain("Server stats");
     expect(fb.text()).not.toContain("Capabilities");
+
+    // #2711 F4 (security review): a FAILED load retries on the
+    // round-trip — the error is not a dead end without re-selecting the
+    // object (a successful load's rows stay; the failed one re-runs).
+    const nav = useShellNavStore();
+    nav.objectTab = "relations";
+    await flushPromises();
+    nav.objectTab = "data";
+    await flushPromises();
+    expect(dbExecuteQuery).toHaveBeenCalledTimes(2);
   });
 
   it("a re-triggered load still renders the card — the queue re-runs for the newer generation", async () => {
