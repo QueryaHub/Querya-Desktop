@@ -23,8 +23,10 @@ vi.mock("react-dom/client", () => ({
   }),
 }));
 
-// The TabStrip.test.ts precedent: the node test env has no localStorage,
-// matchMedia or ResizeObserver — the theme provider reads them on mount.
+// The TabStrip.test.ts precedent: the theme provider reads matchMedia and
+// localStorage on mount — jsdom ships both (the in-memory stub is
+// belt-and-braces, the matchMedia guard never fires) and ResizeObserver
+// comes from vitest.setup.ts (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

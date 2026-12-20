@@ -46,9 +46,9 @@ vi.mock("../api/mcp", () => ({
   mcpStop: vi.fn(),
 }));
 
-// The node test env has no localStorage, and the dialog's setup reads
-// the stored theme + the preferences store at mount (#2131 precedent —
-// same stubs as preferences.test.ts).
+// The dialog's setup reads the stored theme + the preferences store at
+// mount; jsdom ships localStorage, the in-memory stub is belt-and-braces
+// (#2131 precedent — same stubs as preferences.test.ts, #2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
@@ -57,10 +57,11 @@ vi.stubGlobal("localStorage", {
   clear: () => mem.clear(),
 });
 // NOTE: no document stub here — the mount needs jsdom's real document
-// (createElement); only localStorage falls through to node in this env.
+// (createElement), which jsdom ships. (#2792)
 
 // matchMedia: the motion provider reads the system preference at boot —
-// this env does not provide it, and the dialog mounts through it.
+// jsdom ships it and the guard below never fires; the stub is
+// belt-and-braces (#2792).
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
