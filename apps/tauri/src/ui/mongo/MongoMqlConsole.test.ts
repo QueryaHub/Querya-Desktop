@@ -393,5 +393,8 @@ describe("MongoMqlConsole glass material (#2624)", () => {
   it("the console head rides the glass-bar material", async () => {
     const wrapper = await mountConsole();
     expect(wrapper.get(".mql-head").classes()).toContain("q-glass-bar");
+    // The content-level row stays flat on the pane surface (#2624
+    // review): chrome rides the material, content rows do not.
+    expect(wrapper.get(".mql-toolbar").classes()).not.toContain("q-glass-bar");
   });
 });
