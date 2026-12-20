@@ -467,3 +467,12 @@ describe("RedisBrowserView tunnel-death surfacing (#2577)", () => {
     expect(row.sshTunnelId).toBeNull();
   });
 });
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("RedisBrowserView glass material (#2624)", () => {
+  it("the breadcrumb bar rides the glass-bar material", async () => {
+    const wrapper = await mountView();
+    expect(wrapper.get("[data-testid='redis-crumbs']").classes()).toContain(
+      "q-glass-bar",
+    );
+  });
+});

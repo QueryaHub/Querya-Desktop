@@ -118,7 +118,7 @@ const detailLabels: Record<ErdDetail, string> = {
 </script>
 
 <template>
-  <div class="erd-toolbar" data-testid="erd-toolbar">
+  <div class="erd-toolbar q-glass-bar" data-testid="erd-toolbar">
     <!-- Detail level for every card; a card collapsed by hand stays
          collapsed (#1278 parity). -->
     <div
@@ -312,6 +312,8 @@ const detailLabels: Record<ErdDetail, string> = {
 </template>
 
 <style scoped>
+/* Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+   box keeps only the layout/border. */
 .erd-toolbar {
   display: flex;
   align-items: center;
@@ -319,7 +321,6 @@ const detailLabels: Record<ErdDetail, string> = {
   flex: 0 0 auto;
   padding: 6px 8px;
   border-bottom: 1px solid var(--q-border-hairline);
-  background: var(--q-surface);
 }
 
 .detail {

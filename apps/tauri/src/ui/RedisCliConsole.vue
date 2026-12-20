@@ -345,7 +345,7 @@ onMounted(() => {
 
 <template>
   <div class="cli-console" data-testid="redis-cli-console">
-    <header class="cli-head">
+    <header class="cli-head q-glass-bar">
       <QueryaIcon name="terminal" :size="18" class="head-ico" />
       <span class="head-title">Redis CLI Console</span>
       <span class="head-conn">{{ endpoint }} [db{{ cliDb }}]</span>
@@ -453,6 +453,8 @@ onMounted(() => {
 
 /* Header toolbar — Flutter RedisCliWorkspace's 40px bar: terminal icon,
  * title, `host:port [dbN]` chip, Clear / Close CLI. */
+/* Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+   box keeps only the layout/border. */
 .cli-head {
   display: flex;
   align-items: center;
@@ -460,7 +462,6 @@ onMounted(() => {
   height: 40px;
   padding: 0 16px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
