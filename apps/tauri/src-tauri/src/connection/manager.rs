@@ -601,14 +601,205 @@ impl ConnectionRegistry {
             DriverKind::Mysql => self.with_mysql(id, |s| {
                 s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
             }),
-            // Exhaustiveness floor, not live paths: Redis/Mongo returned
-            // above (before the SQL guard), and an extension id dies on the
-            // NotFound above — driver_of reads the registry session map,
-            // extension sessions live in the driver runtime (#2375).
-            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            // #2634: the driver-session lane — `db.query` over the wire,
+            // the QueryResult mapped onto the same QueryEvent stream the
+            // built-in streamers emit.
+            DriverKind::Extension(_) => {
+                self.execute_driver_query(id, &driver, sql, limit, timeout_secs, cancel.as_ref(), emit)
+            }
+            // Exhaustiveness floor: Redis/Mongo carry no SQL lane.
+            DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
         }
+    }
+
+    /// #2634: the driver-session query lane — `db.query` on the wire, its
+    /// `QueryResult` mapped onto the same [`QueryEvent`] stream the
+    /// built-in streamers emit (#2043: rows ride as one serialized array,
+    /// one batch, offset 0).
+    ///
+    /// #2039/#2022 timeout parity: `Some(0)` = "No limit", `None` = the
+    /// global default — the budget is enforced host-side (the wire has no
+    /// timeout knob; the server-side query finishes on its own).
+    /// #2036 cancel parity: the host generates the queryId and a watcher
+    /// thread fires `db.cancelQuery` (KILL QUERY) while the call blocks —
+    /// the killed query answers the driver's error path, which the
+    /// frontend renders as "Cancelled" like pg 57014 / mysql 1317.
+    ///
+    /// shortcut: `read_only` and `database` do not reach the wire — the
+    /// driver's safe mode and the session's own database gate them.
+    #[allow(clippy::too_many_arguments)] // #2634: timeout + cancel joined the db.query plumbing
+    fn execute_driver_query(
+        &self,
+        id: &ConnectionId,
+        driver: &DriverKind,
+        sql: &str,
+        limit: Option<usize>,
+        timeout_secs: Option<u64>,
+        cancel: Option<&Arc<AtomicBool>>,
+        mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
+    ) -> ConnectionResult<()> {
+        let Some(runtime) = self.driver_runtime.get().cloned() else {
+            return Err(ConnectionError::NotFound { id: id.clone() });
+        };
+        // The error mapping stays outside the future (the #2706 shape):
+        // wire errors name the serving driver, pinned before the call.
+        let error_driver = driver.clone();
+        let connection_id = id.as_str().to_owned();
+        let sql = sql.to_owned();
+        let budget = match timeout_secs {
+            Some(0) => None,
+            Some(secs) => Some(std::time::Duration::from_secs(secs)),
+            None => Some(super::query_timeout()),
+        };
+        let wire = crate::extensions::driver_session::wire_connection_id(&connection_id);
+        // The wire validates queryId as [a-zA-Z0-9_.-] — numeric wire id +
+        // nanos keeps it valid and unique per call.
+        let query_id = format!(
+            "querya-{wire}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        // #2036: the watcher polls the UI cancel flag while the call
+        // blocks; `done` stops it once the query answered.
+        let timeout_query_id = query_id.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        if let Some(cancel) = cancel {
+            let cancel = Arc::clone(cancel);
+            let runtime = Arc::clone(&runtime);
+            let connection_id = connection_id.clone();
+            let done = Arc::clone(&done);
+            let watch_query_id = query_id.clone();
+            let _ = std::thread::Builder::new()
+                .name("driver-cancel".to_owned())
+                .spawn(move || {
+                    while !cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    if cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        runtime::block_on(async move {
+                            let _ = runtime
+                                .call(
+                                    connection_id.as_str(),
+                                    "db.cancelQuery",
+                                    serde_json::json!({
+                                        "connectionId": wire,
+                                        "queryId": watch_query_id,
+                                    }),
+                                )
+                                .await;
+                        });
+                    }
+                });
+        }
+        let result = runtime::block_on_handed_off(async move {
+            let fut = runtime.call(
+                connection_id.as_str(),
+                "db.query",
+                serde_json::json!({
+                    "connectionId": wire,
+                    "sql": sql,
+                    "limit": limit,
+                    "queryId": query_id,
+                }),
+            );
+            // #2634 review: the kill is best-effort with its OWN short
+            // deadline — its latency never exceeds the timeout it reports —
+            // and its failure folds into the returned message so the
+            // orphaning path stays diagnosable.
+            let kill = || async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    runtime.call(
+                        connection_id.as_str(),
+                        "db.cancelQuery",
+                        serde_json::json!({
+                            "connectionId": wire,
+                            "queryId": timeout_query_id,
+                        }),
+                    ),
+                )
+                .await
+            };
+            // Both kill-failure modes reach the returned message: a wire
+            // failure names the cause, the cleanup deadline names itself —
+            // a clean timeout stays clean.
+            let kill_note = || async {
+                match kill().await {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(wire)) => Some(format!(" (cancelQuery failed: {wire})")),
+                    Err(_cleanup) => Some(" (cancelQuery timed out after 5s)".to_owned()),
+                }
+            };
+            match budget {
+                Some(budget) => match tokio::time::timeout(budget, fut).await {
+                    // The inner RPC timeout also lands here as an Err —
+                    // any error exit kills the server-side query: KILL
+                    // QUERY on a finished id is a no-op, on a running one
+                    // it ends the orphan.
+                    Ok(result) => match result {
+                        Ok(value) => Ok(value),
+                        Err(wire) => Err(wire + &kill_note().await.unwrap_or_default()),
+                    },
+                    Err(_elapsed) => {
+                        // The dropped future would leave the server-side
+                        // query running — KILL QUERY it instead of orphaning.
+                        let mut message = format!("query timed out after {}s", budget.as_secs());
+                        message += &kill_note().await.unwrap_or_default();
+                        Err(message)
+                    }
+                },
+                None => fut.await,
+            }
+        });
+        done.store(true, Ordering::SeqCst);
+        let result = result.map_err(|message| ConnectionError::driver(error_driver, message))?;
+        let names: Vec<String> = result["columns"]
+            .as_array()
+            .map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| {
+                        column["name"].as_str().unwrap_or_default().to_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        emit(QueryEvent::Columns { names })?;
+        let rows = result
+            .get("rows")
+            .filter(|rows| rows.is_array())
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(Vec::new()));
+        let row_count = rows.as_array().map_or(0, Vec::len) as u64;
+        let raw = serde_json::to_string(&rows)
+            .map_err(|e| ConnectionError::io(e.to_string()))?;
+        emit(QueryEvent::Rows {
+            rows: serde_json::value::RawValue::from_string(raw)
+                .map_err(|e| ConnectionError::io(e.to_string()))?,
+            offset: 0,
+        })?;
+        emit(QueryEvent::Done {
+            row_count,
+            // The wire flag is authoritative when present; a driver that
+            // omits it with a host limit set still reads as truncated once
+            // the row count reached the cap — the permissive branch
+            // requires an affirmative signal.
+            truncated: result
+                .get("isTruncated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or_else(|| limit.is_some_and(|l| row_count >= l as u64)),
+            affected_rows: None,
+            elapsed_ms: result
+                .get("statistics")
+                .and_then(|stats| stats.get("elapsedMs"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+        })?;
+        Ok(())
     }
 
     /// Postgres function / sequence / index / trigger / type detail (or schema listing).
@@ -851,10 +1042,9 @@ impl ConnectionRegistry {
                 );
                 self.describe_object(id, &oid)
             }
-            // Exhaustiveness floor: Redis/Mongo carry no SQL schema, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map; extension sessions live in the driver
-            // runtime (#2375).
+            // Exhaustiveness floor: Redis/Mongo carry no SQL schema; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here — the staging grid has no extension lane yet.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -899,8 +1089,9 @@ impl ConnectionRegistry {
                 self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
             }
             // Floor for the non-SQL drivers: Redis/Mongo have registry
-            // sessions and land here; an extension id dies on the
-            // NotFound above (driver_of reads the session map, #2375).
+            // sessions and land here; an extension id resolves through the
+            // driver runtime (#2634) and lands here — no DDL source yet
+            // (the clickhouse wire does carry db.getObjectDDL; follow-up).
             other => Err(ConnectionError::UnsupportedDriver { driver: other }),
         }
     }
@@ -976,9 +1167,9 @@ impl ConnectionRegistry {
                     })
                 })
             }),
-            // Exhaustiveness floor: no SQL catalog for Redis/Mongo, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map (#2375).
+            // Exhaustiveness floor: no SQL catalog for Redis/Mongo; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here — the ERD has no extension lane yet.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -1021,11 +1212,38 @@ impl ConnectionManager for ConnectionRegistry {
     }
 
     fn is_connected(&self, id: &ConnectionId) -> bool {
-        self.lock().map(|m| m.contains_key(id)).unwrap_or(false)
+        if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
+            return true;
+        }
+        // #2634: a driver-session connection has no registry session — its
+        // liveness registers through the driver runtime, the same lane the
+        // tree provider (#2396) reads.
+        self.driver_runtime
+            .get()
+            .is_some_and(|rt| rt.is_alive(id.as_str()))
     }
 
     fn driver_of(&self, id: &ConnectionId) -> Option<DriverKind> {
-        self.lock().ok()?.get(id).map(|s| s.driver())
+        // Poison falls THROUGH to the runtime lane (the is_connected shape)
+        // — a poisoned registry map must not hide a live driver session.
+        if let Ok(map) = self.lock() {
+            if let Some(kind) = map.get(id).map(|s| s.driver()) {
+                return Some(kind);
+            }
+        }
+        // #2634: an extension driver's kind registers through the driver
+        // runtime — the is_alive gate drops the corpse (#2687), so the
+        // data lane sees exactly the sessions the tree (#2396) serves. A
+        // driver change tears the old session down first (the store's
+        // closeRowSession → ext_driver_stop, #2448), so the lane cannot
+        // serve a stale identity.
+        let runtime = self.driver_runtime.get()?;
+        if !runtime.is_alive(id.as_str()) {
+            return None;
+        }
+        runtime
+            .driver_of(id.as_str())
+            .map(DriverKind::Extension)
     }
 }
 

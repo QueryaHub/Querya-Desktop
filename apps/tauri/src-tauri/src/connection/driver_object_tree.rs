@@ -3,6 +3,11 @@
 //! the same wire the tester probes ride (#2375). The registry owns the
 //! cache + liveness (a driver connection has no registry session; the
 //! driver-session runtime does — `DriverSessionManager::is_alive`).
+//!
+//! #2634 verified this tree as clickhouse's provider: the live test below
+//! builds, expands and evicts against the clickhouse container, and the
+//! registry's `driver_of`/`is_connected` now resolve driver sessions here
+//! too — the data lane (#2634) rides the same runtime.
 
 use std::sync::Arc;
 
@@ -456,6 +461,56 @@ mod tests {
                 let err = registry.describe_object(&cid, &table.id).unwrap_err();
                 assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
             }
+
+            // #2634 data lane: the registry resolves the driver's kind
+            // through the runtime, and execute_query rides db.query —
+            // the same QueryEvent stream the built-in streamers emit.
+            use crate::connection::manager::ConnectionManager as _;
+            use crate::connection::query::QueryEvent;
+            assert_eq!(
+                registry.driver_of(&cid),
+                Some(DriverKind::Extension("clickhouse".into()))
+            );
+            let (result, events) = {
+                let reg = Arc::clone(&registry);
+                let cid_for_query = cid.clone();
+                // The emit closure must be Send + 'static (the #2267
+                // shape) — the events ride a channel, like db_execute_query.
+                let (tx, rx) = std::sync::mpsc::channel::<QueryEvent>();
+                watchdog("driver query", budget, move || {
+                    let result = reg.execute_query(
+                        &cid_for_query,
+                        "SELECT 1",
+                        Some(10),
+                        None,
+                        true, // confirmed — the guard's parse is the gate
+                        false,
+                        None,
+                        None,
+                        move |event| {
+                            tx.send(event)
+                                .map_err(|e| ConnectionError::io(e.to_string()))
+                        },
+                    );
+                    let events: Vec<QueryEvent> = rx.iter().collect();
+                    Ok((result, events))
+                })
+            };
+            result.expect("the driver query lane answers");
+            let rows = events.iter().find_map(|event| match event {
+                QueryEvent::Rows { rows, .. } => Some(rows.get().to_owned()),
+                _ => None,
+            });
+            assert_eq!(
+                rows.as_deref(),
+                Some("[[1]]"),
+                "db.query's rows ride as one serialized array: {events:?}"
+            );
+            let row_count = events.iter().find_map(|event| match event {
+                QueryEvent::Done { row_count, .. } => Some(*row_count),
+                _ => None,
+            });
+            assert_eq!(row_count, Some(1));
 
             // Disconnect evicts (the ext_driver_stop path): the next open
             // reports NotFound instead of handing back a stale provider.
