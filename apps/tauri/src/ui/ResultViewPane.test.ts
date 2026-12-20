@@ -9,9 +9,10 @@ import { provideQueryaMotion } from "../motion";
 import { useQueryResultStore } from "../stores/queryResult";
 import ResultViewPane from "./ResultViewPane.vue";
 
-// The node test env has no localStorage (the motion provider reads it),
-// no matchMedia and no ResizeObserver — the ConnectionsPanel /
-// DisconnectLiveState precedents supply the stubs.
+// The motion provider reads matchMedia and localStorage; jsdom ships both
+// (the in-memory stub is belt-and-braces, the matchMedia/ResizeObserver
+// guards never fire) and ResizeObserver comes from vitest.setup.ts — the
+// ConnectionsPanel / DisconnectLiveState precedents, #2792.
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

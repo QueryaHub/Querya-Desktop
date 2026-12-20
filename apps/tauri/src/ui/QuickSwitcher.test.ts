@@ -25,8 +25,8 @@ vi.mock("../api/connection", async (importOriginal) => ({
   dbTableRowCounts: vi.fn(),
 }));
 
-// The node test env has no localStorage (the folders store reads it at
-// setup) — the ConnectionsPanel.test.ts precedent supplies the stub.
+// The folders store reads localStorage at setup; jsdom ships one, the
+// ConnectionsPanel.test.ts precedent's stub is belt-and-braces (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

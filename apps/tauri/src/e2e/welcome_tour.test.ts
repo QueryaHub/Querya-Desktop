@@ -30,9 +30,9 @@ function dismissTour() {
 
 describe("Welcome Tour first run (#2100)", () => {
   beforeEach(() => {
-    // The node test env has no localStorage — the harness's in-memory
-    // stub stands in (the ConnectionsPanel.test.ts precedent), and the
-    // seen-flag assertions below read through it.
+    // jsdom ships localStorage — the harness's in-memory stub stands in
+    // belt-and-braces (the ConnectionsPanel.test.ts precedent), and the
+    // seen-flag assertions below read through it. (#2792)
     installDomStubs();
     localStorage.clear();
   });
