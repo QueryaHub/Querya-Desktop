@@ -1,5 +1,5 @@
 //! #2084: the quick filter store — bar visibility, debounced evaluation,
-//! the worker threshold and the staged-edit refresh.
+//! the worker gate and the staged-edit refresh.
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { useGridFilterStore } from "./gridFilter";
 import { useQueryResultStore } from "./queryResult";
 import { useGridStagingStore } from "./gridStaging";
 import {
-  kFilterWorkerThreshold,
+  kFilterWorkerCellThreshold,
   resetFilterWorker,
 } from "../ui/glide/gridFilterEngine";
 
@@ -131,11 +131,12 @@ describe("gridFilter store (#2084)", () => {
     expect(fourth).toEqual([["3", "cara"]]);
   });
 
-  it("offloads to the worker above the threshold", async () => {
-    const rows = Array.from({ length: kFilterWorkerThreshold + 5 }, (_, i) => [
-      String(i),
-      `name${i}`,
-    ]);
+  it("offloads to the worker above the cell-count gate", async () => {
+    // #2713 f2 — 2 columns, so the gate needs 100k rows (200_000 cells).
+    const rows = Array.from(
+      { length: kFilterWorkerCellThreshold / 2 + 5 },
+      (_, i) => [String(i), `name${i}`],
+    );
     seedRows(rows, ["id", "name"]);
     const filter = useGridFilterStore();
 
@@ -166,10 +167,10 @@ describe("gridFilter store (#2084)", () => {
      the store must fall back to the SYNCHRONOUS filter so the match set
      never silently sticks on the old rows. */
   it("falls back to the synchronous filter when the worker errors", async () => {
-    const rows = Array.from({ length: kFilterWorkerThreshold + 5 }, (_, i) => [
-      String(i),
-      `name${i}`,
-    ]);
+    const rows = Array.from(
+      { length: kFilterWorkerCellThreshold / 2 + 5 },
+      (_, i) => [String(i), `name${i}`],
+    );
     seedRows(rows, ["id", "name"]);
     const filter = useGridFilterStore();
     resetFilterWorker();
