@@ -166,21 +166,12 @@ jobs:
   package-macos:
     name: macOS bundles (dmg + updater app)
     runs-on: macos-latest
-    timeout-minutes: 45
+    # 60 (not 45 like the other jobs): the bundler blocks on `notarytool
+    # submit --wait` when the APPLE_* secrets are set (#2627).
+    timeout-minutes: 60
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      # Apple signing + notarization (#2627, apps/tauri/README.md table).
-      # Empty secrets still start the codesign path (`security import -f
-      # pkcs12` fails on an empty certificate), so the build/verify steps
-      # unset them while APPLE_CERTIFICATE is empty — the bundle then stays
-      # unsigned (parity: tauri-ci.yml). Owner fills the secrets in repo
-      # settings; the next tag is then signed + notarized + stapled.
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -203,12 +194,28 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      # Apple signing + notarization (#2627, apps/tauri/README.md table).
+      # Step-level, not job-level: only these two steps see the secrets.
+      # Empty secrets still start the codesign path (`security import -f
+      # pkcs12` fails on an empty certificate), so the build step unsets them
+      # while APPLE_CERTIFICATE is empty — the bundle then stays unsigned
+      # (parity: tauri-ci.yml). Owner fills the secrets in repo settings;
+      # the next tag is then signed + notarized + stapled.
       - name: Build app + dmg (signed updater artifacts)
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -z "${APPLE_CERTIFICATE:-}" ]; then
             echo "::warning::APPLE_CERTIFICATE not set — bundle stays unsigned (#2627: fill the Apple secrets in repo settings)."
+            echo "**macOS bundles: unsigned** (no \`APPLE_CERTIFICATE\` secret yet, #2627)." >> "$GITHUB_STEP_SUMMARY"
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          else
+            echo "**macOS bundles: signed + notarized** (#2627)." >> "$GITHUB_STEP_SUMMARY"
           fi
           rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
           pnpm tauri:build:macos
@@ -217,6 +224,8 @@ jobs:
       # and the staple is on the artifacts (#2627 done-when). No-op unsigned.
       - name: Verify codesign + notarization + staple
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
         run: |
           if [ -z "${APPLE_CERTIFICATE:-}" ]; then
             echo "Unsigned build — skipping verification."
