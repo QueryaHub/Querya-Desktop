@@ -39,7 +39,7 @@ tauri-build = { version = "2", features = [] }
 embed-resource = "3"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
@@ -133,6 +133,12 @@ mongodb = "3.11"
 russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
+# #2622 native macOS 26 chrome. PINNED to 0.1.x on purpose: the plugin's
+# macOS 26 path is `NSGlassEffectView` — PRIVATE API. A macOS minor release
+# can rename/remove the private selector at any time; the price of that
+# breakage is the glass (the plugin falls back to NSVisualEffectView, and
+# Win/Linux never touches it). A 0.2 bump re-opens the pin decision.
+tauri-plugin-liquid-glass = "0.1.6"
 
 [target.'cfg(unix)'.dependencies]
 # The setsid/PDEATHSIG/kill(-pgid) group machinery (#2299) — the unix-only
