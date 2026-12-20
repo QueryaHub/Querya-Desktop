@@ -603,8 +603,8 @@ impl ConnectionRegistry {
             }),
             // Exhaustiveness floor, not live paths: Redis/Mongo returned
             // above (before the SQL guard), and an extension id dies on the
-            // NotFound above — driver_of reads the registry session map,
-            // extension sessions live in the driver runtime (#2375).
+            // guard above — sql_guard rejects Extension SQL until the
+            // db.query lane (#2634) lands it.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -851,10 +851,9 @@ impl ConnectionRegistry {
                 );
                 self.describe_object(id, &oid)
             }
-            // Exhaustiveness floor: Redis/Mongo carry no SQL schema, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map; extension sessions live in the driver
-            // runtime (#2375).
+            // Exhaustiveness floor: Redis/Mongo carry no SQL schema; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here — the staging grid has no extension lane yet.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -899,8 +898,9 @@ impl ConnectionRegistry {
                 self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
             }
             // Floor for the non-SQL drivers: Redis/Mongo have registry
-            // sessions and land here; an extension id dies on the
-            // NotFound above (driver_of reads the session map, #2375).
+            // sessions and land here; an extension id resolves through the
+            // driver runtime (#2634) and lands here — no DDL source yet
+            // (the clickhouse wire does carry db.getObjectDDL; follow-up).
             other => Err(ConnectionError::UnsupportedDriver { driver: other }),
         }
     }
@@ -976,9 +976,9 @@ impl ConnectionRegistry {
                     })
                 })
             }),
-            // Exhaustiveness floor: no SQL catalog for Redis/Mongo, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map (#2375).
+            // Exhaustiveness floor: no SQL catalog for Redis/Mongo; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here — the ERD has no extension lane yet.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -1021,11 +1021,31 @@ impl ConnectionManager for ConnectionRegistry {
     }
 
     fn is_connected(&self, id: &ConnectionId) -> bool {
-        self.lock().map(|m| m.contains_key(id)).unwrap_or(false)
+        if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
+            return true;
+        }
+        // #2634: a driver-session connection has no registry session — its
+        // liveness registers through the driver runtime, the same lane the
+        // tree provider (#2396) reads.
+        self.driver_runtime
+            .get()
+            .is_some_and(|rt| rt.is_alive(id.as_str()))
     }
 
     fn driver_of(&self, id: &ConnectionId) -> Option<DriverKind> {
-        self.lock().ok()?.get(id).map(|s| s.driver())
+        if let Some(kind) = self.lock().ok()?.get(id).map(|s| s.driver()) {
+            return Some(kind);
+        }
+        // #2634: an extension driver's kind registers through the driver
+        // runtime — the is_alive gate drops the corpse (#2687), so the
+        // data lane sees exactly the sessions the tree (#2396) serves.
+        let runtime = self.driver_runtime.get()?;
+        if !runtime.is_alive(id.as_str()) {
+            return None;
+        }
+        runtime
+            .driver_of(id.as_str())
+            .map(DriverKind::Extension)
     }
 }
 
