@@ -412,7 +412,7 @@ h2 {
 .ok {
   margin: 0;
   font-size: 12px;
-  color: var(--q-success, var(--q-muted-foreground));
+  color: var(--q-success);
 }
 
 .info-pill {
@@ -480,7 +480,7 @@ h2 {
   padding: 0 6px;
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
-  background: var(--q-sidebar-bg, transparent);
+  background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;

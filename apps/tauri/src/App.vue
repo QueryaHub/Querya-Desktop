@@ -1280,7 +1280,7 @@ onUnmounted(() => {
   width: max-content;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--q-space-2);
   z-index: var(--q-z-toast);
   pointer-events: none;
 }
@@ -1288,7 +1288,7 @@ onUnmounted(() => {
 .toast {
   /* #2655: the fixed toast scale — the one token width every popup card
      rides; long messages wrap inside instead of resizing per instance. */
-  width: var(--q-toast-w, 320px);
+  width: var(--q-toast-w);
   max-width: min(480px, 90vw);
   padding: 10px 14px;
   border-radius: var(--q-radius-md);
@@ -1298,9 +1298,9 @@ onUnmounted(() => {
   /* Glass overlay material (#2612 wave 1) — the toast is a popup over
      content; strong tint + the glass.css @supports-not fallback keep it
      readable on both paths. */
-  background: var(--q-glass-bg-strong, #fff);
-  color: var(--q-fg, #1a1a1a);
-  border: 1px solid var(--q-glass-border, rgb(0 0 0 / 0.12));
+  background: var(--q-glass-bg-strong);
+  color: var(--q-foreground);
+  border: 1px solid var(--q-glass-border);
   backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
   -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
 }
@@ -1309,16 +1309,16 @@ onUnmounted(() => {
    engine cannot blur (the semi-transparent tint needs the blur to read). */
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .toast {
-    background: var(--q-surface, #fff);
+    background: var(--q-surface);
   }
 }
 
 .toast--error {
-  border-color: var(--q-danger, #d33);
+  border-color: var(--q-danger);
 }
 
 .toast--info {
-  border-color: var(--q-accent, #36c);
+  border-color: var(--q-accent);
 }
 .shell {
   height: 100%;
@@ -1340,7 +1340,7 @@ onUnmounted(() => {
   clip-path: none;
   overflow: visible;
   white-space: nowrap;
-  padding: 6px 12px;
+  padding: 6px var(--q-space-3);
   border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
   background: var(--q-card);

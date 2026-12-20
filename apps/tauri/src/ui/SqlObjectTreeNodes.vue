@@ -558,7 +558,7 @@ function settleKids(html: HTMLElement, done: () => void) {
      rendered size for the scrollbar estimate, the fallback is the row
      extent token. The height morph measures on-screen rows only. */
   content-visibility: auto;
-  contain-intrinsic-size: auto var(--q-tree-row-h, 28px);
+  contain-intrinsic-size: auto var(--q-tree-row-h);
 }
 
 /* #2632: rows carrying the house tooltip shed paint containment
@@ -682,7 +682,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   font-size: 11px;
   text-align: start;
   /* Leaf-row verticalPadding 2 (pg_tree.dart:935); group rows override. */
-  padding: 2px 4px;
+  padding: 2px var(--q-space-1);
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
@@ -701,7 +701,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * (pg_tree.dart:844-849), verticalPadding 3 = QueryaConnectionTreeRow
  * default (querya_connection_tree_row.dart:63). */
 .node-main.group {
-  padding: 3px 4px;
+  padding: 3px var(--q-space-1);
 }
 
 .node-main.group .glyph {
@@ -715,7 +715,7 @@ function settleKids(html: HTMLElement, done: () => void) {
 /* Schema rows — foreground 12px label + 13px glyph primary@0.6
  * (pg_tree.dart:513-518), verticalPadding 3 (row default). */
 .node-main.schema-row {
-  padding: 3px 4px;
+  padding: 3px var(--q-space-1);
   font-size: 12px;
 }
 
@@ -728,7 +728,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * primary@0.7, verticalPadding 4 (connections_panel_pg_tree.dart:141-155,
  * mysql.dart:458-470). */
 .node-main.db-row {
-  padding: 4px 4px;
+  padding: var(--q-space-1) var(--q-space-1);
   font-size: 12px;
 }
 
@@ -810,7 +810,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   align-items: center;
   gap: 6px;
   padding-block: 2px;
-  padding-inline: 4px;
+  padding-inline: var(--q-space-1);
   padding-inline-start: var(--q-tree-error-nested);
   font-size: 12px;
   color: var(--q-muted-foreground);
@@ -842,8 +842,8 @@ function settleKids(html: HTMLElement, done: () => void) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding-block: 4px 8px;
-  padding-inline: 4px;
+  padding-block: var(--q-space-1) var(--q-space-2);
+  padding-inline: var(--q-space-1);
   padding-inline-start: var(--q-tree-error-nested);
 }
 
@@ -877,9 +877,9 @@ function settleKids(html: HTMLElement, done: () => void) {
 /* "Database is empty" — 12px muted, left 12 / top 4 / bottom 4
  * (connections_panel_sqlite.dart:338-344). */
 .empty-db-row {
-  padding-block: 4px;
-  padding-inline: 4px;
-  padding-inline-start: 12px;
+  padding-block: var(--q-space-1);
+  padding-inline: var(--q-space-1);
+  padding-inline-start: var(--q-space-3);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -889,7 +889,7 @@ function settleKids(html: HTMLElement, done: () => void) {
    * rows one band in (--depth is inherited from the group's node; the
    * leafList − indent offset matches .node-row.leaf). */
   padding-block: 2px;
-  padding-inline: 8px;
+  padding-inline: var(--q-space-2);
   padding-inline-start: calc(
     (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
       var(--q-tree-indent)
@@ -909,7 +909,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  padding: 2px 8px;
+  padding: 2px var(--q-space-2);
   border-radius: var(--q-tree-row-radius);
 }
 

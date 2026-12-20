@@ -479,7 +479,7 @@ defineExpose({ loadInstalled, loadCatalog });
 .tab--on {
   background: var(--q-surface);
   color: var(--q-foreground);
-  border-color: var(--q-accent, var(--q-border));
+  border-color: var(--q-accent);
 }
 
 .cards {
@@ -539,7 +539,7 @@ defineExpose({ loadInstalled, loadCatalog });
 }
 
 .mono {
-  font-family: var(--q-font-mono, ui-monospace, monospace);
+  font-family: var(--q-font-mono);
   font-size: 11px;
 }
 

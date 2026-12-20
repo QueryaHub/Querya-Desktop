@@ -27,10 +27,10 @@ defineProps<{ result: { ok: boolean; message: string } | null }>();
 }
 
 .test-msg.ok {
-  color: var(--q-success, #3d9a6a);
+  color: var(--q-success);
 }
 
 .test-msg.err {
-  color: var(--q-destructive, #e35d6a);
+  color: var(--q-destructive);
 }
 </style>

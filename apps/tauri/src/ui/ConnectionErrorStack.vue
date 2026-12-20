@@ -59,7 +59,7 @@ const overflow = computed(() =>
 .err-stack {
   position: fixed;
   inset-inline-end: 16px;
-  bottom: calc(var(--q-statusbar-h, 26px) + 16px);
+  bottom: calc(var(--q-statusbar-h) + 16px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -74,26 +74,26 @@ const overflow = computed(() =>
 /* #2655: the fixed toast scale — one token width for EVERY entry; the
    message wraps inside the card instead of resizing it per instance. */
 .err-toast {
-  width: var(--q-toast-w, 320px);
+  width: var(--q-toast-w);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 10px 14px;
-  border-radius: var(--q-radius-md, 8px);
+  border-radius: var(--q-radius-md);
   font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
   /* Glass overlay material (#2612 wave 1) — same contract as .toast:
      strong tint + blur, solid card where the engine cannot blur. */
-  background: var(--q-glass-bg-strong, #fff);
-  color: var(--q-fg, #1a1a1a);
-  border: 1px solid var(--q-glass-border, rgb(0 0 0 / 0.12));
+  background: var(--q-glass-bg-strong);
+  color: var(--q-foreground);
+  border: 1px solid var(--q-glass-border);
   border-color: color-mix(
     in srgb,
-    var(--q-danger, #d33) 45%,
-    var(--q-glass-border, rgb(0 0 0 / 0.12))
+    var(--q-danger) 45%,
+    var(--q-glass-border)
   );
   backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
   -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(
@@ -103,27 +103,27 @@ const overflow = computed(() =>
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .err-toast {
-    background: var(--q-surface, #fff);
+    background: var(--q-surface);
   }
 }
 
 .err-name {
-  font-weight: var(--q-weight-semibold, 600);
+  font-weight: var(--q-weight-semibold);
 }
 
 .err-msg {
-  color: var(--q-destructive, #e35d6a);
+  color: var(--q-destructive);
 }
 
 .err-more {
   align-self: flex-end;
-  width: var(--q-toast-w, 320px);
+  width: var(--q-toast-w);
   box-sizing: border-box;
   padding: 4px 14px;
-  border-radius: var(--q-radius-md, 8px);
-  border: 1px solid var(--q-glass-border, rgb(0 0 0 / 0.12));
-  background: var(--q-glass-bg-strong, #fff);
-  color: var(--q-muted-foreground, #666);
+  border-radius: var(--q-radius-md);
+  border: 1px solid var(--q-glass-border);
+  background: var(--q-glass-bg-strong);
+  color: var(--q-muted-foreground);
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
