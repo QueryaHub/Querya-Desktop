@@ -296,7 +296,7 @@ async function onRun() {
 
 <template>
   <div class="mql-console" data-testid="mongo-mql-console">
-    <header class="mql-head">
+    <header class="mql-head q-glass-bar">
       <QueryaIcon name="terminal" :size="16" class="head-ico" />
       <span class="head-title">MQL Console</span>
       <span class="head-conn" data-testid="mongo-mql-target">
@@ -411,7 +411,9 @@ async function onRun() {
 }
 
 /* Header toolbar — RedisCliConsole's 40px bar (terminal icon, title,
- * target chip, History / Close). */
+ * target chip, History / Close).
+ * Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+ * box keeps only the layout/border. */
 .mql-head {
   display: flex;
   align-items: center;
@@ -419,7 +421,6 @@ async function onRun() {
   height: 40px;
   padding: 0 12px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
