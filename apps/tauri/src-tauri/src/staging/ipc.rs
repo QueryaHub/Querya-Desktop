@@ -151,8 +151,9 @@ pub fn apply_staging_request(
         }),
         // Exhaustiveness floor: staging applies ride the built-in
         // dialects (the driver-session surface, db.mutate, serves
-        // extension drivers — #2375), and an extension id never gets
-        // here anyway: driver_of reads the registry session map.
+        // extension drivers — #2375). An extension id resolves through
+        // the driver runtime (#2634) and lands here — the staging buffer
+        // apply has no extension lane.
         DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
             Err(ConnectionError::UnsupportedDriver { driver })
         }

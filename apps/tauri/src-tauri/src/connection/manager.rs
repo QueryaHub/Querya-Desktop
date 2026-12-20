@@ -601,14 +601,100 @@ impl ConnectionRegistry {
             DriverKind::Mysql => self.with_mysql(id, |s| {
                 s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
             }),
-            // Exhaustiveness floor, not live paths: Redis/Mongo returned
-            // above (before the SQL guard), and an extension id dies on the
-            // guard above — sql_guard rejects Extension SQL until the
-            // db.query lane (#2634) lands it.
-            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            // #2634: the driver-session lane — `db.query` over the wire,
+            // the QueryResult mapped onto the same QueryEvent stream the
+            // built-in streamers emit.
+            DriverKind::Extension(_) => {
+                self.execute_driver_query(id, &driver, sql, limit, emit)
+            }
+            // Exhaustiveness floor: Redis/Mongo carry no SQL lane.
+            DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
         }
+    }
+
+    /// #2634: the driver-session query lane — `db.query` on the wire, its
+    /// `QueryResult` mapped onto the same [`QueryEvent`] stream the
+    /// built-in streamers emit (#2043: rows ride as one serialized array,
+    /// one batch, offset 0).
+    ///
+    /// shortcut: `timeout_secs`, `read_only`, `database` and `cancel` do
+    /// not reach the wire — db.query carries none of them; the driver's
+    /// safe mode and the server's own timeout gate the query. Follow-up:
+    /// `db.cancelQuery` against the cancel flag.
+    fn execute_driver_query(
+        &self,
+        id: &ConnectionId,
+        driver: &DriverKind,
+        sql: &str,
+        limit: Option<usize>,
+        mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
+    ) -> ConnectionResult<()> {
+        let Some(runtime) = self.driver_runtime.get().cloned() else {
+            return Err(ConnectionError::NotFound { id: id.clone() });
+        };
+        // The error mapping stays outside the future (the #2706 shape):
+        // wire errors name the serving driver, pinned before the call.
+        let error_driver = driver.clone();
+        let connection_id = id.as_str().to_owned();
+        let sql = sql.to_owned();
+        let result = runtime::block_on_handed_off(async move {
+            runtime
+                .call(
+                    connection_id.as_str(),
+                    "db.query",
+                    serde_json::json!({
+                        "connectionId":
+                            crate::extensions::driver_session::wire_connection_id(
+                                connection_id.as_str(),
+                            ),
+                        "sql": sql,
+                        "limit": limit,
+                    }),
+                )
+                .await
+        })
+        .map_err(|message| ConnectionError::driver(error_driver, message))?;
+        let names: Vec<String> = result["columns"]
+            .as_array()
+            .map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| {
+                        column["name"].as_str().unwrap_or_default().to_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        emit(QueryEvent::Columns { names })?;
+        let rows = result
+            .get("rows")
+            .filter(|rows| rows.is_array())
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(Vec::new()));
+        let row_count = rows.as_array().map_or(0, Vec::len) as u64;
+        let raw = serde_json::to_string(&rows)
+            .map_err(|e| ConnectionError::io(e.to_string()))?;
+        emit(QueryEvent::Rows {
+            rows: serde_json::value::RawValue::from_string(raw)
+                .map_err(|e| ConnectionError::io(e.to_string()))?,
+            offset: 0,
+        })?;
+        emit(QueryEvent::Done {
+            row_count,
+            truncated: result
+                .get("isTruncated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            affected_rows: None,
+            elapsed_ms: result
+                .get("statistics")
+                .and_then(|stats| stats.get("elapsedMs"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+        })?;
+        Ok(())
     }
 
     /// Postgres function / sequence / index / trigger / type detail (or schema listing).
@@ -1033,12 +1119,19 @@ impl ConnectionManager for ConnectionRegistry {
     }
 
     fn driver_of(&self, id: &ConnectionId) -> Option<DriverKind> {
-        if let Some(kind) = self.lock().ok()?.get(id).map(|s| s.driver()) {
-            return Some(kind);
+        // Poison falls THROUGH to the runtime lane (the is_connected shape)
+        // — a poisoned registry map must not hide a live driver session.
+        if let Ok(map) = self.lock() {
+            if let Some(kind) = map.get(id).map(|s| s.driver()) {
+                return Some(kind);
+            }
         }
         // #2634: an extension driver's kind registers through the driver
         // runtime — the is_alive gate drops the corpse (#2687), so the
-        // data lane sees exactly the sessions the tree (#2396) serves.
+        // data lane sees exactly the sessions the tree (#2396) serves. A
+        // driver change tears the old session down first (the store's
+        // closeRowSession → ext_driver_stop, #2448), so the lane cannot
+        // serve a stale identity.
         let runtime = self.driver_runtime.get()?;
         if !runtime.is_alive(id.as_str()) {
             return None;
