@@ -75,7 +75,10 @@ dirs = "7"
 # The marketplace pipeline (#2318): download with retries, checksums,
 # extraction. reqwest dedupes with the updater plugin's (rustls).
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
-sha2 = "0.10"
+# Wave 4 (#2758): 0.10 → 0.11 — dedupes with the 20 other crates already
+# on sha2 0.11.3 (one sha2 in the graph). Breaking: digest 0.11 type
+# aliases → newtypes, edition 2024, MSRV 1.85 (the 1.94 floor holds).
+sha2 = "0.11"
 # Wave 3 (#2451): 2 → 9 — dedupes with tauri-plugin-updater's transitive
 # zip 9.9.0 (one zip in the graph). The reader API the marketplace pipeline
 # uses (ZipArchive::new / by_index / len / enclosed_name / size) is unchanged;
