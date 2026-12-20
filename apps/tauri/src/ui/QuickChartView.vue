@@ -497,13 +497,14 @@ label {
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
-/* Material (glass card + chevron) rides .q-select (#2660); the inline-END pad clears the chevron glyph. */
+/* Material (glass card + chevron) rides .q-select (#2660); the chevron-clearance
+     end pad is the kit default (#2663 B5) — only the START pad is per-surface. */
 select {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
   padding-block: 3px;
-  padding-inline: 6px var(--q-space-6);
+  padding-inline-start: 6px;
   color: var(--q-foreground);
 }
 
