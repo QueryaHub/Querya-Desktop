@@ -32,7 +32,11 @@ import {
   withThemeFade,
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
-import { bindGlassMotionBridge, glassLensSupported } from "./ui/glass/glassBridge";
+import {
+  bindGlassMotionBridge,
+  bindNativeGlassChrome,
+  glassLensSupported,
+} from "./ui/glass/glassBridge";
 import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
@@ -299,6 +303,12 @@ const idle: (cb: () => void) => void =
     ? (cb) => requestIdleCallback(cb)
     : (cb) => setTimeout(cb, 0);
 idle(() => void glassLensSupported());
+// #2622: native macOS 26 chrome (NSGlassEffectView; NSVisualEffectView on
+// macOS <26; no-op Win/Linux → .q-glass CSS stays the material). Boot idle
+// like the lens warm-up above: the chrome attach must not gate first paint.
+idle(() => {
+  void bindNativeGlassChrome();
+});
 
 const showEmpty = computed(() => surface.value === "empty");
 const showHome = computed(() => surface.value === "connectionHome");

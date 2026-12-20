@@ -1,15 +1,29 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { glassSettings } from "@bitoflab/liquid-glass-core";
+import {
+  GlassMaterialVariant,
+  isGlassSupported,
+  setLiquidGlassEffect,
+} from "tauri-plugin-liquid-glass-api";
 import { nextTick, ref } from "vue";
 import type { QueryaMotionLevel } from "../../motion/types";
 import {
   bindGlassMotionBridge,
+  bindNativeGlassChrome,
   effectiveGlassTheme,
   frostForMotionLevel,
   GLASS_FROST_FULL,
+  NATIVE_GLASS_MATERIAL,
+  nativeGlassTint,
   readTokenColor,
   subscribeGlassTheme,
 } from "./glassBridge";
+
+vi.mock("tauri-plugin-liquid-glass-api", () => ({
+  GlassMaterialVariant: { Regular: 0, Sidebar: 16 },
+  isGlassSupported: vi.fn(),
+  setLiquidGlassEffect: vi.fn(),
+}));
 
 // matchMedia stub — the SqlEditor.test.ts / PreferencesDialog.test.ts
 // precedent (subscribeThemeChanges reads the OS preference).
@@ -107,6 +121,42 @@ describe("subscribeGlassTheme (#2612 wave 1)", () => {
     await Promise.resolve();
     expect(seen).toEqual(["dark"]);
     unsub();
+  });
+});
+
+describe("bindNativeGlassChrome (#2622)", () => {
+  it("attaches the pinned material with the effective theme's tint", async () => {
+    vi.mocked(isGlassSupported).mockResolvedValue(true);
+    vi.mocked(setLiquidGlassEffect).mockResolvedValue(undefined);
+    root.setAttribute("data-theme", "dark");
+    await bindNativeGlassChrome();
+    expect(setLiquidGlassEffect).toHaveBeenCalledWith({
+      variant: NATIVE_GLASS_MATERIAL,
+      tintColor: nativeGlassTint("dark"),
+    });
+  });
+
+  it("stays silent when the plugin commands do not exist (non-Tauri)", async () => {
+    vi.mocked(isGlassSupported).mockRejectedValue(
+      new Error("window not found"),
+    );
+    await expect(bindNativeGlassChrome()).resolves.toBeUndefined();
+  });
+});
+
+describe("nativeGlassTint (#2622)", () => {
+  it("tints dark lighter than the light fill", () => {
+    // Both are near-white whispers; dark gets LESS coverage (14/255 vs
+    // 31/255 alpha) so the dark chrome does not wash out the token palette.
+    expect(nativeGlassTint("dark")).toBe("#ffffff14");
+    expect(nativeGlassTint("light")).toBe("#ffffff1f");
+  });
+});
+
+describe("NATIVE_GLASS_MATERIAL (#2622)", () => {
+  it("pins the plugin default — Regular", () => {
+    expect(NATIVE_GLASS_MATERIAL).toBe(GlassMaterialVariant.Regular);
+    expect(NATIVE_GLASS_MATERIAL).toBe(0);
   });
 });
 

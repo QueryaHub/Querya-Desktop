@@ -173,6 +173,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // #2622: native macOS 26 chrome. NSGlassEffectView is PRIVATE API —
+        // a macOS minor release can rename/remove it at any time; the plugin
+        // falls back to NSVisualEffectView (and Win/Linux is a no-op), so a
+        // broken private selector degrades the glass, never the app.
+        .plugin(tauri_plugin_liquid_glass::init())
         .manage(std::sync::Arc::clone(&registry))
         .manage(KeyringSecretStore::shared())
         .manage(SshTunnelRegistry::new())
