@@ -21,6 +21,16 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
+  /* #2663 C11 — the root dev harnesses (preview.ts / shots.ts) were OUTSIDE
+     src/**, so vue-tsc never type-checked them; they now ride the main
+     project like the code they mount. */
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "src/**/*.tsx",
+    "src/**/*.vue",
+    "preview.ts",
+    "shots.ts"
+  ],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

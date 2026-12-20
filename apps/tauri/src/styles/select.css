@@ -6,15 +6,29 @@
  * dialog card's own language); appearance-none + the kit chevron glyph on
  * the muted-foreground step, matching QueryaDropdown's trailing arrow;
  * opaque option rows so the open list never bleeds onto the surface
- * behind the dialog (#2654). Sizing (width/height/padding/font) stays
- * per-surface — the class owns material, not geometry.
+ * behind the dialog (#2654). Sizing (width/height/font) stays per-surface;
+ * the ONE piece of geometry the class owns is the chevron clearance
+ * (#2663 B5): padding-inline-END defaults to the glyph's footprint, and
+ * a surface overrides it only when it wants MORE clearance.
  */
 
 .q-select {
   appearance: none;
   border: 1px solid var(--q-glass-border);
   border-radius: var(--q-radius-control);
+  /* #2663 B5 — the chevron-clearance default: the glyph is anchored at
+     right 8px and is 16px wide, so 24px of inline-END padding is exactly
+     its footprint. Surfaces that want more (the roomy dialog fields ride
+     --q-space-8) override; surfaces that wanted the same value stop
+     re-writing it. RTL-safe: the [dir=rtl] rule below mirrors the glyph,
+     and padding-inline-END follows the writing direction. */
+  padding-inline-end: var(--q-space-6);
   background:
+    /* shortcut: a data-URI background cannot read tokens (and currentColor
+       would resolve inside the SVG's own document, not this element), so
+       the chevron ink is a literal — %2394a3b8 reads as a mid slate on
+       both themes' glass. Upgrade: a mask-image + background-color pair
+       if the chevron ever has to theme. */
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='%2394a3b8'%3E%3Cpath d='M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E")
       no-repeat right 8px center,
     var(--q-glass-bg);
