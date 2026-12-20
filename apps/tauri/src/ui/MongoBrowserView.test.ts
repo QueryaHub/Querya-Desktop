@@ -24,10 +24,10 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import type { MongoFindResult, MongoIndexInfo } from "../api/mongo";
 
-// The node test env has no localStorage and no matchMedia — the
-// SqlEditor.test.ts / RedisCliConsole.test.ts precedents supply both
-// stubs (#2091: the console's history slot and the editor's theme probe
-// ride them).
+// The console's history slot reads localStorage and the editor's theme
+// probe reads matchMedia (#2091); jsdom ships both — the in-memory stub
+// is belt-and-braces, the matchMedia guard never fires (the SqlEditor
+// .test.ts / RedisCliConsole.test.ts precedents, #2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

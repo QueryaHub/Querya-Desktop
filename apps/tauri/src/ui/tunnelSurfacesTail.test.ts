@@ -23,9 +23,10 @@ import { useShellStatusStore } from "../stores/shellStatus";
 import { provideQueryaMotion } from "../motion";
 import type { LiveConnection } from "../stores/connections";
 
-// jsdom ships no ResizeObserver/matchMedia and no localStorage — the
+// jsdom ships localStorage and matchMedia (the guards below never fire —
+// belt-and-braces) and ResizeObserver comes from vitest.setup.ts — the
 // MongoBrowserView.test.ts / ErdCanvas.test.ts precedents supply the stubs
-// (TableObjectView's grid and ErdCanvas's Vue Flow ride them).
+// (TableObjectView's grid and ErdCanvas's Vue Flow ride them, #2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

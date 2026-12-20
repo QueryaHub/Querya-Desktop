@@ -97,7 +97,8 @@ import {
   type LiveConnection,
 } from "./connections";
 
-// The folders store reads localStorage at setup; the node test env has none.
+// The folders store reads localStorage at setup; jsdom ships one, the
+// in-memory stub is belt-and-braces (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

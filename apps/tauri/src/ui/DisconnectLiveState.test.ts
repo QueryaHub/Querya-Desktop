@@ -19,9 +19,11 @@ vi.mock("../api/connection", async (importOriginal) => ({
   dbDisconnect: vi.fn(async () => {}),
 }));
 
-// The node test env has no localStorage (the shell store reads it at
-// setup) and no matchMedia/ResizeObserver (the theme/motion readers) —
-// the SqlEditor.test.ts / ConnectionsPanel.test.ts precedents stub them.
+// The theme/motion readers need matchMedia and the shell store reads
+// localStorage at setup; jsdom ships both — the in-memory stub is
+// belt-and-braces, the matchMedia guard never fires, and ResizeObserver
+// comes from vitest.setup.ts (the SqlEditor.test.ts / ConnectionsPanel
+// .test.ts precedents, #2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

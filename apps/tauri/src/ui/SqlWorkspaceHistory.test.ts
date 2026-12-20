@@ -32,8 +32,10 @@ vi.mock("../api/query", () => ({
   dbCancelQuery: vi.fn(async () => true),
 }));
 
-// The DisconnectLiveState.test.ts precedent: the node test env has no
-// localStorage and no matchMedia/ResizeObserver.
+// The DisconnectLiveState.test.ts precedent: the theme/motion readers need
+// matchMedia, which jsdom ships (the guard never fires); the localStorage
+// stub is belt-and-braces and ResizeObserver comes from vitest.setup.ts
+// (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
