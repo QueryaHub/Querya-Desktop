@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
-use sqlx::{AssertSqlSafe, MySql, Pool, Row};
+use sqlx::{AssertSqlSafe, ConnectOptions, MySql, Pool, Row};
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -204,8 +204,9 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
     let timeout_ms = super::query_timeout().as_millis();
     // #2454: handed off — Test Connection calls this from a tauri worker
     // whose entered context panicked plain `block_on` (#2267 pattern).
+    let probe_opts = opts.clone();
     let pool = runtime::block_on_handed_off(async move {
-        MySqlPoolOptions::new()
+        let res = MySqlPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(8))
             // Server-side cancellation for slow SELECTs (#2022).
@@ -235,9 +236,17 @@ pub fn open_mysql(params: MysqlConnectParams) -> ConnectionResult<MysqlSession> 
                 })
             })
             .connect_with(opts)
-            .await
-    })
-    .map_err(|e| ConnectionError::driver(DriverKind::Mysql, e.to_string()))?;
+            .await;
+        match res {
+            Ok(pool) => Ok(pool),
+            // #2698: the pool's acquire budget swallows the real connect
+            // cause behind a bare `PoolTimedOut` — probe once, directly,
+            // to recover it.
+            Err(e) => {
+                Err(super::error::pool_error(DriverKind::Mysql, e, || probe_opts.connect()).await)
+            }
+        }
+    })?;
 
     let probe_pool = pool.clone();
     runtime::block_on_handed_off(async move {
