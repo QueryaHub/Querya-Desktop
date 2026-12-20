@@ -265,3 +265,11 @@ describe("RedisCliConsole (#2089)", () => {
     expect(conns.byId.get("conn1")?.sshTunnelId).toBeNull();
   });
 });
+
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("RedisCliConsole glass material (#2624)", () => {
+  it("the console head rides the glass-bar material", async () => {
+    const wrapper = await mountConsole();
+    expect(wrapper.get(".cli-head").classes()).toContain("q-glass-bar");
+  });
+});

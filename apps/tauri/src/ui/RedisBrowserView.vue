@@ -491,7 +491,7 @@ watch(showCli, (open) => {
     <!-- Breadcrumb bar (#2089, Flutter _BreadcrumbBar parity) — the nav
          path plus the CLI console toggle; the connection's name already
          rides the ConnectionHome header above. -->
-    <nav class="crumbs" data-testid="redis-crumbs" aria-label="Redis navigation">
+    <nav class="crumbs q-glass-bar" data-testid="redis-crumbs" aria-label="Redis navigation">
       <QueryaIcon name="redis" :size="16" class="crumb-ico" aria-hidden="true" />
       <span class="crumb-list">
         <template v-for="(crumb, i) in crumbs" :key="`${i}:${crumb.label}`">
@@ -966,7 +966,9 @@ watch(showCli, (open) => {
 }
 
 /* Breadcrumb bar — Flutter _BreadcrumbBar: icon + crumbs, the CLI
- * toggle at the right (active = primary@0.15 fill). */
+ * toggle at the right (active = primary@0.15 fill).
+ * Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+ * box keeps only the layout/border. */
 .crumbs {
   display: flex;
   align-items: center;
@@ -974,7 +976,6 @@ watch(showCli, (open) => {
   min-height: var(--q-control-h-lg);
   padding: 0 10px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--q-foreground) 5%, transparent);
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
