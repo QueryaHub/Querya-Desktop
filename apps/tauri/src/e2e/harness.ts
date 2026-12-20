@@ -367,6 +367,11 @@ export function createBackend(overrides?: BackendOverrides) {
       /* --- TitleBar's window chrome probes ---------------------------- */
       case "plugin:window|is_maximized":
         return false;
+      /* --- #2622 native glass chrome (plugin commands) ---------------- */
+      case "plugin:liquid-glass|is_glass_supported":
+        return false; // e2e runs linux webkit — CSS material stays
+      case "plugin:liquid-glass|set_liquid_glass_effect":
+        return undefined;
 
       /* --- schema / browse ------------------------------------------ */
       case "db_list_children":
@@ -660,6 +665,9 @@ export function installDomStubs() {
   // instance) reads window.__TAURI_INTERNALS__ directly: transformCallback,
   // and the plugin:event|* invokes behind listen()/unlisten().
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    // #2622: the liquid-glass wrapper's setLiquidGlassEffect reads the
+    // current window label off this metadata (getCurrentWindow()).
+    metadata: { currentWindow: { label: "main" } },
     invoke: (cmd: string, args?: Record<string, unknown>) =>
       getBackend().invoke(cmd, args ?? {}),
     transformCallback: (callback: unknown, _once?: boolean) => {

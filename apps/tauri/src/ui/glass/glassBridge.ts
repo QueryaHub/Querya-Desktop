@@ -12,6 +12,11 @@
  * 257 kB CSS sheet — that stays in the dev-only spike chunk.
  */
 import { glassSettings, glassSupported } from "@bitoflab/liquid-glass-core";
+import {
+  GlassMaterialVariant,
+  isGlassSupported,
+  setLiquidGlassEffect,
+} from "tauri-plugin-liquid-glass-api";
 import { watch, type Ref } from "vue";
 import type { QueryaMotionLevel } from "../../motion/types";
 import { subscribeThemeChanges } from "../glide/queryaGlideTheme";
@@ -90,4 +95,47 @@ export function subscribeGlassTheme(
   onChange: (theme: GlassThemeMode) => void,
 ): () => void {
   return subscribeThemeChanges(() => onChange(effectiveGlassTheme()));
+}
+
+/* ------------------------------------------------------------------ */
+/* #2622: native macOS 26 chrome (tauri-plugin-liquid-glass)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * #2622 material pin — the ONE of the plugin's 24 experimental
+ * `GlassMaterialVariant`s we ship: `Regular`. The variants are Apple
+ * system-surface shaped (Dock/Keyboard/Inspector…); our chrome is a
+ * generic window and Regular is the plugin default the others branch
+ * from. The rest stay experimental until a macOS minor proves one.
+ */
+export const NATIVE_GLASS_MATERIAL =
+  GlassMaterialVariant.Regular satisfies (typeof GlassMaterialVariant)[keyof typeof GlassMaterialVariant];
+
+/**
+ * #2622: attach the native window chrome glass behind the web layer.
+ *
+ * - macOS 26+: NSGlassEffectView (private API — risk noted in lib.rs).
+ * - macOS <26: the plugin falls back to NSVisualEffectView vibrancy.
+ * - Win/Linux: plugin no-op; `.q-glass` CSS stays the material
+ *   (#2617: lens Chromium/ANGLE, CSS WebKitGTK/WebView2).
+ *
+ * `tint` rides the effective theme (light/dark) so the native glass does
+ * not fight the web layer's token palette; the plugin's NSVisualEffectView
+ * fallback turns the tint into an overlay view.
+ */
+export async function bindNativeGlassChrome(): Promise<void> {
+  try {
+    await isGlassSupported();
+    await setLiquidGlassEffect({
+      variant: NATIVE_GLASS_MATERIAL,
+      tintColor: nativeGlassTint(effectiveGlassTheme()),
+    });
+  } catch {
+    // Non-Tauri runtime (jsdom/preview): the plugin commands do not exist.
+  }
+}
+
+/** Theme tint for the native glass: a whisper of the card colour. */
+export function nativeGlassTint(theme: GlassThemeMode): string {
+  return theme === "dark" ? "#ffffff14" : "#ffffff1f";
 }
