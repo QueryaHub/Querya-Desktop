@@ -393,12 +393,18 @@ watch(
   },
 );
 
+/* #2711 F4 — objectTab is NOT a dep: the data↔relations round-trip used
+   to re-run the whole load pipeline (query.reset → describe IPC → ext
+   scan → preview) on every return to "data". The query store is a
+   singleton, so the rows/columns outlive the v-if pane's remount — the
+   reload was pure cost. The tab guard stays for a selection that lands
+   while the relations tab is showing (selectObject resets the tab, so
+   every selection change arrives on "data" anyway). */
 watch(
   () =>
     [
       selectedObject.value?.name,
       selectedObject.value?.connectionId,
-      objectTab.value,
     ] as const,
   () => {
     if (objectTab.value === "data") void loadTableData();
