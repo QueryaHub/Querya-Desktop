@@ -23,12 +23,12 @@ export type KeyTreeFolder = {
 
 /** A single key leaf; `name` is the segment (parity: an empty trailing
  * segment renders '(empty)'). */
-export type KeyTreeLeaf = {
+type KeyTreeLeaf = {
   name: string;
   meta: RedisKeyMeta;
 };
 
-export type KeyTree = {
+type KeyTree = {
   rootFolders: KeyTreeFolder[];
   rootLeaves: KeyTreeLeaf[];
   delimiter: string;
@@ -39,7 +39,7 @@ export type KeyTree = {
  * kind-namespaced (review round): a key like 'user:' makes its leaf's
  * full key equal its parent folder's prefix — the v-for keys must not
  * collide. */
-export type KeyTreeRow =
+type KeyTreeRow =
   | {
       kind: "folder";
       id: string;

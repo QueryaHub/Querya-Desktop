@@ -27,19 +27,12 @@ import SshTunnelSection from "./SshTunnelSection.vue";
 import ConnectionTestBanner from "./ConnectionTestBanner.vue";
 import { QueryaIcon } from "./icons";
 
-export type BuiltInDriverId =
-  | "postgresql"
-  | "mysql"
-  | "sqlite"
-  | "redis"
-  | "mongodb";
-
 /// #2103: the edit-mode fields — present only when the dialog was opened
 /// on an existing connection (`initial`). They ride the SAME connect
 /// events as a create, so the store's one `profiles_connect_*` write path
 /// updates profile + keyring secret in a single call (Flutter's
 /// updateConnection equivalent). Absent = a fresh connection.
-export type EditFields = {
+type EditFields = {
   id?: string;
   folderId?: string | null;
   /// #2101 follow-up: the edit form is host-mode — it never re-enters the

@@ -38,7 +38,7 @@ import {
   withAlpha,
 } from "./queryaGlideTheme";
 
-export type ResultDataEditorProps = {
+type ResultDataEditorProps = {
   columns: string[];
   /** Display rows (effective / query). */
   rows: unknown[][];

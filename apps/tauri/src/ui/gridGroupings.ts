@@ -20,16 +20,15 @@ export const GROUPING_AGG_LABELS: Record<GroupingAggType, string> = {
   max: "MAX",
 };
 
-export const GROUP_SORT_BYS = ["count", "key", "aggregate"] as const;
-export type GroupSortBy = (typeof GROUP_SORT_BYS)[number];
+export type GroupSortBy = "count" | "key" | "aggregate";
 
-export interface GroupAggregationConfig {
+interface GroupAggregationConfig {
   aggType: GroupingAggType;
   /** The column SUM/AVG/MIN/MAX read from; null = COUNT only. */
   targetColIndex: number | null;
 }
 
-export const DEFAULT_AGG_CONFIG: GroupAggregationConfig = {
+const DEFAULT_AGG_CONFIG: GroupAggregationConfig = {
   aggType: "count",
   targetColIndex: null,
 };
@@ -46,7 +45,7 @@ export interface GroupedCategory {
   level: number;
 }
 
-export interface BuildGroupsOptions {
+interface BuildGroupsOptions {
   groupColIndices: number[];
   rows: string[][];
   aggConfig?: GroupAggregationConfig;

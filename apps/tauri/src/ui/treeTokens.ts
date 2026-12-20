@@ -29,9 +29,3 @@ export const SIDEBAR_ICON_EXPAND = 16;
 
 /** Connection-type icon / logo on sidebar header rows — `sidebarConnectionIcon`. */
 export const SIDEBAR_ICON_CONNECTION = 16;
-
-/** Menu / dialog leading icons — `menuLeading` (querya_icon_sizes.dart:24-25).
- * First consumers are the deferred NoSQL context menus (#2063 tree port):
- * every QueryaMenuItem leading icon in connections_panel_mongo.dart:651-692
- * (Open / Copy name / Refresh / Drop collection) is sized 18. */
-export const MENU_ICON_LEADING = 18;

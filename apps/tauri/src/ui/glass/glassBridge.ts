@@ -16,7 +16,7 @@ import { watch, type Ref } from "vue";
 import type { QueryaMotionLevel } from "../../motion/types";
 import { subscribeThemeChanges } from "../glide/queryaGlideTheme";
 
-export type GlassThemeMode = "light" | "dark";
+type GlassThemeMode = "light" | "dark";
 
 /**
  * The effective light/dark for the package's `theme` prop: our theme store

@@ -4,16 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 // formatConnectionError stays here.
 import { formatConnectionError } from "./connection";
 
-/** Typed update-check failures from the Rust `UpdateError` (#2126). */
-export type UpdateError =
-  | { kind: "manifest"; message: string }
-  | { kind: "check"; message: string };
-
 /** Preferences update channel (see `PrefsState.updateChannel`). */
-export type UpdateChannel = "stable" | "dev";
+type UpdateChannel = "stable" | "dev";
 
 /** Update metadata returned by the `update_check` command. */
-export type UpdateInfo = {
+type UpdateInfo = {
   version: string;
   currentVersion: string;
   body?: string;

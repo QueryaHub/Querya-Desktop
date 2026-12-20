@@ -12,7 +12,7 @@ import type { StagingPreview } from "../api/staging";
  * edits), a success settles the request true. A second `open()` while one
  * is pending settles the first as cancelled, so no promise hangs.
  */
-export type DmlPreviewRequest = {
+type DmlPreviewRequest = {
   /** Monotonic per request — App.vue keys the dialog on it (#2104 pattern:
    * a request that REPLACES a pending one still remounts the dialog). */
   id: number;

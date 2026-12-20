@@ -38,7 +38,7 @@ const MAX_DEPTH = 64;
 export type SduiDiagnostic = { path: string; message: string };
 
 /** A parsed panel plus the degradation trail that produced it. */
-export type ParsedPanel = {
+type ParsedPanel = {
   panel: SduiPanelNode;
   diagnostics: SduiDiagnostic[];
 };
