@@ -166,17 +166,12 @@ jobs:
   package-macos:
     name: macOS bundles (dmg + updater app)
     runs-on: macos-latest
-    timeout-minutes: 45
+    # 60 (not 45 like the other jobs): the bundler blocks on `notarytool
+    # submit --wait` when the APPLE_* secrets are set (#2627).
+    timeout-minutes: 60
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      # The APPLE_* vars stay OFF until #2627: defining them with empty
-      # secrets still starts the codesign path, and `security import -f
-      # pkcs12` fails on an empty certificate. tauri-ci.yml builds the very
-      # same bundles unsigned without these vars. Re-add when the Apple
-      # secrets exist (apps/tauri/README.md):
-      #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_ID /
-      #   APPLE_PASSWORD / APPLE_TEAM_ID
     steps:
       - uses: actions/checkout@v4
 
@@ -199,11 +194,50 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      # Apple signing + notarization (#2627, apps/tauri/README.md table).
+      # Step-level, not job-level: only these two steps see the secrets.
+      # Empty secrets still start the codesign path (`security import -f
+      # pkcs12` fails on an empty certificate), so the build step unsets them
+      # while APPLE_CERTIFICATE is empty — the bundle then stays unsigned
+      # (parity: tauri-ci.yml). Owner fills the secrets in repo settings;
+      # the next tag is then signed + notarized + stapled.
       - name: Build app + dmg (signed updater artifacts)
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "::warning::APPLE_CERTIFICATE not set — bundle stays unsigned (#2627: fill the Apple secrets in repo settings)."
+            echo "**macOS bundles: unsigned** (no \`APPLE_CERTIFICATE\` secret yet, #2627)." >> "$GITHUB_STEP_SUMMARY"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          else
+            echo "**macOS bundles: signed + notarized** (#2627)." >> "$GITHUB_STEP_SUMMARY"
+          fi
           rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
           pnpm tauri:build:macos
+
+      # codesign verifies, the notarization ticket is accepted by Gatekeeper,
+      # and the staple is on the artifacts (#2627 done-when). No-op unsigned.
+      - name: Verify codesign + notarization + staple
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "Unsigned build — skipping verification."
+            exit 0
+          fi
+          set -euo pipefail
+          APP="$(ls -d src-tauri/target/release/bundle/macos/*.app)"
+          DMG="$(ls src-tauri/target/release/bundle/dmg/*.dmg)"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type execute --verbose=2 "$APP"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -148,7 +148,11 @@ pnpm tauri:build:macos
 ```
 
 Without signing secrets the bundle stays **unsigned** — fine locally
-(Gatekeeper: right-click → Open). The release workflow supplies:
+(Gatekeeper: right-click → Open). The release workflow's `package-macos` job
+wires these (#2627); while `APPLE_CERTIFICATE` is empty the bundle builds
+unsigned with a CI warning, and once the secrets exist the build is signed +
+notarized + stapled (the job verifies codesign/stapler/spctl). The workflow
+supplies:
 
 | Env var | Purpose |
 |---|---|
@@ -214,8 +218,9 @@ narrowed to `updater:allow-check`; download + install land with the real feed.
   `endpoints` copy was removed (#2057); the plugin-JS `check()` is never
   called.
 - Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
-  machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
-  when bundles get signed (see the dual-ship doc, #1910).
+  machine; the release workflow feeds it via `TAURI_SIGNING_PRIVATE_KEY`.
+  **Backup it** to a second storage off the dev machine (#2627): losing the
+  private key means new updates can't be signed.
 
 ## CSS bundle budget (#2631)
 
