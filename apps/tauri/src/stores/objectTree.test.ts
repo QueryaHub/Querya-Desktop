@@ -64,6 +64,41 @@ function node(
   return { id, name, kind, expandable: false, ...extra };
 }
 
+/* #2663 C9 — the sweep's idle scheduling is a CONTRACT, not a race: stub
+ * requestIdleCallback with a manual queue so the sweep tests flush it
+ * deterministically instead of sleeping on a real 20ms timer (the old
+ * `setTimeout(r, 20)` waits flaked whenever a loaded box outran the sleep).
+ * `flush()` runs every queued idle callback, then yields ONE macrotask tick,
+ * which drains the sweep's whole microtask chain (the mocked fetches resolve
+ * as microtasks). Pair with the afterEach's vi.unstubAllGlobals(). */
+function stubIdleQueue(): {
+  flush: () => Promise<void>;
+  flushOne: () => Promise<void>;
+} {
+  const queued: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+    queued.push(cb);
+    return queued.length;
+  });
+  // One macrotask tick drains the sweep's whole microtask chain (the
+  // mocked fetches resolve as microtasks).
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  return {
+    async flush() {
+      for (const cb of queued.splice(0)) cb();
+      await tick();
+    },
+    /* Runs ONE queued callback (queue order = schedule order) — lets the
+       #2663 A2 test observe the stale generation's callback in isolation,
+       before the fresh one. */
+    async flushOne() {
+      const [cb] = queued.splice(0, 1);
+      cb?.();
+      await tick();
+    },
+  };
+}
+
 const REDIS_DB = node("redis:db:0", "db0", "database", {
   expandable: true,
   badge: "5 keys",
@@ -93,6 +128,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // #2663 C9 — the stubIdleQueue's requestIdleCallback stub goes with it.
+  vi.unstubAllGlobals();
 });
 
 describe("redis key-tree shaping (#2624)", () => {
@@ -308,9 +345,10 @@ describe("lazy step-by-step expansion (#2650)", () => {
 
   it("the relations index sweeps COLLAPSED — rows cached, nodes closed", async () => {
     mockSqlTree();
+    const idle = stubIdleQueue();
     const tree = useObjectTreeStore();
     await tree.ensureLoaded("c1");
-    await new Promise((r) => setTimeout(r, 20));
+    await idle.flush(); // #2663 C9 — deterministic, no real-timer sleep
     const db = tree.peek("c1")!.roots[0]!;
     expect(db.children.s).toBe("loaded");
     expect(db.expanded).toBe(false);
@@ -320,13 +358,44 @@ describe("lazy step-by-step expansion (#2650)", () => {
     expect(relations.map((n) => n.name)).toEqual(["users"]);
   });
 
+  /* #2663 A2 — the sweep's generation guard as a TEST (house rule: frame
+   * contracts as tests; the guard shipped in 5ed90569's commit message but
+   * nothing pinned it): a force refresh between schedule and the idle
+   * callback supersedes the stale sweep — the stale generation never walks,
+   * the fresh one walks the tree exactly once. */
+  it("a superseded sweep is skipped — only the fresh generation walks", async () => {
+    mockSqlTree();
+    const idle = stubIdleQueue();
+    const tree = useObjectTreeStore();
+    await tree.ensureLoaded("c1"); // schedules sweep generation 1
+    await tree.refresh("c1"); // new roots generation + schedules generation 2
+    const childIds = () =>
+      vi
+        .mocked(dbListChildren)
+        .mock.calls.filter((c) => c[1] !== null)
+        .map((c) => c[1]);
+    // The callbacks fire in schedule order: the STALE generation's runs
+    // first and must walk NOTHING (both guards return before loadSubtree —
+    // without them it would walk the fresh tree and this first assertion
+    // sees its fetches).
+    await idle.flushOne();
+    expect(childIds()).toEqual([]);
+    // The fresh generation's callback walks exactly once:
+    // db:shop → schema → Tables; the users table is a leaf.
+    await idle.flushOne();
+    expect(childIds()).toEqual(["db:shop", "db:shop:sch", "db:shop:sch:t"]);
+    // And the fresh sweep really ran: the relations index is populated.
+    expect(tree.relationsFor("c1").map((n) => n.name)).toEqual(["users"]);
+  });
+
   it("#2705: the relations computed reads the index and drops with the connection", async () => {
     mockSqlTree();
+    const idle = stubIdleQueue();
     const tree = useObjectTreeStore();
     const nav = useShellNavStore();
     nav.selectedConnectionId = "c1";
     await tree.ensureLoaded("c1");
-    await new Promise((r) => setTimeout(r, 20));
+    await idle.flush(); // #2663 C9 — deterministic, no real-timer sleep
     expect(tree.relations.map((n) => n.name)).toEqual(["users"]);
     tree.drop("c1");
     expect(tree.relations).toHaveLength(0);
@@ -348,9 +417,10 @@ describe("lazy step-by-step expansion (#2650)", () => {
 
   it("#2705 review: a failed retry of a relation node keeps it in the index", async () => {
     mockSqlTree();
+    const idle = stubIdleQueue();
     const tree = useObjectTreeStore();
     await tree.ensureLoaded("c1");
-    await new Promise((r) => setTimeout(r, 20)); // the idle sweep
+    await idle.flush(); // the idle sweep — #2663 C9, deterministic
     expect(tree.relationsFor("c1").map((n) => n.name)).toEqual(["users"]);
     // The table's OWN re-fetch fails: the eviction before the re-fetch must
     // not lose the entry — the old full-tree walk always found the table.
