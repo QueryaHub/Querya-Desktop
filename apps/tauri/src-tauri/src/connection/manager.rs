@@ -325,6 +325,20 @@ impl ConnectionRegistry {
         let _ = self.driver_runtime.set(runtime);
     }
 
+    /// #2807: the manifest family axis of a driver (#2485's precedent) —
+    /// the extension contribution's `family` from the registry scan, or
+    /// `None` for the built-ins and for drivers that name no family (the
+    /// driver id IS their own axis). The guards read this so an id
+    /// differing from its family ("tidb" → "mysql") parses as its family.
+    pub fn family_of(&self, driver: &DriverKind) -> Option<String> {
+        let DriverKind::Extension(driver_id) = driver else {
+            return None;
+        };
+        self.driver_runtime
+            .get()
+            .and_then(|runtime| runtime.family_of_driver(driver_id))
+    }
+
     /// #2396: the driver-session tree for a driver connection — `None`
     /// when the id is not a live driver connection (the registry then
     /// falls through to the session path). Liveness validates at insert,
@@ -582,7 +596,15 @@ impl ConnectionRegistry {
         // Extension(String) variant, #2375). #2077: the relaxed
         // statements gate — the editor's script mode may hand a whole
         // scope; single-statement text behaves exactly as before.
-        super::sql_guard::assert_statements_allowed(sql, driver.clone(), confirmed)?;
+        // #2807: the manifest family axis rides the gate — the
+        // contribution's `family` when the catalog names one.
+        let family = self.family_of(&driver);
+        super::sql_guard::assert_statements_allowed(
+            sql,
+            driver.clone(),
+            family.as_deref(),
+            confirmed,
+        )?;
         match driver {
             DriverKind::Sqlite => {
                 self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, cancel, emit)
