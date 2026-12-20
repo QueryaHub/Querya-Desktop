@@ -3,6 +3,11 @@
 //! the same wire the tester probes ride (#2375). The registry owns the
 //! cache + liveness (a driver connection has no registry session; the
 //! driver-session runtime does — `DriverSessionManager::is_alive`).
+//!
+//! #2634 verified this tree as clickhouse's provider: the live test below
+//! builds, expands and evicts against the clickhouse container, and the
+//! registry's `driver_of`/`is_connected` now resolve driver sessions here
+//! too — the data lane (#2634) rides the same runtime.
 
 use std::sync::Arc;
 
