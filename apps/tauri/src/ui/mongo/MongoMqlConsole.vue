@@ -481,6 +481,9 @@ async function onRun() {
   background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
 }
 
+/* #2624 review: content-level rows stay flat on the pane surface — the
+ * glass chrome (.mql-head) rides the material, this row does not; the
+ * omission is deliberate, not drifted. */
 .mql-toolbar {
   display: flex;
   align-items: center;

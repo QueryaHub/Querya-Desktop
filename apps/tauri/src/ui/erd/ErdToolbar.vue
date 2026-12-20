@@ -321,6 +321,13 @@ const detailLabels: Record<ErdDetail, string> = {
   flex: 0 0 auto;
   padding: 6px 8px;
   border-bottom: 1px solid var(--q-border-hairline);
+  /* #2624 review: backdrop-filter turns the bar into a stacking context,
+     and the later `.erd-canvas` sibling (position:relative) would paint
+     over it — trapping `.drop`'s z-index inside the bar. A positioned
+     toolbar with a local z paints above the canvas; 1 stays within the
+     #2726 component-local literal band (1–5). */
+  position: relative;
+  z-index: 1;
 }
 
 .detail {
