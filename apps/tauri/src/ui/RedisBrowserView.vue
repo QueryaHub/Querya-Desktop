@@ -1037,6 +1037,9 @@ watch(showCli, (open) => {
 /* #2725: the CLI toggle rides the kit ghost icon button — the local
    .crumb-toggle copy (and its primary@15 active tint) is gone. */
 
+/* #2624 review: content-level rows stay flat on the pane surface — the
+ * glass chrome (.crumbs) rides the material, these rows do not; the
+ * omission is deliberate, not drifted (pinned by the view's test). */
 .keys-toolbar {
   display: flex;
   gap: 6px;
