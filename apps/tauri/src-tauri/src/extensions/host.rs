@@ -554,6 +554,9 @@ fn take_stdio(
 /// pipe fills (~64K) and a chatty extension blocks mid-write, stalling
 /// every RPC behind its timeout. The task ends on child exit (EOF) or
 /// kill — the `take` cap keeps one gigantic line from inflating memory.
+/// #2771: the cap cuts at a CHAR boundary — a partial trailing character
+/// carries into the next read, so the lossy conversion never prints
+/// U+FFFD at the seam of two records of one overlong line.
 fn spawn_stderr_drain(
     stderr: impl AsyncRead + Unpin + Send + 'static,
     tail: Arc<Mutex<VecDeque<String>>>,
@@ -561,27 +564,65 @@ fn spawn_stderr_drain(
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
+        // Bytes of a multi-byte character the cap cut mid-sequence; they
+        // head the next read and continue that character's record.
+        let mut carry: Vec<u8> = Vec::new();
         loop {
             buf.clear();
-            match (&mut reader)
-                .take(STDERR_MAX_LINE as u64)
-                .read_until(b'\n', &mut buf)
-                .await
-            {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let line = String::from_utf8_lossy(&buf)
-                        .trim_end_matches(['\n', '\r'])
-                        .to_owned();
-                    let mut ring = tail.lock().await;
-                    if ring.len() >= STDERR_TAIL_LINES {
-                        ring.pop_front();
+            buf.extend_from_slice(&carry);
+            carry.clear();
+            let cap = (STDERR_MAX_LINE - buf.len()) as u64;
+            match (&mut reader).take(cap).read_until(b'\n', &mut buf).await {
+                // take-exhaustion (cap == 0) is NOT EOF: a stretch of
+                // bytes that can never form valid chars (e.g. 0xFF runs)
+                // fills `carry` to the cap — flush it lossy as one record
+                // and keep reading, or the drain would stall with the
+                // child blocked on a full pipe.
+                Ok(0) if cap == 0 => {
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
                     }
-                    ring.push_back(line);
+                }
+                Ok(0) | Err(_) => {
+                    // EOF/kill: flush any carried tail so a line that
+                    // ended without '\n' is not silently dropped.
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
+                    }
+                    break;
+                }
+                Ok(_) => {
+                    // No '\n' at the end means the cap (or EOF) bit
+                    // mid-line: cut at the last char boundary and carry
+                    // the partial character into the next record (#2771).
+                    if !buf.ends_with(b"\n") {
+                        let cut = match std::str::from_utf8(&buf) {
+                            Ok(_) => buf.len(),
+                            Err(e) => e.valid_up_to(),
+                        };
+                        carry.extend_from_slice(&buf[cut..]);
+                        buf.truncate(cut);
+                    }
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
+                    }
                 }
             }
         }
     })
+}
+
+/// One ring record: lossy-convert the bytes, trim the line ending,
+/// evict the oldest (#2023 ring semantics, unchanged).
+async fn push_ring_line(tail: &Arc<Mutex<VecDeque<String>>>, bytes: &[u8]) {
+    let line = String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\n', '\r'])
+        .to_owned();
+    let mut ring = tail.lock().await;
+    if ring.len() >= STDERR_TAIL_LINES {
+        ring.pop_front();
+    }
+    ring.push_back(line);
 }
 
 /// Run `system.handshake` against a fresh client and parse its answer —
@@ -1590,5 +1631,61 @@ mod tests {
         assert_eq!(first.extension_id, "querya.ext-echo");
         host.stop("race-1").await.expect("stop");
         let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2771: an overlong multi-byte stderr line is cut at CHAR
+    /// boundaries — no record seam may print U+FFFD, the per-record
+    /// memory cap holds, and the ring's records reassemble the line.
+    #[tokio::test]
+    async fn overlong_stderr_line_cuts_at_char_boundaries() {
+        let payload = "привіт ".repeat(1000); // multi-byte, far past the 4096-byte cap
+        let mut bytes = payload.as_bytes().to_vec();
+        bytes.push(b'\n');
+        let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let drain = spawn_stderr_drain(std::io::Cursor::new(bytes), Arc::clone(&tail));
+        drain.await.expect("drain ends on EOF");
+        let ring = tail.lock().await;
+        assert!(
+            ring.len() > 1,
+            "an overlong line must span records: {}",
+            ring.len()
+        );
+        for line in ring.iter() {
+            assert!(
+                !line.contains('\u{FFFD}'),
+                "a record seam went lossy: {line:?}"
+            );
+            assert!(
+                line.len() <= STDERR_MAX_LINE,
+                "the per-record cap must hold: {}",
+                line.len()
+            );
+        }
+        assert_eq!(
+            ring.iter().cloned().collect::<String>(),
+            payload,
+            "the records must reassemble the line"
+        );
+    }
+
+    /// #2771 review round: take-exhaustion (carry fills the cap with
+    /// bytes that can never form valid chars, e.g. a 0xFF run) is NOT
+    /// EOF — the drain must flush the doomed stretch and keep reading,
+    /// never stall with the child blocked on a full pipe.
+    #[tokio::test]
+    async fn an_invalid_utf8_stretch_cannot_stall_the_drain() {
+        let mut bytes: Vec<u8> = vec![0xFF; 9000]; // > 2× the record cap
+        bytes.extend_from_slice(b"tail\n");
+        let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let drain = spawn_stderr_drain(std::io::Cursor::new(bytes), Arc::clone(&tail));
+        tokio::time::timeout(Duration::from_secs(5), drain)
+            .await
+            .expect("drain must consume the whole stream")
+            .expect("join");
+        let ring = tail.lock().await;
+        assert!(
+            ring.iter().any(|l| l.ends_with("tail")),
+            "the stream tail must be reached: {ring:?}"
+        );
     }
 }
