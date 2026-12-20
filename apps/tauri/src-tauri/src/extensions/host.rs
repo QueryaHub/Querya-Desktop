@@ -573,6 +573,16 @@ fn spawn_stderr_drain(
             carry.clear();
             let cap = (STDERR_MAX_LINE - buf.len()) as u64;
             match (&mut reader).take(cap).read_until(b'\n', &mut buf).await {
+                // take-exhaustion (cap == 0) is NOT EOF: a stretch of
+                // bytes that can never form valid chars (e.g. 0xFF runs)
+                // fills `carry` to the cap — flush it lossy as one record
+                // and keep reading, or the drain would stall with the
+                // child blocked on a full pipe.
+                Ok(0) if cap == 0 => {
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
+                    }
+                }
                 Ok(0) | Err(_) => {
                     // EOF/kill: flush any carried tail so a line that
                     // ended without '\n' is not silently dropped.
@@ -1655,6 +1665,27 @@ mod tests {
             ring.iter().cloned().collect::<String>(),
             payload,
             "the records must reassemble the line"
+        );
+    }
+
+    /// #2771 review round: take-exhaustion (carry fills the cap with
+    /// bytes that can never form valid chars, e.g. a 0xFF run) is NOT
+    /// EOF — the drain must flush the doomed stretch and keep reading,
+    /// never stall with the child blocked on a full pipe.
+    #[tokio::test]
+    async fn an_invalid_utf8_stretch_cannot_stall_the_drain() {
+        let mut bytes: Vec<u8> = vec![0xFF; 9000]; // > 2× the record cap
+        bytes.extend_from_slice(b"tail\n");
+        let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let drain = spawn_stderr_drain(std::io::Cursor::new(bytes), Arc::clone(&tail));
+        tokio::time::timeout(Duration::from_secs(5), drain)
+            .await
+            .expect("drain must consume the whole stream")
+            .expect("join");
+        let ring = tail.lock().await;
+        assert!(
+            ring.iter().any(|l| l.ends_with("tail")),
+            "the stream tail must be reached: {ring:?}"
         );
     }
 }
