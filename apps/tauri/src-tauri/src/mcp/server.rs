@@ -893,7 +893,9 @@ impl QueryaMcpServer {
         }
         // Read-only gate (#2018): the tool description always promised it,
         // the destructive guard alone let INSERT/UPDATE…WHERE/DDL through.
-        assert_read_only(&args.sql, driver).map_err(|e| e.to_string())?;
+        // #2807: the manifest family axis rides the gate.
+        let family = self.registry.family_of(&driver);
+        assert_read_only(&args.sql, driver, family.as_deref()).map_err(|e| e.to_string())?;
 
         let result = self.query_result(&id, &args.sql, MCP_MAX_ROWS)?;
         ok_json(&result)
@@ -974,7 +976,9 @@ impl QueryaMcpServer {
                 ));
             }
         };
-        assert_read_only(stripped, driver.clone()).map_err(|e| e.to_string())?;
+        // #2807: the manifest family axis rides the gate.
+        let family = self.registry.family_of(&driver);
+        assert_read_only(stripped, driver.clone(), family.as_deref()).map_err(|e| e.to_string())?;
         let McpQueryResult { columns, rows, .. } =
             self.query_result(&id, &explain_sql, MCP_MAX_ROWS)?;
 
