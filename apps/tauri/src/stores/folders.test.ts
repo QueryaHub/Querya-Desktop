@@ -15,8 +15,8 @@ vi.mock("../api/folders", () => ({
   foldersDelete: vi.fn(),
 }));
 
-// The node test env has no localStorage; the store's legacy migration
-// (#2131's key) reads it during hydrate.
+// The store's legacy migration (#2131's key) reads localStorage during
+// hydrate; jsdom ships one, the in-memory stub is belt-and-braces (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
