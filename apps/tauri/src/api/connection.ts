@@ -416,7 +416,8 @@ export async function dbDescribeObject(
 /**
  * Table/view DDL text (#2104 — the DDL dialog): sqlite answers the stored
  * `sqlite_master.sql`, mysql `SHOW CREATE`, postgres `pg_get_viewdef` or
- * an assembled CREATE TABLE.
+ * an assembled CREATE TABLE. Extension drivers ride `db.getObjectDDL`
+ * (#2807); a driver without it answers an Rpc error.
  */
 export async function dbObjectDdl(
   id: string,
