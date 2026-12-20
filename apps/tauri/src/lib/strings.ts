@@ -23,6 +23,7 @@ export const str = {
   document: { one: "document", other: "documents" },
   key: { one: "key", other: "keys" },
   index: { one: "index", other: "indexes" },
+  page: { one: "page", other: "pages" },
 } as const satisfies Record<string, PluralEntry>;
 
 /** The ICU plural slot for n — `one` for exactly 1 in the common locales
