@@ -18,7 +18,7 @@ html.q-theme-anim *::before,
 html.q-theme-anim *::after {
   transition-property:
     background-color, color, border-color, fill, stroke, box-shadow;
-  transition-duration: var(--q-theme-dur, 320ms);
+  transition-duration: var(--q-theme-dur, var(--q-motion-slow));
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
