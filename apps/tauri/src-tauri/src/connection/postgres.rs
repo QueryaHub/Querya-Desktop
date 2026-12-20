@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
-use sqlx::{AssertSqlSafe, Pool, Postgres};
+use sqlx::{AssertSqlSafe, ConnectOptions, Pool, Postgres};
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
@@ -452,11 +452,22 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
     // #2454: handed off — Test Connection calls this from a tauri worker
     // whose entered context panicked plain `block_on` (#2267 pattern).
     let connect_opts = opts.clone();
-    let pool =
-        runtime::block_on_handed_off(
-            async move { pg_pool_options(4).connect_with(connect_opts).await },
-        )
-        .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+    let pool = runtime::block_on_handed_off(async move {
+        let res = pg_pool_options(4).connect_with(connect_opts.clone()).await;
+        match res {
+            Ok(pool) => Ok(pool),
+            // #2698: the pool's acquire budget swallows the real connect
+            // cause behind a bare `PoolTimedOut` — probe once, directly,
+            // to recover it.
+            Err(e) => {
+                let probe_opts = connect_opts.clone();
+                Err(
+                    super::error::pool_error(DriverKind::Postgres, e, || probe_opts.connect())
+                        .await,
+                )
+            }
+        }
+    })?;
 
     let probe_pool = pool.clone();
     runtime::block_on_handed_off(async move {
