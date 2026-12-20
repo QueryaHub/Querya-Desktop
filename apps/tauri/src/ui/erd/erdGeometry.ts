@@ -8,7 +8,7 @@
 export type Pt = { x: number; y: number };
 
 /** Corner rounding in logical px (ErdGeometry.cornerRadius). */
-export const CORNER_RADIUS = 8;
+const CORNER_RADIUS = 8;
 
 export function dir(a: Pt, b: Pt): Pt {
   const vx = b.x - a.x;

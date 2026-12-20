@@ -8,7 +8,7 @@
  * workspace's staging target through it + {@link sqlResultGridSaveEnabled}.
  */
 
-export type SqlTableTarget = {
+type SqlTableTarget = {
   tableName: string;
   schema: string | null;
 };

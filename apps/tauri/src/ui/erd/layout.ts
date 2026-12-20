@@ -166,7 +166,7 @@ export function tableSizes(tables: ErdTable[]): Record<string, ErdPoint> {
   return out;
 }
 
-export type SchemaToFlowOpts = {
+type SchemaToFlowOpts = {
   /** The saved positions to merge over the computed layout (#2093). */
   saved?: Record<string, ErdPoint> | null;
   /** The header colours picked per table (slot names). */
@@ -252,10 +252,10 @@ export function schemaToFlow(
 
 /** Space between a group's frame and its cards, and the frame's title band
  * above them (ErdLayout.framePadding / frameTitleHeight). */
-export const FRAME_PADDING = 12;
-export const FRAME_TITLE_HEIGHT = 24;
+const FRAME_PADDING = 12;
+const FRAME_TITLE_HEIGHT = 24;
 
-export type ErdFrame = { x: number; y: number; width: number; height: number };
+type ErdFrame = { x: number; y: number; width: number; height: number };
 
 function overlaps(a: ErdFrame, b: ErdFrame): boolean {
   return (

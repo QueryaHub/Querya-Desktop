@@ -55,20 +55,20 @@ export type SqlObjectNode = {
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */
 /* #2709 — the fourth Rust token (sql_guard.rs:47 `Self::ReadOnly`). */
-export type SqlGuardRule =
+type SqlGuardRule =
   | "empty_query"
   | "single_statement"
   | "parse_error"
   | "read_only";
 
-export type DangerousSqlKind =
+type DangerousSqlKind =
   | "drop"
   | "truncate"
   | "unconditional_delete"
   | "unconditional_update";
 
 /** Mirrors Rust `MongoGuardRule` — the Flutter `McpMongoRefusal` ids (#2708). */
-export type MongoGuardRule =
+type MongoGuardRule =
   | "mongo_not_a_document"
   | "mongo_too_deep"
   | "mongo_too_large"
@@ -90,12 +90,6 @@ export type ConnectionError =
       danger: DangerousSqlKind;
       message: string;
     };
-
-/** Typed profile-store failures from the Rust `ProfileStoreError` (#2126). */
-export type ProfileStoreError =
-  | { kind: "io"; message: string }
-  | { kind: "db"; message: string }
-  | { kind: "invalid"; message: string };
 
 export type ColumnMeta = {
   name: string;
@@ -390,7 +384,7 @@ export type ConnectionTestConfig =
  * `error` on ok:true (skip_serializing_if) and the false path ALWAYS
  * carries it, so the old `error?: string | null` made every consumer
  * null-check a field that was never null. */
-export type ConnectionTestOutcome =
+type ConnectionTestOutcome =
   | { ok: true; latencyMs: number }
   | { ok: false; latencyMs: number; error: string };
 
@@ -431,43 +425,43 @@ export async function dbObjectDdl(
   return invoke<string>("db_object_ddl", { id, objectId });
 }
 
-export type FunctionOverload = {
+type FunctionOverload = {
   signature: string;
   definition: string;
 };
 
-export type IndexListRow = {
+type IndexListRow = {
   table_name: string;
   index_name: string;
   definition: string;
   size_bytes: number;
 };
 
-export type TriggerListRow = {
+type TriggerListRow = {
   table_name: string;
   trigger_name: string;
   definition: string;
 };
 
-export type TypeListRow = {
+type TypeListRow = {
   name: string;
   type_kind: string;
 };
 
 /** #2109 — one row of the per-database Extensions listing. */
-export type ExtensionRow = {
+type ExtensionRow = {
   name: string;
   version: string;
 };
 
 /** #2109 — one foreign-data wrapper; `handler` is null on legacy rows. */
-export type FdwRow = {
+type FdwRow = {
   name: string;
   handler: string | null;
 };
 
 /** #2109 — one foreign server mapped to a wrapper. */
-export type ForeignServerRow = {
+type ForeignServerRow = {
   server_name: string;
   fdw_name: string;
 };
@@ -611,7 +605,7 @@ export async function dbSqliteOverview(id: string): Promise<SqliteOverview> {
 }
 
 /** Mirrors Rust `PostgresOverview` / `PgDatabaseStats` (#2109). */
-export type PgDatabaseStats = {
+type PgDatabaseStats = {
   name: string;
   size_bytes: number;
   num_backends: number;
@@ -651,7 +645,7 @@ export async function dbPostgresOverview(
 }
 
 /** Mirrors Rust `MySqlOverview` / `MySqlSchemaStats` (#2109). */
-export type MySqlSchemaStats = {
+type MySqlSchemaStats = {
   name: string;
   size_bytes: number;
   table_count: number;
@@ -753,7 +747,7 @@ export async function dbErdSchema(
   });
 }
 
-export function isConnectionError(err: unknown): err is ConnectionError {
+function isConnectionError(err: unknown): err is ConnectionError {
   return (
     !!err &&
     typeof err === "object" &&

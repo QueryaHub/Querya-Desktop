@@ -5,7 +5,7 @@
  * parity that genuinely needs code units (a driver's own permutation)
  * keeps a literal comparator with the parity documented at the site.
  */
-export const userCollator = new Intl.Collator(undefined, {
+const userCollator = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 

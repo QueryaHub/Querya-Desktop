@@ -20,7 +20,7 @@ export type SshTunnelForm = {
 /** One jump-host row of the form (#2102): a key path switches the row to
  * key auth (the passphrase becomes the secret), otherwise the password
  * is the secret — the same one-secret convention as the bastion form. */
-export type SshJumpHostForm = {
+type SshJumpHostForm = {
   host: string;
   port: number;
   username: string;
@@ -29,7 +29,7 @@ export type SshJumpHostForm = {
   passphrase: string;
 };
 
-export type SshTunnelOpenRequest = {
+type SshTunnelOpenRequest = {
   bastionHost: string;
   bastionPort: number;
   username: string;
@@ -45,7 +45,7 @@ export type SshTunnelOpenRequest = {
   remotePort: number;
 };
 
-export type SshJumpHostWire = {
+type SshJumpHostWire = {
   host: string;
   port: number;
   username: string;
@@ -75,7 +75,7 @@ export type SshBastionPayload = {
 /** Persisted jump hop (#2102): the same secret-slot convention as the
  * bastion — `keyPath` present means key auth and `secret` is the
  * passphrase, otherwise `secret` is the password. */
-export type SshJumpPayload = {
+type SshJumpPayload = {
   host: string;
   port: number;
   username: string;
@@ -143,7 +143,7 @@ export function fromBastionPayload(p: SshBastionPayload): SshTunnelForm {
   };
 }
 
-export type SshTunnelInfo = {
+type SshTunnelInfo = {
   id: string;
   localHost: string;
   localPort: number;
@@ -159,13 +159,6 @@ export type SshTunnelInfo = {
   error?: string | null;
 };
 
-/** Typed SSH boundary failures from the Rust `SshTunnelError` (#2126). */
-export type SshTunnelError =
-  | { kind: "poisoned" }
-  | { kind: "invalid_config"; message: string }
-  | { kind: "auth_failed"; message: string }
-  | { kind: "connect"; message: string }
-  | { kind: "channel_io"; message: string };
 
 export function emptySshTunnelForm(): SshTunnelForm {
   return {

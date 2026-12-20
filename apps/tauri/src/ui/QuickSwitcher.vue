@@ -475,7 +475,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   border-bottom: 1px solid var(--q-border-strong);
   background: transparent;
   color: var(--q-foreground);
-  padding: 0 16px;
+  padding: 0 var(--q-space-4);
   font: inherit;
   font-size: 14px;
   outline: none;
@@ -499,8 +499,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 .item {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: var(--q-space-3);
+  padding: var(--q-space-2) 10px;
   border-radius: var(--q-radius-control);
   cursor: pointer;
   font-size: 13px;
@@ -537,7 +537,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .empty {
-  padding: 16px;
+  padding: var(--q-space-4);
   text-align: center;
   color: var(--q-muted-foreground);
   font-size: 12px;

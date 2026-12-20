@@ -8,7 +8,7 @@ const SIDEBAR_OPEN_KEY = "querya.sidebar.open";
 // `--q-sidebar-min` (tokens.css) as the ConnectionsPanel clamp floor.
 export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 500;
-export const SIDEBAR_DEFAULT = 260;
+const SIDEBAR_DEFAULT = 260;
 
 function readWidth(): number {
   const raw = Number(localStorage.getItem(SIDEBAR_KEY));

@@ -8,7 +8,7 @@ import { useShellStatusStore } from "./shellStatus";
  * the same way). */
 const LEGACY_STORAGE_KEY = "querya.folders.v1";
 
-export type ConnectionFolder = {
+type ConnectionFolder = {
   id: string;
   name: string;
   /** Expanded in the SERVERS tree. */

@@ -6,7 +6,7 @@
  */
 
 /** Known Redis commands for auto-completion (Flutter `kRedisCommands`). */
-export const REDIS_COMMANDS: readonly string[] = [
+const REDIS_COMMANDS: readonly string[] = [
   "APPEND", "AUTH", "BGREWRITEAOF", "BGSAVE", "BITCOUNT", "BITFIELD", "BITOP", "BITPOS",
   "BLMOVE", "BLPOP", "BRPOP", "BZPOPMIN", "BZPOPMAX",
   "CLIENT", "COMMAND", "CONFIG", "DBSIZE", "DECR", "DECRBY", "DEL", "DISCARD", "DUMP",
@@ -96,7 +96,7 @@ export function parseCliCommand(input: string): string[] {
 }
 
 /** A dangerous command's confirm-dialog copy (#2104 ConfirmRequest shape). */
-export type CliDangerousCommand = {
+type CliDangerousCommand = {
   title: string;
   message: string;
 };

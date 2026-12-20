@@ -1542,8 +1542,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-block: 16px 12px;
-  padding-inline: 20px 16px;
+  padding-block: var(--q-space-4) var(--q-space-3);
+  padding-inline: var(--q-space-5) var(--q-space-4);
   border-bottom: 1px solid var(--q-border-hairline);
   flex: 0 0 auto;
 }
@@ -1567,12 +1567,12 @@ onUnmounted(() => {
 .search-wrap {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: var(--q-control-h-md);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   padding: 0 10px;
-  margin-inline-start: 20px;
+  margin-inline-start: var(--q-space-5);
   border-radius: var(--q-radius-control);
   background: var(--q-glass-bg);
   border: 1px solid var(--q-glass-border);
@@ -1622,8 +1622,8 @@ onUnmounted(() => {
   appearance: none;
   border: 0;
   background: transparent;
-  width: 28px;
-  height: 28px;
+  width: var(--q-control-h-sm);
+  height: var(--q-control-h-sm);
   border-radius: var(--q-radius-control);
   color: var(--q-muted-foreground);
   cursor: pointer;
@@ -1645,7 +1645,7 @@ onUnmounted(() => {
 
 .rail {
   overflow: auto;
-  padding: 10px 8px;
+  padding: 10px var(--q-space-2);
   border-inline-end: 1px solid var(--q-border-hairline);
   display: flex;
   flex-direction: column;
@@ -1659,7 +1659,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: var(--q-space-2) 10px;
   border-radius: var(--q-radius-control);
   font: inherit;
   cursor: pointer;
@@ -1717,7 +1717,7 @@ onUnmounted(() => {
 
 .pane {
   overflow: auto;
-  padding: 16px 24px;
+  padding: var(--q-space-4) var(--q-space-6);
 }
 
 .section {
@@ -1741,11 +1741,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--q-space-4);
   padding: 6px 0;
   border-radius: var(--q-radius-control);
   cursor: pointer;
-  margin-bottom: 4px;
+  margin-bottom: var(--q-space-1);
 }
 
 .switch-copy {
@@ -1769,9 +1769,9 @@ onUnmounted(() => {
 
 .field-row {
   display: flex;
-  gap: 12px;
+  gap: var(--q-space-3);
   align-items: flex-start;
-  margin: 12px 0 16px;
+  margin: var(--q-space-3) 0 var(--q-space-4);
 }
 
 .field-row-scale {
@@ -1801,19 +1801,19 @@ onUnmounted(() => {
   width: 100%;
   height: var(--q-control-h-lg);
   padding-block: 0;
-  padding-inline: 12px 32px;
+  padding-inline: var(--q-space-3) var(--q-space-8);
   font-size: 14px;
 }
 
 .field-hint {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   font-size: 11px;
   line-height: 1.35;
   color: var(--q-muted-foreground);
 }
 
 .card {
-  margin: 12px 0;
+  margin: var(--q-space-3) 0;
   padding: 14px;
   border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
@@ -1821,7 +1821,7 @@ onUnmounted(() => {
 }
 
 .card-title {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 12px;
   font-weight: 650;
 }
@@ -1836,7 +1836,7 @@ onUnmounted(() => {
 .btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 
@@ -1867,7 +1867,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: var(--q-space-3);
 }
 
 .url-install-label {
@@ -1882,7 +1882,7 @@ onUnmounted(() => {
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
-  padding: 0 12px;
+  padding: 0 var(--q-space-3);
   font: inherit;
   font-size: 13px;
 }
@@ -1906,7 +1906,7 @@ onUnmounted(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--q-space-1);
   max-height: 220px;
   overflow-y: auto;
 }
@@ -1914,7 +1914,7 @@ onUnmounted(() => {
 .theme-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   width: 100%;
   text-align: start;
   /* Kit secondary glass recipe (#2726) — flat-outline retired. */
@@ -1958,7 +1958,7 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   border: 1px solid var(--q-border-strong);
   border-radius: 999px;
-  padding: 1px 8px;
+  padding: 1px var(--q-space-2);
   white-space: nowrap;
 }
 
@@ -1975,7 +1975,7 @@ onUnmounted(() => {
   background: transparent;
   color: var(--q-muted-foreground);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: var(--q-space-1) 10px;
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -1989,7 +1989,7 @@ onUnmounted(() => {
 }
 
 .sc-group {
-  margin-bottom: 16px;
+  margin-bottom: var(--q-space-4);
 }
 
 .sc-head {
@@ -2013,9 +2013,9 @@ onUnmounted(() => {
 .sc-row {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--q-space-4);
   align-items: center;
-  padding: 10px 12px;
+  padding: 10px var(--q-space-3);
   border-bottom: 1px solid var(--q-border-strong);
 }
 
@@ -2027,7 +2027,7 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--q-space-1);
   justify-content: flex-end;
 }
 
@@ -2038,7 +2038,7 @@ onUnmounted(() => {
 }
 
 .or {
-  margin: 0 4px;
+  margin: 0 var(--q-space-1);
   font-size: 10px;
   color: var(--q-muted-foreground);
 }
@@ -2069,7 +2069,7 @@ kbd {
 }
 
 .about-name {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 15px;
   font-weight: 650;
 }
@@ -2092,7 +2092,7 @@ kbd {
 .share-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 12px;
   cursor: pointer;
 }
@@ -2113,7 +2113,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .token-value {
@@ -2142,7 +2142,7 @@ kbd {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 0;
+  padding: var(--q-space-2) 0;
   border-top: 1px solid var(--q-border-strong);
 }
 
@@ -2243,9 +2243,9 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-block: 12px 14px;
-  padding-inline: 20px 16px;
+  gap: var(--q-space-4);
+  padding-block: var(--q-space-3) 14px;
+  padding-inline: var(--q-space-5) var(--q-space-4);
   border-top: 1px solid var(--q-border-hairline);
 }
 

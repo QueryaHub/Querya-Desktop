@@ -690,9 +690,9 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 .redis-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--q-space-2);
   flex-wrap: wrap;
-  padding: 12px 14px 8px;
+  padding: var(--q-space-3) 14px var(--q-space-2);
   border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2612 wave 2a): material rides `.q-glass-bar`. */
 }
@@ -729,7 +729,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 .overview {
   flex: 1;
   overflow: auto;
-  padding: 24px;
+  padding: var(--q-space-6);
   /* Glass pane (#2612 wave 2a): material rides `.q-glass-card` — the
      strong tint keeps the info chips readable over the frosted pane. */
   /* #2583: the pane, not the window, owns the chip column count — a
@@ -740,7 +740,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 .head {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--q-space-4);
   /* #2583: narrow panes wrap the Refresh button below instead of
     crushing the title row to zero width under it. */
   flex-wrap: wrap;
@@ -769,7 +769,7 @@ onUnmounted(() => window.removeEventListener("keydown", onWorkspaceKeydown));
 .title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   flex-wrap: wrap;
 }
 
@@ -783,7 +783,7 @@ h1 {
 .driver-pill {
   font-size: 10px;
   font-weight: var(--q-weight-semibold);
-  padding: 2px 8px;
+  padding: 2px var(--q-space-2);
   border-radius: var(--q-radius-sm);
   background: var(--q-muted);
   color: var(--q-muted-foreground);
@@ -799,7 +799,7 @@ h1 {
 }
 
 .path {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   font-size: 13px;
   color: var(--q-muted-foreground);
   white-space: nowrap;
@@ -808,7 +808,7 @@ h1 {
 }
 
 .status {
-  margin: 24px 0 0;
+  margin: var(--q-space-6) 0 0;
   font-size: 13px;
   color: var(--q-muted-foreground);
 }
@@ -818,10 +818,10 @@ h1 {
 }
 
 .chips {
-  margin-top: 24px;
+  margin-top: var(--q-space-6);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--q-space-3);
 }
 
 /* #2583/#2636: container queries on .overview — the chips live in the
@@ -845,9 +845,9 @@ h1 {
 .chip {
   min-height: 88px;
   display: flex;
-  gap: 12px;
+  gap: var(--q-space-3);
   align-items: center;
-  padding: 12px 16px;
+  padding: var(--q-space-3) var(--q-space-4);
   border-radius: var(--q-radius-base);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
@@ -892,8 +892,8 @@ h1 {
    definition grid carries the server settings, the table the per-db
    rows (Flutter PostgresStatsView / MysqlStatsView parity). */
 .stats {
-  margin-top: 16px;
-  padding: 20px;
+  margin-top: var(--q-space-4);
+  padding: var(--q-space-5);
   border-radius: var(--q-radius-lg);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
@@ -913,16 +913,16 @@ h1 {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 6px 24px;
+  gap: 6px var(--q-space-6);
   margin: 0;
 }
 
 .stats-grid > div {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--q-space-3);
   font-size: 12px;
-  padding: 4px 0;
+  padding: var(--q-space-1) 0;
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
@@ -952,13 +952,13 @@ h1 {
   text-align: start;
   font-weight: var(--q-weight-semibold);
   color: var(--q-muted-foreground);
-  padding: 6px 8px;
+  padding: 6px var(--q-space-2);
   border-bottom: 1px solid var(--q-border-strong);
   white-space: nowrap;
 }
 
 .stats-table td {
-  padding: 6px 8px;
+  padding: 6px var(--q-space-2);
   border-bottom: 1px solid var(--q-border-hairline);
   color: var(--q-foreground);
 }
@@ -969,8 +969,8 @@ h1 {
 }
 
 .tables-card {
-  margin-top: 24px;
-  padding: 20px;
+  margin-top: var(--q-space-6);
+  padding: var(--q-space-5);
   border-radius: var(--q-radius-lg);
   background: var(--q-card);
   border: 1px solid var(--q-border-strong);
@@ -979,7 +979,7 @@ h1 {
 .card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .card-ico {
@@ -1005,17 +1005,17 @@ h1 {
 }
 
 .empty {
-  margin: 24px 0 0;
+  margin: var(--q-space-6) 0 0;
   text-align: center;
   font-size: 13px;
   color: var(--q-muted-foreground);
 }
 
 .wrap {
-  margin-top: 16px;
+  margin-top: var(--q-space-4);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .table-chip {

@@ -366,7 +366,7 @@ onUnmounted(() => {
    Native lights use window coords; counter-scale so UI zoom does not shrink the gap. */
 .mac-inset {
   display: inline-block;
-  width: calc(var(--q-mac-traffic-inset) / var(--q-ui-scale, 1));
+  width: calc(var(--q-mac-traffic-inset) / var(--q-ui-scale));
   height: 1px;
   flex: 0 0 auto;
   pointer-events: none;

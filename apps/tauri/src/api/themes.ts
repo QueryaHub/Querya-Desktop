@@ -20,7 +20,7 @@ export interface ThemeEntry {
 
 /// One silent drop WITH its reason (M5): the UI lists these instead of
 /// the theme mysteriously not being there.
-export interface ThemeSkip {
+interface ThemeSkip {
   file: string;
   reason: string;
 }

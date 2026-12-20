@@ -14,12 +14,12 @@ export type RedisKeyMeta = {
   ttl: Ttl;
 };
 
-export type RedisHashField = {
+type RedisHashField = {
   field: string;
   value: string;
 };
 
-export type RedisZsetMember = {
+type RedisZsetMember = {
   member: string;
   score: number;
 };
@@ -105,7 +105,7 @@ export async function profilesConnectRedis(opts: {
   });
 }
 
-export type RedisScanPageWithMetas = {
+type RedisScanPageWithMetas = {
   nextCursor: number;
   keys: string[];
   /** Typed metas for `keys`, in scan order (#2291 S11). */

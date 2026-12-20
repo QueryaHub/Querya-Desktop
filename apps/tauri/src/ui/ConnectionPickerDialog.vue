@@ -8,7 +8,7 @@ import QueryaButton from "./QueryaButton.vue";
 /// chooses which connection runs it. The app owns the target resolution
 /// (the flutter `ExtensionCommandSync` picker lives in App.vue); this
 /// dialog only lists the candidates and emits the chosen connection id.
-export type PickerCandidate = { connectionId: string; name: string };
+type PickerCandidate = { connectionId: string; name: string };
 
 const props = defineProps<{
   open: boolean;

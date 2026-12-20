@@ -445,8 +445,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--q-space-2);
+  padding: var(--q-space-2) 10px;
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
@@ -472,7 +472,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   border: none;
   border-radius: var(--q-radius-sm);
-  padding: 4px 10px;
+  padding: var(--q-space-1) 10px;
   cursor: pointer;
   background: transparent;
   color: var(--q-foreground);
@@ -485,7 +485,7 @@ onBeforeUnmount(() => {
 
 .exports {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--q-space-1);
   margin-inline-start: auto;
 }
 
@@ -503,7 +503,7 @@ select {
   font-size: 12px;
   max-width: 160px;
   padding-block: 3px;
-  padding-inline: 6px 24px;
+  padding-inline: 6px var(--q-space-6);
   color: var(--q-foreground);
 }
 
@@ -520,7 +520,7 @@ select {
 }
 
 .empty {
-  padding: 24px 8px;
+  padding: var(--q-space-6) var(--q-space-2);
   text-align: center;
 }
 </style>

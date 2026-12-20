@@ -513,7 +513,7 @@ async function copyPivotCsv() {
   min-width: 0;
   font-size: 13px;
   font-weight: var(--q-weight-semibold);
-  font-family: var(--q-mono-font-family, monospace);
+  font-family: var(--q-font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -571,7 +571,7 @@ async function copyPivotCsv() {
 .subgrid th {
   position: sticky;
   top: 0;
-  background: var(--q-card, var(--q-surface));
+  background: var(--q-card);
   font-weight: var(--q-weight-semibold);
 }
 </style>

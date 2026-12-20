@@ -2,14 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SduiPanelNode } from "../sdui";
 import { parseSduiPanelWithDiagnostics, type SduiDiagnostic } from "../sdui";
 
-export type ExtensionSessionInfo = {
+type ExtensionSessionInfo = {
   sessionId: string;
   extensionId: string;
   protocolVersion: unknown;
   executable: string;
 };
 
-export async function extHostStart(opts: {
+async function extHostStart(opts: {
   sessionId: string;
   executable: string;
   args?: string[];
@@ -26,13 +26,13 @@ export async function extHostStart(opts: {
 /// #2563: whether the sandbox consent dialog is pending — a DIRECT
 /// launch of a `network: none` manifest parks on the Rust gate until
 /// settled; an enforced sandbox (bwrap/seatbelt) never shows it.
-export async function extHostConsentPending(): Promise<boolean> {
+async function extHostConsentPending(): Promise<boolean> {
   return invoke<boolean>("ext_host_consent_pending");
 }
 
 /// #2563: settle the consent dialog — approve lets the unenforced
 /// launch proceed; cancel falls back to the R1-R3 sandbox_note.
-export async function extHostConsentSettle(approved: boolean): Promise<void> {
+async function extHostConsentSettle(approved: boolean): Promise<void> {
   await invoke("ext_host_consent_settle", { approved });
 }
 
@@ -42,7 +42,7 @@ export async function extHostConsentSettle(approved: boolean): Promise<void> {
 /// `extHostAwaitConsent`: the pending-check alone reads a `Fresh` gate on
 /// the FIRST launch (the pre-#2581 race — the dialog never showed).
 /// Returns whether a dialog was requested.
-export async function extHostRequestConsent(
+async function extHostRequestConsent(
   executable: string,
 ): Promise<boolean> {
   return invoke<boolean>("ext_host_request_consent", { executable });
@@ -55,7 +55,7 @@ export async function extHostRequestConsent(
 /// (#2581); the Rust `start` parks on the gate until this settles.
 /// `onRequest` returns the user's decision; a missing hook (no UI to
 /// ask) settles as denied — the noted fallback.
-export async function extHostAwaitConsent(
+async function extHostAwaitConsent(
   onRequest: () => Promise<boolean>,
 ): Promise<void> {
   if (!(await extHostConsentPending())) return;
@@ -73,7 +73,7 @@ export async function extHostCall(
 /** How an extension session's child ended during stop (#2134, #2299):
  * a crash reports `crashed` with its exit status — never a fabricated
  * `killed`. */
-export type ExtensionStopOutcome =
+type ExtensionStopOutcome =
   | { kind: "exited"; code?: number | null }
   | { kind: "crashed"; code: number | null; signal: number | null }
   | { kind: "killed" };
@@ -107,7 +107,7 @@ export async function extHostStop(
 /// One installed extension — the manifest IS the identity (#2317, M1).
 /// One contributed database driver — the manifest half of an extension
 /// driver choice (parity: `DriverContribution` in the Flutter model).
-export interface DriverContribution {
+interface DriverContribution {
   driverId: string;
   displayName?: string;
   defaultPort?: number;
@@ -157,7 +157,7 @@ export interface RegistrySkip {
 /// non-dropping complaints (#2376) — unknown manifest fields, missing/
 /// unknown type, unknown capability flags, sandbox-policy violations —
 /// in the same shape as the skips, in the same place they are visible.
-export interface RegistryScan {
+interface RegistryScan {
   installed: InstalledExtension[];
   skipped: RegistrySkip[];
   warnings: RegistrySkip[];
@@ -189,7 +189,7 @@ export type IndexParseStats = {
 /// The marketplace list surface (#2378): entries + parse stats + the
 /// stale marker — a failed refresh keeps the last-good index instead of
 /// emptying the tab.
-export type MarketplaceIndexListing = {
+type MarketplaceIndexListing = {
   entries: MarketplaceEntry[];
   stats: IndexParseStats;
   stale: boolean;
@@ -209,7 +209,7 @@ export async function extRegistryScan(): Promise<RegistryScan> {
 
 /// One live driver session (#2375/#2379) — the palette target surface:
 /// the owning extension's id plus the connection it serves.
-export type DriverSession = {
+type DriverSession = {
   connectionId: string;
   sessionId: string;
   wireId: number;
@@ -343,7 +343,7 @@ export interface InstallProgress {
 /** Resolve one extension's executable by manifest id (#2374): the Rust
  * side checks the registry scan (install shadows catalog) and falls back
  * to the sidecar convention for the packaged shape. */
-export async function extExtensionExecutable(id: string): Promise<string> {
+async function extExtensionExecutable(id: string): Promise<string> {
   return invoke<string>("ext_extension_executable", { id });
 }
 

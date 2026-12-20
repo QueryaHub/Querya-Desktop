@@ -157,7 +157,7 @@ function onApply() {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: var(--q-radius-sm);
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 22%, transparent);
+  background: color-mix(in srgb, var(--q-accent) 22%, transparent);
   color: var(--q-foreground);
 }
 

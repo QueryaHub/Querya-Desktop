@@ -579,7 +579,7 @@ watch(objectTab, (tab) => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  padding: var(--q-space-2) var(--q-space-3);
   border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2626): the material rides `.q-glass-bar` — the scoped
      fill would outrank the class, so it stays off. */
@@ -589,8 +589,8 @@ watch(objectTab, (tab) => {
   appearance: none;
   border: 0;
   background: transparent;
-  width: 28px;
-  height: 28px;
+  width: var(--q-control-h-sm);
+  height: var(--q-control-h-sm);
   border-radius: var(--q-radius-sm);
   color: var(--q-muted-foreground);
   cursor: pointer;
@@ -658,7 +658,7 @@ watch(objectTab, (tab) => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 10px 10px;
+  padding: var(--q-space-2) 10px 10px;
 }
 
 .meta {
@@ -675,15 +675,15 @@ watch(objectTab, (tab) => {
   font-family: var(--q-font-mono);
   color: var(--q-muted-foreground);
   border-inline-start: 2px solid var(--q-border);
-  padding: 4px 8px;
-  margin-bottom: 8px;
+  padding: var(--q-space-1) var(--q-space-2);
+  margin-bottom: var(--q-space-2);
 }
 
 .driver-fallback {
   display: flex;
-  gap: 8px;
+  gap: var(--q-space-2);
   overflow-x: auto;
-  margin-bottom: 8px;
+  margin-bottom: var(--q-space-2);
 }
 
 .fallback-card {
@@ -699,7 +699,7 @@ watch(objectTab, (tab) => {
 }
 
 .fallback-card h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 10px;
   font-weight: var(--q-weight-bold);
   text-transform: uppercase;
@@ -709,7 +709,7 @@ watch(objectTab, (tab) => {
 
 .fallback-row {
   display: flex;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 11px;
   font-family: var(--q-font-mono);
 }

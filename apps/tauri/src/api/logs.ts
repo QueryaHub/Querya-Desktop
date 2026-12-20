@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
 
 /** The `app_info` command result (lib.rs `app_info`). */
-export type AppInfo = {
+type AppInfo = {
   name: string;
   stack: string;
   version: string;
@@ -15,10 +15,10 @@ export type AppInfo = {
 
 /** How many log lines the diagnostics report carries (Flutter
  * `diagnosticsLogLines`). */
-export const DIAGNOSTICS_LOG_LINES = 200;
+const DIAGNOSTICS_LOG_LINES = 200;
 
 /** The directory of the log files (Rust `logs_directory`). */
-export async function logsDirectory(): Promise<string> {
+async function logsDirectory(): Promise<string> {
   return invoke<string>("logs_directory");
 }
 

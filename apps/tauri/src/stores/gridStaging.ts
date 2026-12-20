@@ -13,7 +13,7 @@ import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
 import { useQueryResultStore } from "./queryResult";
 
-export type StagingTableTarget = {
+type StagingTableTarget = {
   connectionId: string;
   tableName: string;
   schema?: string | null;
