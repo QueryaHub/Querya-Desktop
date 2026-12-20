@@ -416,10 +416,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               : "Launch Demo or open a connection first"
           }}
         </li>
+        <!-- #2711 F3: NO index in the key — an `:i` suffix re-keys every
+             row on each keystroke's filter change (full 500-row re-render);
+             the identity segments are unique in practice. -->
         <li
           v-for="(hit, i) in hits"
           :id="`switcher-opt-${i}`"
-          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
+          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}`"
           :data-idx="i"
           role="option"
           class="item"
