@@ -416,10 +416,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               : "Launch Demo or open a connection first"
           }}
         </li>
+        <!-- #2711 F3: NO index in the key — an `:i` suffix re-keys every
+             row on each keystroke's filter change (full 500-row re-render).
+             The key is the store's canonical identity: connectionId + the
+             node's own id (relIndex dedupes on it; connection/demo rows
+             carry c.id / sqliteRelationId, equally unique). JSON, not a
+             joined delimiter — a node id may legitimately contain the
+             separator (`redis:db:0`). -->
         <li
           v-for="(hit, i) in hits"
           :id="`switcher-opt-${i}`"
-          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
+          :key="JSON.stringify([hit.connectionId, hit.objectId])"
           :data-idx="i"
           role="option"
           class="item"

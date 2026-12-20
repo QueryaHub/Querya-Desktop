@@ -16,7 +16,12 @@ import {
   isSelectableTreeNode,
   useShellNavStore,
 } from "../stores/shellNav";
-import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import {
+  EMPTY_NODES,
+  EMPTY_TREE_STATE,
+  useObjectTreeStore,
+  type TreeUiNode,
+} from "../stores/objectTree";
 import QueryaButton from "./QueryaButton.vue";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
@@ -127,8 +132,13 @@ async function onRelationClick(node: TreeUiNode) {
   });
 }
 
+/* #2711 F6 — peek + frozen fallback: `stateOf` WRITES a map key during
+   render (a missing slot created a key mid-render), and the `?? []` in
+   the template allocated a fresh array per render. Both read the shared
+   frozen constants instead — the store's expanded-ids watcher owns the
+   state creation (#2293 S13). */
 function treeState(connId: string) {
-  return tree.stateOf(connId);
+  return tree.peek(connId) ?? EMPTY_TREE_STATE;
 }
 </script>
 
@@ -207,7 +217,7 @@ function treeState(connId: string) {
         :aria-label="`Object tree for ${conn.name}`"
       >
         <SqlObjectTreeNodes
-          :nodes="tree.peek(conn.id)?.roots ?? []"
+          :nodes="tree.peek(conn.id)?.roots ?? EMPTY_NODES"
           :connection-id="conn.id"
           :selected-object="nav.selectedObject"
           :depth="0"

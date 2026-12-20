@@ -182,6 +182,16 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(fb.text()).toContain("MergeTree");
     expect(fb.text()).toContain("Server stats");
     expect(fb.text()).not.toContain("Capabilities");
+
+    // #2711 F4 (security review): a FAILED load retries on the
+    // round-trip — the error is not a dead end without re-selecting the
+    // object (a successful load's rows stay; the failed one re-runs).
+    const nav = useShellNavStore();
+    nav.objectTab = "relations";
+    await flushPromises();
+    nav.objectTab = "data";
+    await flushPromises();
+    expect(dbExecuteQuery).toHaveBeenCalledTimes(2);
   });
 
   it("a re-triggered load still renders the card — the queue re-runs for the newer generation", async () => {
@@ -215,12 +225,19 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     await flushPromises();
     expect(extDriverServerStats).toHaveBeenCalledOnce();
 
-    // The tab round-trip re-triggers the load (gen 2) — the queued
-    // batch waits for batch 1 to drain.
+    // #2711 F4: the data↔relations round-trip no longer re-runs the load
+    // pipeline — the query store outlives the v-if pane's remount, so a
+    // return to "data" paints the rows already in the store.
     const nav = useShellNavStore();
     nav.objectTab = "relations";
     await flushPromises();
     nav.objectTab = "data";
+    await flushPromises();
+    expect(extDriverServerStats).toHaveBeenCalledOnce(); // no reload on return
+
+    // The appliedCount bump (#2539) re-triggers the load (gen 2) — the
+    // queued batch waits for batch 1 to drain.
+    useGridStagingStore().appliedCount += 1;
     await flushPromises();
     expect(extDriverServerStats).toHaveBeenCalledOnce(); // serialized — no second batch yet
 

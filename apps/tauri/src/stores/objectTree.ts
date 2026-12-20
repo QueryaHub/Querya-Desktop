@@ -36,9 +36,23 @@ type ConnTreeState = {
   loaded: boolean;
 };
 
+/* #2711 F6 — shared frozen empty slots: a render/computed that finds a
+   missing state must reuse ONE frozen identity instead of allocating a
+   fresh `[]`/state per render (the QuickSwitcher NO_HITS lesson — a new
+   array per evaluation retriggers every watcher on each tree load). */
+export const EMPTY_NODES: TreeUiNode[] = Object.freeze(
+  [] as TreeUiNode[],
+) as TreeUiNode[];
+export const EMPTY_TREE_STATE: ConnTreeState = Object.freeze({
+  roots: EMPTY_NODES,
+  loading: false,
+  error: null,
+  loaded: false,
+});
+
 function emptyState(): ConnTreeState {
   return {
-    roots: [],
+    roots: EMPTY_NODES,
     loading: false,
     error: null,
     loaded: false,
@@ -714,7 +728,7 @@ export const useObjectTreeStore = defineStore("objectTree", () => {
   // #2286 S9: plain reads — no state creation during computed evaluation.
   const roots = computed(() => {
     const id = nav.selectedConnectionId;
-    return (id ? byConnection.get(id)?.roots : undefined) ?? [];
+    return (id ? byConnection.get(id)?.roots : undefined) ?? EMPTY_NODES;
   });
   const loading = computed(() => {
     const id = nav.selectedConnectionId;
