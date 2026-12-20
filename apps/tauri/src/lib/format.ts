@@ -31,6 +31,13 @@ export function formatBytes(bytes: number): string {
   return idx === 0 ? `${Math.round(size)} B` : `${size.toFixed(1)} ${units[idx]}`;
 }
 
+/** «N pages · X page size» — each value carries its own unit so the
+ * Overview card never reads as a broken fraction (#2805, parity with
+ * sqlite_overview_tab.dart's formatPagesValue). */
+export function formatPagesValue(pageCount: number, pageSize: number): string {
+  return `${formatCount(pageCount, str.page)} · ${formatBytes(pageSize)} page size`;
+}
+
 /**
  * The house date pattern — local `YYYY-MM-DD HH:mm`, assembled from
  * `formatToParts` so the VALUES are locale-aware while the house pattern
