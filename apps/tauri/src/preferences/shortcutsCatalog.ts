@@ -1,5 +1,5 @@
 import { detectPlatformFromUa } from "../ui/platform";
-export type ShortcutCategory = "SQL Editor" | "Data Grid" | "Navigation & App";
+type ShortcutCategory = "SQL Editor" | "Data Grid" | "Navigation & App";
 
 export type ShortcutItem = {
   category: ShortcutCategory;

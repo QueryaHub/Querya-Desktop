@@ -8,23 +8,23 @@ import type { SqlObjectKind } from "../api/connection";
 import { useQueryResultStore } from "./queryResult";
 
 /** Flutter MainScreen workspace selection — chrome routing, not DB. */
-export type WorkspaceSurface =
+type WorkspaceSurface =
   | "empty"
   | "connectionHome"
   | "tableObject"
   | "pgObject";
 
 export type HomeStripTab = "overview" | "sql" | "erd";
-export type ObjectStripTab = "data" | "relations";
+type ObjectStripTab = "data" | "relations";
 
-export type RelationKind = "table" | "view" | "materialized_view";
+type RelationKind = "table" | "view" | "materialized_view";
 
 /** Detail-surface kinds. "function"/"procedure" cover the MySQL routine
  * rows too — the surface is shared with Postgres (#2109), the name is
  * historical. "extension"/"foreign_data" are the PG database-level tool
  * rows (#2109 — Flutter pg_tree parity); "database" rows are NOT detail
  * kinds — they only expand/collapse. */
-export type PgDetailKind =
+type PgDetailKind =
   | "function"
   | "procedure"
   | "sequence"
@@ -62,7 +62,7 @@ export function isRelationObjectKind(kind: string): kind is RelationKind {
   return RELATION_KINDS.has(kind);
 }
 
-export function isPgDetailObjectKind(kind: string): kind is PgDetailKind {
+function isPgDetailObjectKind(kind: string): kind is PgDetailKind {
   return PG_DETAIL_KINDS.has(kind);
 }
 
@@ -99,12 +99,12 @@ export function isSelectableTreeNode(node: {
 /* #2624 — the NoSQL leaves keep the workspace on ConnectionHome: the
  * browser view (documents / value editor) swaps its body, the surface
  * route never changes under it. */
-export function isNosqlObjectKind(kind: string): boolean {
+function isNosqlObjectKind(kind: string): boolean {
   return SELECTABLE_NOSQL_KINDS.has(kind);
 }
 
 /** Folders that open a schema listing pane (Flutter schema tool rows). */
-export function isPgSchemaToolFolder(node: {
+function isPgSchemaToolFolder(node: {
   kind: SqlObjectKind;
   name: string;
 }): boolean {

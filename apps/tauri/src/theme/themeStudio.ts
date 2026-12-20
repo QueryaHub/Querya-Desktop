@@ -317,7 +317,7 @@ export function studioSetFieldHex(
   }
 }
 
-export function studioDraftToManifest(
+function studioDraftToManifest(
   draft: ThemeStudioDraft,
 ): QueryaThemeManifest {
   return new QueryaThemeManifest({

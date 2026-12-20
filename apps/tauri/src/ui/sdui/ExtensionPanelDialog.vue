@@ -269,7 +269,7 @@ async function onAction(e: SduiActionEvent) {
 .overlay {
   z-index: var(--q-z-dialog);
   place-items: center;
-  padding: 24px;
+  padding: var(--q-space-6);
 }
 
 .shell {
@@ -288,14 +288,14 @@ async function onAction(e: SduiActionEvent) {
 }
 
 .status--error {
-  color: var(--q-danger, #e35d6a);
+  color: var(--q-danger);
 }
 
 .stderr {
   margin: 0;
   max-height: 140px;
   overflow: auto;
-  padding: 8px;
+  padding: var(--q-space-2);
   border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
@@ -319,7 +319,7 @@ async function onAction(e: SduiActionEvent) {
   position: sticky;
   bottom: -20px;
   margin-bottom: -20px;
-  padding-bottom: 20px;
+  padding-bottom: var(--q-space-5);
   background: var(--q-surface);
   display: flex;
   justify-content: flex-end;

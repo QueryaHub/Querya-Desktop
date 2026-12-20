@@ -302,7 +302,7 @@ async function onTest() {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: var(--q-space-1);
   padding-top: 10px;
   border-top: 1px solid var(--q-border-strong);
 }
@@ -310,7 +310,7 @@ async function onTest() {
 .toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 12px;
   color: var(--q-foreground);
   cursor: pointer;
@@ -323,18 +323,18 @@ async function onTest() {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--q-space-1);
   font-size: 11px;
   color: var(--q-muted-foreground);
 }
 
 .field input {
-  height: 32px;
+  height: var(--q-control-h-md);
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-surface);
   color: var(--q-foreground);
-  padding: 0 8px;
+  padding: 0 var(--q-space-2);
   font: inherit;
   font-size: 13px;
 }
@@ -357,7 +357,7 @@ async function onTest() {
 
 .key-row {
   display: flex;
-  gap: 8px;
+  gap: var(--q-space-2);
   align-items: center;
 }
 
@@ -371,20 +371,20 @@ async function onTest() {
   color: var(--q-muted-foreground);
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
-  padding: 8px 10px;
+  padding: var(--q-space-2) 10px;
 }
 
 .jumps {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .jumps-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 11px;
   color: var(--q-muted-foreground);
 }
@@ -392,17 +392,17 @@ async function onTest() {
 .jump-row {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--q-space-2);
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-control);
-  padding: 8px;
+  padding: var(--q-space-2);
 }
 
 .jump-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 11px;
   font-weight: 600;
   color: var(--q-foreground);
@@ -423,10 +423,10 @@ async function onTest() {
 }
 
 .test-msg.ok {
-  color: var(--q-success, #3d9a6a);
+  color: var(--q-success);
 }
 
 .test-msg.err {
-  color: var(--q-destructive, #e35d6a);
+  color: var(--q-destructive);
 }
 </style>

@@ -73,7 +73,7 @@ function computeSortKey(val: string): SortKey {
 }
 
 /** Flutter `_SortKey.compareTo`. */
-export function compareSortKeys(a: SortKey, b: SortKey): number {
+function compareSortKeys(a: SortKey, b: SortKey): number {
   if (a.type === "nullOrEmpty" && b.type === "nullOrEmpty") return 0;
   if (a.type === "nullOrEmpty") return 1;
   if (b.type === "nullOrEmpty") return -1;
@@ -97,7 +97,7 @@ export function compareSortKeys(a: SortKey, b: SortKey): number {
   return 0;
 }
 
-export interface SortedGridRows {
+interface SortedGridRows {
   rows: unknown[][];
   /** `indices[i]` = the model row now shown at display row `i`. */
   indices: number[];

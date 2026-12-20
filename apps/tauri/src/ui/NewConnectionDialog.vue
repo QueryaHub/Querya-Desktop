@@ -27,19 +27,12 @@ import SshTunnelSection from "./SshTunnelSection.vue";
 import ConnectionTestBanner from "./ConnectionTestBanner.vue";
 import { QueryaIcon } from "./icons";
 
-export type BuiltInDriverId =
-  | "postgresql"
-  | "mysql"
-  | "sqlite"
-  | "redis"
-  | "mongodb";
-
 /// #2103: the edit-mode fields — present only when the dialog was opened
 /// on an existing connection (`initial`). They ride the SAME connect
 /// events as a create, so the store's one `profiles_connect_*` write path
 /// updates profile + keyring secret in a single call (Flutter's
 /// updateConnection equivalent). Absent = a fresh connection.
-export type EditFields = {
+type EditFields = {
   id?: string;
   folderId?: string | null;
   /// #2101 follow-up: the edit form is host-mode — it never re-enters the
@@ -1846,14 +1839,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 .hdr {
   flex: 0 0 auto;
-  padding: 20px 24px 8px;
+  padding: var(--q-space-5) var(--q-space-6) var(--q-space-2);
   display: flex;
   flex-direction: column;
   gap: 0;
 }
 
 .form-hdr {
-  padding-bottom: 4px;
+  padding-bottom: var(--q-space-1);
 }
 
 h2 {
@@ -1870,12 +1863,12 @@ h2 {
 }
 
 .search {
-  margin-top: 12px;
-  height: 36px;
+  margin-top: var(--q-space-3);
+  height: var(--q-control-h-lg);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: var(--q-space-2);
+  padding: 0 var(--q-space-3);
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
@@ -1903,10 +1896,10 @@ h2 {
 }
 
 .filters {
-  margin-top: 12px;
+  margin-top: var(--q-space-3);
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--q-space-3);
 }
 
 /* --q-bp-narrow (520): the two filter fields stack single-column. */
@@ -1919,7 +1912,7 @@ h2 {
 .filter {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--q-space-1);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -1928,7 +1921,7 @@ h2 {
   height: var(--q-control-h-lg);
   /* Material (glass card + chevron) rides .q-select (#2660). */
   padding-block: 0;
-  padding-inline: 12px 32px;
+  padding-inline: var(--q-space-3) var(--q-space-8);
   font: inherit;
   font-size: 14px;
 }
@@ -1937,7 +1930,7 @@ h2 {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  padding: var(--q-space-4);
 }
 
 .empty {
@@ -1950,7 +1943,7 @@ h2 {
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px;
+  gap: var(--q-space-3);
 }
 
 /* --q-bp-narrow / --q-bp-medium: 3-col from 520, 4-col from 700 — the
@@ -1974,7 +1967,7 @@ h2 {
   align-items: stretch;
   gap: 6px;
   min-height: 138px;
-  padding: 10px 8px;
+  padding: 10px var(--q-space-2);
   border-radius: var(--q-radius-base);
   border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
@@ -2053,10 +2046,10 @@ h2 {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 24px 8px;
+  padding: var(--q-space-3) var(--q-space-6) var(--q-space-2);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--q-space-4);
 }
 
 .field,
@@ -2065,14 +2058,14 @@ h2 {
 .form-body label {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 12px;
   font-weight: 600;
 }
 
 .row2 {
   display: flex;
-  gap: 12px;
+  gap: var(--q-space-3);
   align-items: flex-end;
 }
 
@@ -2096,12 +2089,12 @@ h2 {
 
 .field input,
 .form-body label input {
-  height: 36px;
+  height: var(--q-control-h-lg);
   border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
-  padding: 0 12px;
+  padding: 0 var(--q-space-3);
   font: inherit;
   font-weight: 400;
 }
@@ -2109,9 +2102,9 @@ h2 {
 /* Selects take their material from .q-select (#2660); geometry stays. */
 .field select,
 .form-body label select {
-  height: 36px;
+  height: var(--q-control-h-lg);
   padding-block: 0;
-  padding-inline: 12px 32px;
+  padding-inline: var(--q-space-3) var(--q-space-8);
   font: inherit;
   font-weight: 400;
 }
@@ -2138,7 +2131,7 @@ h2 {
 .switch {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 13px;
   font-weight: 400;
   cursor: pointer;
@@ -2162,8 +2155,8 @@ footer {
   flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 24px;
+  gap: var(--q-space-2);
+  padding: 14px var(--q-space-6);
   border-top: 1px solid var(--q-border-hairline);
 }
 

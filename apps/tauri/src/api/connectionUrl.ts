@@ -16,7 +16,7 @@
  * produces a name instead of failing here.
  */
 
-export type ConnectionType =
+type ConnectionType =
   | "postgresql"
   | "mysql"
   | "sqlite"
@@ -46,7 +46,7 @@ export type ParsedConnection = {
   connectionString: string;
 };
 
-export type ParseResult = {
+type ParseResult = {
   row: ParsedConnection | null;
   error: string | null;
 };

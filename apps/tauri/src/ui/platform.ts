@@ -1,10 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { QueryaMotionLevel } from "../motion/types";
 
 export type QueryaPlatform = "macos" | "windows" | "linux" | "unknown";
 
 /** Window chrome control placement by platform convention. */
-export type WindowControlsSide = "left" | "right";
+type WindowControlsSide = "left" | "right";
 
 /** UA fallback only — prefer `resolvePlatform()` / Rust `host_platform`. */
 export function detectPlatformFromUa(): QueryaPlatform {
@@ -18,11 +17,6 @@ export function detectPlatformFromUa(): QueryaPlatform {
     return "linux";
   }
   return "unknown";
-}
-
-/** @deprecated use detectPlatformFromUa or resolvePlatform */
-export function detectPlatform(): QueryaPlatform {
-  return detectPlatformFromUa();
 }
 
 export function platformFromOsString(os: string): QueryaPlatform {
@@ -71,12 +65,4 @@ export async function resolvePlatform(): Promise<QueryaPlatform> {
   } catch {
     return detectPlatformFromUa();
   }
-}
-
-/**
- * Whether heavy glass blur is allowed for the current motion budget.
- * Callers can skip mounting large glass surfaces when false.
- */
-export function glassEffectsAllowed(level: QueryaMotionLevel): boolean {
-  return level === "full";
 }

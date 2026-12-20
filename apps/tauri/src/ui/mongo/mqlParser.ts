@@ -19,7 +19,7 @@
 //!   tagging Int64.
 
 /** `MqlMethod`'s wire form — camelCase like `mql_parser.dart`'s enum. */
-export type MqlMethodName =
+type MqlMethodName =
   | "find"
   | "findOne"
   | "count"

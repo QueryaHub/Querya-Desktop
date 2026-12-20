@@ -892,8 +892,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   /* Flutter connections_panel header: LTRB(20, serversHeaderTop=12, 16, 12). */
-  padding-block: 12px;
-  padding-inline: 20px 16px;
+  padding-block: var(--q-space-3);
+  padding-inline: var(--q-space-5) var(--q-space-4);
 }
 
 /* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85.
@@ -924,7 +924,7 @@ onUnmounted(() => {
 /* Flutter connections_panel.dart:1195 — outer Padding LTRB(16, 0, 16, 10)
  * around the filter container (#2063). */
 .filter-row {
-  padding: 0 16px 10px;
+  padding: 0 var(--q-space-4) 10px;
 }
 
 /* Flutter connections_panel.dart:1196-1210 — height-28 container, padding
@@ -935,8 +935,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 8px;
+  height: var(--q-control-h-sm);
+  padding: 0 var(--q-space-2);
   background: color-mix(in srgb, var(--q-muted) 22%, transparent);
   border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
@@ -1019,7 +1019,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: var(--q-space-3);
 }
 
 /* Flutter _EmptyState (connections_panel_sidebar.dart:38-67) — card with
@@ -1031,8 +1031,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px; /* Flutter Gap(10), connections_panel_sidebar.dart:56. */
-  margin-top: 8px;
-  padding: 14px 12px;
+  margin-top: var(--q-space-2);
+  padding: 14px var(--q-space-3);
   background: color-mix(in srgb, var(--q-muted) 25%, transparent);
   border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-md);
@@ -1066,7 +1066,7 @@ onUnmounted(() => {
  * (connections_panel_sidebar.dart:299-302) (#2063). */
 
 .folder {
-  margin-bottom: 4px;
+  margin-bottom: var(--q-space-1);
 }
 
 /* Flutter _FolderTile row — InkWell borderRadius 6 with content
@@ -1077,7 +1077,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 2px; /* Flutter Gap(2), chevron → folder icon (:324). */
-  padding: 6px 8px;
+  padding: 6px var(--q-space-2);
   border-radius: var(--q-radius-control);
   cursor: pointer;
 }
@@ -1119,7 +1119,7 @@ onUnmounted(() => {
  * fill + 1.5px primary@0.4 border idle, @0.18 fill + solid primary border
  * while the candidate is over it; centered 12px primary label. */
 .drop-out {
-  margin: 8px 12px 0;
+  margin: var(--q-space-2) var(--q-space-3) 0;
   padding: 10px 0;
   border-radius: var(--q-radius-md);
   border: 1.5px solid color-mix(in srgb, var(--q-primary) 40%, transparent);
@@ -1249,7 +1249,7 @@ onUnmounted(() => {
 
 
 .nodes {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
 }
 
 

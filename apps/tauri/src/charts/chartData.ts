@@ -4,7 +4,7 @@ export type QuickChartType = "bar" | "line" | "pie";
 
 export type ChartAggregation = "none" | "sum" | "count" | "avg" | "min" | "max";
 
-export type ChartPoint = {
+type ChartPoint = {
   label: string;
   value: number;
   time?: Date | null;
@@ -15,10 +15,10 @@ export type ChartSeries = {
   droppedRows: number;
 };
 
-export const MAX_LINE_POINTS = 50;
+const MAX_LINE_POINTS = 50;
 export const DEFAULT_TOP_N = 20;
 export const PIE_TOP_N = 8;
-export const OTHER_LABEL = "Other";
+const OTHER_LABEL = "Other";
 export const TOP_N_CHOICES: (number | null)[] = [8, 10, 20, 50, null];
 
 export function parseNumber(raw: string): number | null {
@@ -30,7 +30,7 @@ export function parseNumber(raw: string): number | null {
 }
 
 /** ISO-ish date / timestamp; null when it does not fit. */
-export function parseTime(raw: string): Date | null {
+function parseTime(raw: string): Date | null {
   const s = raw.trim();
   if (s.length < 10) return null;
   if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return null;
@@ -61,7 +61,7 @@ export function numericColumns(
   return result;
 }
 
-export function isTimeColumn(rows: string[][], labelColumn: number): boolean {
+function isTimeColumn(rows: string[][], labelColumn: number): boolean {
   let seen = 0;
   for (const row of rows) {
     if (labelColumn >= row.length) continue;

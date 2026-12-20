@@ -73,12 +73,12 @@ export const HEADER_SLOTS = ["type1", "type2", "type3", "type4", "type5"] as con
 
 export type ErdSlot = (typeof HEADER_SLOTS)[number];
 
-export const NOTE_DEFAULT_WIDTH = 200;
-export const NOTE_DEFAULT_HEIGHT = 110;
+const NOTE_DEFAULT_WIDTH = 200;
+const NOTE_DEFAULT_HEIGHT = 110;
 export const NOTE_MIN_WIDTH = 120;
 export const NOTE_MIN_HEIGHT = 60;
 
-export function isSlot(v: unknown): v is ErdSlot {
+function isSlot(v: unknown): v is ErdSlot {
   return typeof v === "string" && (HEADER_SLOTS as readonly string[]).includes(v);
 }
 
@@ -347,7 +347,7 @@ function viewFromJson(v: unknown): ErdSavedViewDoc | null {
 }
 
 /** Null when `json` is not a layout this version can read. */
-export function layoutFromJsonDoc(json: unknown): ErdSavedLayoutDoc | null {
+function layoutFromJsonDoc(json: unknown): ErdSavedLayoutDoc | null {
   if (typeof json !== "object" || json === null || Array.isArray(json))
     return null;
   const j = json as Record<string, unknown>;
@@ -638,8 +638,8 @@ export function nearestTable(
 
 // ---- Markdown-light note text (erd_note_text.dart parity) ------------------
 
-export type ErdNoteRun = { text: string; bold: boolean };
-export type ErdNoteLine = { runs: ErdNoteRun[]; bullet: boolean };
+type ErdNoteRun = { text: string; bold: boolean };
+type ErdNoteLine = { runs: ErdNoteRun[]; bullet: boolean };
 
 /** `**bold**` and `- ` lists; everything else is plain. An unclosed `**`
  * is kept as typed. */
