@@ -49,8 +49,9 @@ const conn = computed(() => {
 
 /* #2104: the DDL dialog (Flutter sqlite_table_view `_showDdlDialog`
    parity) — the header button fetches the object's CREATE text and opens
-   the viewer. Only the SQL drivers have a DDL source; the demo catalog
-   has none. */
+   the viewer. #2807: extension drivers ride `db.getObjectDDL` — a driver
+   without it answers an Rpc error and the panel surfaces it; the demo
+   catalog has no DDL source. */
 const ddlOpen = ref(false);
 const ddlLoading = ref(false);
 const ddlText = ref<string | null>(null);
@@ -64,7 +65,10 @@ const canShowDdl = computed(() => {
       !c.mock &&
       (c.driver === "sqlite" ||
         c.driver === "postgres" ||
-        c.driver === "mysql"),
+        c.driver === "mysql" ||
+        // `"extensionId" in c` ⇔ the extension variant (#2448) — the
+        // driver's own id names its wire surface, not a DDL dialect.
+        "extensionId" in c),
   );
 });
 

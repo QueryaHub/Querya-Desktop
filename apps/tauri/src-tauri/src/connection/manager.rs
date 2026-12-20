@@ -1044,7 +1044,9 @@ impl ConnectionRegistry {
             }
             // Exhaustiveness floor: Redis/Mongo carry no SQL schema; an
             // extension id resolves through the driver runtime (#2634) and
-            // lands here — the staging grid has no extension lane yet.
+            // lands here. #2807 decided — stays honest: grid_schema feeds
+            // the staging DML generator, and the staging apply/preview
+            // lanes are the built-in dialects only (staging/ipc.rs).
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -1073,7 +1075,8 @@ impl ConnectionRegistry {
 
     /// Table/view DDL text per driver (#2104): sqlite's stored
     /// `sqlite_master.sql`, mysql's `SHOW CREATE`, postgres viewdef /
-    /// assembled CREATE TABLE. Extension drivers have no DDL source yet.
+    /// assembled CREATE TABLE. Extension drivers ride `db.getObjectDDL`
+    /// (#2807).
     pub fn object_ddl(&self, id: &ConnectionId, object_id: &str) -> ConnectionResult<String> {
         let driver = self
             .driver_of(id)
@@ -1088,12 +1091,67 @@ impl ConnectionRegistry {
             DriverKind::Mysql => {
                 self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
             }
+            // #2807: the extension DDL lane — `db.getObjectDDL` over the
+            // wire (the clickhouse driver serves it; RECOMMENDED-method
+            // contract — a driver without it answers an Rpc error).
+            DriverKind::Extension(_) => self.object_ddl_extension(id, &driver, object_id),
             // Floor for the non-SQL drivers: Redis/Mongo have registry
-            // sessions and land here; an extension id resolves through the
-            // driver runtime (#2634) and lands here — no DDL source yet
-            // (the clickhouse wire does carry db.getObjectDDL; follow-up).
+            // sessions and land here.
             other => Err(ConnectionError::UnsupportedDriver { driver: other }),
         }
+    }
+
+    /// #2807: the extension DDL lane — `db.getObjectDDL` on the wire. The
+    /// object id IS the driver's own tree node id (#2396 passes ids
+    /// through), so it rides as `nodeId`; `nodeType` is the id's first
+    /// segment — the driver prefix convention (clickhouse's
+    /// `table.<db>.<table>`), and a DDL-serving driver reads the type
+    /// from the id anyway.
+    fn object_ddl_extension(
+        &self,
+        id: &ConnectionId,
+        driver: &DriverKind,
+        object_id: &str,
+    ) -> ConnectionResult<String> {
+        let Some(runtime) = self.driver_runtime.get().cloned() else {
+            return Err(ConnectionError::NotFound { id: id.clone() });
+        };
+        // The error mapping stays outside the future (the #2706 shape):
+        // the wire error names the serving driver.
+        let error_driver = driver.clone();
+        let connection_id = id.as_str().to_owned();
+        let object_id = object_id.to_owned();
+        let error_object_id = object_id.clone();
+        let value = runtime::block_on_handed_off(async move {
+            let wire = crate::extensions::driver_session::wire_connection_id(&connection_id);
+            let node_type = object_id
+                .split('.')
+                .next()
+                .filter(|segment| !segment.is_empty())
+                .unwrap_or("table");
+            runtime
+                .call(
+                    connection_id.as_str(),
+                    "db.getObjectDDL",
+                    serde_json::json!({
+                        "connectionId": wire,
+                        "nodeId": object_id,
+                        "nodeType": node_type,
+                    }),
+                )
+                .await
+        })
+        .map_err(|message| ConnectionError::driver(error_driver, message))?;
+        value["ddl"]
+            .as_str()
+            .filter(|ddl| !ddl.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                ConnectionError::driver(
+                    driver.clone(),
+                    format!("db.getObjectDDL answered no ddl for {error_object_id:?}"),
+                )
+            })
     }
 
     /// ER diagram catalog (tables + FK edges). Optional neighbourhood around `focus`.
@@ -1169,7 +1227,9 @@ impl ConnectionRegistry {
             }),
             // Exhaustiveness floor: no SQL catalog for Redis/Mongo; an
             // extension id resolves through the driver runtime (#2634) and
-            // lands here — the ERD has no extension lane yet.
+            // lands here. #2807 decided — stays honest: the driver wire
+            // carries no FK surface (the tree is groups and tables only),
+            // so an ERD could only ever be nodes without edges.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }

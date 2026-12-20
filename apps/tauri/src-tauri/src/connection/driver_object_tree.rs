@@ -462,6 +462,45 @@ mod tests {
                 assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
             }
 
+            // #2807: the DDL lane — registry.object_ddl serves
+            // db.getObjectDDL for extension drivers (the #2634 floor →
+            // live). The probe table's node id follows the driver's own
+            // convention (`table.<db>.<table>`).
+            let probe_wire = crate::extensions::driver_session::wire_connection_id(
+                "clickhouse-tree-live",
+            );
+            let probe = |sql: &str| {
+                serde_json::json!({
+                    "connectionId": probe_wire,
+                    "sql": sql,
+                    "limit": 1,
+                })
+            };
+            let create = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("CREATE TABLE IF NOT EXISTS default.querya_ddl_probe (x UInt64) ENGINE = MergeTree ORDER BY x"),
+                )
+                .await;
+            assert!(create.is_ok(), "db.query CREATE TABLE: {create:?}");
+            let reg_for_ddl = Arc::clone(&registry);
+            let cid_for_ddl = cid.clone();
+            let ddl = watchdog("object_ddl", budget, move || {
+                reg_for_ddl.object_ddl(&cid_for_ddl, "table.default.querya_ddl_probe")
+            });
+            assert!(
+                ddl.to_uppercase().contains("CREATE TABLE"),
+                "the driver's DDL text: {ddl}"
+            );
+            let _ = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("DROP TABLE IF EXISTS default.querya_ddl_probe"),
+                )
+                .await;
+
             // #2634 data lane: the registry resolves the driver's kind
             // through the runtime, and execute_query rides db.query —
             // the same QueryEvent stream the built-in streamers emit.
