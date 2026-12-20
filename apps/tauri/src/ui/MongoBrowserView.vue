@@ -452,7 +452,7 @@ async function confirmDelete() {
         />
       </div>
       <template v-else>
-      <header class="toolbar">
+      <header class="toolbar q-glass-bar">
         <h2 data-testid="mongo-selected-coll">
           {{ selectedColl ?? "Select a collection" }}
         </h2>
@@ -709,6 +709,8 @@ async function confirmDelete() {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  /* Glass chrome (#2624): the material rides `.q-glass-bar` — the scoped
+     box keeps only the layout/padding. */
 }
 
 .toolbar h2 {

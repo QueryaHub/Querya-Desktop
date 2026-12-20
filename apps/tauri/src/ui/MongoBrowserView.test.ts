@@ -833,3 +833,11 @@ describe("MongoBrowserView tunnel-death surfacing (#2577)", () => {
     expect(row.sshTunnelId).toBeNull();
   });
 });
+
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("MongoBrowserView glass material (#2624)", () => {
+  it("the collection toolbar rides the glass-bar material", async () => {
+    const wrapper = await mountBrowser();
+    expect(wrapper.get(".toolbar").classes()).toContain("q-glass-bar");
+  });
+});

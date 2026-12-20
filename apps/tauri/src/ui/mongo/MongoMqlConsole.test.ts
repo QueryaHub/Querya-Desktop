@@ -388,3 +388,10 @@ describe("MongoMqlConsole (#2091)", () => {
     );
   });
 });
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("MongoMqlConsole glass material (#2624)", () => {
+  it("the console head rides the glass-bar material", async () => {
+    const wrapper = await mountConsole();
+    expect(wrapper.get(".mql-head").classes()).toContain("q-glass-bar");
+  });
+});

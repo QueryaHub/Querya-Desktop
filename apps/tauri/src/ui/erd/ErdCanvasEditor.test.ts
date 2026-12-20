@@ -441,3 +441,16 @@ describe("the table menu copy (#2573)", () => {
     expect(useShellStatusStore().status.message).toBe("Clipboard unavailable");
   });
 });
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("ErdCanvas glass material (#2624)", () => {
+  it("the toolbar and the search card ride the glass materials", async () => {
+    const wrapper = await canvas();
+    expect(wrapper.get("[data-testid='erd-toolbar']").classes()).toContain(
+      "q-glass-bar",
+    );
+    await wrapper.get("[data-testid='erd-search']").trigger("click");
+    expect(wrapper.get("[data-testid='erd-search-panel']").classes()).toContain(
+      "q-glass-card",
+    );
+  });
+});
