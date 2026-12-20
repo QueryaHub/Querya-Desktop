@@ -40,8 +40,9 @@ vi.mock("../SqlEditor.vue", async () => {
   };
 });
 
-// The node test env has no localStorage — the RedisCliConsole.test.ts
-// precedent supplies an in-memory stub (the history slot rides it).
+// The history slot rides localStorage; jsdom ships one, the
+// RedisCliConsole.test.ts precedent's in-memory stub is belt-and-braces
+// (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,

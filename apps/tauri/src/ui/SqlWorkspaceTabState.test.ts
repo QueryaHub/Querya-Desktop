@@ -61,8 +61,9 @@ vi.mock("../api/connection", async (importOriginal) => {
   };
 });
 
-// The SqlWorkspaceHistory.test.ts precedent: the node test env has no
-// localStorage and no matchMedia/ResizeObserver.
+// The SqlWorkspaceHistory.test.ts precedent: matchMedia ships with jsdom
+// (the guard never fires), the localStorage stub is belt-and-braces and
+// ResizeObserver comes from vitest.setup.ts (#2792).
 const mem = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
