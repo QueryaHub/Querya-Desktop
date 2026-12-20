@@ -605,7 +605,7 @@ impl ConnectionRegistry {
             // the QueryResult mapped onto the same QueryEvent stream the
             // built-in streamers emit.
             DriverKind::Extension(_) => {
-                self.execute_driver_query(id, &driver, sql, limit, emit)
+                self.execute_driver_query(id, &driver, sql, limit, timeout_secs, cancel.as_ref(), emit)
             }
             // Exhaustiveness floor: Redis/Mongo carry no SQL lane.
             DriverKind::Redis | DriverKind::Mongo => {
@@ -619,16 +619,25 @@ impl ConnectionRegistry {
     /// built-in streamers emit (#2043: rows ride as one serialized array,
     /// one batch, offset 0).
     ///
-    /// shortcut: `timeout_secs`, `read_only`, `database` and `cancel` do
-    /// not reach the wire — db.query carries none of them; the driver's
-    /// safe mode and the server's own timeout gate the query. Follow-up:
-    /// `db.cancelQuery` against the cancel flag.
+    /// #2039/#2022 timeout parity: `Some(0)` = "No limit", `None` = the
+    /// global default — the budget is enforced host-side (the wire has no
+    /// timeout knob; the server-side query finishes on its own).
+    /// #2036 cancel parity: the host generates the queryId and a watcher
+    /// thread fires `db.cancelQuery` (KILL QUERY) while the call blocks —
+    /// the killed query answers the driver's error path, which the
+    /// frontend renders as "Cancelled" like pg 57014 / mysql 1317.
+    ///
+    /// shortcut: `read_only` and `database` do not reach the wire — the
+    /// driver's safe mode and the session's own database gate them.
+    #[allow(clippy::too_many_arguments)] // #2634: timeout + cancel joined the db.query plumbing
     fn execute_driver_query(
         &self,
         id: &ConnectionId,
         driver: &DriverKind,
         sql: &str,
         limit: Option<usize>,
+        timeout_secs: Option<u64>,
+        cancel: Option<&Arc<AtomicBool>>,
         mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
     ) -> ConnectionResult<()> {
         let Some(runtime) = self.driver_runtime.get().cloned() else {
@@ -639,23 +648,74 @@ impl ConnectionRegistry {
         let error_driver = driver.clone();
         let connection_id = id.as_str().to_owned();
         let sql = sql.to_owned();
+        let budget = match timeout_secs {
+            Some(0) => None,
+            Some(secs) => Some(std::time::Duration::from_secs(secs)),
+            None => Some(super::query_timeout()),
+        };
+        let wire = crate::extensions::driver_session::wire_connection_id(&connection_id);
+        // The wire validates queryId as [a-zA-Z0-9_.-] — numeric wire id +
+        // nanos keeps it valid and unique per call.
+        let query_id = format!(
+            "querya-{wire}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        // #2036: the watcher polls the UI cancel flag while the call
+        // blocks; `done` stops it once the query answered.
+        let done = Arc::new(AtomicBool::new(false));
+        if let Some(cancel) = cancel {
+            let cancel = Arc::clone(cancel);
+            let runtime = Arc::clone(&runtime);
+            let connection_id = connection_id.clone();
+            let done = Arc::clone(&done);
+            let watch_query_id = query_id.clone();
+            let _ = std::thread::Builder::new()
+                .name("driver-cancel".to_owned())
+                .spawn(move || {
+                    while !cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    if cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        runtime::block_on(async move {
+                            let _ = runtime
+                                .call(
+                                    connection_id.as_str(),
+                                    "db.cancelQuery",
+                                    serde_json::json!({
+                                        "connectionId": wire,
+                                        "queryId": watch_query_id,
+                                    }),
+                                )
+                                .await;
+                        });
+                    }
+                });
+        }
         let result = runtime::block_on_handed_off(async move {
-            runtime
-                .call(
-                    connection_id.as_str(),
-                    "db.query",
-                    serde_json::json!({
-                        "connectionId":
-                            crate::extensions::driver_session::wire_connection_id(
-                                connection_id.as_str(),
-                            ),
-                        "sql": sql,
-                        "limit": limit,
+            let fut = runtime.call(
+                connection_id.as_str(),
+                "db.query",
+                serde_json::json!({
+                    "connectionId": wire,
+                    "sql": sql,
+                    "limit": limit,
+                    "queryId": query_id,
+                }),
+            );
+            match budget {
+                Some(budget) => tokio::time::timeout(budget, fut)
+                    .await
+                    .unwrap_or_else(|_elapsed| {
+                        Err(format!("query timed out after {}s", budget.as_secs()))
                     }),
-                )
-                .await
-        })
-        .map_err(|message| ConnectionError::driver(error_driver, message))?;
+                None => fut.await,
+            }
+        });
+        done.store(true, Ordering::SeqCst);
+        let result = result.map_err(|message| ConnectionError::driver(error_driver, message))?;
         let names: Vec<String> = result["columns"]
             .as_array()
             .map(|columns| {
@@ -683,10 +743,14 @@ impl ConnectionRegistry {
         })?;
         emit(QueryEvent::Done {
             row_count,
+            // The wire flag is authoritative when present; a driver that
+            // omits it with a host limit set still reads as truncated once
+            // the row count reached the cap — the permissive branch
+            // requires an affirmative signal.
             truncated: result
                 .get("isTruncated")
                 .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
+                .unwrap_or_else(|| limit.is_some_and(|l| row_count >= l as u64)),
             affected_rows: None,
             elapsed_ms: result
                 .get("statistics")

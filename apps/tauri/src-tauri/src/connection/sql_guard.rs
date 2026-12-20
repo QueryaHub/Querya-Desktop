@@ -386,17 +386,22 @@ fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<State
             });
         }
         // #2634: the extension SQL lane — parse with the dialect the driver
-        // id names (the same family axis `dialectFamily` computes on the TS
-        // side; an unknown driver takes Generic), so the relaxed gate and
-        // the destructive classification keep working for driver sessions.
-        // The driver's own safe-mode precheck stays the wire gate.
-        DriverKind::Extension(ref id) => match id.as_str() {
-            "clickhouse" => Parser::parse_sql(&ClickHouseDialect {}, sql),
-            "postgres" | "postgresql" => Parser::parse_sql(&PostgreSqlDialect {}, sql),
-            "mysql" | "mariadb" => Parser::parse_sql(&MySqlDialect {}, sql),
-            "sqlite" => Parser::parse_sql(&SQLiteDialect {}, sql),
-            _ => Parser::parse_sql(&GenericDialect {}, sql),
-        },
+        // id names (trim + lowercase: the `dialectFamily` axis's shape), so
+        // the relaxed gate and the destructive classification keep working
+        // for driver sessions. The manifest `family` axis (#2485) is NOT
+        // resolved here — an id differing from its family ("tidb") takes
+        // Generic deliberately; the driver's own safe-mode precheck stays
+        // the wire gate.
+        DriverKind::Extension(ref id) => {
+            let axis = id.trim().to_lowercase();
+            match axis.as_str() {
+                "clickhouse" => Parser::parse_sql(&ClickHouseDialect {}, sql),
+                "postgres" | "postgresql" => Parser::parse_sql(&PostgreSqlDialect {}, sql),
+                "mysql" | "mariadb" => Parser::parse_sql(&MySqlDialect {}, sql),
+                "sqlite" => Parser::parse_sql(&SQLiteDialect {}, sql),
+                _ => Parser::parse_sql(&GenericDialect {}, sql),
+            }
+        }
     };
 
     match primary {
