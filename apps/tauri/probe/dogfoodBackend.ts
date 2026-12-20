@@ -76,6 +76,38 @@ export function createDogfoodBackend(): DogfoodBackend {
     clickhouse: "HTTP request error: error sending request for url",
   };
 
+  /* #2711 F2 probe: `?big=1` — the postgres tree becomes a synthetic
+     200-table schema under ONE schema root. The dogfood DB's pg tree has
+     16 tables; F2's inventory (and the idle sweep's magnitude) assumed
+     ~200. Generated once per page load. */
+  const big =
+    typeof location !== "undefined" && location.search.includes("big=1");
+  if (big) {
+    const pgId = profiles.find((p) => p.driver === "postgres")!.id;
+    const schemaId = `${pgId}:probe-big-schema`;
+    const tables: FixtureNode[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `${schemaId}:t${i}`,
+      name: `big_table_${i}`,
+      kind: "table",
+      schema: "probe_big",
+      database: "querya",
+      parent_id: schemaId,
+      expandable: false,
+    }));
+    trees[pgId] = {
+      roots: [
+        {
+          id: schemaId,
+          name: "probe_big",
+          kind: "schema",
+          parent_id: null,
+          expandable: true,
+        },
+      ],
+      byParent: { [schemaId]: tables },
+    };
+  }
+
   const findProfile = (driver: string) =>
     profiles.find((p) => p.driver === driver) ?? profiles[0]!;
 

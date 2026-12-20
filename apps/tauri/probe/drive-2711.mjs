@@ -3,10 +3,13 @@
 //! src/ui/gridRenderPerf.bench.ts is the scope proxy; this is the frame
 //! clock): a real 5k×20 ResultGrid over the dogfood backend with the filter
 //! ACTIVE — fps/long-tasks per re-render, the cellToText share of one
-//! render via the CDP CPU profiler, and the 50k-row stream replay (256-row
-//! batches, the Rust DEFAULT_BATCH) through the same filter path.
+//! render via the CDP CPU profiler, the 50k-row stream replay (256-row
+//! batches, the Rust DEFAULT_BATCH) through the same filter path, plus the
+//! #2711-wave-B magnitudes: the 100k-row result at maxResultRows (F1) and
+//! the 200-table schema's idle sweep (F2, `?big=1` grafted synthetic tree —
+//! the dogfood DB's pg tree stops at 16 tables).
 //!
-//! Run: `pnpm exec vite --port 8228` + `node probe/drive-2711.mjs [outdir]`
+//! Run: `QUERYA_PROBE=1 pnpm exec vite --port 8228` + `node probe/drive-2711.mjs [outdir]`
 //! → results.json + shots/. Same rig as drive.mjs (#2628): headful Chromium
 //! on the 120 Hz display + CDP.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -141,7 +144,9 @@ async function chart(name, fromIdx, toIdx) {
 /* Boot — the same dogfood state drive.mjs measures.                    */
 /* ------------------------------------------------------------------ */
 
-await page.goto("http://localhost:8228/probe/index.html", {
+// `?big=1` grafts the synthetic 200-table pg tree (phase 4); the grid
+// phases don't touch the tree, so one navigation serves the whole run.
+await page.goto("http://localhost:8228/probe/index.html?big=1", {
   waitUntil: "networkidle",
 });
 await page.waitForFunction(() => window.__probe != null, null, { timeout: 15000 });
@@ -293,6 +298,178 @@ await chart(
   await page.evaluate(() => window.__probe.frameCount()),
 );
 await shot("03-stream-50k-filtered");
+
+/* ------------------------------------------------------------------ */
+/* (3) #2711 F1 — the 100k-row result: the maxResultRows magnitude.   */
+/*     The grid phase above is the synthetic 5k fixture; this is the   */
+/*     cap the inventory called quadratic pre-fix: the full            */
+/*     materialization pays ONCE per snapshot, and each streamed        */
+/*     batch maps only its own tail (the displayCache prefix).         */
+/* ------------------------------------------------------------------ */
+
+const grid100k = await page.evaluate(
+  /* js */ `(() => {
+    const { queryResult, gridFilter } = window.__probe.stores;
+    ${GEN}
+    const N = 100000;
+    const t0 = performance.now();
+    queryResult.setSnapshot({ columns, rows: makeRows(N) });
+    void gridFilter.displayRows; // one FULL materialization (cache miss)
+    const fullMs = performance.now() - t0;
+    // The per-batch tail cost: 40 stream batches (256 rows, the Rust
+    // DEFAULT_BATCH) appended over the snapshot, displayRows read per
+    // batch — the tail-only path's real per-batch magnitude.
+    const BATCHES = 40;
+    let offset = N;
+    const t1 = performance.now();
+    for (let b = 0; b < BATCHES; b++) {
+      queryResult.feedEvent({
+        type: "rows",
+        rows: makeRows(256, offset),
+        offset,
+      });
+      offset += 256;
+      void gridFilter.displayRows;
+    }
+    const perBatchMs = (performance.now() - t1) / BATCHES;
+    return {
+      fullMs: +fullMs.toFixed(2),
+      perBatchMs: +perBatchMs.toFixed(3),
+      rows: offset,
+    };
+  })()`,
+);
+results.push({
+  label: "100k×20 materialization (F1)",
+  fullMs: grid100k.fullMs,
+  perBatchMs: grid100k.perBatchMs,
+  rows: grid100k.rows,
+});
+console.log(
+  `100k×20: full materialization ${grid100k.fullMs} ms · tail-only per 256-row batch ${grid100k.perBatchMs} ms`,
+);
+await sleep(2500); // the worker re-filter + Glide paint land
+await shot("04-grid-100k");
+
+/* The frame clock under the 100k buffer: 120 re-renders (one revision
+   bump per frame, filter active) — the same loop phase (1) ran at 5k. */
+const idx100k = await page.evaluate(() => window.__probe.frameCount());
+await page.evaluate(() => window.__probe.resetLongTasks());
+const beforeK = await metrics();
+const profileK = await cpuProfile(async () => {
+  await page.evaluate(async () => {
+    const { queryResult } = window.__probe.stores;
+    for (let i = 0; i < 120; i++) {
+      queryResult.feedEvent({
+        type: "rows",
+        rows: [],
+        offset: queryResult.rowCount,
+      });
+      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    }
+  });
+});
+const afterK = await metrics();
+const statsK = await page.evaluate(
+  (i) => window.__probe.frameStats(i),
+  idx100k,
+);
+const ltK = await page.evaluate(() => window.__probe.longTaskList());
+const renderRowK = {
+  label: "filter active — 100k×20, 120 re-renders",
+  frames: statsK.frames,
+  fps: +statsK.fps.toFixed(1),
+  p50: +statsK.p50.toFixed(2),
+  p95: +statsK.p95.toFixed(2),
+  max: +statsK.max.toFixed(2),
+  over16: statsK.over16,
+  longTasks: ltK.length,
+  longTaskMs: +ltK.reduce((a, b) => a + b, 0).toFixed(1),
+  cpuMsPerFrame: +(
+    (afterK.taskMs - beforeK.taskMs) /
+    Math.max(1, statsK.frames)
+  ).toFixed(2),
+  heapDeltaMB: +((afterK.heapBytes - beforeK.heapBytes) / 1048576).toFixed(2),
+  profile: profileK,
+};
+results.push(renderRowK);
+console.log(
+  `${renderRowK.label.padEnd(38)} fps=${renderRowK.fps} p50=${renderRowK.p50} p95=${renderRowK.p95} max=${renderRowK.max} >16.6=${renderRowK.over16} longTasks=${renderRowK.longTasks}(${renderRowK.longTaskMs}ms) cpu=${renderRowK.cpuMsPerFrame}ms heap+${renderRowK.heapDeltaMB}MB`,
+);
+await chart(
+  "chart-grid-100k-filter-120-rerenders",
+  idx100k,
+  await page.evaluate(() => window.__probe.frameCount()),
+);
+
+/* ------------------------------------------------------------------ */
+/* (4) #2711 F2 — the 200-table schema: the idle sweep's magnitude.   */
+/*     (?big=1 grafts the synthetic tree.) Pre-fix every sweep step     */
+/*     re-walked the whole tree; post-fix each node collects its own    */
+/*     freshly loaded subtree once (collectRelations) and the consumers  */
+/*     read the index through relRevision — so the sweep's cost is the  */
+/*     wall clock + long tasks below, and one index read is the          */
+/*     consumer-side magnitude.                                          */
+/* ------------------------------------------------------------------ */
+
+await page.evaluate(() => window.__probe.gridUnmount());
+const pgId = await page.evaluate(() => window.__probe.conn0());
+const sweepIdx = await page.evaluate(() => window.__probe.frameCount());
+await page.evaluate(() => window.__probe.resetLongTasks());
+const beforeS = await metrics();
+const tSweep = Date.now();
+await page.evaluate(async (id) => {
+  const { connections, tree, nav } = window.__probe.stores;
+  await connections.select(id);
+  if (!nav.isExpanded(id)) nav.toggleExpanded(id);
+  await tree.ensureLoaded(id);
+}, pgId);
+await page.waitForFunction(
+  (id) => window.__probe.stores.tree.relationsFor(id).length >= 200,
+  pgId,
+  { timeout: 30000 },
+);
+const sweepMs = Date.now() - tSweep;
+await sleep(1500); // the post-sweep consumer paints land in the recorder
+const afterS = await metrics();
+const statsS = await page.evaluate(
+  (i) => window.__probe.frameStats(i),
+  sweepIdx,
+);
+const ltS = await page.evaluate(() => window.__probe.longTaskList());
+const relRead = await page.evaluate((id) => {
+  const t = performance.now();
+  const n = window.__probe.stores.tree.relationsFor(id).length;
+  return { ms: +(performance.now() - t).toFixed(3), n };
+}, pgId);
+const sweepRow = {
+  label: "200-table idle sweep (F2)",
+  sweepMs,
+  frames: statsS.frames,
+  fps: +statsS.fps.toFixed(1),
+  p50: +statsS.p50.toFixed(2),
+  p95: +statsS.p95.toFixed(2),
+  max: +statsS.max.toFixed(2),
+  longTasks: ltS.length,
+  longTaskMs: +ltS.reduce((a, b) => a + b, 0).toFixed(1),
+  cpuMsPerFrame: +(
+    (afterS.taskMs - beforeS.taskMs) /
+    Math.max(1, statsS.frames)
+  ).toFixed(2),
+  heapDeltaMB: +((afterS.heapBytes - beforeS.heapBytes) / 1048576).toFixed(2),
+  relations: relRead.n,
+  relationsReadMs: relRead.ms,
+};
+results.push(sweepRow);
+console.log(
+  `${sweepRow.label.padEnd(38)} sweep=${sweepRow.sweepMs}ms fps=${sweepRow.fps} longTasks=${sweepRow.longTasks}(${sweepRow.longTaskMs}ms) relations=${sweepRow.relations} read=${sweepRow.relationsReadMs}ms heap+${sweepRow.heapDeltaMB}MB`,
+);
+await chart(
+  "chart-200-table-sweep",
+  sweepIdx,
+  await page.evaluate(() => window.__probe.frameCount()),
+);
+await shot("05-big-tree-sweep");
 
 /* ------------------------------------------------------------------ */
 
