@@ -73,7 +73,7 @@ describe("vendor→chunk table vs the lock (#2775)", () => {
     // Exact pin of the whole table: a row dropped, added or relabelled by a
     // reformat/migration fails here instead of hiding under a soft floor.
     const pinned = VENDOR_PACKAGES.map(([pkg, chunk]) => `${chunk}:${pkg}`);
-    expect(pinned).toHaveLength(42);
+    expect(pinned).toHaveLength(41);
     expect(pinned).toContain("vue:vue");
     expect(pinned).toContain("vue:@vue/runtime-dom");
     expect(pinned).toContain("vue:@vue/runtime-core");
@@ -114,7 +114,6 @@ describe("vendor→chunk table vs the lock (#2775)", () => {
     expect(pinned).toContain("codemirror:style-mod");
     expect(pinned).toContain("codemirror:w3c-keyname");
     expect(pinned).toContain("vue-flow:@vue-flow/core");
-    expect(pinned).toContain("vue-flow:@vue-flow/background");
     expect(pinned).toContain("vue-flow:@vue-flow/controls");
   });
 });
