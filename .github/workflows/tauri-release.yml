@@ -249,11 +249,17 @@ jobs:
           set -euo pipefail
           cd src-tauri/target/release/bundle/macos
           arch="$(uname -m)"
+          count=0
           for f in *.app.tar.gz; do
             base="${f%.app.tar.gz}"
             mv "$f" "${base}_${arch}.app.tar.gz"
-            if [[ -f "$f.sig" ]]; then mv "$f.sig" "${base}_${arch}.app.tar.gz.sig"; fi
+            # Fail closed: a missing signature means the signing step broke —
+            # a silent skip would ship an arch-named archive with no updater sig.
+            test -f "$f.sig" || { echo "no $f.sig next to $f — signing broke?" >&2; exit 1; }
+            mv "$f.sig" "${base}_${arch}.app.tar.gz.sig"
+            count=$((count + 1))
           done
+          test "$count" -eq 1 || { echo "expected exactly 1 *.app.tar.gz, got $count" >&2; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

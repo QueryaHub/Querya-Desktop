@@ -73,6 +73,9 @@ fi
 for plat in linux-x86_64 windows-x86_64; do
   grep -q "^${plat}	" "$tmp/picked.tsv" || echo "warn: no signed ${plat} artifact in $ASSETS" >&2
 done
+# A manifest without ANY darwin entry is the silent-regression shape (the arch
+# stamp or the signature went missing) — warn on the platform family, not one arch.
+grep -q '^darwin-' "$tmp/picked.tsv" || echo "warn: no signed darwin artifact in $ASSETS" >&2
 
 entries="$tmp/entries.jsonl"
 : > "$entries"
