@@ -96,7 +96,16 @@ done < "$tmp/picked.tsv"
 mkdir -p "$OUT"
 # version = the release's own semver (tag minus the stream prefix — the pre
 # suffix stays: 0.5.0-beta.4; the updater compares it against the app version).
+# Fail closed on a stale tag: the artifacts were built from the Cargo.toml
+# triplet, so a tag that disagrees would name the manifest after a version
+# that was never built (the re-tag cadence of 0.5.0-3 hit exactly this).
+SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$SCRIPT_ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
 TAG_VERSION="${TAG#querya-tauri-v}"
+[[ "$TAG_VERSION" == "$CARGO_V" ]] || {
+  echo "error: tag version $TAG_VERSION != Cargo.toml version $CARGO_V — re-tag or fix the triplet" >&2
+  exit 1
+}
 jq -s --arg v "$TAG_VERSION" \
   '{version: $v, platforms: (add // {})}' "$entries" > "$OUT/querya-tauri-latest.json"
 cp "$OUT/querya-tauri-latest.json" "$OUT/querya-tauri-latest-dev.json"
