@@ -96,6 +96,9 @@ async function pumpUntil(done: () => boolean, timeoutMs = 5000) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (done()) return;
   }
+  // Name the deadline on red runs instead of letting later assertions
+  // fail against stale DOM (#2826).
+  throw new Error(`pumpUntil timed out after ${timeoutMs}ms`);
 }
 
 async function openSwitcher(initialQuery?: string) {
