@@ -67,6 +67,14 @@ semver = "1"
 # slices the first statement to keep the #2077 tolerance; the ToSql→Assign
 # rewrite is 0.44-only, so connection/id.rs keeps ToSqlOutput until sqlx
 # relaxes.
+# #2823 wave B1 re-verified 2026-12-21: the cap still stands. libsqlite3-sys
+# 0.41.0 and rusqlite 0.44.0 both published 2026-12-10, but sqlx-sqlite 0.9.1
+# (latest release 2026-11-18; sqlx main still caps <0.41.0, no cap-bump PR
+# open upstream) keeps the ranges disjoint — `rusqlite = "0.44"` fails the
+# resolver with the links conflict. 0.43 + libsqlite3-sys 0.40.0 stays; the
+# wave-B1 targets sqlx 0.9.1 / redis 1.8.5 and the pin rows (ipnetwork 0.21,
+# mac_address 1.1, bit-vec 0.8 — sqlx-core 0.9 requires ^0.21.1 / ^1.1.5 /
+# ^0.8) are already met on dev by waves 3/D. Tracker for 0.44: #2607.
 rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 # Wave 3 (#2451): 5 → 7. Only `dirs::data_dir` is used (portable.rs — the
 # profile/config root); the signature and the per-platform semantics are
