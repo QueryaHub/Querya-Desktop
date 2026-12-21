@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -397,15 +398,19 @@ namespace bitsdojo_window {
         {
             auto param = (SWPParam*)(actionData);
             SetWindowPos(window, 0, param->x, param->y, param->cx, param->cy, param->uFlags);
-            HeapFree(GetProcessHeap(), 0, param);
+            // Freed with free(), not HeapFree: the block was allocated by
+            // dart:ffi's calloc on the CRT heap (see window_util.dart).
+            free((void*)param);
             break;
         }
         case BDW_SETWINDOWTEXT:
         {
             auto param = (SWTParam*)(actionData);
             SetWindowText(window, param->text);
-            HeapFree(GetProcessHeap(), 0, (LPVOID)param->text);
-            HeapFree(GetProcessHeap(), 0, param);
+            // text and param both come from the Dart side (toNativeUtf16 /
+            // calloc), i.e. the CRT heap — free() matches that allocator.
+            free((void*)param->text);
+            free((void*)param);
             break;
         }
         case BDW_FORCECHILDREFRESH:

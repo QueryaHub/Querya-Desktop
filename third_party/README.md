@@ -40,3 +40,8 @@ win32 6 compile port (#2821):
 Shortcut: the port is a compile fix, not a re-test of window behaviour on
 Windows; upgrade to a bitsdojo_window release that supports win32 6 when one
 ships and drop this override.
+- the C++ side's `HeapFree(GetProcessHeap(), ...)` for the dart:ffi-allocated
+  action params (`windows/bitsdojo_window.cpp`, `handle_bdw_action`) was
+  switched to `free()` — those blocks come from the CRT heap (`calloc` /
+  `toNativeUtf16`), so `free()` is the matching deallocator (security review
+  of the vendor commit, #2821).
