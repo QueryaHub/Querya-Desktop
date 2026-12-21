@@ -255,7 +255,7 @@ jobs:
             mv "$f" "${base}_${arch}.app.tar.gz"
             # Fail closed: a missing signature means the signing step broke —
             # a silent skip would ship an arch-named archive with no updater sig.
-            test -f "$f.sig" || { echo "no $f.sig next to $f — signing broke?" >&2; exit 1; }
+            test -s "$f.sig" || { echo "no (non-empty) $f.sig next to $f — signing broke?" >&2; exit 1; }
             mv "$f.sig" "${base}_${arch}.app.tar.gz.sig"
             count=$((count + 1))
           done
