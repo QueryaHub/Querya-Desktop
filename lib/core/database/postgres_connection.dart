@@ -12,7 +12,8 @@ import 'package:querya_desktop/core/storage/connection_secrets_store.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 
 // ignore: implementation_imports
-import 'package:postgres/src/connection_string.dart' show parseConnectionString;
+import 'package:postgres/src/connection/connection_string.dart'
+    show parseConnectionString;
 
 import 'postgres_metadata.dart';
 import 'postgres_result_cells.dart';
