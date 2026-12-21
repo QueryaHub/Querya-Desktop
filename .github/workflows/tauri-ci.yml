@@ -2,6 +2,12 @@ name: Tauri CI
 
 # Path-filtered checks for apps/tauri only. Flutter jobs in ci.yml stay untouched
 # and do not run on PRs whose base is epic/tauri-migration.
+# Tag pushes also run the check jobs; the package jobs below gate on the
+# querya-tauri-v* stream (what prepare_tauri.sh tags) — the release tag gets
+# the same bundle proof as epic pushes, without a manual dispatch (the full
+# asset set — .sig + updater manifests + GitHub Release — is tauri-release.yml's
+# job, triggered by the same tag; a Flutter v* tag gets the checks only, no
+# signing secrets and no package proof).
 on:
   pull_request:
     branches: [epic/tauri-migration, dev, main]
@@ -12,6 +18,9 @@ on:
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
+    tags:
+      - 'querya-tauri-v*'
+      - 'v*'
     paths:
       - apps/tauri/**
       - test/fixtures/themes/**
@@ -527,8 +536,8 @@ jobs:
   package-linux:
     name: Linux packages (AppImage + deb)
     # Proves `tauri.linux.conf.json` targets for release (#1906). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -567,6 +576,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build AppImage + deb
+        # createUpdaterArtifacts makes the bundler sign (parity: tauri-release.yml) —
+        # without the key env the build dies on "A public key has been found, but no
+        # private key". The PASSWORD secret does not exist; an empty value is fine —
+        # the key is unencrypted.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifact is provably the one just built (and the one uploaded).
@@ -608,6 +624,9 @@ jobs:
           find src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' \) -print
           test -n "$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' 2>/dev/null)"
           test -n "$(find src-tauri/target/release/bundle/deb -name '*.deb' 2>/dev/null)"
+          # createUpdaterArtifacts signs each bundle (#2682) — the signatures
+          # must exist or the env above silently went away.
+          test -n "$(find src-tauri/target/release/bundle/appimage src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.sig' 2>/dev/null | head -1)"
 
       - name: Assert deb runtime metadata
         run: |
@@ -649,8 +668,8 @@ jobs:
   package-windows:
     name: Windows installers (NSIS + MSI)
     # Proves `tauri.windows.conf.json` targets for release (#1908). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -677,6 +696,9 @@ jobs:
 
       - name: Build NSIS + MSI
         shell: bash
+        env: # parity: package-linux — the bundler signs the updater artifacts
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifacts are provably the ones just built (parity: package-linux).
@@ -689,6 +711,8 @@ jobs:
           find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print
           test -n "$(find src-tauri/target/release/bundle/nsis -name '*-setup.exe' 2>/dev/null)"
           test -n "$(find src-tauri/target/release/bundle/msi -name '*.msi' 2>/dev/null)"
+          # createUpdaterArtifacts signs each bundle (#2682) — see package-linux.
+          test -n "$(find src-tauri/target/release/bundle/nsis src-tauri/target/release/bundle/msi -maxdepth 1 -name '*.sig' 2>/dev/null | head -1)"
 
       - name: Install smoke test (sidecars beside the main binary)
         shell: bash
@@ -786,8 +810,8 @@ jobs:
   package-macos:
     name: macOS bundles (app + dmg)
     # Proves `tauri.macos.conf.json` targets for release (#1907). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -814,6 +838,9 @@ jobs:
 
       - name: Build app + dmg
         shell: bash
+        env: # parity: package-linux — the bundler signs the updater artifacts
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # rust-cache may restore stale bundles; drop them so the asserted
           # artifacts are provably the ones just built (parity: package-linux).
@@ -826,6 +853,8 @@ jobs:
           find src-tauri/target/release/bundle -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.app' \) -print
           test -n "$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | head -1)"
           test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' 2>/dev/null | head -1)"
+          # createUpdaterArtifacts signs the updater archive (#2682) — see package-linux.
+          test -n "$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app.tar.gz.sig' 2>/dev/null | head -1)"
 
       - name: Inspect app bundle (sidecars beside the main binary)
         shell: bash
