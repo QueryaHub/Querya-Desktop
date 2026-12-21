@@ -100,6 +100,14 @@ mkdir -p "$OUT"
 # triplet, so a tag that disagrees would name the manifest after a version
 # that was never built (the re-tag cadence of 0.5.0-3 hit exactly this).
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The whole triplet + the msi wix pin must agree — the manifest is named after
+# them; a disagreement would ship a manifest for a version never built.
+# version-hint only warns; here the check gates (security review: one check
+# enforces the whole triplet, not just Cargo.toml).
+"$SCRIPT_ROOT/scripts/release/prepare_tauri.sh" --check || {
+  echo "error: prepare_tauri.sh --check failed — see the ✗ lines above" >&2
+  exit 1
+}
 CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$SCRIPT_ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
 TAG_VERSION="${TAG#querya-tauri-v}"
 [[ "$TAG_VERSION" == "$CARGO_V" ]] || {
