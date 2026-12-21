@@ -240,9 +240,9 @@ jobs:
           spctl --assess --type execute --verbose=2 "$APP"
 
       # Tauri 2.13.1 names the updater archive Querya.app.tar.gz — no arch — and
-      # gen_tauri_manifest.sh reads darwin-aarch64/darwin-x64 from the name (it
-      # warn-skips otherwise). Stamp the runner arch (arm64/x86_64; the script
-      # reads both) into the archive and its signature before upload.
+      # gen_tauri_manifest.sh reads darwin-aarch64/darwin-x86_64 from the name
+      # (it warn-skips otherwise). Stamp the runner arch (arm64/x86_64; the
+      # script reads both) into the archive and its signature before upload.
       - name: Stamp the target arch into the updater archive
         shell: bash
         run: |
