@@ -122,7 +122,23 @@ Whether you are navigating multi-million row datasets, authoring complex analyti
 ## Installation
 
 ### Linux
-Download the latest `.deb`, `.AppImage`, `.rpm`, or `.flatpak` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases):
+
+**Debian / Ubuntu (APT repository — updates arrive with `sudo apt update && sudo apt upgrade`):**
+
+```bash
+curl -fsSL https://repo.querya.app/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/querya.gpg
+echo "deb [signed-by=/etc/apt/keyrings/querya.gpg] https://repo.querya.app/apt stable main" | sudo tee /etc/apt/sources.list.d/querya.list
+sudo apt update && sudo apt install querya-desktop
+```
+
+**Fedora / RHEL (DNF repository):**
+
+```bash
+sudo curl -fsSL https://repo.querya.app/rpm/querya.repo -o /etc/yum.repos.d/querya.repo
+sudo dnf install querya-desktop
+```
+
+Or download the latest `.deb`, `.AppImage`, `.rpm`, or `.flatpak` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases):
 
 ```bash
 # Debian / Ubuntu (.deb)
@@ -145,7 +161,7 @@ flatpak install --user ./Querya-Desktop-*-linux.flatpak
 
 > **Note:** Linux builds utilize `libsecret-1` for OS-level credential protection. Ensure `libsecret-1-0` is installed on your system.
 
-> **APT/DNF repositories:** A hosted repository (`repo.querya.app`) is planned — see [#1059](https://github.com/QueryaHub/Querya-Desktop/issues/1059). Until then, use the GitHub Release assets above.
+> **APT/DNF repositories:** `repo.querya.app` is served from the `QueryaHub/repo` GitHub Pages site; setup steps and key rotation live in [`docs/packaging.md`](docs/packaging.md).
 
 ### Windows
 Download the Windows installer (`.exe`) or portable archive (`.zip`) from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases). Run the setup to automatically register `.sql` and `.sqlite` file associations.

@@ -142,4 +142,10 @@ One-time setup:
 4. Run a release (or re-run `publish-linux-repo`) and check
    `https://repo.querya.app/gpg.key` and `https://repo.querya.app/apt/dists/stable/InRelease`.
 
+Status (December 2026): the script and job are merged; the `QueryaHub/repo`
+repository, the `repo.querya.app` domain and the two secrets are still pending,
+so `publish-linux-repo` reports "secrets not set; skipping" on every release
+(so far). Until the domain resolves, install from the GitHub Release assets;
+the commands above work as soon as step 1–3 are done.
+
 Rotating the key means re-running the job and asking users to refresh `gpg.key`.
