@@ -44,7 +44,7 @@ jobs:
           # The same checks the bump script runs; here they only warn — the
           # tag is already pushed (parity: release.yml version-hint).
           if ! ./scripts/release/prepare_tauri.sh --check; then
-            echo "::warning::prepare_tauri.sh --check: Cargo.toml / package.json / tauri.conf.json disagree."
+            echo "::warning::prepare_tauri.sh --check: the triplet disagrees (or the msi wix.version pin is stale)."
           fi
 
       - name: Warn when the tag and the Tauri triplet differ
