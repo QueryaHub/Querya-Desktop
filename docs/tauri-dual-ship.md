@@ -10,7 +10,7 @@
 | Код | корень репо (`lib/`) | `apps/tauri/` |
 | Ветки | `dev` → `main` | `epic/tauri-migration` → `dev` после go/no-go SQLite-слайса |
 | Identifier / bundle id | `com.queryahub.querya_desktop` | `com.queryahub.querya-tauri` |
-| Версия | `pubspec.yaml`; автобамп patch/build при merge в `main` (`version-bump.yml`) | `apps/tauri/src-tauri/Cargo.toml` + `apps/tauri/package.json` + `tauri.conf.json`; скрипт `scripts/release/prepare_tauri.sh` (version-bump трогает только pubspec и AUR PKGBUILD) |
+| Версия | `pubspec.yaml`; автобамп patch/build при merge в `main` (`version-bump.yml`) | `apps/tauri/src-tauri/Cargo.toml` + `apps/tauri/package.json` + `tauri.conf.json`; скрипт `scripts/release/prepare_tauri.sh` (+ msi `wix.version` для пре-релизов; version-bump трогает только pubspec и AUR PKGBUILD) |
 | CI | `ci.yml`, `release.yml`, `aur-publish.yml` | `tauri-ci.yml` — path-filtered по `apps/tauri/**`, Flutter-джобы на epic-ветки не запускает |
 
 ## Теги и GitHub Releases
@@ -23,7 +23,7 @@
   if: ${{ !startsWith(github.ref, 'refs/tags/querya-tauri') }}
   ```
 
-- Tauri-релизы создаёт workflow [`tauri-release.yml`](../.github/workflows/tauri-release.yml): pnpm + `tauri build` по платформам, minisign-подпись updater-артефактов (secret `TAURI_SIGNING_PRIVATE_KEY`), GitHub Release + манифесты апдейтера (скрипт [`gen_tauri_manifest.sh`](../scripts/release/gen_tauri_manifest.sh)). Версию поднимает [`prepare_tauri.sh`](../scripts/release/prepare_tauri.sh) (триплет Cargo.toml / package.json / tauri.conf.json + `--check`). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
+- Tauri-релизы создаёт workflow [`tauri-release.yml`](../.github/workflows/tauri-release.yml): pnpm + `tauri build` по платформам, minisign-подпись updater-артефактов (secret `TAURI_SIGNING_PRIVATE_KEY`), GitHub Release + манифесты апдейтера (скрипт [`gen_tauri_manifest.sh`](../scripts/release/gen_tauri_manifest.sh)). Версию поднимает [`prepare_tauri.sh`](../scripts/release/prepare_tauri.sh) (триплет Cargo.toml / package.json / tauri.conf.json + msi `wix.version` + `--check`). AUR / APT / DNF / Flathub для Tauri пока не используются — только AppImage, deb, NSIS и MSI.
 
 ## Манифест апдейтера
 
@@ -65,8 +65,8 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 ## Где брать Tauri-артефакты сегодня
 
 1. **Локально:** `cd apps/tauri && pnpm tauri:build:linux` → `target/release/bundle/{appimage,deb}/`.
-2. **CI:** jobs `package-linux` (AppImage + deb), `package-windows` (NSIS + MSI) и `package-macos` (app + dmg) в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускаются на push в `epic/tauri-migration` и вручную (`workflow_dispatch`); артефакты `querya-tauri-{linux,windows,macos}-packages` (retention 14 дней). Linux-job проверяет control-метаданные deb и делает install smoke test.
-3. **Формальный релиз** — после первого тега `querya-tauri-vX.Y.Z` и `tauri-release.yml`.
+2. **CI:** jobs `package-linux` (AppImage + deb), `package-windows` (NSIS + MSI) и `package-macos` (app + dmg) в [tauri-ci.yml](../.github/workflows/tauri-ci.yml) — запускаются на push в `epic/tauri-migration`, push тегов `querya-tauri-v*` / `v*` (bundle-proof релизного тега) и вручную (`workflow_dispatch`); артефакты `querya-tauri-{linux,windows,macos}-packages` (retention 14 дней). Linux-job проверяет control-метаданные deb и делает install smoke test.
+3. **Формальный релиз** — push тега `querya-tauri-vX.Y.Z` → `tauri-release.yml` (бандлы + minisign + манифесты + GitHub Release; первый тег — `querya-tauri-v0.5.0-3`, 16.12, его набор ассетов и есть целевая форма).
 
 ## Связанное
 
