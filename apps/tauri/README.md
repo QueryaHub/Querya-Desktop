@@ -188,6 +188,62 @@ Config keys `bundle.macOS.signingIdentity` / `providerShortName` stay as
 local overrides; `SKIP_STAPLING=1` skips waiting for the notarization ticket
 (the first notarization can take hours).
 
+### Release secrets readiness (#2829)
+
+The stable-tag path needs nine secrets in Settings → Secrets and variables →
+Actions. Today the repo only carries `TAURI_SIGNING_PRIVATE_KEY`,
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `AUR_SSH_PRIVATE_KEY`, so `build-macos`
+in `release.yml` prints «Skipping macOS signing/notarization» and **ships
+unsigned**; filling these in is the owner action that turns the stable tag
+signed + notarized + published.
+
+| Secret | Used by | Purpose |
+|---|---|---|
+| `MACOS_CERTIFICATE_P12` | `release.yml` build-macos | base64 Developer ID `.p12` (codesign) |
+| `MACOS_CERTIFICATE_PASSWORD` | `release.yml` build-macos | the p12 export password |
+| `MACOS_KEYCHAIN_PASSWORD` | `release.yml` build-macos | password for the temp CI keychain (random is fine) |
+| `MACOS_SIGN_IDENTITY` | `release.yml` build-macos | e.g. `Developer ID Application: Querya (TEAMID)` — its absence gates the signed branch |
+| `MACOS_NOTARY_ISSUER_ID` | `release.yml` build-macos | App Store Connect API issuer (notarytool) |
+| `MACOS_NOTARY_KEY` | `release.yml` build-macos | base64 `.p8` API key |
+| `MACOS_NOTARY_KEY_ID` | `release.yml` build-macos | the `.p8` Key ID |
+| `PACKAGE_REPO_GPG_PRIVATE_KEY` | `release.yml` package-repo | `gpg --armor --export-secret-keys` of the repo signing key |
+| `PACKAGE_REPO_TOKEN` | `release.yml` package-repo | token with write access to `QueryaHub/repo` |
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set MACOS_CERTIFICATE_P12
+gh secret set MACOS_CERTIFICATE_PASSWORD      # p12 export password
+gh secret set MACOS_KEYCHAIN_PASSWORD         # any strong random string
+gh secret set MACOS_SIGN_IDENTITY             # "Developer ID Application: …"
+gh secret set MACOS_NOTARY_ISSUER_ID          # App Store Connect issuer UUID
+base64 -i AuthKey_XXXX.p8 | gh secret set MACOS_NOTARY_KEY
+gh secret set MACOS_NOTARY_KEY_ID             # the .p8 Key ID
+gh secret set PACKAGE_REPO_GPG_PRIVATE_KEY < package-repo-secret.asc
+gh secret set PACKAGE_REPO_TOKEN               # PAT with repo write access
+```
+
+The certificate/notarytool setup steps live in [docs/macos-signing.md](../../docs/macos-signing.md);
+the APT/DNF repository side in [docs/packaging.md](../../docs/packaging.md).
+
+**Unsigned fallback (forks):** when `MACOS_SIGN_IDENTITY` or `MACOS_NOTARY_KEY`
+is empty, the signing/notarization steps exit 0 with a skip message — the
+`.app`/`.dmg` ship ad-hoc signed (Gatekeeper: right-click → Open, or
+`xattr -dr com.apple.quarantine`). Forks need none of the nine secrets.
+
+**Stable-tag verification** (next `querya-tauri-v*` / stable tag, first run
+with the secrets in place): the job's own step already runs
+`codesign --verify --deep --strict` + `xcrun notarytool submit --wait` +
+`xcrun stapler staple`; to re-check the released artifacts locally:
+
+```bash
+codesign --verify --deep --strict --verbose=2 Querya.app
+xcrun notarytool history --key notary.p8 --key-id KEY_ID --issuer ISSUER_ID  # status: accepted
+xcrun stapler validate Querya.app /path/to/Querya_*.dmg
+spctl --assess --type execute --verbose=2 Querya.app
+```
+
+and the package-repo job publishes the APT/DNF repo only when both
+`PACKAGE_REPO_*` secrets are set (skipped with a message otherwise).
+
 ## Windows packages (NSIS / MSI)
 
 On Windows, `tauri.windows.conf.json` narrows bundle targets to **NSIS** and
