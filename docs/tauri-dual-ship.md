@@ -41,8 +41,8 @@ Tauri-updater читает манифест с GitHub Releases: `…/releases/la
 | | Ключ | Где |
 |---|---|---|
 | Flutter macOS | Developer ID + notarize | Apple secrets в `release.yml` |
-| Tauri updater | minisign (Ed25519) | pubkey — `apps/tauri/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`; приватный — secret `TAURI_SIGNING_PRIVATE_KEY` (репо-secret задан), файл `querya-updater.key` gitignored, живёт на dev-машине — **бэкап: скопировать ключ на второй носитель вне dev-машины** (потеря = новые апдейты не подписать; #2627) |
-| Tauri macOS | signing/notarize | `APPLE_CERTIFICATE`(+`_PASSWORD`) и `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` (или API-key flow) — таблица в `apps/tauri/README.md`; wiring — job `package-macos` в `tauri-release.yml` (#2627): пока `APPLE_CERTIFICATE` пуст, бандл unsigned + CI-warning |
+| Tauri updater | minisign (Ed25519) | pubkey — `apps/tauri/src-tauri/tauri.conf.json` → `plugins.updater.pubkey`; приватный — secret `TAURI_SIGNING_PRIVATE_KEY` (репо-secret задан), файл `querya-updater.key` gitignored, живёт на dev-машине — **бэкап: скопировать ключ на второй носитель вне dev-машины** (потеря = новые апдейты не подписать; #2627, tracker #2810) |
+| Tauri macOS | signing/notarize | `APPLE_CERTIFICATE`(+`_PASSWORD`) и `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` (или API-key flow) — таблица в `apps/tauri/README.md`; wiring — job `package-macos` в `tauri-release.yml` (#2627, трейс #2809; остаток — #2810): пока `APPLE_CERTIFICATE` пуст, бандл unsigned + CI-warning |
 
 Потеря приватного ключа = новые апдейты не подписать (старые установленные версии проверяются pubkey, зашитым в них же).
 

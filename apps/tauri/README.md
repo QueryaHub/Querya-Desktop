@@ -161,6 +161,29 @@ supplies:
 | `APPLE_ID` + `APPLE_PASSWORD` + `APPLE_TEAM_ID` | notarization via app-specific password |
 | `APPLE_API_KEY` / `APPLE_API_ISSUER` / `APPLE_API_KEY_PATH` | …or the App Store Connect API-key flow |
 
+Filling the secrets is an owner action (#2810) — from the repo root:
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set APPLE_CERTIFICATE
+gh secret set APPLE_CERTIFICATE_PASSWORD   # p12 password
+gh secret set APPLE_ID                     # Apple ID email
+gh secret set APPLE_PASSWORD                # app-specific password
+gh secret set APPLE_TEAM_ID                 # Developer ID team id
+```
+
+Next-tag verification (#2810): the `package-macos` job runs only on a
+`querya-tauri-v*` tag or `workflow_dispatch`, so the signed path is first
+exercised there — its **Verify codesign + notarization + staple** step checks
+`codesign --verify --deep --strict`, `stapler validate` (.app + .dmg) and
+`spctl --assess`, and the step summary reports *signed + notarized* vs
+*unsigned*. To re-check a released dmg locally (mount, then on the .app):
+
+```bash
+codesign --verify --deep --strict --verbose=2 Querya.app
+xcrun stapler validate Querya.app /path/to/Querya_*.dmg
+spctl --assess --type execute --verbose=2 Querya.app
+```
+
 Config keys `bundle.macOS.signingIdentity` / `providerShortName` stay as
 local overrides; `SKIP_STAPLING=1` skips waiting for the notarization ticket
 (the first notarization can take hours).
@@ -219,7 +242,7 @@ narrowed to `updater:allow-check`; download + install land with the real feed.
   called.
 - Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
   machine; the release workflow feeds it via `TAURI_SIGNING_PRIVATE_KEY`.
-  **Backup it** to a second storage off the dev machine (#2627): losing the
+  **Backup it** to a second storage off the dev machine (#2627; tracker #2810): losing the
   private key means new updates can't be signed.
 
 ## CSS bundle budget (#2631)
