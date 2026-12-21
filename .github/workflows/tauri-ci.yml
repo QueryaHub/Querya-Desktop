@@ -2,6 +2,10 @@ name: Tauri CI
 
 # Path-filtered checks for apps/tauri only. Flutter jobs in ci.yml stay untouched
 # and do not run on PRs whose base is epic/tauri-migration.
+# Tag pushes (querya-tauri-v* / v*) also run the package jobs below — the
+# release tag gets the same bundle proof as epic pushes, without a manual
+# dispatch (the full asset set — .sig + updater manifests + GitHub Release —
+# is tauri-release.yml's job, triggered by the same tag).
 on:
   pull_request:
     branches: [epic/tauri-migration, dev, main]
@@ -12,6 +16,9 @@ on:
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
+    tags:
+      - 'querya-tauri-v*'
+      - 'v*'
     paths:
       - apps/tauri/**
       - test/fixtures/themes/**
@@ -527,8 +534,8 @@ jobs:
   package-linux:
     name: Linux packages (AppImage + deb)
     # Proves `tauri.linux.conf.json` targets for release (#1906). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -659,8 +666,8 @@ jobs:
   package-windows:
     name: Windows installers (NSIS + MSI)
     # Proves `tauri.windows.conf.json` targets for release (#1908). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/')))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -801,8 +808,8 @@ jobs:
   package-macos:
     name: macOS bundles (app + dmg)
     # Proves `tauri.macos.conf.json` targets for release (#1907). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/')))
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
