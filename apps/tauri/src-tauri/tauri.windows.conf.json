@@ -15,8 +15,7 @@
         "startMenuFolder": "Querya"
       },
       "wix": {
-        "upgradeCode": "9330c2c5-32af-5033-a3c7-7c4e5f72002d",
-        "version": "0.5.0.4"
+        "upgradeCode": "9330c2c5-32af-5033-a3c7-7c4e5f72002d"
       }
     }
   }
