@@ -3,7 +3,9 @@
 # (stable) and querya-tauri-latest-dev.json (dev channel — same content until a
 # dev tag stream exists; the updater reads both, see apps/tauri/src-tauri/src/updates.rs).
 #
-# Manifest = one entry per platform: {platform, url, signature}, where url is the
+# Manifest = {version, platforms: {<target>: {url, signature}}} — the shape
+# tauri-plugin-updater parses (RemoteRelease: `version` + a `platforms` map keyed
+# by the updater target string `{os}-{arch}`, e.g. darwin-aarch64). url is the
 # release asset URL of the signed artifact and signature is the .sig file content
 # (minisign, one base64 line). Classification is name-based; querya-tauri-v0.5.0-3
 # confirmed the real Tauri 2.13.1 output against it: the bundler signs the bundles
@@ -36,7 +38,9 @@ BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 collect() {
   local sig asset plat prio
   while IFS= read -r sig; do
-    [[ -s "$sig" ]] || { echo "warn: empty $sig — skipped" >&2; continue; }
+    # Fail closed: an empty .sig means the signing step broke — a partial
+    # manifest would ship silently (the stamp step already fails on a missing one).
+    [[ -s "$sig" ]] || { echo "error: empty $sig — signing broke; refusing a partial manifest" >&2; exit 1; }
     asset="$(basename "$sig")"; asset="${asset%.sig}"
     case "$asset" in
       # Linux: the wrapped updater artifact first, then the plain ones.
@@ -85,12 +89,16 @@ entries="$tmp/entries.jsonl"
 : > "$entries"
 while IFS=$'\t' read -r plat _prio asset sig; do
   signature="$(tr -d '\n\r' < "$sig")"
-  jq -n --arg platform "$plat" --arg url "${BASE_URL}/${asset}" --arg signature "$signature" \
-    '{platform: $platform, url: $url, signature: $signature}' >> "$entries"
+  jq -n --arg plat "$plat" --arg url "${BASE_URL}/${asset}" --arg signature "$signature" \
+    '{($plat): {url: $url, signature: $signature}}' >> "$entries"
 done < "$tmp/picked.tsv"
 
 mkdir -p "$OUT"
-jq -s '.' "$entries" > "$OUT/querya-tauri-latest.json"
+# version = the release's own semver (tag minus the stream prefix — the pre
+# suffix stays: 0.5.0-beta.4; the updater compares it against the app version).
+TAG_VERSION="${TAG#querya-tauri-v}"
+jq -s --arg v "$TAG_VERSION" \
+  '{version: $v, platforms: (add // {})}' "$entries" > "$OUT/querya-tauri-latest.json"
 cp "$OUT/querya-tauri-latest.json" "$OUT/querya-tauri-latest-dev.json"
 echo "wrote $OUT/querya-tauri-latest.json and $OUT/querya-tauri-latest-dev.json:"
-jq -r '.[] | "  \(.platform)  \(.url)"' "$OUT/querya-tauri-latest.json"
+jq -r '.platforms | to_entries[] | "  \(.key)  \(.value.url)"' "$OUT/querya-tauri-latest.json"
