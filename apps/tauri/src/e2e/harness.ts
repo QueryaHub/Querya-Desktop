@@ -25,6 +25,7 @@ import type {
   TableSchema,
 } from "../api/connection";
 import type { QueryEvent } from "../api/query";
+import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "../sdui/sampleHelloPanel";
 import {
   SQLITE_MAIN_SCHEMA_ID,
   sqliteColumnId,
@@ -111,6 +112,68 @@ export const FIXTURE_PROFILE: ConnectionProfile = {
   updated_at: "0",
   read_only: false,
 };
+
+/* #2111 — the redis connections the console and error scenarios mount:
+ * a live host and one whose connect is refused. */
+export const REDIS_PROFILE: ConnectionProfile = {
+  id: "e2e-redis",
+  driver: "redis",
+  name: "cache",
+  host: "localhost",
+  port: 6379,
+  database_name: "0",
+  sort_order: 1,
+  created_at: "0",
+  updated_at: "0",
+  read_only: false,
+};
+
+export const BROKEN_REDIS_PROFILE: ConnectionProfile = {
+  id: "e2e-broken",
+  driver: "redis",
+  name: "cold-cache",
+  host: "bad-host",
+  port: 6379,
+  database_name: "0",
+  sort_order: 2,
+  created_at: "0",
+  updated_at: "0",
+  read_only: false,
+};
+
+/* The keyspace behind redis_scan_page / redis_read_key / redis_exec —
+ * one delimited key exercises the tree's folder shaping. */
+const REDIS_KEYS: readonly { key: string; keyType: string; value: string }[] = [
+  { key: "greeting", keyType: "string", value: "hello from redis" },
+  { key: "cart:1", keyType: "string", value: '{"id":1,"items":2}' },
+];
+
+/** The redis tree (#2624's universal-node contract): db rows at the
+ * root, typed key leaves under a db — the same `db_list_children` the
+ * sqlite branch rides, shaped by the UI from these raw rows. */
+function redisTreeNodes(parentId: string | null): SqlObjectNode[] {
+  if (parentId == null) {
+    return [
+      {
+        id: "redis:db:0",
+        name: "db0",
+        kind: "database",
+        parent_id: null,
+        expandable: true,
+        badge: `${REDIS_KEYS.length} keys`,
+      },
+    ];
+  }
+  return REDIS_KEYS.map((k) => ({
+    id: `redis:db:0:key:${k.key}`,
+    name: k.key,
+    kind: "key" as const,
+    parent_id: parentId,
+    expandable: false,
+    database: "0",
+    badge: k.keyType,
+  }));
+}
 
 /* ------------------------------------------------------------------ */
 /* The fake backend: invoke router + call log over the fixture catalog. */
@@ -313,6 +376,7 @@ export type BackendOverrides = {
 export function createBackend(overrides?: BackendOverrides) {
   const calls: BackendCall[] = [];
   const catalog = fixtureCatalog();
+  const profiles = overrides?.profiles ?? [FIXTURE_PROFILE];
 
   function tableOf(name: string): FixtureTable | undefined {
     // #2704 m7: a qualified "main.customers" (or any schema prefix)
@@ -344,10 +408,33 @@ export function createBackend(overrides?: BackendOverrides) {
 
       /* --- profiles ------------------------------------------------ */
       case "profiles_list":
-        return overrides?.profiles ?? [FIXTURE_PROFILE];
+        return profiles;
       case "profiles_connect_sqlite":
         return FIXTURE_PROFILE;
+      // #2111: the redis connect echoes the profile Rust persists; the
+      // broken fixture's host is refused — the error scenario's trigger.
+      // The wire wraps the fields under `request` (api/redis.ts).
+      case "profiles_connect_redis": {
+        const req = (args.request ?? {}) as Record<string, unknown>;
+        const p = profiles.find((x) => x.id === req.id);
+        if (p?.host === "bad-host") {
+          throw new Error("Connection refused (os error 111)");
+        }
+        return {
+          ...(p ?? REDIS_PROFILE),
+          name: String(req.name ?? p?.name ?? REDIS_PROFILE.name),
+          host: String(req.host ?? p?.host ?? REDIS_PROFILE.host),
+          port: Number(req.port ?? p?.port ?? REDIS_PROFILE.port),
+          database_name: String(req.database ?? p?.database_name ?? "0"),
+        } satisfies ConnectionProfile;
+      }
       case "db_disconnect":
+        return undefined;
+
+      /* --- recency (#2108) ---------------------------------------- */
+      case "recent_connections":
+        return [];
+      case "record_recent_connection":
         return undefined;
 
       /* --- SQL history (#2081) — fire-and-forget record, list reads --- */
@@ -374,8 +461,15 @@ export function createBackend(overrides?: BackendOverrides) {
         return undefined;
 
       /* --- schema / browse ------------------------------------------ */
-      case "db_list_children":
-        return treeNodes(catalog, (args.parentId as string | null) ?? null);
+      case "db_list_children": {
+        const parentId = (args.parentId as string | null) ?? null;
+        // #2111: the redis tree rides the SAME command — the driver
+        // decides the shape (redis_object_tree.rs parity).
+        if (profiles.some((p) => p.id === args.id && p.driver === "redis")) {
+          return redisTreeNodes(parentId);
+        }
+        return treeNodes(catalog, parentId);
+      }
       case "db_list_columns": {
         const t = tableOf(args.table as string);
         if (!t) throw new Error(`e2e backend: no fixture table ${args.table}`);
@@ -493,6 +587,89 @@ export function createBackend(overrides?: BackendOverrides) {
         done(0, write ? 1 : 0);
         return undefined;
       }
+
+      /* --- redis (#2111) — the console's keyspace -------------------- */
+      case "redis_scan_page":
+        return {
+          nextCursor: 0,
+          keys: REDIS_KEYS.map((k) => k.key),
+          metas: REDIS_KEYS.map((k) => ({
+            key: k.key,
+            keyType: k.keyType,
+            ttl: { kind: "noExpiry" } as const,
+          })),
+        };
+      case "redis_read_key": {
+        const hit = REDIS_KEYS.find((k) => k.key === args.key);
+        if (!hit) {
+          return {
+            keyType: "none",
+            key: String(args.key ?? ""),
+            ttl: { kind: "absent" } as const,
+          };
+        }
+        return {
+          keyType: "string",
+          key: hit.key,
+          ttl: { kind: "noExpiry" } as const,
+          value: hit.value,
+        };
+      }
+      case "redis_exec": {
+        const argv = (args.args as string[] | undefined) ?? [];
+        const cmd = argv[0]?.toUpperCase();
+        if (cmd === "GET") {
+          const hit = REDIS_KEYS.find((k) => k.key === argv[1]);
+          return {
+            output: hit?.value ?? "(nil)",
+            isError: false,
+            latencyMs: 1,
+          };
+        }
+        return {
+          output: `(error) ERR unknown command '${cmd ?? ""}'`,
+          isError: true,
+          latencyMs: 1,
+        };
+      }
+
+      /* --- extensions host — the hello panel (#1905/#2374) ---------- */
+      case "ext_extension_executable":
+        return "/e2e/querya-ext-hello-panel";
+      case "ext_host_request_consent":
+        // The sandbox is enforced on the e2e path — no consent dialog.
+        return false;
+      case "ext_host_consent_pending":
+        return false;
+      case "ext_host_consent_settle":
+        return undefined;
+      case "ext_host_start":
+        return {
+          sessionId: args.sessionId,
+          extensionId:
+            (args.handshakeParams as { pluginId?: string } | undefined)
+              ?.pluginId ?? "querya.hello-panel",
+          protocolVersion: 1,
+          executable: "/e2e/querya-ext-hello-panel",
+        };
+      case "ext_host_call": {
+        const method = String(args.method);
+        if (method === "panel.get") {
+          // The wire delivers the descriptor as JSON — the round-trip
+          // mirrors the NDJSON result Rust's host parses (#2310 U12:
+          // the sample descriptor IS the binary's panel.get payload).
+          return JSON.parse(JSON.stringify(SAMPLE_HELLO_PANEL_DESCRIPTOR));
+        }
+        if (method === "system.ping") return "pong";
+        if (method === "system.shutdown") return { ok: true };
+        throw new Error(
+          `e2e backend: unhandled extension method "${method}"`,
+        );
+      }
+      case "ext_host_stderr_tail":
+        return [];
+      case "ext_host_stop":
+        return { kind: "exited", code: 0 };
 
       /* --- staging -------------------------------------------------- */
       // #2087: the preview plan — statements in dml.rs's SQLite format,

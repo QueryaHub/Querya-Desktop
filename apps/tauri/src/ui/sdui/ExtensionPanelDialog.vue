@@ -154,6 +154,11 @@ async function boot() {
   }
 }
 
+// `immediate`: the App-mounted instance starts closed (the teardown
+// branch is a no-op then); a mount with open=true — the async chunk
+// resolving after the shell already flipped `open` — must boot without a
+// toggle (the ThemeStudioDialog pattern; the #2111 e2e hit it on a cold
+// module registry).
 watch(
   () => props.open,
   async (open) => {
@@ -165,6 +170,7 @@ watch(
       await teardown();
     }
   },
+  { immediate: true },
 );
 
 onUnmounted(() => {
