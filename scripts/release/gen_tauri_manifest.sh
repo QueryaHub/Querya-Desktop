@@ -36,23 +36,27 @@ BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 collect() {
   local sig asset plat prio
   while IFS= read -r sig; do
+    [[ -s "$sig" ]] || { echo "warn: empty $sig — skipped" >&2; continue; }
     asset="$(basename "$sig")"; asset="${asset%.sig}"
     case "$asset" in
       # Linux: the wrapped updater artifact first, then the plain ones.
       *.AppImage.tar.gz) plat=linux-x86_64; prio=0 ;;
       *.AppImage)        plat=linux-x86_64; prio=1 ;;
       *.deb)             plat=linux-x86_64; prio=2 ;;
-      # Windows: the NSIS updater artifact first, MSI as fallback. 2.13.1 signs
-      # the installer directly (*-setup.exe); the zip patterns stay for wrapped ones.
+      # Windows: total order, no silent prio tie — the wrapped artifact (the
+      # updater's designed form) first, the directly-signed installer second
+      # (2.13.1 signs the bundles directly — today's reality), MSI last.
       *nsis.zip|*-setup.nsis.zip) plat=windows-x86_64; prio=0 ;;
-      *-setup.exe)       plat=windows-x86_64; prio=0 ;;
-      *.msi)             plat=windows-x86_64; prio=1 ;;
+      *-setup.exe)       plat=windows-x86_64; prio=1 ;;
+      *.msi)             plat=windows-x86_64; prio=2 ;;
       # macOS: .app.tar.gz is the updater artifact; the arch is in its name
       # (the macOS job stamps `uname -m` — 2.13.1 names it Querya.app.tar.gz).
+      # The platform key must spell the arch the way the updater looks it up:
+      # `{os}-{arch}` with std::env::consts::ARCH — "x86_64", not "x64".
       *.app.tar.gz)
         case "$asset" in
           *aarch64*|*arm64*) plat=darwin-aarch64 ;;
-          *x64*|*x86_64*)     plat=darwin-x64 ;;
+          *x64*|*x86_64*)     plat=darwin-x86_64 ;;
           *) echo "warn: cannot read the arch from $asset — skipped" >&2; continue ;;
         esac
         prio=0 ;;
