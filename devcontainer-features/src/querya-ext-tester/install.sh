@@ -41,22 +41,39 @@ if [ "$REQUESTED" = "latest" ]; then
 else
   TAG="${REQUESTED#v}"
 fi
-# The tester asset's version comes from pubspec.yaml (release.yml builds it
-# from the pubspec version, not from the tag), and the Tauri release pipeline
-# does not attach the tester at all — so resolve BOTH the release and the
-# version from the asset the release actually publishes.
+# The tester asset's version comes from the release pipeline's version file
+# (pubspec.yaml / Cargo.toml), not from the tag, and the two tag families
+# (bare 0.4.x, querya-tauri-vX.Y.Z) attach testers differently — so resolve
+# BOTH the release and the version from the asset the release actually
+# publishes.
 # Prints the version; rc: 0 found, 1 no tester for TARGET, 2 list unreadable.
 find_tester_version() {
   local tag="$1" page
   page="$(curl -fsSL "https://github.com/${REPO}/releases/expanded_assets/${tag}" 2>/dev/null)" || return 2
   # Bash regex, not `curl | grep -q`: grep -q exits on the first match and
-  # SIGPIPEs curl, which pipefail then reads as a failure.
-  [[ "$page" =~ querya-ext-tester-v([0-9][0-9.]*)-${TARGET}\.tar\.gz ]] || return 1
+  # SIGPIPEs curl, which pipefail then reads as a failure. The optional
+  # pre-release group keeps suffixed testers resolvable (0.5.0-beta.2,
+  # 0.5.0-3); it cannot swallow "-linux" because the literal tail after the
+  # group pins the split — only one assignment satisfies the pattern.
+  [[ "$page" =~ querya-ext-tester-v([0-9][0-9.]*(-[0-9A-Za-z.]+)?)\-${TARGET}\.tar\.gz ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 rc=0
 VERSION_NUMBER="$(find_tester_version "$TAG")" || rc=$?
+if [ "$rc" -eq 2 ] && [ "$REQUESTED" != "latest" ]; then
+  # A pinned bare version may name the family whose tag carries the prefix
+  # (0.5.0 exists as querya-tauri-v0.5.0, never as a bare 0.5.0 tag) —
+  # retry the Tauri-prefixed variant before giving up. The legacy tags
+  # resolve directly and never reach this probe.
+  ALT_TAG="querya-tauri-v${TAG}"
+  ALT_VERSION="$(find_tester_version "$ALT_TAG")" || ALT_VERSION=""
+  if [ -n "$ALT_VERSION" ]; then
+    rc=0
+    VERSION_NUMBER="$ALT_VERSION"
+    TAG="$ALT_TAG"
+  fi
+fi
 if [ "$rc" -eq 2 ]; then
   fail "cannot read the asset list of release '${TAG}'"
 elif [ "$rc" -eq 1 ]; then
