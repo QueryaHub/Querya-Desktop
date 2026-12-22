@@ -68,10 +68,18 @@ query-filters:
   - exclude:
       id: rust/unsafe-deserialization
       path: apps/tauri/src-tauri/src/mcp/server.rs
-  # Blind spot, accepted 2026-12-22: untrusted-input deserialization landing
-  # in the OTHER mcp modules (endpoint.rs, headless.rs, paths.rs, mod.rs) will
-  # NOT alert — the harness taint source lives in host.rs/server.rs. Re-audit
-  # when a production sink is added there.
+  # Blind spot, accepted 2026-12-22: the harness taint source lives in
+  # host.rs/server.rs, so untrusted-input deserialization landing in the OTHER
+  # mcp modules will NOT alert there. Actual module set (security review
+  # 2026-12-22): endpoint.rs, headless.rs, shim.rs — paths.rs and mod.rs carry
+  # no deserialization sites and are not blind spots. Alerts are attributed to
+  # the file holding the deserialization call, so a new untrusted-input flow
+  # reaching from_str in a non-excluded mcp module WILL alert there and needs
+  # triage; shim.rs:183 (stdin source) is the most likely next hit.
+  # Canary (no local codeql CLI): on the next change to mcp/{host,server}.rs,
+  # drop that entry in the same PR and watch whether its family alerts
+  # resurface for the edited file — that is the empirical proof the path key
+  # is live rather than inert.
   # Re-audit pins (security review 2026-12-22): the path-scoped families stay
   # pinned to #2840 (the 36-alert triage) and #2021 (logging sink for the
   # cleartext-logging commands.rs exclusion); re-run those analyses on any
