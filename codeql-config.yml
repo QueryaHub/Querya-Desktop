@@ -47,11 +47,33 @@
 # class) for cleartext-logging, and any credential that stops being a test
 # fixture for hard-coded-cryptographic-value.
 query-filters:
+  # Path-scoped per the 2026-12-22 security review: each family stays excluded
+  # ONLY on the paths that justified it, so a genuine production hit in an
+  # excluded family alerts again instead of being invisible (fail-open drift).
   - exclude:
       id: rust/hard-coded-cryptographic-value
+      path: apps/tauri/src-tauri/src/commands.rs
+  - exclude:
+      id: rust/hard-coded-cryptographic-value
+      path: apps/tauri/src-tauri/src/connection/url_sanitize.rs
+  - exclude:
+      id: rust/hard-coded-cryptographic-value
+      path: apps/tauri/src-tauri/src/secrets/store.rs
+  - exclude:
+      id: rust/hard-coded-cryptographic-value
+      path: apps/tauri/src-tauri/src/lib.rs
   - exclude:
       id: rust/unsafe-deserialization
+      path: apps/tauri/src-tauri/src/mcp/**
   - exclude:
       id: rust/non-https-url
+      path: apps/tauri/src-tauri/src/extensions/marketplace.rs
+  - exclude:
+      id: rust/non-https-url
+      path: apps/tauri/src-tauri/src/themes/remote.rs
   - exclude:
       id: rust/cleartext-logging
+      path: apps/tauri/src-tauri/examples/keyring_probe.rs
+  - exclude:
+      id: rust/cleartext-logging
+      path: apps/tauri/src-tauri/src/commands.rs
