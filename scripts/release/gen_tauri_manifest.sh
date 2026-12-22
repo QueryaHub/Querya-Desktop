@@ -94,12 +94,20 @@ while IFS=$'\t' read -r plat _prio asset sig; do
 done < "$tmp/picked.tsv"
 
 mkdir -p "$OUT"
-# version = the release's own semver (tag minus the stream prefix — the pre
-# suffix stays: 0.5.0-beta.4; the updater compares it against the app version).
-# Fail closed on a stale tag: the artifacts were built from the Cargo.toml
-# triplet, so a tag that disagrees would name the manifest after a version
-# that was never built (the re-tag cadence of 0.5.0-3 hit exactly this).
+# version = the BUILT semver: the Cargo.toml triplet the bundles were made
+# from. For a normally-cut release it equals the tag's own version (the pre
+# suffix stays: 0.5.0-beta.4 for a 0.5.0-beta.4 triplet — the updater compares
+# it against the app version). A re-pointed pre-release tag (#2838: the
+# 0.5.0-beta.4 tag force-moved onto the 0.5.0 commit) names a version OLDER
+# than what the tree builds — the manifest must name the version this
+# release's bundles actually carry, not the tag's stale suffix.
+# Fail closed on a stale tag: a tag that disagrees on the BASE version (the
+# re-tag cadence of 0.5.0-3 hit exactly this) would name the manifest after a
+# version that was never built.
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# QUERYA_RELEASE_ROOT points at another checkout (tests) — the same root
+# prepare_tauri.sh checks below, so the triplet read and the check agree.
+ROOT="${QUERYA_RELEASE_ROOT:-$SCRIPT_ROOT}"
 # The whole triplet + the msi wix pin must agree — the manifest is named after
 # them; a disagreement would ship a manifest for a version never built.
 # version-hint only warns; here the check gates (security review: one check
@@ -108,13 +116,14 @@ SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   echo "error: prepare_tauri.sh --check failed — see the ✗ lines above" >&2
   exit 1
 }
-CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$SCRIPT_ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
+CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
 TAG_VERSION="${TAG#querya-tauri-v}"
-[[ "$TAG_VERSION" == "$CARGO_V" ]] || {
+TAG_BASE="${TAG_VERSION%%-*}"
+if [[ "$TAG_VERSION" != "$CARGO_V" && "$TAG_BASE" != "$CARGO_V" ]]; then
   echo "error: tag version $TAG_VERSION != Cargo.toml version $CARGO_V — re-tag or fix the triplet" >&2
   exit 1
-}
-jq -s --arg v "$TAG_VERSION" \
+fi
+jq -s --arg v "$CARGO_V" \
   '{version: $v, platforms: (add // {})}' "$entries" > "$OUT/querya-tauri-latest.json"
 cp "$OUT/querya-tauri-latest.json" "$OUT/querya-tauri-latest-dev.json"
 echo "wrote $OUT/querya-tauri-latest.json and $OUT/querya-tauri-latest-dev.json:"
