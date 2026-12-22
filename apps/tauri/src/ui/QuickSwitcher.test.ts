@@ -127,7 +127,7 @@ async function openSwitcher(initialQuery?: string) {
   // slow step behind the rows), not a fixed flush count — a pre-filled
   // query filters the DOM, so the store state is the honest signal.
   await pumpUntil(() => {
-    const st = useObjectTreeStore().byConnection[LIVE.id];
+    const st = useObjectTreeStore().byConnection.get(LIVE.id);
     return st?.roots.some((n) => n.children.s === "loaded") ?? false;
   });
   await flushPromises();
