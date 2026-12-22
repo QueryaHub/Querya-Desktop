@@ -185,7 +185,9 @@ void main() {
     test(
       'a normally-cut release names the manifest after the built triplet',
       () {
-        writeTriplet('0.5.0-beta.4', wixPin: '0.5.4');
+        // The wix pin is the numeric <base>.<build> form prepare_tauri.sh
+        // expects for a pre-release triplet (0.5.0-beta.4 → 0.5.0.4).
+        writeTriplet('0.5.0-beta.4', wixPin: '0.5.0.4');
         final assets = writeSignedAssets('Querya_0.5.0-beta.4_amd64.AppImage');
         final manifest = readManifest(
           runManifest('querya-tauri-v0.5.0-beta.4', assets),
