@@ -41,8 +41,50 @@ if [ "$REQUESTED" = "latest" ]; then
 else
   TAG="${REQUESTED#v}"
 fi
-VERSION_NUMBER="${TAG#v}"
-[[ "$VERSION_NUMBER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "cannot read a version from '${TAG}'"
+# The tester asset's version comes from pubspec.yaml (release.yml builds it
+# from the pubspec version, not from the tag), and the Tauri release pipeline
+# does not attach the tester at all — so resolve BOTH the release and the
+# version from the asset the release actually publishes.
+# Prints the version; rc: 0 found, 1 no tester for TARGET, 2 list unreadable.
+find_tester_version() {
+  local tag="$1" page ver
+  page="$(curl -fsSL "https://github.com/${REPO}/releases/expanded_assets/${tag}" 2>/dev/null)" || return 2
+  # Bash regex, not `curl | grep -q`: grep -q exits on the first match and
+  # SIGPIPEs curl, which pipefail then reads as a failure. The capture accepts
+  # pre-release versions (0.5.0-beta.2 assets exist) and re-validates them.
+  [[ "$page" =~ querya-ext-tester-v([0-9][0-9A-Za-z.+-]*)-${TARGET}\.tar\.gz ]] || return 1
+  ver="${BASH_REMATCH[1]}"
+  [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || return 1
+  printf '%s\n' "$ver"
+}
+
+rc=0
+VERSION_NUMBER="$(find_tester_version "$TAG")" || rc=$?
+if [ "$rc" -eq 2 ]; then
+  fail "cannot read the asset list of release '${TAG}'"
+elif [ "$rc" -eq 1 ]; then
+  if [ "$REQUESTED" != "latest" ]; then
+    fail "release '${TAG}' has no tester asset for ${TARGET}"
+  fi
+  # "latest" points at a release without a tester: walk the release list back
+  # to the newest release that carries one. Unreadable entries are skipped —
+  # with a warning, so a silent downgrade past a fetch error stays observable.
+  found=""
+  while read -r tag; do
+    rc2=0
+    v="$(find_tester_version "$tag")" || rc2=$?
+    if [ "$rc2" -eq 2 ]; then
+      echo "warn: cannot read the asset list of '${tag}' — skipping" >&2
+    fi
+    [ "$rc2" -eq 0 ] || continue
+    TAG="$tag"
+    VERSION_NUMBER="$v"
+    found=1
+    break
+  done < <(curl -fsSL "https://github.com/${REPO}/releases.atom" |
+    grep -oE 'releases/tag/[^"<]*' | sed 's|releases/tag/||')
+  [ -n "$found" ] || fail "no release carries a tester for ${TARGET}"
+fi
 
 if [ "$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION_NUMBER" | sort -V | head -n1)" != "$MIN_VERSION" ]; then
   fail "querya-ext-tester ${VERSION_NUMBER} is older than ${MIN_VERSION}; its exit codes are not reliable"
