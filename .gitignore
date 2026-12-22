@@ -56,3 +56,6 @@ Querya-Desktop-*.zip
 /audit-*.png
 /parity-*.png
 apps/tauri/extensions/hello-panel/querya-ext-hello-panel
+
+# Cargo build output of the hello-panel sidecar crate (apps/tauri/src-tauri)
+apps/tauri/src-tauri/target/
