@@ -11,6 +11,8 @@ import {
   type PostgresObjectDetail,
 } from "../api/connection";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
+import { formatBytes } from "../lib/format";
 
 const nav = useShellNavStore();
 const connections = useConnectionsStore();
@@ -122,11 +124,6 @@ watch(
   { immediate: true },
 );
 
-function formatBytes(b: number): string {
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
-}
 </script>
 
 <template>
@@ -136,9 +133,9 @@ function formatBytes(b: number): string {
         <h2>{{ title }}</h2>
         <p class="sub">{{ selectedObject?.kind }}</p>
       </div>
-      <button type="button" class="ghost" @click="nav.clearObject()">
+      <QueryaButton size="sm" @click="nav.clearObject()">
         Back
-      </button>
+      </QueryaButton>
     </header>
 
     <div v-if="loading" class="state muted">Loading…</div>
@@ -264,15 +261,15 @@ function formatBytes(b: number): string {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 16px 20px 24px;
-  gap: 12px;
+  padding: var(--q-space-4) var(--q-space-5) var(--q-space-6);
+  gap: var(--q-space-3);
 }
 
 .head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--q-space-3);
 }
 
 .titles h2 {
@@ -288,27 +285,11 @@ function formatBytes(b: number): string {
   color: var(--q-muted-foreground);
 }
 
-.ghost {
-  appearance: none;
-  border: 1px solid var(--q-border);
-  background: transparent;
-  color: var(--q-foreground);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.ghost:hover {
-  background: var(--q-accent);
-}
-
 .stack,
 .list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--q-space-3);
   overflow: auto;
   min-height: 0;
 }
@@ -325,11 +306,11 @@ function formatBytes(b: number): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .card h3 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--q-space-2);
   font-size: 13px;
   font-weight: var(--q-weight-semibold);
 }
@@ -340,8 +321,8 @@ function formatBytes(b: number): string {
 
 .ddl {
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: 10px var(--q-space-3);
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 35%, transparent);
   font-family: var(--q-font-mono);
   font-size: 12px;
@@ -353,7 +334,7 @@ function formatBytes(b: number): string {
 .meta {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px 16px;
+  gap: var(--q-space-2) var(--q-space-4);
   margin: 0;
 }
 
@@ -370,7 +351,7 @@ function formatBytes(b: number): string {
 }
 
 .meta-line {
-  margin: 0 0 8px;
+  margin: 0 0 var(--q-space-2);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -387,7 +368,7 @@ function formatBytes(b: number): string {
 .ext-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   padding: 6px 0;
 }
 
@@ -422,13 +403,13 @@ function formatBytes(b: number): string {
 
 /* #2109 — FDW section headers: small + semiBold (querya_text small). */
 .section-title {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   font-size: 12px;
   font-weight: var(--q-weight-semibold);
 }
 
 .state {
-  padding: 24px 0;
+  padding: var(--q-space-6) 0;
   font-size: 13px;
 }
 

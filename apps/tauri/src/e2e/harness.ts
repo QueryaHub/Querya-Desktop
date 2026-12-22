@@ -25,6 +25,12 @@ import type {
   TableSchema,
 } from "../api/connection";
 import type { QueryEvent } from "../api/query";
+import { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "../sdui/sampleHelloPanel";
+import {
+  SQLITE_MAIN_SCHEMA_ID,
+  sqliteColumnId,
+  sqliteRelationId,
+} from "../mock/demoCatalog";
 
 /* ------------------------------------------------------------------ */
 /* Fixture catalog — the isolated "database" behind the fake backend.  */
@@ -107,13 +113,77 @@ export const FIXTURE_PROFILE: ConnectionProfile = {
   read_only: false,
 };
 
+/* #2111 — the redis connections the console and error scenarios mount:
+ * a live host and one whose connect is refused. */
+export const REDIS_PROFILE: ConnectionProfile = {
+  id: "e2e-redis",
+  driver: "redis",
+  name: "cache",
+  host: "localhost",
+  port: 6379,
+  database_name: "0",
+  sort_order: 1,
+  created_at: "0",
+  updated_at: "0",
+  read_only: false,
+};
+
+export const BROKEN_REDIS_PROFILE: ConnectionProfile = {
+  id: "e2e-broken",
+  driver: "redis",
+  name: "cold-cache",
+  host: "bad-host",
+  port: 6379,
+  database_name: "0",
+  sort_order: 2,
+  created_at: "0",
+  updated_at: "0",
+  read_only: false,
+};
+
+/* The keyspace behind redis_scan_page / redis_read_key / redis_exec —
+ * one delimited key exercises the tree's folder shaping. */
+const REDIS_KEYS: readonly { key: string; keyType: string; value: string }[] = [
+  { key: "greeting", keyType: "string", value: "hello from redis" },
+  { key: "cart:1", keyType: "string", value: '{"id":1,"items":2}' },
+];
+
+/** The redis tree (#2624's universal-node contract): db rows at the
+ * root, typed key leaves under a db — the same `db_list_children` the
+ * sqlite branch rides, shaped by the UI from these raw rows. */
+function redisTreeNodes(parentId: string | null): SqlObjectNode[] {
+  if (parentId == null) {
+    return [
+      {
+        id: "redis:db:0",
+        name: "db0",
+        kind: "database",
+        parent_id: null,
+        expandable: true,
+        badge: `${REDIS_KEYS.length} keys`,
+      },
+    ];
+  }
+  return REDIS_KEYS.map((k) => ({
+    id: `redis:db:0:key:${k.key}`,
+    name: k.key,
+    kind: "key" as const,
+    parent_id: parentId,
+    expandable: false,
+    database: "0",
+    badge: k.keyType,
+  }));
+}
+
 /* ------------------------------------------------------------------ */
 /* The fake backend: invoke router + call log over the fixture catalog. */
 /* ------------------------------------------------------------------ */
 
 export type BackendCall = { cmd: string; args: Record<string, unknown> };
 
-const SCHEMA_ID = "sqlite:schema:main";
+/* #2709 — the id scheme comes from demoCatalog (one definition; the
+ * harness mirrors live IPC, which Rust emits). */
+const SCHEMA_ID = SQLITE_MAIN_SCHEMA_ID;
 
 function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectNode[] {
   if (parentId == null) {
@@ -130,7 +200,7 @@ function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectN
   }
   if (parentId === SCHEMA_ID) {
     return catalog.map((t) => ({
-      id: `sqlite:${t.kind}:main:${t.name}`,
+      id: sqliteRelationId(t.kind, t.name),
       name: t.name,
       kind: t.kind,
       schema: "main",
@@ -138,10 +208,10 @@ function treeNodes(catalog: FixtureTable[], parentId: string | null): SqlObjectN
       expandable: true,
     }));
   }
-  const table = catalog.find((t) => parentId === `sqlite:${t.kind}:main:${t.name}`);
+  const table = catalog.find((t) => parentId === sqliteRelationId(t.kind, t.name));
   if (!table) return [];
   return table.columns.map((c) => ({
-    id: `sqlite:column:main:${table.name}:${c.name}`,
+    id: sqliteColumnId(table.name, c.name),
     name: c.name,
     kind: "column" as const,
     schema: "main",
@@ -160,13 +230,18 @@ const STREAM_BATCH = 2;
 /* ------------------------------------------------------------------ */
 
 function lit(v: string): string {
-  if (v === "NULL") return "NULL";
+  // #2704 m10: the bare words NULL / true / false are SQLite literals —
+  // without the branch the string "NULL" round-tripped as the bare
+  // literal NULL and came back null.
+  if (v === "NULL" || v === "true" || v === "false") return v;
   if (/^-?\d+(\.\d+)?$/.test(v)) return v;
   return `'${v.replace(/'/g, "''")}'`;
 }
 
 function decodeLit(s: string): unknown {
   if (s === "NULL") return null;
+  if (s === "true") return 1;
+  if (s === "false") return 0;
   if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
   if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
   return s;
@@ -230,11 +305,12 @@ function planFor(
       description: `Update row ${row + 1}`,
     });
   }
-  for (const inserted of req.insertedRows) {
+  for (const [i, inserted] of req.insertedRows.entries()) {
     statements.push({
       mutationType: "insert",
       sql: `INSERT INTO ${q(req.tableName)} (${req.columns.map(q).join(", ")}) VALUES (${inserted.map(lit).join(", ")})`,
-      description: "Insert new row",
+      // dml.rs:207 parity — "Insert new row {i+1}", not the bare label.
+      description: `Insert new row ${i + 1}`,
     });
   }
   for (const row of [...req.deletedRowIndices].sort((a, b) => a - b)) {
@@ -300,9 +376,14 @@ export type BackendOverrides = {
 export function createBackend(overrides?: BackendOverrides) {
   const calls: BackendCall[] = [];
   const catalog = fixtureCatalog();
+  const profiles = overrides?.profiles ?? [FIXTURE_PROFILE];
 
   function tableOf(name: string): FixtureTable | undefined {
-    return catalog.find((t) => t.name === name);
+    // #2704 m7: a qualified "main.customers" (or any schema prefix)
+    // resolves to its last segment — the fixture is one schema.
+    const dot = name.lastIndexOf(".");
+    const bare = dot >= 0 ? name.slice(dot + 1) : name;
+    return catalog.find((t) => t.name === bare);
   }
 
   async function invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> {
@@ -327,10 +408,33 @@ export function createBackend(overrides?: BackendOverrides) {
 
       /* --- profiles ------------------------------------------------ */
       case "profiles_list":
-        return overrides?.profiles ?? [FIXTURE_PROFILE];
+        return profiles;
       case "profiles_connect_sqlite":
         return FIXTURE_PROFILE;
+      // #2111: the redis connect echoes the profile Rust persists; the
+      // broken fixture's host is refused — the error scenario's trigger.
+      // The wire wraps the fields under `request` (api/redis.ts).
+      case "profiles_connect_redis": {
+        const req = (args.request ?? {}) as Record<string, unknown>;
+        const p = profiles.find((x) => x.id === req.id);
+        if (p?.host === "bad-host") {
+          throw new Error("Connection refused (os error 111)");
+        }
+        return {
+          ...(p ?? REDIS_PROFILE),
+          name: String(req.name ?? p?.name ?? REDIS_PROFILE.name),
+          host: String(req.host ?? p?.host ?? REDIS_PROFILE.host),
+          port: Number(req.port ?? p?.port ?? REDIS_PROFILE.port),
+          database_name: String(req.database ?? p?.database_name ?? "0"),
+        } satisfies ConnectionProfile;
+      }
       case "db_disconnect":
+        return undefined;
+
+      /* --- recency (#2108) ---------------------------------------- */
+      case "recent_connections":
+        return [];
+      case "record_recent_connection":
         return undefined;
 
       /* --- SQL history (#2081) — fire-and-forget record, list reads --- */
@@ -350,10 +454,22 @@ export function createBackend(overrides?: BackendOverrides) {
       /* --- TitleBar's window chrome probes ---------------------------- */
       case "plugin:window|is_maximized":
         return false;
+      /* --- #2622 native glass chrome (plugin commands) ---------------- */
+      case "plugin:liquid-glass|is_glass_supported":
+        return false; // e2e runs linux webkit — CSS material stays
+      case "plugin:liquid-glass|set_liquid_glass_effect":
+        return undefined;
 
       /* --- schema / browse ------------------------------------------ */
-      case "db_list_children":
-        return treeNodes(catalog, (args.parentId as string | null) ?? null);
+      case "db_list_children": {
+        const parentId = (args.parentId as string | null) ?? null;
+        // #2111: the redis tree rides the SAME command — the driver
+        // decides the shape (redis_object_tree.rs parity).
+        if (profiles.some((p) => p.id === args.id && p.driver === "redis")) {
+          return redisTreeNodes(parentId);
+        }
+        return treeNodes(catalog, parentId);
+      }
       case "db_list_columns": {
         const t = tableOf(args.table as string);
         if (!t) throw new Error(`e2e backend: no fixture table ${args.table}`);
@@ -405,12 +521,14 @@ export function createBackend(overrides?: BackendOverrides) {
         const sql = (args.sql as string).trim();
         const channel = args.onEvent as { onmessage?: ((ev: QueryEvent) => void) | null };
         const emit = (ev: QueryEvent) => channel.onmessage?.(ev);
-        const done = (rowCount: number, affected: number | null = null) =>
+        // Rust's Done skips affected_rows when None — the fake backend
+        // omits it the same way (#2709: the wire type is `?: number`).
+        const done = (rowCount: number, affected?: number) =>
           emit({
             type: "done",
             row_count: rowCount,
             truncated: false,
-            affected_rows: affected,
+            ...(affected !== undefined ? { affected_rows: affected } : {}),
             elapsed_ms: 1,
           });
         if (/sqlite_master/i.test(sql)) {
@@ -420,17 +538,23 @@ export function createBackend(overrides?: BackendOverrides) {
           return undefined;
         }
         // Any SELECT … FROM <table>: `*` projects every column, a column
-        // list projects those. Identifiers may be quoted (sqlIdent).
-        const select = /^select\s+(.+?)\s+from\s+["`]?(\w+)["`]?/i.exec(sql);
+        // list projects those. Identifiers may be quoted (sqlIdent), and
+        // qualified ("main"."customers" / main.customers) — m7: the
+        // regex used to miss quoted ids with spaces and schema prefixes.
+        const select =
+          /^select\s+(.+?)\s+from\s+(?:"([^"]+)"|`([^`]+)`|([\w.]+))/i.exec(sql);
         if (select) {
-          const t = tableOf(select[2]!);
+          // A quoted id keeps its dots; the bare form may be qualified
+          // ("main.customers" resolves through tableOf).
+          const rawName = select[2] ?? select[3] ?? select[4]!;
+          const t = tableOf(rawName);
           if (!t) {
             emit({
               type: "error",
               error: {
                 kind: "driver",
                 driver: "sqlite",
-                message: `no such table: ${select[2]}`,
+                message: `no such table: ${rawName}`,
               },
             });
             return undefined;
@@ -463,6 +587,89 @@ export function createBackend(overrides?: BackendOverrides) {
         done(0, write ? 1 : 0);
         return undefined;
       }
+
+      /* --- redis (#2111) — the console's keyspace -------------------- */
+      case "redis_scan_page":
+        return {
+          nextCursor: 0,
+          keys: REDIS_KEYS.map((k) => k.key),
+          metas: REDIS_KEYS.map((k) => ({
+            key: k.key,
+            keyType: k.keyType,
+            ttl: { kind: "noExpiry" } as const,
+          })),
+        };
+      case "redis_read_key": {
+        const hit = REDIS_KEYS.find((k) => k.key === args.key);
+        if (!hit) {
+          return {
+            keyType: "none",
+            key: String(args.key ?? ""),
+            ttl: { kind: "absent" } as const,
+          };
+        }
+        return {
+          keyType: "string",
+          key: hit.key,
+          ttl: { kind: "noExpiry" } as const,
+          value: hit.value,
+        };
+      }
+      case "redis_exec": {
+        const argv = (args.args as string[] | undefined) ?? [];
+        const cmd = argv[0]?.toUpperCase();
+        if (cmd === "GET") {
+          const hit = REDIS_KEYS.find((k) => k.key === argv[1]);
+          return {
+            output: hit?.value ?? "(nil)",
+            isError: false,
+            latencyMs: 1,
+          };
+        }
+        return {
+          output: `(error) ERR unknown command '${cmd ?? ""}'`,
+          isError: true,
+          latencyMs: 1,
+        };
+      }
+
+      /* --- extensions host — the hello panel (#1905/#2374) ---------- */
+      case "ext_extension_executable":
+        return "/e2e/querya-ext-hello-panel";
+      case "ext_host_request_consent":
+        // The sandbox is enforced on the e2e path — no consent dialog.
+        return false;
+      case "ext_host_consent_pending":
+        return false;
+      case "ext_host_consent_settle":
+        return undefined;
+      case "ext_host_start":
+        return {
+          sessionId: args.sessionId,
+          extensionId:
+            (args.handshakeParams as { pluginId?: string } | undefined)
+              ?.pluginId ?? "querya.hello-panel",
+          protocolVersion: 1,
+          executable: "/e2e/querya-ext-hello-panel",
+        };
+      case "ext_host_call": {
+        const method = String(args.method);
+        if (method === "panel.get") {
+          // The wire delivers the descriptor as JSON — the round-trip
+          // mirrors the NDJSON result Rust's host parses (#2310 U12:
+          // the sample descriptor IS the binary's panel.get payload).
+          return JSON.parse(JSON.stringify(SAMPLE_HELLO_PANEL_DESCRIPTOR));
+        }
+        if (method === "system.ping") return "pong";
+        if (method === "system.shutdown") return { ok: true };
+        throw new Error(
+          `e2e backend: unhandled extension method "${method}"`,
+        );
+      }
+      case "ext_host_stderr_tail":
+        return [];
+      case "ext_host_stop":
+        return { kind: "exited", code: 0 };
 
       /* --- staging -------------------------------------------------- */
       // #2087: the preview plan — statements in dml.rs's SQLite format,
@@ -635,6 +842,9 @@ export function installDomStubs() {
   // instance) reads window.__TAURI_INTERNALS__ directly: transformCallback,
   // and the plugin:event|* invokes behind listen()/unlisten().
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+    // #2622: the liquid-glass wrapper's setLiquidGlassEffect reads the
+    // current window label off this metadata (getCurrentWindow()).
+    metadata: { currentWindow: { label: "main" } },
     invoke: (cmd: string, args?: Record<string, unknown>) =>
       getBackend().invoke(cmd, args ?? {}),
     transformCallback: (callback: unknown, _once?: boolean) => {
@@ -721,12 +931,34 @@ export function installDomStubs() {
   }
   // #2612 wave 2b: the bitoflab lens (attachGlass) gates its canvas on
   // IntersectionObserver — jsdom ships neither, so the tab strip's lens
-  // attach threw on every home surface. Stubbed: the canvas stays
-  // "visible" (isIntersecting true), which is the only path the lens
-  // takes when it is ready to paint.
+  // attach threw on every home surface. Stubbed FUNCTIONAL (#2704 m9: a
+  // never-firing observe() left every IO-gated path untested in e2e):
+  // it reports the canvas "visible" (isIntersecting true) on the next
+  // microtask, the only path the lens takes when it is ready to paint.
   if (typeof window.IntersectionObserver !== "function") {
     window.IntersectionObserver = class {
-      observe() {}
+      callback: (entries: IntersectionObserverEntry[], observer: unknown) => void;
+      constructor(callback: (entries: IntersectionObserverEntry[], observer: unknown) => void) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        queueMicrotask(() =>
+          this.callback(
+            [
+              {
+                target,
+                isIntersecting: true,
+                intersectionRatio: 1,
+                boundingClientRect: target.getBoundingClientRect(),
+                intersectionRect: target.getBoundingClientRect(),
+                rootBounds: null,
+                time: 0,
+              } as IntersectionObserverEntry,
+            ],
+            this,
+          ),
+        );
+      }
       unobserve() {}
       disconnect() {}
       takeRecords() {
@@ -828,8 +1060,15 @@ export async function mountE2eApp(
       let ok: boolean;
       try {
         ok = Boolean(cond());
-      } catch {
-        ok = false;
+      } catch (e) {
+        // #2704 m8: a broken condition (a TypeError inside it) used to
+        // masquerade as "timed out" — rethrow so the test says what broke.
+        throw new Error(
+          `e2e: condition for ${what} threw: ${
+            e instanceof Error ? e.message : String(e)
+          }`,
+          { cause: e },
+        );
       }
       if (ok) return;
       if (Date.now() > deadline) throw new Error(`e2e: timed out waiting for ${what}`);

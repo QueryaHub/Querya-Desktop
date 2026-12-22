@@ -16,10 +16,13 @@ import { useGridStagingStore } from "../stores/gridStaging";
 import { useShellNavStore } from "../stores/shellNav";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { useConnectionsStore } from "../stores/connections";
+import QueryaButton from "./QueryaButton.vue";
 import SqlEditor, { type SqlRunMode } from "./SqlEditor.vue";
 import ResultViewPane from "./ResultViewPane.vue";
 import SqlQueryHistoryDialog from "./SqlQueryHistoryDialog.vue";
 import { splitStatements, statementAt } from "./sqlStatementSplitter";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 
 const workspace = useWorkspaceStore();
 const query = useQueryResultStore();
@@ -251,48 +254,47 @@ onMounted(() => {
 });
 
 // Flutter `_resultStatus` (generic_sql_workspace.dart): the capped result
-// announces itself as "Showing first N row(s) (result capped)." — the bar
+// announces itself as "Showing first N row/rows (result capped)." — the bar
 // renders it at 14px w600 (`.small().semiBold()`), not as an 11px "truncated"
 // chip (#2064).
 const resultSummary = computed(() =>
   truncated.value
-    ? `Showing first ${rowCount.value} row(s) (result capped).`
-    : `${rowCount.value} rows`,
+    ? `Showing first ${formatCount(rowCount.value, str.row)} (result capped).`
+    : formatCount(rowCount.value, str.row),
 );
 </script>
 
 <template>
   <div class="sql-workspace" data-testid="sql-workspace">
     <div class="toolbar q-glass-bar">
-      <button
-        type="button"
-        class="run"
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="sql-run"
-        :disabled="running || !hasLiveConnection"
+        :disabled="!hasLiveConnection"
+        :loading="running"
         @click="onRun()"
       >
-        {{ running ? "Running…" : "Run" }}
-      </button>
+        Run
+      </QueryaButton>
       <!-- #2036: the cancel control while the query streams. -->
-      <button
+      <QueryaButton
         v-if="running"
-        type="button"
-        class="cancel"
+        size="sm"
         data-testid="sql-cancel"
         @click="onCancel"
       >
         Cancel
-      </button>
-      <button
-        type="button"
-        class="format"
+      </QueryaButton>
+      <QueryaButton
+        size="sm"
         data-testid="sql-format"
         title="Format (Shift+Alt+F)"
         :disabled="running"
         @click="onFormat"
       >
         Format
-      </button>
+      </QueryaButton>
       <span class="hint">
         Editor session is kept while you browse tables · Ctrl/Cmd+Enter runs
         a statement · F5 runs the script
@@ -369,59 +371,6 @@ const resultSummary = computed(() =>
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
 }
 
-.run {
-  appearance: none;
-  height: var(--q-control-h-sm);
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--q-radius-control);
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.run:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.format {
-  appearance: none;
-  height: var(--q-control-h-sm);
-  padding: 0 12px;
-  border: 1px solid var(--q-border-hairline);
-  border-radius: var(--q-radius-control);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.format:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-/* #2036: the secondary cancel control — the Format button's shape. */
-.cancel {
-  appearance: none;
-  height: var(--q-control-h-sm);
-  padding: 0 12px;
-  border: 1px solid var(--q-border-hairline);
-  border-radius: var(--q-radius-control);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .hint {
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -429,8 +378,8 @@ const resultSummary = computed(() =>
 
 .warn {
   font-size: 11px;
-  color: var(--q-danger, #c44);
-  margin-left: auto;
+  color: var(--q-danger);
+  margin-inline-start: auto;
 }
 
 .editor-pane {
@@ -476,6 +425,6 @@ const resultSummary = computed(() =>
 }
 
 .error {
-  color: var(--q-danger, #c44);
+  color: var(--q-danger);
 }
 </style>

@@ -187,13 +187,19 @@ function onTabKey(e: KeyboardEvent, id: string) {
 
 .tab {
   appearance: none;
+  position: relative;
+  /* #2767: the absolutely-positioned .q-tab-pill paints over in-flow
+     content — lift the button (and its label) above the pill, mirroring
+     .q-tab-btn in tabs.css. */
+  z-index: 1;
   border: 1px solid transparent;
   border-bottom: 0;
   background: transparent;
   color: var(--q-muted-foreground);
   font: inherit;
   font-size: var(--q-text-sm);
-  padding: 0.35rem 0.55rem 0.45rem 0.75rem;
+  padding-block: 0.35rem 0.45rem;
+  padding-inline: 0.75rem 0.55rem;
   border-radius: var(--q-radius-md) var(--q-radius-md) 0 0;
   display: inline-flex;
   align-items: center;
@@ -252,8 +258,9 @@ function onTabKey(e: KeyboardEvent, id: string) {
 }
 
 .close:hover {
+  /* Kit ghost hover (#2726): foreground@8%, not the solid accent. */
   opacity: 1;
-  background: var(--q-accent);
+  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
 }
 
 .close:focus-visible {

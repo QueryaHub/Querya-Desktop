@@ -170,20 +170,20 @@ class RedisEditListDialogContentState
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Save',
           onPressed: () {
             Navigator.of(context).pop(_controller.text);
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }
@@ -215,8 +215,8 @@ class RedisIndexedValueRow extends StatelessWidget {
       decoration: material.BoxDecoration(
         color: colors.card,
         borderRadius: material.BorderRadius.circular(6),
-        border: material.Border.all(
-            color: colors.border.withValues(alpha: 0.3)),
+        border:
+            material.Border.all(color: colors.border.withValues(alpha: 0.3)),
       ),
       child: material.Row(
         children: [

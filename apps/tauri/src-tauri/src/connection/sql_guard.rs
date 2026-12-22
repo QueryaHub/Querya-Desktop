@@ -13,7 +13,9 @@ use regex::Regex;
 use sqlparser::ast::{
     Expr, ObjectName, ObjectType, Query, Select, SetExpr, Statement, TableFactor, Visit, Visitor,
 };
-use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+use sqlparser::dialect::{
+    ClickHouseDialect, GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+};
 use sqlparser::parser::Parser;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -92,50 +94,93 @@ fn parse_err(e: impl std::fmt::Display) -> ConnectionError {
 /// #2292 R13: the guard parsed the full AST on EVERY execute, and a
 /// foreign-dialect statement paid a second parse through the GenericDialect
 /// fallback. The AST is immutable and the verdicts only VISIT it, so the
-/// parsed statement is cached per (sql, driver); the cap keeps a long
+/// parsed statements are cached per (sql, driver); the cap keeps a long
 /// session from growing the map (clear-on-overflow, like the sort-key
 /// cache — a pathological session re-parses once per 256 statements).
+/// #2706: the cache stores `Arc<Vec<Statement>>` — the relaxed editor gate
+/// (#2077) previously ran its OWN uncached full parse on every execute and
+/// the single-statement hot path then re-entered the cache, so a cold
+/// statement parsed twice and every script re-parsed from scratch. One
+/// cached parse now serves the count check AND the verdict.
 const PARSE_CACHE_MAX: usize = 256;
 
-type ParseCache = std::sync::Mutex<HashMap<(String, String), Arc<Statement>>>;
+type ParseCache = std::sync::Mutex<HashMap<(String, String), Arc<Vec<Statement>>>>;
 
 static PARSE_CACHE: std::sync::LazyLock<ParseCache> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
-fn parse_single_statement_cached(
+/// #2807: the parse axis — the manifest family normalized (trim +
+/// lowercase; a blank family reads as absent — the frontend
+/// `dialectFamily` boundary's parity), else the driver's own text
+/// normalized the same way (the #2634 lane's shape).
+fn parse_axis(driver: &DriverKind, family: Option<&str>) -> String {
+    family
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_lowercase)
+        .unwrap_or_else(|| driver.as_str().trim().to_lowercase())
+}
+
+/// The cached parse — ONE parse per (sql, axis) per session, shared by
+/// every gate below.
+fn parse_statements_cached(
     sql: &str,
     driver: DriverKind,
-) -> ConnectionResult<Arc<Statement>> {
-    // The driver text is OWNED in the key: `driver.as_str()` borrows the
+    family: Option<&str>,
+) -> ConnectionResult<Arc<Vec<Statement>>> {
+    // The axis text is OWNED in the key: `driver.as_str()` borrows the
     // value, and the parse below moves it (DriverKind lost Copy with
-    // Extension(String), #2375).
-    let key = (sql.trim().to_owned(), driver.as_str().to_owned());
+    // Extension(String), #2375). #2807: the axis is the manifest family
+    // when the caller resolved one — the parse result depends on the axis
+    // alone, so a family-named driver shares the cache with its own name.
+    let key = (
+        sql.trim().to_owned(),
+        parse_axis(&driver, family),
+    );
     {
         let cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stmt) = cache.get(&key) {
-            return Ok(Arc::clone(stmt));
+        if let Some(stmts) = cache.get(&key) {
+            return Ok(Arc::clone(stmts));
         }
     }
-    let stmt = parse_single_statement(sql, driver)?;
-    let stmt = Arc::new(stmt);
+    let stmts = Arc::new(parse_statements(sql.trim(), driver, family)?);
     let mut cache = PARSE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= PARSE_CACHE_MAX {
         cache.clear();
     }
-    cache.insert(key, Arc::clone(&stmt));
-    Ok(stmt)
+    cache.insert(key, Arc::clone(&stmts));
+    Ok(stmts)
 }
 
+fn multi_statement_err(n: usize) -> ConnectionError {
+    ConnectionError::sql_guard(
+        SqlGuardRule::MultiStatement,
+        format!("Only one statement per call is allowed; got {n}. Send them separately."),
+    )
+}
+
+/// The strict single-statement gate — pinned by the unit tests below and
+/// the module's contract docs; the editor's execute path rides the
+/// relaxed [`assert_statements_allowed`] (#2077), and #2706 removed the
+/// last production caller (the relaxed gate no longer re-enters it, so
+/// the shared parse is not paid twice).
+#[allow(dead_code)]
 pub fn assert_query_allowed(
     sql: &str,
     driver: DriverKind,
+    family: Option<&str>,
     confirmed: bool,
 ) -> ConnectionResult<()> {
-    let stmt = parse_single_statement_cached(sql, driver)?;
+    let statements = parse_statements_cached(sql, driver, family)?;
+    let stmt = match statements.len() {
+        0 => return Err(empty_err()),
+        1 => &statements[0],
+        n => return Err(multi_statement_err(n)),
+    };
     if confirmed {
         return Ok(());
     }
-    if let Some((kind, message)) = classify_dangerous(&stmt) {
+    if let Some((kind, message)) = classify_dangerous(stmt) {
         return Err(ConnectionError::needs_confirmation(kind, message));
     }
     Ok(())
@@ -149,26 +194,24 @@ pub fn assert_query_allowed(
 pub fn assert_statements_allowed(
     sql: &str,
     driver: DriverKind,
+    family: Option<&str>,
     confirmed: bool,
 ) -> ConnectionResult<()> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err(empty_err());
     }
-    let statements = parse_statements(trimmed, driver.clone())?;
+    // #2706: the ONE cached parse — the hot single-statement path no
+    // longer re-enters the strict gate on top of a full re-parse.
+    let statements = parse_statements_cached(sql, driver, family)?;
     if statements.is_empty() {
         // Comments-only text parses to nothing — the empty-query rule.
         return Err(empty_err());
     }
-    // The hot path — one statement — rides the cached strict gate, so the
-    // editor's common execute pays no extra parse.
-    if statements.len() == 1 {
-        return assert_query_allowed(sql, driver.clone(), confirmed);
-    }
     if confirmed {
         return Ok(());
     }
-    for stmt in &statements {
+    for stmt in statements.iter() {
         if let Some((kind, message)) = classify_dangerous(stmt) {
             return Err(ConnectionError::needs_confirmation(kind, message));
         }
@@ -187,9 +230,14 @@ pub fn assert_statements_allowed(
 /// and the Flutter `_forbiddenFunctions` denylist applies: sequence and
 /// server-side calls (`nextval`, `pg_sleep`, advisory locks, …) are
 /// rejected like any other write.
-pub fn assert_read_only(sql: &str, driver: DriverKind) -> ConnectionResult<()> {
-    let stmt = parse_single_statement_cached(sql, driver)?;
-    let allowed = match &*stmt {
+pub fn assert_read_only(sql: &str, driver: DriverKind, family: Option<&str>) -> ConnectionResult<()> {
+    let statements = parse_statements_cached(sql, driver, family)?;
+    let stmt = match statements.len() {
+        0 => return Err(empty_err()),
+        1 => &statements[0],
+        n => return Err(multi_statement_err(n)),
+    };
+    let allowed = match stmt {
         Statement::Query(q) => query_is_read_only(q),
         Statement::Explain { analyze, .. } => !*analyze,
         Statement::ShowFunctions { .. }
@@ -345,24 +393,11 @@ fn query_is_read_only(query: &Query) -> bool {
     !probe.found_write
 }
 
-fn parse_single_statement(sql: &str, driver: DriverKind) -> ConnectionResult<Statement> {
-    let trimmed = sql.trim();
-    if trimmed.is_empty() {
-        return Err(empty_err());
-    }
-
-    let mut statements = parse_statements(trimmed, driver)?;
-    match statements.len() {
-        0 => Err(empty_err()),
-        1 => Ok(statements.pop().expect("len checked")),
-        n => Err(ConnectionError::sql_guard(
-            SqlGuardRule::MultiStatement,
-            format!("Only one statement per call is allowed; got {n}. Send them separately."),
-        )),
-    }
-}
-
-fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<Statement>> {
+fn parse_statements(
+    sql: &str,
+    driver: DriverKind,
+    family: Option<&str>,
+) -> ConnectionResult<Vec<Statement>> {
     let primary = match driver {
         DriverKind::Postgres => Parser::parse_sql(&PostgreSqlDialect {}, sql),
         DriverKind::Sqlite => Parser::parse_sql(&SQLiteDialect {}, sql),
@@ -377,10 +412,22 @@ fn parse_statements(sql: &str, driver: DriverKind) -> ConnectionResult<Vec<State
                 driver: DriverKind::Mongo,
             });
         }
-        DriverKind::Extension(id) => {
-            return Err(ConnectionError::UnsupportedDriver {
-                driver: DriverKind::Extension(id),
-            });
+        // #2634: the extension SQL lane — parse with the dialect the axis
+        // names, so the relaxed gate and the destructive classification keep
+        // working for driver sessions. #2807: the axis is the manifest
+        // `family` when the caller resolved one (#2485's precedent — a
+        // "tidb" driver whose family is "mysql" parses as MySQL), else the
+        // driver id itself (trim + lowercase: the `dialectFamily` axis's
+        // shape). The driver's own safe-mode precheck stays the wire gate.
+        DriverKind::Extension(_) => {
+            let axis = parse_axis(&driver, family);
+            match axis.as_str() {
+                "clickhouse" => Parser::parse_sql(&ClickHouseDialect {}, sql),
+                "postgres" | "postgresql" => Parser::parse_sql(&PostgreSqlDialect {}, sql),
+                "mysql" | "mariadb" => Parser::parse_sql(&MySqlDialect {}, sql),
+                "sqlite" => Parser::parse_sql(&SQLiteDialect {}, sql),
+                _ => Parser::parse_sql(&GenericDialect {}, sql),
+            }
         }
     };
 
@@ -460,19 +507,19 @@ mod tests {
 
     fn allow(sql: &str, driver: DriverKind) {
         // The clone feeds the guard; the panic below still names driver.
-        assert_query_allowed(sql, driver.clone(), false).unwrap_or_else(|e| {
+        assert_query_allowed(sql, driver.clone(), None, false).unwrap_or_else(|e| {
             panic!("expected allow for {sql:?} ({driver}): {e}");
         });
     }
 
     fn allow_confirmed(sql: &str, driver: DriverKind) {
-        assert_query_allowed(sql, driver.clone(), true).unwrap_or_else(|e| {
+        assert_query_allowed(sql, driver.clone(), None, true).unwrap_or_else(|e| {
             panic!("expected allow with confirm for {sql:?} ({driver}): {e}");
         });
     }
 
     fn block_rule(sql: &str, driver: DriverKind, rule: SqlGuardRule) {
-        let err = assert_query_allowed(sql, driver, false).expect_err("expected block");
+        let err = assert_query_allowed(sql, driver, None, false).expect_err("expected block");
         match err {
             ConnectionError::SqlGuard { rule: r, .. } => assert_eq!(r, rule),
             other => panic!("expected SqlGuard, got {other:?}"),
@@ -480,7 +527,8 @@ mod tests {
     }
 
     fn needs_confirm(sql: &str, driver: DriverKind, kind: DangerousSqlKind) {
-        let err = assert_query_allowed(sql, driver.clone(), false).expect_err("expected confirm");
+        let err =
+            assert_query_allowed(sql, driver.clone(), None, false).expect_err("expected confirm");
         match err {
             ConnectionError::NeedsConfirmation { kind: k, .. } => assert_eq!(k, kind),
             other => panic!("expected NeedsConfirmation, got {other:?}"),
@@ -489,12 +537,12 @@ mod tests {
     }
 
     fn read_only(sql: &str, driver: DriverKind) {
-        assert_read_only(sql, driver)
+        assert_read_only(sql, driver, None)
             .unwrap_or_else(|e| panic!("expected read-only allow for {sql:?}: {e}"));
     }
 
     fn read_only_block(sql: &str, driver: DriverKind) {
-        let err = assert_read_only(sql, driver).expect_err("expected read-only block");
+        let err = assert_read_only(sql, driver, None).expect_err("expected read-only block");
         match err {
             ConnectionError::SqlGuard {
                 rule: SqlGuardRule::ReadOnly,
@@ -502,6 +550,36 @@ mod tests {
             } => {}
             other => panic!("expected ReadOnly guard, got {other:?}"),
         }
+    }
+
+    /// #2807: the manifest family axis — when the catalog names a family
+    /// it drives the extension parse dialect (#2485's precedent): a
+    /// "tidb" driver whose family is "mysql" parses with the MySQL
+    /// dialect, and the family (not the id) is the axis. The differential
+    /// is backticks: Generic and MySQL quote identifiers with them,
+    /// Postgres does not.
+    #[test]
+    fn the_family_axis_drives_the_extension_dialect() {
+        let tidb = || DriverKind::Extension("tidb".into());
+        let use_index = "SELECT x FROM t USE INDEX (i)";
+        assert_query_allowed(use_index, tidb(), Some("mysql"), false)
+            .expect("family mysql gives the MySQL dialect");
+        assert_query_allowed(use_index, tidb(), None, false)
+            .expect_err("the id axis stays Generic");
+        // A blank family reads as absent (the frontend `dialectFamily` parity).
+        assert_query_allowed(use_index, tidb(), Some("  "), false)
+            .expect_err("a blank family is no family");
+        // The family normalizes — case and padding are the axis's shape.
+        assert_query_allowed(use_index, tidb(), Some(" MySQL "), false)
+            .expect("the family axis trims and lowercases");
+        // The driver-id axis keeps its own dialects (#2634's shape).
+        assert_query_allowed(
+            "SELECT `x` FROM t",
+            DriverKind::Extension("clickhouse".into()),
+            None,
+            false,
+        )
+        .expect("the clickhouse id names its own dialect");
     }
 
     #[test]
@@ -743,10 +821,11 @@ mod tests {
     (assert_query_allowed) is untouched. */
     #[test]
     fn statements_gate_allows_scripts() {
-        assert_statements_allowed("SELECT 1; SELECT 2", DriverKind::Postgres, false).unwrap();
+        assert_statements_allowed("SELECT 1; SELECT 2", DriverKind::Postgres, None, false).unwrap();
         assert_statements_allowed(
             "SELECT 1;\nINSERT INTO t VALUES (1);\nSELECT 2;",
             DriverKind::Sqlite,
+            None,
             false,
         )
         .unwrap();
@@ -756,21 +835,32 @@ mod tests {
     fn statements_gate_checks_every_statement() {
         // The dangerous statement is the SECOND one — the gate must not
         // stop at the first.
-        let err = assert_statements_allowed("SELECT 1; DROP TABLE t", DriverKind::Postgres, false)
-            .expect_err("expected confirm");
+        let err = assert_statements_allowed(
+            "SELECT 1; DROP TABLE t",
+            DriverKind::Postgres,
+            None,
+            false,
+        )
+        .expect_err("expected confirm");
         match err {
             ConnectionError::NeedsConfirmation { kind, .. } => {
                 assert_eq!(kind, DangerousSqlKind::Drop)
             }
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
-        assert_statements_allowed("SELECT 1; DROP TABLE t", DriverKind::Postgres, true).unwrap();
+        assert_statements_allowed(
+            "SELECT 1; DROP TABLE t",
+            DriverKind::Postgres,
+            None,
+            true,
+        )
+        .unwrap();
     }
 
     #[test]
     fn statements_gate_rejects_empty_and_comment_only() {
         for sql in ["", "   ", "-- only a comment", "/* block */"] {
-            let err = assert_statements_allowed(sql, DriverKind::Sqlite, false)
+            let err = assert_statements_allowed(sql, DriverKind::Sqlite, None, false)
                 .expect_err("expected empty");
             match err {
                 ConnectionError::SqlGuard {
@@ -785,9 +875,15 @@ mod tests {
     #[test]
     fn statements_gate_single_statement_matches_strict() {
         // Single-statement behaviour is unchanged (done-when 3).
-        assert_statements_allowed("SELECT 1", DriverKind::Sqlite, false).unwrap();
-        assert_statements_allowed("SELECT * FROM t; -- done", DriverKind::Postgres, false).unwrap();
-        let err = assert_statements_allowed("DELETE FROM t", DriverKind::Sqlite, false)
+        assert_statements_allowed("SELECT 1", DriverKind::Sqlite, None, false).unwrap();
+        assert_statements_allowed(
+            "SELECT * FROM t; -- done",
+            DriverKind::Postgres,
+            None,
+            false,
+        )
+        .unwrap();
+        let err = assert_statements_allowed("DELETE FROM t", DriverKind::Sqlite, None, false)
             .expect_err("expected confirm");
         assert!(matches!(
             err,

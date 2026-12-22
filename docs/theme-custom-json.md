@@ -32,7 +32,7 @@ registry services described in
 | `schema` | string | Must be exactly `querya.theme.v1`. |
 | `id` | string | Stable machine id (slug). Used for filenames and settings. Lowercase letters, digits, hyphens recommended. |
 | `name` | string | Human-readable label shown in Preferences. |
-| `type` | string | `"dark"` or `"light"`. Selects fallback preset (`QueryaTheme.darkDefault` / `QueryaTheme.lightDefault`). |
+| `type` | string | `"dark"`, `"light"`, `"hc"` or `"hcLight"`. Selects fallback preset (`QueryaTheme.darkDefault` / `QueryaTheme.lightDefault`) under the [canonical brightness rule](#canonical-brightness-rule-2388): only the literal `light` picks the light preset. |
 | `shadcn_colors` | object | String map → shadcn `ColorScheme` tokens. May be `{}`; missing keys fall back to the preset. |
 | `editor_colors` | object | String map → editor and workbench tokens. May be `{}`; missing keys fall back to the preset. |
 
@@ -95,7 +95,29 @@ Maps to `shadcn_flutter.ColorScheme` (see `QueryaTheme.colorScheme`).
 | `ring` | Focus ring |
 | `chart1` … `chart5` | Chart palette |
 
-Brightness comes from `type`, not from individual colors.
+Brightness comes from `type`, not from individual colors — see the
+[canonical brightness rule](#canonical-brightness-rule-2388) below.
+
+## Canonical brightness rule (#2388)
+
+A theme is **dark unless its `type` is exactly `light`**:
+
+```
+isDark = type != 'light'
+```
+
+- `dark` → dark, `hc` → dark (high-contrast), `hcLight` → dark — the literal
+  string `light` is the only type that selects the light side. Comparison is
+  case-insensitive and trimmed; an unknown `type` fails parsing.
+- A VS Code theme **without** `type` is dark too (missing type falls back to
+  the dark preset), so both formats follow the same rule.
+- This one rule is canonical for **both clients**: the Flutter registry scan
+  (`themeTypeIsDark` in `lib/core/theme/theme_definition.dart`, used at every
+  scan site) and the builders (`QueryaThemeManifest.isDark`,
+  `queryaThemeFromManifest`, the VS Code import fallback) compute it
+  identically — the registry's `isDark` and the loaded theme's `Brightness`
+  never disagree. The Tauri client must reproduce the rule when it ports the
+  picker (#2096).
 
 ## `editor_colors` keys
 

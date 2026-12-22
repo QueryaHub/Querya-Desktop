@@ -7,9 +7,8 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::introspect::TableSchema;
 use super::mongo::MongoSession;
-use super::object_tree::{
-    enc_segment, ObjectTreeProvider, SqlObjectKind, SqlObjectNode,
-};
+use super::object_tree::{enc_segment, ObjectTreeProvider, SqlObjectKind, SqlObjectNode};
+use std::sync::Arc;
 
 const DRIVER: DriverKind = DriverKind::Mongo;
 
@@ -54,18 +53,16 @@ impl MongoObjectTree {
     }
 
     fn list_collections(&self, parent_id: &str) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let db = db_name(parent_id)
-            .ok_or_else(|| ConnectionError::invalid_config(format!(
+        let db = db_name(parent_id).ok_or_else(|| {
+            ConnectionError::invalid_config(format!(
                 "mongo db id has no database segment: {parent_id}"
-            )))?;
+            ))
+        })?;
         let names = self.session.list_collections(&db)?;
         // The count rides the stats call; a failed stats row only blanks
         // the badge — the collection list stays (MongoBrowserView's
         // collStats fallback, same convention).
-        let stats = self
-            .session
-            .collection_stats(&db)
-            .unwrap_or_default();
+        let stats = self.session.collection_stats(&db).unwrap_or_default();
         let count_of = |name: &str| {
             stats
                 .iter()
@@ -73,6 +70,10 @@ impl MongoObjectTree {
                 .and_then(|s| s.count)
                 .map(|c| c.to_string())
         };
+        // #2706: the db/parent strings are shared per expansion (Arc),
+        // cloned per node instead of re-allocated.
+        let db_arc: Arc<str> = Arc::from(db.as_str());
+        let parent_arc: Arc<str> = Arc::from(parent_id);
         let nodes: Vec<SqlObjectNode> = names
             .iter()
             .map(|name| {
@@ -80,10 +81,10 @@ impl MongoObjectTree {
                     format!("mongo:db:{}:coll:{}", enc_segment(&db), enc_segment(name)),
                     name.clone(),
                     SqlObjectKind::Collection,
-                    Some(db.clone()),
-                    Some(parent_id.to_owned()),
+                    Some(Arc::clone(&db_arc)),
+                    Some(Arc::clone(&parent_arc)),
                 )
-                .with_database(Some(db.clone()))
+                .with_database(Some(Arc::clone(&db_arc)))
                 .with_badge(count_of(name))
             })
             .collect();

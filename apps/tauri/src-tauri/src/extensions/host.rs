@@ -136,8 +136,6 @@ pub enum ExtHostError {
     /// `QUERYA_HELLO_PANEL_BIN` used to empty the catalog and every
     /// spawn answered the opaque NotInCatalog (#2310 M12).
     Catalog { message: String },
-    /// Waiting for the child's exit status failed.
-    Exit { message: String },
 }
 
 impl std::fmt::Display for ExtHostError {
@@ -160,8 +158,7 @@ impl std::fmt::Display for ExtHostError {
             | Self::Protocol { message }
             | Self::Crashed { message }
             | Self::Manifest { message }
-            | Self::Catalog { message }
-            | Self::Exit { message } => f.write_str(message),
+            | Self::Catalog { message } => f.write_str(message),
             Self::Rpc { message, .. } => f.write_str(message),
         }
     }
@@ -238,17 +235,24 @@ pub struct ExtensionHost {
     /// `None` = no gate configured: every launch proceeds (the pre-#2563
     /// behaviour, and the driver path, which has no dialog yet).
     consent: Option<Arc<SandboxConsent>>,
+    /// #2687: serializes the dead-check→insert of `start` — two concurrent
+    /// starts of the same id both passed the dead-check and double-spawned
+    /// (the loser's collect killed the winner's live child). One start at a
+    /// time; the second re-checks under the lock and returns AlreadyRunning.
+    start_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Clone for ExtensionHost {
-    /// Clone = the SAME registry/generation/consent (every field is an
-    /// Arc) — a cheap handle for a concurrent `start` (#2563 tests drive
-    /// start from a spawned task).
+    /// Clone = the SAME registry/generation/consent/start-lock (every field
+    /// is an Arc or shared handle) — a cheap handle for a concurrent `start`
+    /// (#2563 tests drive start from a spawned task; #2687: the clone MUST
+    /// share the start lock, or the serialization it adds is per-handle).
     fn clone(&self) -> Self {
         Self {
             sessions: Arc::clone(&self.sessions),
             generation: Arc::clone(&self.generation),
             consent: self.consent.as_ref().map(Arc::clone),
+            start_lock: Arc::clone(&self.start_lock),
         }
     }
 }
@@ -471,6 +475,30 @@ impl ProcessGroup {
             Self::Job(job) => job.terminate(),
         }
     }
+
+    /// #2687: the pid-recycle guard — `sweep()` on a pid the kernel already
+    /// recycled kills a STRANGER's process group (the reap happens in the
+    /// watchdog, but the collect path in `start` sweeps the OLD entry's
+    /// group too, possibly long after that child was reaped). `getpgid`
+    /// answers 0 for the CALLER's own group and -1 (ESRCH) once the pid is
+    /// GONE — the guard closes that common case. Remainder (#2776): a pid
+    /// RECYCLED by a live process answers with the stranger's pgid
+    /// (nonzero, ≠ -1), and if that stranger is its own group leader the
+    /// sweep kills the stranger's group — rare (recycle-between-reap-and-
+    /// collect), accepted best-effort. Windows has no such race: the Job
+    /// Object outlives its last member and `terminate` is idempotent.
+    #[cfg(unix)]
+    fn sweep_guarded(&self, pid: &Arc<AtomicUsize>) {
+        let pid = pid.load(Ordering::SeqCst) as u32;
+        if pid == 0 {
+            return;
+        }
+        let recycled = unsafe { libc::getpgid(pid as libc::pid_t) };
+        if recycled == 0 || recycled == -1 {
+            return;
+        }
+        self.sweep();
+    }
 }
 
 #[cfg(windows)]
@@ -526,6 +554,9 @@ fn take_stdio(
 /// pipe fills (~64K) and a chatty extension blocks mid-write, stalling
 /// every RPC behind its timeout. The task ends on child exit (EOF) or
 /// kill — the `take` cap keeps one gigantic line from inflating memory.
+/// #2771: the cap cuts at a CHAR boundary — a partial trailing character
+/// carries into the next read, so the lossy conversion never prints
+/// U+FFFD at the seam of two records of one overlong line.
 fn spawn_stderr_drain(
     stderr: impl AsyncRead + Unpin + Send + 'static,
     tail: Arc<Mutex<VecDeque<String>>>,
@@ -533,27 +564,65 @@ fn spawn_stderr_drain(
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut buf: Vec<u8> = Vec::with_capacity(STDERR_MAX_LINE + 1);
+        // Bytes of a multi-byte character the cap cut mid-sequence; they
+        // head the next read and continue that character's record.
+        let mut carry: Vec<u8> = Vec::new();
         loop {
             buf.clear();
-            match (&mut reader)
-                .take(STDERR_MAX_LINE as u64)
-                .read_until(b'\n', &mut buf)
-                .await
-            {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let line = String::from_utf8_lossy(&buf)
-                        .trim_end_matches(['\n', '\r'])
-                        .to_owned();
-                    let mut ring = tail.lock().await;
-                    if ring.len() >= STDERR_TAIL_LINES {
-                        ring.pop_front();
+            buf.extend_from_slice(&carry);
+            carry.clear();
+            let cap = (STDERR_MAX_LINE - buf.len()) as u64;
+            match (&mut reader).take(cap).read_until(b'\n', &mut buf).await {
+                // take-exhaustion (cap == 0) is NOT EOF: a stretch of
+                // bytes that can never form valid chars (e.g. 0xFF runs)
+                // fills `carry` to the cap — flush it lossy as one record
+                // and keep reading, or the drain would stall with the
+                // child blocked on a full pipe.
+                Ok(0) if cap == 0 => {
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
                     }
-                    ring.push_back(line);
+                }
+                Ok(0) | Err(_) => {
+                    // EOF/kill: flush any carried tail so a line that
+                    // ended without '\n' is not silently dropped.
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
+                    }
+                    break;
+                }
+                Ok(_) => {
+                    // No '\n' at the end means the cap (or EOF) bit
+                    // mid-line: cut at the last char boundary and carry
+                    // the partial character into the next record (#2771).
+                    if !buf.ends_with(b"\n") {
+                        let cut = match std::str::from_utf8(&buf) {
+                            Ok(_) => buf.len(),
+                            Err(e) => e.valid_up_to(),
+                        };
+                        carry.extend_from_slice(&buf[cut..]);
+                        buf.truncate(cut);
+                    }
+                    if !buf.is_empty() {
+                        push_ring_line(&tail, &buf).await;
+                    }
                 }
             }
         }
     })
+}
+
+/// One ring record: lossy-convert the bytes, trim the line ending,
+/// evict the oldest (#2023 ring semantics, unchanged).
+async fn push_ring_line(tail: &Arc<Mutex<VecDeque<String>>>, bytes: &[u8]) {
+    let line = String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\n', '\r'])
+        .to_owned();
+    let mut ring = tail.lock().await;
+    if ring.len() >= STDERR_TAIL_LINES {
+        ring.pop_front();
+    }
+    ring.push_back(line);
 }
 
 /// Run `system.handshake` against a fresh client and parse its answer —
@@ -588,7 +657,14 @@ async fn handshake_extension(
             message: "system.handshake response without extensionId".into(),
         })?;
     // Protocol honesty (#2300): the child must DECLARE a supported version.
-    match handshake.get("protocolVersion").and_then(Value::as_i64) {
+    // #2687: a float 1.0 is the same protocol as 1 — rpc.rs:89-91 coerces
+    // float codes at the same boundary; coerce here too (parity).
+    let declared = handshake.get("protocolVersion").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .or_else(|| v.as_u64().map(|u| u as i64))
+    });
+    match declared {
         Some(SUPPORTED_PROTOCOL_VERSION) => {}
         other => {
             return Err(ExtHostError::Handshake {
@@ -842,6 +918,12 @@ impl ExtensionHost {
         args: Vec<String>,
         handshake_params: Value,
     ) -> Result<ExtensionSessionInfo, ExtHostError> {
+        // #2687: one start at a time — the dead-check→insert below is the
+        // critical section. Two concurrent starts of the same id both passed
+        // the dead-check and double-spawned; the loser's collect then killed
+        // the winner's live child. The loser now re-checks under this lock
+        // and returns AlreadyRunning.
+        let _start = self.start_lock.lock().await;
         {
             let guard = self.sessions.lock().await;
             // A DEAD entry (crashed session awaiting stop()/restart) may be
@@ -1092,6 +1174,12 @@ impl ExtensionHost {
             // #2380: the group sweep — unix kills the old pid's group,
             // Windows terminates the old job (its last handle closes
             // with the entry: KILL_ON_JOB_CLOSE finishes the job).
+            // #2687: guarded on unix — the old child may already have been
+            // reaped and its pid recycled; kill(-pgid) on the stranger's
+            // group would SIGKILL an unrelated process.
+            #[cfg(unix)]
+            old.group.sweep_guarded(&old.pid);
+            #[cfg(not(unix))]
             old.group.sweep();
             let _ = std::fs::remove_dir_all(&old.scratch);
         }
@@ -1208,8 +1296,16 @@ impl ExtensionHost {
             })
     }
 
-    pub async fn ping(&self, session_id: &str) -> Result<Value, ExtHostError> {
-        self.call(session_id, "system.ping", None).await
+    /// The current child pid of a session (#2299's group-kill target;
+    /// updated on every auto-restart) — TEST surface only (#2688): the
+    /// crash/restart tests kill the child by pid. The sandbox may put the
+    /// child in a PID namespace, so host-visible pids come from HERE, not
+    /// from the child; no UI consumer reads it.
+    pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .map(|s| s.pid.load(Ordering::SeqCst) as u32)
     }
 
     pub async fn stop(&self, session_id: &str) -> Result<ExtensionStopOutcome, ExtHostError> {
@@ -1230,12 +1326,16 @@ impl ExtensionHost {
             )
         };
 
+        // #2679: set BEFORE the shutdown request — the child exits the
+        // moment it answers, often before the flag would otherwise land;
+        // the watchdog then reaps a clean exit as a stop (not a crash →
+        // wasted respawn + a fabricated Killed on the status timeout).
+        stopping.store(true, Ordering::SeqCst);
+
         let _ = rpc
             .send_request_timeout("system.shutdown", None, SHUTDOWN_TIMEOUT)
             .await;
         rpc.close().await;
-        // The watchdog stops restarting and reports the status (#2299).
-        stopping.store(true, Ordering::SeqCst);
 
         // The watchdog is the only reaper: it reports the ExitStatus. A
         // crash that preceded stop() already left the status BUFFERED in
@@ -1288,17 +1388,6 @@ impl ExtensionHost {
             .map(|s| s.respawns.load(Ordering::SeqCst))
     }
 
-    /// The current child pid of a session (#2299's group-kill target;
-    /// updated on every auto-restart). Exposed for tests and UI
-    /// diagnostics — the sandbox may put the child in a PID namespace,
-    /// so host-visible pids come from HERE, not from the child.
-    pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
-        let guard = self.sessions.lock().await;
-        guard
-            .get(session_id)
-            .map(|s| s.pid.load(Ordering::SeqCst) as u32)
-    }
-
     pub async fn list(&self) -> Vec<ExtensionSessionInfo> {
         let guard = self.sessions.lock().await;
         // #2299: a dead session is evicted from the list — it lingers in
@@ -1309,6 +1398,27 @@ impl ExtensionHost {
             .filter(|s| !s.dead.load(Ordering::SeqCst))
             .map(|s| s.info.clone())
             .collect()
+    }
+
+    /// #2687: liveness probe — `true` when a LIVE session is registered.
+    /// A dead-but-uncollected entry (the watchdog flagged it, stop() has
+    /// not drained it yet) does NOT count, so the driver manager's
+    /// `is_alive` never reports a corpse as alive.
+    pub async fn is_live(&self, session_id: &str) -> bool {
+        let guard = self.sessions.lock().await;
+        guard
+            .get(session_id)
+            .is_some_and(|s| !s.dead.load(Ordering::SeqCst))
+    }
+
+    /// #2687 (tests): mark the session's child dead without reaping it —
+    /// the `is_alive` probe reads this flag.
+    #[cfg(test)]
+    pub async fn mark_dead(&self, session_id: &str) {
+        let guard = self.sessions.lock().await;
+        if let Some(session) = guard.get(session_id) {
+            session.dead.store(true, Ordering::SeqCst);
+        }
     }
 }
 
@@ -1474,5 +1584,108 @@ mod tests {
         assert_eq!(consent.state(), ConsentState::Fresh);
         host.stop("consent-2").await.expect("stop");
         let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2687: two CONCURRENT starts of the same session id — the pre-fix
+    /// race let both pass the dead-check and double-spawn (the loser's
+    /// collect then killed the winner's live child). The start lock makes
+    /// the second one a clean AlreadyRunning; the first session survives.
+    #[tokio::test]
+    async fn concurrent_starts_of_one_id_reserve_one_session() {
+        let (_dir, exe) = fixture_dir("querya-race-start", false);
+        let host = ExtensionHost::new();
+        let h1 = host.clone();
+        let h2 = host.clone();
+        let exe1 = exe.clone();
+        let exe2 = exe.clone();
+        let (r1, r2) = tokio::join!(
+            h1.start(
+                "race-1".to_string(),
+                exe1,
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            ),
+            h2.start(
+                "race-1".to_string(),
+                exe2,
+                Vec::new(),
+                json!({ "pluginId": "querya.ext-echo" }),
+            ),
+        );
+        let first = r1.expect("first start");
+        let second = r2.expect_err("second start must collide");
+        assert_eq!(
+            second,
+            ExtHostError::AlreadyRunning {
+                session_id: "race-1".into()
+            },
+            "the loser re-checks under the lock: {second:?}"
+        );
+        // The winner's child is alive and answers a ping.
+        assert_eq!(
+            host.call("race-1", "system.ping", None)
+                .await
+                .expect("ping"),
+            json!("pong")
+        );
+        assert_eq!(first.extension_id, "querya.ext-echo");
+        host.stop("race-1").await.expect("stop");
+        let _ = std::fs::remove_dir_all(_dir);
+    }
+
+    /// #2771: an overlong multi-byte stderr line is cut at CHAR
+    /// boundaries — no record seam may print U+FFFD, the per-record
+    /// memory cap holds, and the ring's records reassemble the line.
+    #[tokio::test]
+    async fn overlong_stderr_line_cuts_at_char_boundaries() {
+        let payload = "привіт ".repeat(1000); // multi-byte, far past the 4096-byte cap
+        let mut bytes = payload.as_bytes().to_vec();
+        bytes.push(b'\n');
+        let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let drain = spawn_stderr_drain(std::io::Cursor::new(bytes), Arc::clone(&tail));
+        drain.await.expect("drain ends on EOF");
+        let ring = tail.lock().await;
+        assert!(
+            ring.len() > 1,
+            "an overlong line must span records: {}",
+            ring.len()
+        );
+        for line in ring.iter() {
+            assert!(
+                !line.contains('\u{FFFD}'),
+                "a record seam went lossy: {line:?}"
+            );
+            assert!(
+                line.len() <= STDERR_MAX_LINE,
+                "the per-record cap must hold: {}",
+                line.len()
+            );
+        }
+        assert_eq!(
+            ring.iter().cloned().collect::<String>(),
+            payload,
+            "the records must reassemble the line"
+        );
+    }
+
+    /// #2771 review round: take-exhaustion (carry fills the cap with
+    /// bytes that can never form valid chars, e.g. a 0xFF run) is NOT
+    /// EOF — the drain must flush the doomed stretch and keep reading,
+    /// never stall with the child blocked on a full pipe.
+    #[tokio::test]
+    async fn an_invalid_utf8_stretch_cannot_stall_the_drain() {
+        let mut bytes: Vec<u8> = vec![0xFF; 9000]; // > 2× the record cap
+        bytes.extend_from_slice(b"tail\n");
+        let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let drain = spawn_stderr_drain(std::io::Cursor::new(bytes), Arc::clone(&tail));
+        tokio::time::timeout(Duration::from_secs(5), drain)
+            .await
+            .expect("drain must consume the whole stream")
+            .expect("join");
+        let ring = tail.lock().await;
+        assert!(
+            ring.iter().any(|l| l.ends_with("tail")),
+            "the stream tail must be reached: {ring:?}"
+        );
     }
 }

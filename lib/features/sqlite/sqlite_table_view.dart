@@ -11,11 +11,12 @@ import 'package:querya_desktop/core/database/table_mutation_engine.dart';
 import 'package:querya_desktop/core/editor/querya_code_editor.dart';
 import 'package:querya_desktop/core/editor/querya_code_language.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_result_utils.dart';
-import 'package:querya_desktop/features/sqlite/sqlite_table_utils.dart';
+import 'package:querya_desktop/core/database/sqlite_result_utils.dart';
+import 'package:querya_desktop/core/database/sqlite_table_utils.dart';
 import 'package:querya_desktop/features/workspace/workspace.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
+import 'package:querya_desktop/core/database/table_schema_meta.dart';
 
 const _defaultLimit = 200;
 
@@ -343,13 +344,10 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
                     ),
                   ),
                 ),
-                const Gap(16),
-                material.Align(
-                  alignment: material.Alignment.centerRight,
-                  child: QueryaButton.ghost(
+                QueryaDialogActions(
+                  cancel: QueryaButton.ghost(
                     label: 'Close',
                     onPressed: () => material.Navigator.of(ctx).pop(),
-                    size: QueryaControlSize.md,
                   ),
                 ),
               ],
@@ -362,7 +360,8 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: failureMessage('Failed to fetch DDL', e, where: 'SqliteTableView', stack: st, driver: DatabaseDriver.sqlite),
+        message: failureMessage('Failed to fetch DDL', e,
+            where: 'SqliteTableView', stack: st, driver: DatabaseDriver.sqlite),
         variant: AppToastVariant.error,
       );
     }
@@ -488,9 +487,10 @@ class _SqliteTableViewState extends material.State<SqliteTableView> {
                             QueryaButton.secondary(
                               label: 'Prev',
                               icon: material.Icons.chevron_left_rounded,
-                              onPressed: (!state.canGoPrevious || state.isLoading)
-                                  ? null
-                                  : state.goToPreviousPage,
+                              onPressed:
+                                  (!state.canGoPrevious || state.isLoading)
+                                      ? null
+                                      : state.goToPreviousPage,
                               size: QueryaControlSize.sm,
                             ),
                             const Gap(4),

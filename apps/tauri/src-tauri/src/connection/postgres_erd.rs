@@ -11,9 +11,20 @@ use std::collections::HashSet;
 /// selects by `name` while the catalog qualifies cross-schema names, and a
 /// bare focus that meets only qualified names must resolve to them or the
 /// neighbourhood filter empties the whole catalog.
-pub fn resolve_focus(tables: &[ErdTable], focus: &str) -> String {
+///
+/// #2702 — `hint` is the schema the tree node lives in (the caller already
+/// has it): a bare name that exists in SEVERAL schemas resolves to the
+/// hinted one, not the first in load order. A hint matching no loaded table
+/// falls back to the first match (the old #2651 behaviour).
+pub fn resolve_focus(tables: &[ErdTable], focus: &str, hint: Option<&str>) -> String {
     if focus.contains('.') {
         return focus.to_owned();
+    }
+    if let Some(hint) = hint {
+        let qualified = format!("{hint}.{focus}");
+        if tables.iter().any(|t| t.name == qualified) {
+            return qualified;
+        }
     }
     tables
         .iter()
@@ -25,25 +36,50 @@ pub fn resolve_focus(tables: &[ErdTable], focus: &str) -> String {
 /// Load tables of `schema`, or **all user schemas** when `schema` is `None`.
 ///
 /// When `focus` is set, only the neighbourhood within `depth` FK hops is kept.
-/// Focus may be `table` or `schema.table`.
+/// Focus may be `table`, `schema.table`, or a BARE name with `focus_schema`
+/// (#2702 — the tree's schema hint disambiguates a name that exists in
+/// several schemas; without it the bare focus resolves to the first in
+/// load order).
+#[allow(clippy::too_many_arguments)]
 pub fn load_schema(
     pool: &PgPool,
     schema: Option<&str>,
     focus: Option<&str>,
+    focus_schema: Option<&str>,
     depth: usize,
 ) -> ConnectionResult<ErdSchema> {
+    // #2702: ONE pool checkout for the whole catalog — the four separate
+    // checkouts let DDL between them mix catalog snapshots (a stale name
+    // silently filtered, a fresh table missing columns), and
+    // current_schema() could differ between connections.
+    let pool = pool.clone();
+    let batch_pool = pool.clone();
     let schema_name = schema.map(str::to_owned);
-    let relations = load_foreign_keys(pool)?;
-    let mut tables = load_tables(pool, schema_name.as_deref())?;
+    let focus_owned = focus.map(str::to_owned);
+    let focus_schema_owned = focus_schema.map(str::to_owned);
+    let (relations, mut tables, current_schema) = runtime::block_on_handed_off(async move {
+        let mut conn = pool.acquire().await.map_err(pg_err)?;
+        // The connection's own default schema — read once, used for
+        // every bare name below (#2702 m4).
+        let current: String = sqlx::query_scalar("SELECT current_schema()")
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(pg_err)?;
+        let relations = load_foreign_keys(&mut *conn, &current).await?;
+        let tables = load_tables(&mut *conn, schema_name.as_deref(), &current).await?;
+        Ok::<_, ConnectionError>((relations, tables, current))
+    })?;
 
     // Neighbourhood may pull tables from other schemas via qualified names.
-    if let Some(focus) = focus {
+    if let Some(focus) = focus_owned.as_deref() {
         let all_rels = relations.clone();
         // #2651: the tree hands the focus BARE while load_tables qualifies
         // cross-schema names (metrics.daily_sales) — resolve the bare focus
         // against the loaded tables first, else the neighbourhood misses and
-        // filter_tables empties the whole catalog.
-        let focus_key = resolve_focus(&tables, focus);
+        // filter_tables empties the whole catalog. #2702: with the schema
+        // hint, a name present in several schemas resolves to the HINTED
+        // schema, not the first in load order.
+        let focus_key = resolve_focus(&tables, focus, focus_schema_owned.as_deref());
         let names = super::erd::neighbourhood(&all_rels, &focus_key, depth);
         let mut names = names;
         names.insert(focus_key.clone());
@@ -70,25 +106,20 @@ pub fn load_schema(
             .cloned()
             .collect();
         if !missing.is_empty() {
-            // #2267: the hand-off future must be Send + 'static — the pool
-            // handle (an Arc clone) is owned for each read.
-            let pool_schema = pool.clone();
-            let current: String = runtime::block_on_handed_off(async move {
-                sqlx::query_scalar("SELECT current_schema()")
-                    .fetch_one(&pool_schema)
-                    .await
-                    .map_err(pg_err)
-            })?;
+            // #2702: `current_schema` came from the SAME connection that
+            // read the catalog above (m4) — no second current_schema()
+            // checkout; the pool re-checks-out for this batch.
             let keys: Vec<(String, String)> = missing
                 .iter()
                 .map(|n| match n.split_once('.') {
                     Some((s, t)) => (s.to_owned(), t.to_owned()),
-                    None => (current.clone(), n.clone()),
+                    None => (current_schema.clone(), n.clone()),
                 })
                 .collect();
-            let pool_batch = pool.clone();
+            let pool_batch = batch_pool;
             tables.extend(runtime::block_on_handed_off(async move {
-                load_tables_batch(&pool_batch, &keys).await
+                let mut checkout = pool_batch.acquire().await.map_err(pg_err)?;
+                load_tables_batch(&mut *checkout, &keys, &current_schema).await
             })?);
         }
         let mut schema = ErdSchema {
@@ -122,73 +153,83 @@ fn filter_relations_to_tables(relations: &[ErdRelation], tables: &[ErdTable]) ->
         .collect()
 }
 
-fn load_tables(pool: &PgPool, schema: Option<&str>) -> ConnectionResult<Vec<ErdTable>> {
-    // #2267: the hand-off future must be Send + 'static — the pool handle
-    // (an Arc clone) and the schema name are owned for the read.
-    let pool = pool.clone();
-    let schema = schema.map(str::to_owned);
-    runtime::block_on_handed_off(async move {
-        // No schema → every user schema (public/shop/…); search_path alone
-        // left multi-schema DBs looking empty on the connection ER tab.
-        let rows = if let Some(schema) = schema {
-            sqlx::query(
-                "SELECT CASE WHEN ns.nspname = current_schema() THEN c.relname
-                        ELSE ns.nspname || '.' || c.relname END AS table_name,
-                        c.relname AS bare_name,
-                        ns.nspname AS schema_name,
-                        c.relkind::text AS relkind
-                 FROM pg_catalog.pg_class c
-                 JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
-                 WHERE ns.nspname = $1
-                   AND c.relkind IN ('r', 'p', 'v', 'm')
-                 ORDER BY c.relkind, table_name",
-            )
-            .bind(schema)
-            .fetch_all(&pool)
-            .await
-        } else {
-            sqlx::query(
-                "SELECT CASE WHEN ns.nspname = current_schema() THEN c.relname
-                        ELSE ns.nspname || '.' || c.relname END AS table_name,
-                        c.relname AS bare_name,
-                        ns.nspname AS schema_name,
-                        c.relkind::text AS relkind
-                 FROM pg_catalog.pg_class c
-                 JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
-                 WHERE ns.nspname NOT IN ('pg_catalog', 'information_schema')
-                   AND ns.nspname NOT LIKE 'pg_toast%'
-                   AND ns.nspname NOT LIKE 'pg_temp_%'
-                   AND c.relkind IN ('r', 'p', 'v', 'm')
-                 ORDER BY ns.nspname, c.relkind, c.relname",
-            )
-            .fetch_all(&pool)
-            .await
-        }
-        .map_err(pg_err)?;
+/// Read the table listing (and then the columns batch) on `conn` — the
+/// SAME connection as the rest of the catalog read (#2702 m4), with
+/// `current` pinned from it instead of each query's own `current_schema()`.
+async fn load_tables<'c, C>(
+    conn: &mut C,
+    schema: Option<&str>,
+    current: &str,
+) -> ConnectionResult<Vec<ErdTable>>
+where
+    for<'e> &'e mut C: sqlx::Executor<'e, Database = sqlx::Postgres> + Send,
+{
+    // No schema → every user schema (public/shop/…); search_path alone
+    // left multi-schema DBs looking empty on the connection ER tab.
+    let rows = if let Some(schema) = schema {
+        sqlx::query(
+            "SELECT CASE WHEN ns.nspname = $2 THEN c.relname
+                    ELSE ns.nspname || '.' || c.relname END AS table_name,
+                    c.relname AS bare_name,
+                    ns.nspname AS schema_name,
+                    c.relkind::text AS relkind
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+             WHERE ns.nspname = $1
+               AND c.relkind IN ('r', 'p', 'v', 'm')
+             ORDER BY c.relkind, table_name",
+        )
+        .bind(schema)
+        .bind(current)
+        .fetch_all(&mut *conn)
+        .await
+    } else {
+        sqlx::query(
+            "SELECT CASE WHEN ns.nspname = $1 THEN c.relname
+                    ELSE ns.nspname || '.' || c.relname END AS table_name,
+                    c.relname AS bare_name,
+                    ns.nspname AS schema_name,
+                    c.relkind::text AS relkind
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+             WHERE ns.nspname NOT IN ('pg_catalog', 'information_schema')
+               AND ns.nspname NOT LIKE 'pg_toast%'
+               AND ns.nspname NOT LIKE 'pg_temp_%'
+               AND c.relkind IN ('r', 'p', 'v', 'm')
+             ORDER BY ns.nspname, c.relkind, c.relname",
+        )
+        .bind(current)
+        .fetch_all(&mut *conn)
+        .await
+    }
+    .map_err(pg_err)?;
 
-        // One batched columns query for the whole listing — the per-table
-        // round-trip cost 500 pool trips on a 500-table schema (#2047).
-        // The batch answers one ErdTable per key, in key order.
-        let keys: Vec<(String, String)> = rows
-            .iter()
-            .map(|r| {
-                let schema_name: String = r.get("schema_name");
-                let bare: String = r.get("bare_name");
-                (schema_name, bare)
-            })
-            .collect();
-        load_tables_batch(&pool, &keys).await
-    })
+    // One batched columns query for the whole listing — the per-table
+    // round-trip cost 500 pool trips on a 500-table schema (#2047).
+    // The batch answers one ErdTable per key, in key order.
+    let keys: Vec<(String, String)> = rows
+        .iter()
+        .map(|r| {
+            let schema_name: String = r.get("schema_name");
+            let bare: String = r.get("bare_name");
+            (schema_name, bare)
+        })
+        .collect();
+    load_tables_batch(&mut *conn, &keys, current).await
 }
 
 /// Columns + identity for many tables in **one** round-trip (#2047):
 /// `nspname = ANY($1) AND relname = ANY($2)` (the cross product is
 /// harmless — rows are grouped back by their own (schema, name) and the
 /// result stays aligned with `keys`).
-async fn load_tables_batch(
-    pool: &PgPool,
+async fn load_tables_batch<'c, C>(
+    conn: &mut C,
     keys: &[(String, String)],
-) -> ConnectionResult<Vec<ErdTable>> {
+    current: &str,
+) -> ConnectionResult<Vec<ErdTable>>
+where
+    for<'e> &'e mut C: sqlx::Executor<'e, Database = sqlx::Postgres> + Send,
+{
     if keys.is_empty() {
         return Ok(Vec::new());
     }
@@ -216,7 +257,7 @@ async fn load_tables_batch(
     // keys with no class row (a sequence name from an FK, say) are absent
     // instead of being fabricated (#2047 review).
     let rows = sqlx::query(
-        "SELECT CASE WHEN ns.nspname = current_schema() THEN c.relname
+        "SELECT CASE WHEN ns.nspname = $3 THEN c.relname
                 ELSE ns.nspname || '.' || c.relname END AS table_name,
                 ns.nspname AS schema_name,
                 c.relname AS bare_name,
@@ -260,7 +301,8 @@ async fn load_tables_batch(
     )
     .bind(&schemas)
     .bind(&bares)
-    .fetch_all(pool)
+    .bind(current)
+    .fetch_all(conn)
     .await
     .map_err(pg_err)?;
 
@@ -353,19 +395,20 @@ async fn load_tables_batch(
     Ok(out)
 }
 
-fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
-    // #2267: the hand-off future must be Send + 'static — the pool handle
-    // is an Arc clone owned for the read.
-    let pool = pool.clone();
-    runtime::block_on_handed_off(async move {
-        let rows = sqlx::query(
-            "SELECT CASE WHEN ns.nspname = current_schema() THEN src.relname
-                    ELSE ns.nspname || '.' || src.relname END AS table_name,
-                    sa.attname AS column_name,
-                    CASE WHEN rn.nspname = current_schema() THEN ref.relname
-                    ELSE rn.nspname || '.' || ref.relname END AS ref_table,
-                    ra.attname AS ref_column
-             FROM pg_catalog.pg_constraint con
+/// The FK edges on `conn` — the SAME connection as the rest of the
+/// catalog read (#2702 m4); `current` is the pinned current_schema().
+async fn load_foreign_keys<'c, C>(conn: &mut C, current: &str) -> ConnectionResult<Vec<ErdRelation>>
+where
+    for<'e> &'e mut C: sqlx::Executor<'e, Database = sqlx::Postgres> + Send,
+{
+    let rows = sqlx::query(
+        "SELECT CASE WHEN ns.nspname = $1 THEN src.relname
+                ELSE ns.nspname || '.' || src.relname END AS table_name,
+                sa.attname AS column_name,
+                CASE WHEN rn.nspname = $1 THEN ref.relname
+                ELSE rn.nspname || '.' || ref.relname END AS ref_table,
+                ra.attname AS ref_column
+         FROM pg_catalog.pg_constraint con
              JOIN pg_catalog.pg_class src ON src.oid = con.conrelid
              JOIN pg_catalog.pg_namespace ns ON ns.oid = src.relnamespace
              JOIN pg_catalog.pg_class ref ON ref.oid = con.confrelid
@@ -378,24 +421,28 @@ fn load_foreign_keys(pool: &PgPool) -> ConnectionResult<Vec<ErdRelation>> {
              WHERE con.contype = 'f'
                AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
                AND ns.nspname NOT LIKE 'pg_toast%'
-               AND rn.nspname NOT IN ('pg_catalog', 'information_schema')",
-        )
-        .fetch_all(&pool)
-        .await
-        .map_err(pg_err)?;
+               AND rn.nspname NOT IN ('pg_catalog', 'information_schema')
+               -- #2702: the ref side carried neither exclusion — an FK to
+               -- another session's temp table drew a pg_temp_N.t edge.
+               AND rn.nspname NOT LIKE 'pg_toast%'
+               AND rn.nspname NOT LIKE 'pg_temp_%'",
+    )
+    .bind(current)
+    .fetch_all(conn)
+    .await
+    .map_err(pg_err)?;
 
-        Ok(rows
-            .into_iter()
-            .map(|r| ErdRelation {
-                from_table: r.get("table_name"),
-                from_column: r.get("column_name"),
-                to_table: r.get("ref_table"),
-                to_column: r.get("ref_column"),
-                optional: false,
-                one_to_one: false,
-            })
-            .collect())
-    })
+    Ok(rows
+        .into_iter()
+        .map(|r| ErdRelation {
+            from_table: r.get::<String, _>("table_name").into(),
+            from_column: r.get("column_name"),
+            to_table: r.get::<String, _>("ref_table").into(),
+            to_column: r.get("ref_column"),
+            optional: false,
+            one_to_one: false,
+        })
+        .collect())
 }
 
 fn pg_err(e: impl ToString) -> ConnectionError {
@@ -420,15 +467,52 @@ mod tests {
                 comment: None,
             }
         }
-        let tables = vec![table("metrics.daily_sales"), table("public.users")];
+        let tables = vec![
+            table("metrics.daily_sales"),
+            table("public.users"),
+            table("shop.orders"),
+        ];
         assert_eq!(
-            resolve_focus(&tables, "daily_sales"),
+            resolve_focus(&tables, "daily_sales", None),
             "metrics.daily_sales"
         );
-        assert_eq!(resolve_focus(&tables, "users"), "public.users");
+        assert_eq!(resolve_focus(&tables, "users", None), "public.users");
         // A qualified focus stays; an unknown bare focus stays bare.
-        assert_eq!(resolve_focus(&tables, "shop.orders"), "shop.orders");
-        assert_eq!(resolve_focus(&tables, "ghost"), "ghost");
+        assert_eq!(resolve_focus(&tables, "shop.orders", None), "shop.orders");
+        assert_eq!(resolve_focus(&tables, "ghost", None), "ghost");
+    }
+
+    /// #2702 — a bare name that exists in several schemas resolves to the
+    /// schema hint the tree node carries, not the first in load order.
+    #[test]
+    fn a_bare_focus_resolves_to_the_hinted_schema() {
+        fn table(name: &str) -> ErdTable {
+            ErdTable {
+                name: name.into(),
+                schema: None,
+                columns: vec![],
+                is_view: false,
+                comment: None,
+            }
+        }
+        let tables = vec![
+            table("metrics.orders"),
+            table("shop.orders"),
+            table("public.users"),
+        ];
+        assert_eq!(
+            resolve_focus(&tables, "orders", Some("shop")),
+            "shop.orders"
+        );
+        assert_eq!(
+            resolve_focus(&tables, "orders", Some("metrics")),
+            "metrics.orders"
+        );
+        // A hint matching nothing falls back to the first in load order.
+        assert_eq!(
+            resolve_focus(&tables, "orders", Some("archive")),
+            "metrics.orders"
+        );
     }
 
     /// The PG live-test harness of the object-detail tests: QUERYA_SKIP_PG
@@ -500,9 +584,7 @@ mod tests {
         let schema = session
             .with_pool(|pool| {
                 let pool = pool.clone();
-                runtime::block_on_handed_off(async move {
-                    load_schema(&pool, None, None, 1)
-                })
+                runtime::block_on_handed_off(async move { load_schema(&pool, None, None, None, 1) })
             })
             .expect("erd catalog");
 
@@ -539,26 +621,30 @@ mod tests {
             .find(|c| c.name == "note")
             .expect("note");
         assert_eq!(note.comment.as_deref(), Some("free text"));
-        assert!(orders.columns.iter().all(|c| c.name != "id" || c.comment.is_none()));
+        assert!(orders
+            .columns
+            .iter()
+            .all(|c| c.name != "id" || c.comment.is_none()));
 
-        session.with_pool(|pool| {
-            let pool = pool.clone();
-            runtime::block_on_handed_off(async move {
-                sqlx::query("DROP TABLE IF EXISTS q2488_orders")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                sqlx::query("DROP DOMAIN IF EXISTS q2488_code")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                sqlx::query("DROP TYPE IF EXISTS q2488_state")
-                    .execute(&pool)
-                    .await
-                    .map_err(pg_err)?;
-                Ok::<(), ConnectionError>(())
+        session
+            .with_pool(|pool| {
+                let pool = pool.clone();
+                runtime::block_on_handed_off(async move {
+                    sqlx::query("DROP TABLE IF EXISTS q2488_orders")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    sqlx::query("DROP DOMAIN IF EXISTS q2488_code")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    sqlx::query("DROP TYPE IF EXISTS q2488_state")
+                        .execute(&pool)
+                        .await
+                        .map_err(pg_err)?;
+                    Ok::<(), ConnectionError>(())
+                })
             })
-        })
-        .expect("clean erd probe");
+            .expect("clean erd probe");
     }
 }

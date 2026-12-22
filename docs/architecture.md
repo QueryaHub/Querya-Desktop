@@ -30,8 +30,9 @@ When `core/` needs something that lives in `features/`, it declares a hook and
 | `McpServerController.delegateFactory` | `createReadOnlyMcpDelegate` (`app/mcp_sql_delegates.dart`): the SQL editor's read-only delegates |
 
 Core code that only reads SQL depends on `SqlQueryRunner`
-(`core/database/sql_query_runner.dart`), which the workspace's
-`SqlExecutionDelegate` implements. The schema catalog behind the ER diagram and
+(`core/database/sql_query_runner.dart`), which the unified
+`SqlExecutionDelegate` (`core/database/sql_execution_delegate.dart`)
+implements. The schema catalog behind the ER diagram and
 MCP (`ErdCatalog`, `ErdSchema`, `ErdTableNames`) is in `core/erd/`.
 
 ## `core/`

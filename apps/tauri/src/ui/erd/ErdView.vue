@@ -9,6 +9,9 @@ const props = defineProps<{
   connectionId: string;
   /** When set, load only FK neighbourhood (depth hops). */
   focus?: string | null;
+  /** #2702: the schema the focused node lives in — disambiguates a bare
+   * focus name that exists in several schemas (PG). */
+  focusSchema?: string | null;
   depth?: number;
   /** Offline demo connection — no IPC. */
   mock?: boolean;
@@ -65,6 +68,7 @@ async function load() {
     const res = await dbErdSchema(props.connectionId, {
       schema: props.schema ?? null,
       focus: props.focus ?? null,
+      focusSchema: props.focusSchema ?? null,
       depth: props.focus ? (props.depth ?? 1) : null,
       objectId: props.objectId ?? null,
     });

@@ -12,39 +12,35 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  http: ^1.2.2
-  crypto: ^3.0.6
+  http: ^1.7.0
+  crypto: ^3.0.8
   refresh_rate: ^2.0.1
   # Spacing widget.
-  gap: ^3.0.1
+  gap: ^3.1.0
   bitsdojo_window: ^0.1.6
-  path: ^1.9.0
-  path_provider: ^2.1.5
+  path: ^1.9.1
+  path_provider: ^2.1.7
 
-  sqflite: ^2.3.2
-  sqflite_common_ffi: ^2.4.0+3
-  mongo_dart: ^0.10.8
-  redis: ^4.0.0
-  # 3.6.0 restructured the package: lib/src/connection_string.dart moved to
-  # lib/src/connection/connection_string.dart, and postgres_connection.dart
-  # implementation-imports parseConnectionString from it. The pin keeps CI's
-  # pub-resolve-latest (pubspec.lock is gitignored) on the 3.5.x line the
-  # code is written and verified against; bump the constraint together with
-  # that import when 3.6+ is adopted. (#2361: the first Dart CI on an epic
-  # PR caught exactly this drift.)
-  postgres: ">=3.5.6 <3.6.0"
-  fl_chart: ^1.2.0
+  sqflite: ^2.4.8
+  sqflite_common_ffi: ^2.4.8
+  mongo_dart: ^0.10.10
+  redis: ^4.1.0
+  # 3.6.0 moved parseConnectionString to lib/src/connection/connection_string.dart
+  # (implementation-imported by postgres_connection.dart); the import was
+  # migrated when the pin was raised to 3.7. (#2361, #2821.)
+  postgres: ^3.7.2
+  fl_chart: ^1.3.2
   mysql_client: ^0.0.27
-  flutter_secure_storage: ^10.3.1
+  flutter_secure_storage: ^11.2.0
   file_selector: ^1.1.0
   syntax_highlight: ^0.5.0
   # 4.5.0+: a zip entry is not decoded past the size its header declares,
   # which SafeZipExtractor's limits rely on (#1561).
-  archive: ^4.5.2
-  url_launcher: ^6.3.1
-  package_info_plus: ^9.0.1
-  flutter_svg: ^2.3.0
-  dartssh2: ^4.1.0
+  archive: ^4.7.1
+  url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
+  flutter_svg: ^2.6.0
+  dartssh2: ^4.5.0
   dart_mcp: ^0.5.2
   querya_mcp_bridge:
     path: packages/querya_mcp_bridge
@@ -61,6 +57,22 @@ dependency_overrides:
   # Patched mysql_client: optional SecurityContext for client TLS certificates.
   mysql_client:
     path: third_party/mysql_client
+  # package_info_plus >=10.1.0 needs win32 ^6.0.1, but bitsdojo_window_windows
+  # 0.1.6 caps at win32 ^5.1.1 and does not compile under win32 6 (HWND/WPARAM/
+  # LPARAM became typed extension types; GetSystemMetricsForDpi/GetWindowRect/
+  # PostMessage now return Win32Result). bitsdojo_window is dormant upstream
+  # (last release 2023), so the windows impl is vendored in third_party/ with a
+  # minimal win32-6 port, mirroring the mysql_client pattern. (#2821)
+  win32: ^6.0.1
+  bitsdojo_window_windows:
+    path: third_party/bitsdojo_window_windows
+  # device_info_plus is transitive via syntax_highlight → super_clipboard →
+  # super_native_extensions 0.9.1 (latest), which caps it at <12.0.0; 11.x and
+  # its win32_registry ^2 don't compile under win32 6 (OSVERSIONINFOEX.wReserved
+  # removed, HKEY/REG_SAM_FLAGS typed). super_native_extensions only uses
+  # DeviceInfoPlugin/AndroidDeviceInfo — stable across 11→13. (#2821)
+  device_info_plus: ^13.3.0
+  win32_registry: ^3.0.3
 
 flutter:
   uses-material-design: true

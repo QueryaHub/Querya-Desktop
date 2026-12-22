@@ -1,5 +1,6 @@
 import dagre from "@dagrejs/dagre";
 import { markRaw } from "vue";
+import { glyphUnits } from "../../lib/textWidth";
 import type { Edge, Node } from "@vue-flow/core";
 import type { ErdColumn, ErdSchema, ErdTable } from "../../api/connection";
 import {
@@ -63,14 +64,27 @@ const HEADER_CHAR_PX = 8.0;
 const NAME_CHAR_PX = 7.0;
 const TYPE_CHAR_PX = 6.3;
 
+
+/* #2705: the tip string and badge array are pure functions of the column
+   — cache them on the column's identity so a card re-render (selection /
+   drag class flips) reuses them instead of rebuilding 5-10 element arrays
+   and joining a string per column. WeakMap: a rebuilt schema drops its
+   columns' entries with the old objects. */
+const badgeCache = new WeakMap<ErdColumn, string[]>();
+const tipCache = new WeakMap<ErdColumn, string>();
+
 /** Short markers after the type — ErdColumn.badges (erd_model.dart:48-53). */
 export function columnBadges(c: ErdColumn): string[] {
-  return [
+  const hit = badgeCache.get(c);
+  if (hit !== undefined) return hit;
+  const badges = [
     ...(c.enumValues && c.enumValues.length > 0 ? ["EN"] : []),
     ...(c.isUnique && !c.isPrimaryKey ? ["UQ"] : []),
     ...(c.isIdentity ? ["AI"] : []),
     ...(c.defaultValue != null && !c.isIdentity ? ["DF"] : []),
   ];
+  badgeCache.set(c, badges);
+  return badges;
 }
 
 /** At most [cap] enum labels, then how many more — ErdTableCard._enumList,
@@ -84,7 +98,9 @@ function enumList(values: string[], cap = 12): string {
 /** Everything a column row knows, one fact a line — the card's tooltip
  * (ErdTableCard._columnTip, erd_table_card.dart:64-75). */
 export function columnTip(c: ErdColumn): string {
-  return [
+  const hit = tipCache.get(c);
+  if (hit !== undefined) return hit;
+  const tip = [
     `${c.name}  ${c.dataType}`,
     ...(c.isPrimaryKey ? ["Primary key"] : []),
     ...(c.isForeignKey ? ["Foreign key"] : []),
@@ -98,6 +114,8 @@ export function columnTip(c: ErdColumn): string {
       : []),
     ...(c.comment != null && c.comment !== "" ? [`Note: ${c.comment}`] : []),
   ].join("\n");
+  tipCache.set(c, tip);
+  return tip;
 }
 
 /** Width that shows the table name and every `column  type` row without
@@ -105,17 +123,18 @@ export function columnTip(c: ErdColumn): string {
  * erd_layout.dart:43-58 — #1276). */
 export function widthOf(table: ErdTable): number {
   // Padding 10 + icon 14 + gap 6, name, gap 6, column count, padding 10.
+  // m5: glyph units, not code units — a CJK name needs the double width.
   let w =
     46 +
-    table.name.length * HEADER_CHAR_PX +
+    glyphUnits(table.name) * HEADER_CHAR_PX +
     String(table.columns.length).length * TYPE_CHAR_PX;
   for (const c of table.columns) {
     const type = c.isNullable ? `${c.dataType}?` : c.dataType;
     // Padding 10 + marker slot 26, name, gap 8, type, padding 10.
     const row =
       54 +
-      c.name.length * NAME_CHAR_PX +
-      type.length * TYPE_CHAR_PX +
+      glyphUnits(c.name) * NAME_CHAR_PX +
+      glyphUnits(type) * TYPE_CHAR_PX +
       columnBadges(c).length * 18;
     if (row > w) w = row;
   }
@@ -147,7 +166,7 @@ export function tableSizes(tables: ErdTable[]): Record<string, ErdPoint> {
   return out;
 }
 
-export type SchemaToFlowOpts = {
+type SchemaToFlowOpts = {
   /** The saved positions to merge over the computed layout (#2093). */
   saved?: Record<string, ErdPoint> | null;
   /** The header colours picked per table (slot names). */
@@ -233,10 +252,10 @@ export function schemaToFlow(
 
 /** Space between a group's frame and its cards, and the frame's title band
  * above them (ErdLayout.framePadding / frameTitleHeight). */
-export const FRAME_PADDING = 12;
-export const FRAME_TITLE_HEIGHT = 24;
+const FRAME_PADDING = 12;
+const FRAME_TITLE_HEIGHT = 24;
 
-export type ErdFrame = { x: number; y: number; width: number; height: number };
+type ErdFrame = { x: number; y: number; width: number; height: number };
 
 function overlaps(a: ErdFrame, b: ErdFrame): boolean {
   return (

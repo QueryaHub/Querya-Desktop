@@ -2,7 +2,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useShellStore } from "../stores/shell";
-import { connTargetText, useConnectionsStore } from "../stores/connections";
+import {
+  connTargetText,
+  useConnectionsStore,
+  type LiveConnection,
+} from "../stores/connections";
 import { useFoldersStore } from "../stores/folders";
 import { useShellStatusStore } from "../stores/shellStatus";
 import {
@@ -262,11 +266,19 @@ const countLabel = computed(() =>
 
 const folderRows = computed(() => {
   const q = appliedFilter.value.trim().toLowerCase();
+  /* #2709 — one pass over the connections groups them by folder (the
+   * per-folder .filter was O(folders × connections)); connections whose
+   * folderId is null land in the root list, which already filtered them. */
+  const byFolder = new Map<string, LiveConnection[]>();
+  for (const c of filteredConnections.value) {
+    if (c.folderId == null) continue;
+    const list = byFolder.get(c.folderId);
+    if (list) list.push(c);
+    else byFolder.set(c.folderId, [c]);
+  }
   return folders.value
     .map((f) => {
-      const children = filteredConnections.value.filter(
-        (c) => c.folderId === f.id,
-      );
+      const children = byFolder.get(f.id) ?? [];
       const nameHit = !q || f.name.toLowerCase().includes(q);
       if (!nameHit && !children.length) return null;
       // Flutter force-expands on ANY non-empty query —
@@ -452,6 +464,76 @@ function onFolderExpand(id: string, e: MouseEvent) {
   foldersStore.toggleExpanded(id);
 }
 
+/* ── #2729: tree arrow navigation — the SqlObjectTreeNodes pattern
+   (#2142) on the panel's own rows. Focus targets are one per row: the
+   folder row (a div — the whole row is the tap target) or the
+   connection tile button; the chev buttons stay Tab-reachable but out of
+   the arrow walk. Nested object-tree rows bail the walk (.tree guard) —
+   their own roving handler owns the press, or one ArrowDown would walk
+   two lists. */
+function onListKey(e: KeyboardEvent) {
+  const list = e.currentTarget as HTMLElement;
+  const targets = Array.from(
+    list.querySelectorAll<HTMLElement>(
+      ".folder-row, .conn-row .conn-main:not([disabled])",
+    ),
+  );
+  if (!targets.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  // The rename draft's inputs keep their arrows (IME caret, not walk).
+  if (active && active.matches("input, textarea")) return;
+  // The nested object tree owns its own roving walk (#2142) — a press
+  // inside it must not also move the panel's row focus.
+  if (active && active.closest(".tree")) return;
+  let idx = active ? targets.indexOf(active) : -1;
+  const li = active?.closest("li");
+  /* #2778 — a focused chevron (Tab-reachable, not a walk target) left
+     idx === -1, so ArrowDown/ArrowUp both jumped to row 1. Anchor the
+     walk on the focused element's own row before the fallback. */
+  if (idx === -1 && li) idx = targets.findIndex((t) => li.contains(t));
+  const chev = li?.querySelector<HTMLElement>(".chev");
+  switch (e.key) {
+    case "ArrowDown":
+      e.preventDefault();
+      targets[Math.min(idx + 1, targets.length - 1)]?.focus();
+      break;
+    case "ArrowUp":
+      e.preventDefault();
+      targets[Math.max(idx - 1, 0)]?.focus();
+      break;
+    case "ArrowRight":
+      if (!li) break;
+      e.preventDefault();
+      if (!li.classList.contains("expanded")) chev?.click();
+      else if (idx >= 0 && idx + 1 < targets.length)
+        targets[idx + 1]!.focus();
+      break;
+    case "ArrowLeft":
+      if (!li) break;
+      e.preventDefault();
+      if (li.classList.contains("expanded")) chev?.click();
+      else if (idx > 0) targets[idx - 1]!.focus();
+      break;
+    case "Enter":
+    case " ":
+      // The folder row is a div (the whole row is the tap target) —
+      // Enter/Space route through its chevron like the pointer does.
+      if (active?.classList.contains("folder-row")) {
+        e.preventDefault();
+        chev?.click();
+      }
+      break;
+    case "Home":
+      e.preventDefault();
+      targets[0]?.focus();
+      break;
+    case "End":
+      e.preventDefault();
+      targets[targets.length - 1]?.focus();
+      break;
+  }
+}
+
 function openCtx(e: MouseEvent, target: CtxTarget) {
   e.preventDefault();
   e.stopPropagation();
@@ -488,10 +570,10 @@ function onCtxSelect(id: string) {
   } else if (id === "disconnect" && t.type === "connection") {
     void connections.disconnect(t.connectionId);
     nav.setExpanded(t.connectionId, false);
-    tree.drop(t.connectionId);
   } else if (id === "remove" && t.type === "connection") {
+    // #2685: no tree.drop here — connections.disconnect()/removeConnection()
+    // tails drop the cache themselves (one contract, not two).
     void connections.removeConnection(t.connectionId);
-    tree.drop(t.connectionId);
   } else if (id === "move-root" && t.type === "connection") {
     connections.moveToFolder(t.connectionId, null);
   } else if (id.startsWith("move:") && t.type === "connection") {
@@ -548,10 +630,13 @@ onUnmounted(() => {
     :style="panelStyle"
     :aria-hidden="!shell.sidebarOpen"
     :inert="!shell.sidebarOpen"
+    aria-labelledby="connections-servers-heading"
   >
     <div class="inner q-glass-bar" @contextmenu="onPanelContext">
       <div class="servers-header" data-testid="connections-servers-header">
-        <span class="servers-label">SERVERS</span>
+        <!-- #2729: the landmark's label IS the heading (aria-labelledby
+             target) — a span named nothing. -->
+        <h2 id="connections-servers-heading" class="servers-label">SERVERS</h2>
         <span v-if="items.length" class="count">{{ countLabel }}</span>
       </div>
       <!-- Flutter connections_panel.dart:1195-1262 — outer Padding LTRB(16,0,
@@ -637,7 +722,17 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <ul v-else class="list" data-testid="connections-list">
+        <!-- #2729: the panel is the primary navigation surface — tree
+             semantics + arrow navigation, mirroring SqlObjectTreeNodes
+             (#2142). -->
+        <ul
+          v-else
+          class="list"
+          role="tree"
+          aria-label="Connections"
+          data-testid="connections-list"
+          @keydown="onListKey"
+        >
           <!-- Folders -->
           <li
             v-for="row in folderRows"
@@ -647,6 +742,9 @@ onUnmounted(() => {
               expanded: row.folder.expanded || row.forceOpen,
               'drop-target': dragOverFolder === row.folder.id,
             }"
+            role="treeitem"
+            :aria-level="1"
+            :aria-expanded="row.folder.expanded || row.forceOpen"
             data-testid="folder-tile"
             @dragover.prevent="onFolderDragOver(row.folder.id)"
             @dragleave="onFolderDragLeave(row.folder.id, $event)"
@@ -660,6 +758,7 @@ onUnmounted(() => {
              * Padding(bottom:4) lives on the li (.folder, #2063). -->
             <div
               class="folder-row"
+              tabindex="0"
               @click="onFolderExpand(row.folder.id, $event)"
               @contextmenu="openCtx($event, { type: 'folder', folderId: row.folder.id })"
             >
@@ -702,6 +801,7 @@ onUnmounted(() => {
             <ul
               v-if="row.folder.expanded || row.forceOpen"
               class="folder-kids"
+              role="group"
             >
                 <!-- #2630 — row-level memo: drag-hover / rename re-renders
                      of the panel re-patch only the row whose conn object
@@ -716,6 +816,7 @@ onUnmounted(() => {
                   v-memo="[c, draggedId === c.id]"
                   :conn="c"
                   :dragging="draggedId === c.id"
+                  :tree-level="2"
                   @dragstart="onRowDragStart"
                   @dragend="clearDrag"
                   @contextmenu="(e) => openCtx(e, { type: 'connection', connectionId: c.id })"
@@ -783,7 +884,7 @@ onUnmounted(() => {
   /* Glass chrome (#2612 wave 1): the panel material is `.q-glass-bar`
    * (--q-glass-* tokens); the right border keeps the Flutter
    * colors.border@0.28 width 1 (#2063). */
-  border-right: 1px solid var(--q-border-hairline);
+  border-inline-end: 1px solid var(--q-border-hairline);
 }
 
 .servers-header {
@@ -791,11 +892,15 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   /* Flutter connections_panel header: LTRB(20, serversHeaderTop=12, 16, 12). */
-  padding: 12px 16px 12px 20px;
+  padding-block: var(--q-space-3);
+  padding-inline: var(--q-space-5) var(--q-space-4);
 }
 
-/* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85. */
+/* Flutter SERVERS label: mono 11px w600, letter-spacing 0.85.
+   #2729: it is the panel landmark's heading now — the h2 default margin
+   resets to the span's box. */
 .servers-label {
+  margin: 0;
   font-family: var(--q-font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -812,14 +917,14 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   background: color-mix(in srgb, var(--q-muted) 28%, transparent);
 }
 
 /* Flutter connections_panel.dart:1195 — outer Padding LTRB(16, 0, 16, 10)
  * around the filter container (#2063). */
 .filter-row {
-  padding: 0 16px 10px;
+  padding: 0 var(--q-space-4) 10px;
 }
 
 /* Flutter connections_panel.dart:1196-1210 — height-28 container, padding
@@ -830,11 +935,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 8px;
+  height: var(--q-control-h-sm);
+  padding: 0 var(--q-space-2);
   background: color-mix(in srgb, var(--q-muted) 22%, transparent);
   border: 1px solid var(--q-border-hairline);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
 }
 
 .filter-box.active {
@@ -914,7 +1019,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: var(--q-space-3);
 }
 
 /* Flutter _EmptyState (connections_panel_sidebar.dart:38-67) — card with
@@ -926,11 +1031,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px; /* Flutter Gap(10), connections_panel_sidebar.dart:56. */
-  margin-top: 8px;
-  padding: 14px 12px;
+  margin-top: var(--q-space-2);
+  padding: 14px var(--q-space-3);
   background: color-mix(in srgb, var(--q-muted) 25%, transparent);
   border: 1px solid var(--q-border-hairline);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
 }
 
 .empty-ico {
@@ -961,7 +1066,7 @@ onUnmounted(() => {
  * (connections_panel_sidebar.dart:299-302) (#2063). */
 
 .folder {
-  margin-bottom: 4px;
+  margin-bottom: var(--q-space-1);
 }
 
 /* Flutter _FolderTile row — InkWell borderRadius 6 with content
@@ -972,8 +1077,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 2px; /* Flutter Gap(2), chevron → folder icon (:324). */
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 6px var(--q-space-2);
+  border-radius: var(--q-radius-control);
   cursor: pointer;
 }
 
@@ -990,7 +1095,7 @@ onUnmounted(() => {
  * (connections_panel_sidebar.dart:257-277). An inset shadow so the border
  * never shifts the rows. */
 .folder.drop-target {
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   box-shadow: inset 0 0 0 1.5px var(--q-primary);
 }
 
@@ -1014,9 +1119,9 @@ onUnmounted(() => {
  * fill + 1.5px primary@0.4 border idle, @0.18 fill + solid primary border
  * while the candidate is over it; centered 12px primary label. */
 .drop-out {
-  margin: 8px 12px 0;
+  margin: var(--q-space-2) var(--q-space-3) 0;
   padding: 10px 0;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1.5px solid color-mix(in srgb, var(--q-primary) 40%, transparent);
   background: color-mix(in srgb, var(--q-primary) 6%, transparent);
   color: var(--q-primary);
@@ -1034,7 +1139,7 @@ onUnmounted(() => {
  * gap covers the first 2px, so 6px of margin completes the 8px (#2063). */
 .folder-ico {
   color: var(--q-primary);
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
 /* Flutter folder name: 13px foreground at the DEFAULT weight (:330-337)
@@ -1115,7 +1220,7 @@ onUnmounted(() => {
    * Padding(bottom: 4) wraps the row AND its expanded kids
    * (connections_panel_sidebar.dart:299-302, #2063). */
   margin: 0;
-  padding-left: var(--q-tree-folder-indent);
+  padding-inline-start: var(--q-tree-folder-indent);
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,
@@ -1126,6 +1231,17 @@ onUnmounted(() => {
   background-repeat: no-repeat;
 }
 
+/* #2754: RTL mirror of the guide (see SqlObjectTreeNodes .kids) —
+   anchors to the inline end. Dormant until dir=rtl lands. */
+[dir="rtl"] .folder-kids {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
+}
+
 /* Expanded connection: the object tree sits one under-connection band
  * (20px) in, with the same 0.15 guide line at the band inset. */
 
@@ -1133,7 +1249,7 @@ onUnmounted(() => {
 
 
 .nodes {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
 }
 
 

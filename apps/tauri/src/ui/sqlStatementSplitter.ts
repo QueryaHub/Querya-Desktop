@@ -14,7 +14,7 @@
 import { segments } from "./sqlScriptFormat";
 
 /** One statement of a script, as offsets into the script. */
-export type SqlStatementSpan = {
+type SqlStatementSpan = {
   /** Offset of the first character of the statement (leading blanks skipped). */
   start: number;
   /** Offset after its last character (trailing blanks and the `;` excluded). */

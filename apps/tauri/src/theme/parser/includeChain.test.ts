@@ -148,6 +148,80 @@ describe("resolveThemeIncludes", () => {
     expect(result.reason).toContain("Include not found");
   });
 
+  // #2704 m1: one broken include no longer kills the whole chain — VS
+  // Code loads what it can. The broken entry rides as a skip; the
+  // readable ones still merge.
+  it("a broken include among good ones still loads the chain (#2704 m1)", async () => {
+    const result = await resolve(
+      {
+        "/t/a.json": doc({
+          include: ["./gone.json", "./b.json"],
+          colors: { a: "from-a" },
+        }),
+        "/t/b.json": doc({ colors: { b: "from-b" } }),
+      },
+      "/t/a.json",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const merged = JSON.parse(result.raw) as Record<string, Record<string, string>>;
+    expect(merged["colors"]["a"]).toBe("from-a");
+    expect(merged["colors"]["b"]).toBe("from-b");
+  });
+
+  it("a chain whose ONLY include is broken fails with the skip reason (#2704 m1)", async () => {
+    const result = await resolve(
+      { "/t/a.json": doc({ include: ["./gone.json"] }) },
+      "/t/a.json",
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toContain("gone.json");
+  });
+
+  // #2704 m3: "C:/a/../../b" kept its drive (the ".." walk used to pop
+  // the drive letter off as a segment), and the cycle key folds the case
+  // of a drive path — "c:/t/a.json" includes the same file as "C:/t/a.json".
+  it("normalizePath keeps the Windows drive letter through a .. walk (#2704 m3)", async () => {
+    // "C:/t/deep/a.json" includes "../base.json" → "C:/t/base.json":
+    // the drive SURVIVES the .. walk (the old normalizePath popped "C:"
+    // off as a segment, so the walk lost the drive with it).
+    const result = await resolve(
+      {
+        "C:/t/deep/a.json": doc({ include: "../base.json" }),
+        "C:/t/base.json": doc({ colors: { k: "v" } }),
+      },
+      "C:/t/deep/a.json",
+      "C:/t",
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const merged = JSON.parse(result.raw) as Record<string, Record<string, string>>;
+    expect(merged["colors"]["k"]).toBe("v");
+  });
+
+  it("the cycle key folds the case of a drive path (#2704 m3)", async () => {
+    // The base re-includes the root in a DIFFERENT case — the fold key
+    // sees the already-visited root and ends the walk (no re-read, no
+    // infinite loop). Without the fold, "C:/t/A.JSON" ≠ "C:/t/a.json".
+    const read: string[] = [];
+    const reader: ThemeFileReader = async (path: string) => {
+      read.push(path);
+      if (path === "C:/t/b.json") return doc({ include: "./a.json" });
+      return doc({ name: "layer" });
+    };
+    const result = await resolveThemeIncludes(
+      "C:/t/a.json",
+      doc({ include: "./b.json" }),
+      reader,
+      "C:/t",
+    );
+    expect(result.ok).toBe(true);
+    // The self re-include hit the guard — the walk never reads "a.json"
+    // a second time.
+    expect(read).toEqual(["C:/t/b.json"]);
+  });
+
   it("an include escaping the themes root is a skip reason, never a read", async () => {
     // #2441 containment: `../../escape` walks past the root — the file
     // EXISTS in the map, but containment must reject it before the read.

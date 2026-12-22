@@ -34,7 +34,7 @@ import { VsCodeThemeManifest } from "./vscodeThemeManifest";
 import { workbenchCopyWith } from "./workbenchTheme";
 import type { QueryaWorkbenchTheme } from "./workbenchTheme";
 
-export interface VsCodeThemeBuildOptions {
+interface VsCodeThemeBuildOptions {
   /** Preset the missing keys keep their values from; defaults by `type`. */
   readonly fallback?: QueryaTheme;
   /** Debug hook: keys absent from `kVsCodeColorMap` (ignored). */

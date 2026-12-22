@@ -34,12 +34,16 @@ import {
   tableSizes,
   widthOf,
 } from "./layout";
+import { glyphUnits, glyphWidth } from "../../lib/textWidth";
 
 /* ── Mermaid ─────────────────────────────────────────────────────────── */
 
-/** Mermaid identifiers: anything but [A-Za-z0-9_] collapses to `_`. */
+/** Mermaid identifiers: anything but [A-Za-z0-9_] collapses to `_`.
+ * #2704 m5: non-ASCII collapses PER CODE POINT, not per code unit — a
+ * CJK name's 2-unit surrogate pairs used to become "___" per half, so
+ * two different 2-CJK-character names collided on the same id. */
 function id(s: string): string {
-  const r = s.replace(/[^A-Za-z0-9_]/g, "_");
+  const r = [...s].map((ch) => (/^[A-Za-z0-9_]$/.test(ch) ? ch : "_")).join("");
   return r.length === 0 ? "_" : r;
 }
 
@@ -109,9 +113,12 @@ function dbmlDefault(value: string): string {
   return `\`${v.replace(/`/g, "'")}\``;
 }
 
-export type DbmlOptions = {
+type DbmlOptions = {
   /** `#rrggbb` header color per table name (the on-screen tint). */
   headerColors?: Record<string, string>;
+  /** The header colors the user picked per table (palette slot names) —
+   * resolved into `headerColors` when it is not given (#2703). */
+  headerColorsPicked?: Record<string, string>;
   /** The user's table groups — `TableGroup` blocks (#2093 parity). */
   groups?: ErdGroupDoc[];
   /** The sticky notes — `Note` blocks (#2093 parity). */
@@ -136,6 +143,8 @@ function dbmlString(s: string): string {
  * A foreign key on its own unique column is `-` (one-to-one), else `>`. */
 export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
   const names = new Set(schema.tables.map((t) => t.name));
+  const headerColors =
+    opts.headerColors ?? dbmlHeaderColors(schema, opts.headerColorsPicked);
   const b: string[] = ["// Exported from Querya"];
 
   // Enums by the name of their type; a type that is no plain word (MySQL's
@@ -163,7 +172,7 @@ export function toDbml(schema: ErdSchema, opts: DbmlOptions = {}): string {
 
   for (const t of schema.tables) {
     const settings: string[] = [];
-    const hc = opts.headerColors?.[t.name];
+    const hc = headerColors[t.name];
     if (hc != null) settings.push(`headercolor: ${hc}`);
     if (t.comment != null) settings.push(`note: ${dbmlString(t.comment)}`);
     b.push(
@@ -253,7 +262,7 @@ export function readToken(name: string, fallback: string): string {
   return styles.getPropertyValue(name).trim() || fallback;
 }
 
-export function svgExportColors(): ErdSvgColors {
+function svgExportColors(): ErdSvgColors {
   return {
     background: readToken("--q-canvas", "#fafafa"),
     card: readToken("--q-card", "#ffffff"),
@@ -311,31 +320,37 @@ export function mixColor(a: string, b: string, t: number): string {
   ]);
 }
 
-/** The header tint per table: the palette slot @ 0.10 over the card, or
- * the accent @ 0.10 for a table of the current schema (ErdTableNode's
- * headStyle) — the SVG `fill` and the DBML `headercolor` settings. */
+/** The header tint per table — the on-screen tint (ErdTableNode's
+ * headStyle): the picked slot's (or the per-schema one's) palette color
+ * @ 0.10 over the card, or the accent @ 0.10 for a table of the current
+ * schema — the SVG `fill` and the DBML `headercolor` settings. */
 export function headerFills(
   schema: ErdSchema,
   colors: ErdSvgColors,
+  picked?: Record<string, string>,
 ): Record<string, string> {
   const palette = chartPalette();
   const accent = readToken("--q-primary", "#0e7490");
   const out: Record<string, string> = {};
   for (const t of schema.tables) {
-    const slot = headerSlotFor(t.name);
+    const slot = headerSlotFor(t.name, picked);
     const base = slot == null ? accent : (palette[slot] ?? accent);
     out[t.name] = mixColor(base, colors.card, 0.1);
   }
   return out;
 }
 
-/** The DBML `headercolor` per tinted table: the palette slot itself
- * (ErdExporter.dbml — tables of the current schema keep no color). */
-export function dbmlHeaderColors(schema: ErdSchema): Record<string, string> {
+/** The DBML `headercolor` per tinted table: the picked slot's (or the
+ * per-schema one's) palette color itself (ErdExporter.dbml — tables of
+ * the current schema with no picked color keep none). */
+export function dbmlHeaderColors(
+  schema: ErdSchema,
+  picked?: Record<string, string>,
+): Record<string, string> {
   const palette = chartPalette();
   const out: Record<string, string> = {};
   for (const t of schema.tables) {
-    const slot = headerSlotFor(t.name);
+    const slot = headerSlotFor(t.name, picked);
     if (slot != null && palette[slot] != null) out[t.name] = palette[slot]!;
   }
   return out;
@@ -366,20 +381,43 @@ function esc(s: string): string {
 
 const n1 = (v: number): string => v.toFixed(1);
 
-/** Shortens `s` with an ellipsis so it fits `avail` px at `charPx` per glyph. */
-function fit(s: string, avail: number, charPx: number): string {
-  if (s.length * charPx <= avail) return s;
-  const keep = Math.floor(avail / charPx) - 1;
-  if (keep < 1) return "…";
-  return `${s.slice(0, keep)}…`;
+/** #2704 m5: display width in px — glyphUnits (layout.ts) counts CJK /
+ * fullwidth / emoji as TWO (a Latin px estimate is ~2× on those scripts);
+ * the surrogate-safe iteration never slices a lone surrogate in half. */
+function textWidth(s: string, charPx: number): number {
+  return glyphUnits(s) * charPx;
 }
 
-export type SvgOptions = {
+/** Shortens `s` with an ellipsis so it fits `avail` px at `charPx` per
+ * glyph. m5: width is measured in code points (a lone surrogate is never
+ * sliced in half — slice() by code unit used to emit one), and CJK /
+ * fullwidth glyphs count as two (the 7.5 px estimate is a Latin width;
+ * they render at ~15 px). */
+function fit(s: string, avail: number, charPx: number): string {
+  if (textWidth(s, charPx) <= avail) return s;
+  // One glyph of slack for the ellipsis; budget in glyph units.
+  const budget = avail / charPx - 1;
+  let used = 0;
+  let keep = 0;
+  for (const ch of s) {
+    const w = glyphWidth(ch);
+    if (used + w > budget) break;
+    used += w;
+    keep += 1;
+  }
+  if (keep < 1) return "…";
+  return `${[...s].slice(0, keep).join("")}…`;
+}
+
+type SvgOptions = {
   /** Live card positions (the canvas nodes' top-left corners). */
   positions: Map<string, Pt>;
   colors?: ErdSvgColors;
   /** Pre-resolved header tints; defaults to the current-theme blend. */
   headerFills?: Record<string, string>;
+  /** The header colors the user picked per table (palette slot names) —
+   * threaded into the default headerFills blend (#2703). */
+  headerColorsPicked?: Record<string, string>;
   /** The document's group frames (ErdSvgGroup parity, #1282). */
   groups?: ErdGroupDoc[];
   /** The document's sticky notes (ErdSvgNote parity, #1283). */
@@ -464,7 +502,7 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
   for (const line of parseErdNote(r.text)) {
     const prefix = line.bullet ? "•  " : "";
     const body = line.runs.map((run) => run.text).join("");
-    if (`${prefix}${body}`.length * NOTE_CHAR_PX <= avail) {
+    if (textWidth(`${prefix}${body}`, NOTE_CHAR_PX) <= avail) {
       const runs = line.runs
         .map((run) =>
           run.bold
@@ -491,7 +529,10 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
         current.length === 0 || current === prefix
           ? `${current}${word}`
           : `${current} ${word}`;
-      if (next.length * NOTE_CHAR_PX > avail && current.trim().length > 0) {
+      if (
+        textWidth(next, NOTE_CHAR_PX) > avail &&
+        current.trim().length > 0
+      ) {
         flush();
         current = word;
       } else {
@@ -511,7 +552,8 @@ function noteSvg(note: ErdNoteDoc, i: number, colors: ErdSvgColors): string[] {
  * — the screen's drawing, as text (ErdExport.toSvg parity). */
 export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
   const colors = opts.colors ?? svgExportColors();
-  const fills = opts.headerFills ?? headerFills(schema, colors);
+  const fills =
+    opts.headerFills ?? headerFills(schema, colors, opts.headerColorsPicked);
   const tables = new Map(schema.tables.map((t) => [t.name, t]));
 
   // Content bounds → the canvas and viewBox.
@@ -622,7 +664,7 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
     }
     const slot = pills * PILL_STEP;
     const count = `${t.columns.length}`;
-    const countWidth = count.length * TYPE_CHAR_PX + 8;
+    const countWidth = textWidth(count, TYPE_CHAR_PX) + 8;
     b.push(
       `<clipPath id="${clip}"><rect x="${n1(p.x)}" y="${n1(p.y)}" width="${n1(cw)}" height="${n1(ch)}" rx="${CARD_RADIUS}"/></clipPath>`,
       `<rect x="${n1(p.x)}" y="${n1(p.y)}" width="${n1(cw)}" height="${n1(ch)}" rx="${CARD_RADIUS}" fill="${colors.card}" stroke="${colors.border}"/>`,
@@ -649,7 +691,7 @@ export function toSvg(schema: ErdSchema, opts: SvgOptions): string {
         `${c.dataType}${c.isNullable ? "?" : ""}`,
         ...columnBadges(c),
       ].join(" ");
-      const typeWidth = Math.min(type.length * TYPE_CHAR_PX, typeAvail);
+      const typeWidth = Math.min(textWidth(type, TYPE_CHAR_PX), typeAvail);
       const nameAvail = inner - slot - typeWidth - 6;
       b.push(
         `<text x="${n1(nameX)}" y="${n1(baseline)}"${c.isPrimaryKey ? ' font-weight="bold"' : ""}>${esc(fit(c.name, nameAvail, NAME_CHAR_PX))}</text>`,
@@ -673,12 +715,12 @@ export type PdfPaper = { width: number; height: number };
 export const PDF_A4: PdfPaper = { width: 595.28, height: 841.89 };
 export const PDF_A3: PdfPaper = { width: 841.89, height: 1190.55 };
 /** The page margin of PdfPagePlan (points). */
-export const PDF_MARGIN = 28;
+const PDF_MARGIN = 28;
 
 /** Where a picture of `contentW×contentH` goes on a `paper` page: the page
  * (landscape when the picture is wider than tall), the picture fitted
  * inside the margin and centred (PdfPagePlan.fit). */
-export type PdfPagePlan = {
+type PdfPagePlan = {
   pageWidth: number;
   pageHeight: number;
   x: number;

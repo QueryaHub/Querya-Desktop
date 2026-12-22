@@ -7,7 +7,7 @@
  */
 import QueryaButton from "./QueryaButton.vue";
 
-export type QueryaButtonGroupItem = {
+type QueryaButtonGroupItem = {
   label: string;
   active?: boolean;
   disabled?: boolean;

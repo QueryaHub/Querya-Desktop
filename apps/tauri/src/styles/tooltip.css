@@ -35,7 +35,7 @@
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
-  z-index: 3000;
+  z-index: var(--q-z-overlay);
   padding: 3px 8px;
   border-radius: var(--q-radius-control);
   background: var(--q-tip-bg);
@@ -51,10 +51,13 @@
   opacity: 0;
   transition: opacity var(--q-motion-fast) var(--q-motion-ease);
   transition-delay: 0s;
-  /* Default placement: below, centred. */
+  /* Default placement: below, centred. The RTL-safe centring is
+     inset-inline:0 + auto inline margins + max-content width — a
+     translateX(-50%) of a 50% start inset would centre wrong in RTL. */
   top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
 }
 
 [data-tip]:hover::after,
@@ -69,24 +72,27 @@
   bottom: calc(100% + 6px);
 }
 
-/* Right edge — beside the host, vertically centred. */
+/* Right edge — beside the host, vertically centred (mirrors to the left
+   edge in RTL). */
 [data-tip-pos="right"]::after {
   top: 50%;
-  left: calc(100% + 6px);
+  inset-inline-start: calc(100% + 6px);
+  inset-inline-end: auto;
+  margin-inline: 0;
   transform: translateY(-50%);
 }
 
 /* Start-aligned variants — anchored to the inline-start edge. */
 [data-tip-pos="bottom-start"]::after {
-  left: 0;
-  transform: none;
+  inset-inline-end: auto;
+  margin-inline: 0;
 }
 
 [data-tip-pos="top-start"]::after {
   top: auto;
   bottom: calc(100% + 6px);
-  left: 0;
-  transform: none;
+  inset-inline-end: auto;
+  margin-inline: 0;
 }
 /* End-aligned variants — anchored to the inline-END edge: controls near
    the window's right edge (status bar, caption buttons) must not let the
@@ -94,13 +100,13 @@
 [data-tip-pos="top-end"]::after {
   top: auto;
   bottom: calc(100% + 6px);
-  left: auto;
-  right: 0;
-  transform: none;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  margin-inline: 0;
 }
 
 [data-tip-pos="bottom-end"]::after {
-  left: auto;
-  right: 0;
-  transform: none;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  margin-inline: 0;
 }

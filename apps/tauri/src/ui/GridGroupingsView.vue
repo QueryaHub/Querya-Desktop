@@ -7,6 +7,9 @@
  * group hides its sub-groups (multi-level) or raw rows (leaf).
  */
 import { computed, reactive, ref, watch } from "vue";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
+import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { SUBTABLE_VIEWPORT, windowRows, type RowWindow } from "./gridWindow";
 import { useShellStatusStore } from "../stores/shellStatus";
@@ -216,16 +219,17 @@ async function copyPivotCsv() {
             {{ name }}
           </option>
         </select>
-        <button
+        <QueryaButton
           v-if="groupCols.length < columns.length"
-          type="button"
-          class="toolbar-btn"
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-add-level"
-          title="Add group level"
+          aria-label="Add group level"
           @click="addGroupLevel"
         >
           <QueryaIcon name="add" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
 
         <span class="toolbar-divider" aria-hidden="true" />
 
@@ -276,11 +280,12 @@ async function copyPivotCsv() {
           <option value="key">Group Key</option>
           <option value="aggregate">Aggregate</option>
         </select>
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-sort-dir"
-          :title="sortAscending ? 'Sort ascending' : 'Sort descending'"
+          :aria-label="sortAscending ? 'Sort ascending' : 'Sort descending'"
           @click="sortAscending = !sortAscending"
         >
           <QueryaIcon
@@ -288,17 +293,18 @@ async function copyPivotCsv() {
             :size="14"
             aria-hidden="true"
           />
-        </button>
+        </QueryaButton>
 
-        <button
-          type="button"
-          class="toolbar-btn"
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          icon
           data-testid="groupings-copy-csv"
-          title="Copy Pivot CSV to Clipboard"
+          aria-label="Copy Pivot CSV to Clipboard"
           @click="copyPivotCsv"
         >
           <QueryaIcon name="copy" :size="14" aria-hidden="true" />
-        </button>
+        </QueryaButton>
       </div>
 
       <!-- Group list -->
@@ -330,7 +336,7 @@ async function copyPivotCsv() {
               {{ row.cat.aggValue!.toFixed(2) }}
             </span>
             <span class="count-chip" data-testid="groupings-count-chip">
-              {{ row.cat.count }} row{{ row.cat.count === 1 ? "" : "s" }} ({{
+              {{ formatCount(row.cat.count, str.row) }} ({{
                 row.cat.percentage.toFixed(1)
               }}%)
             </span>
@@ -455,26 +461,10 @@ async function copyPivotCsv() {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  /* Material (glass card + chevron) rides .q-select (#2660); the right
-     pad clears the chevron glyph. */
-  padding: 3px 24px 3px 6px;
-  color: var(--q-foreground);
-}
-
-.toolbar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border: 0;
-  border-radius: var(--q-radius-sm);
-  background: transparent;
-  color: var(--q-muted-foreground);
-  cursor: pointer;
-}
-
-.toolbar-btn:hover {
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
+  /* Material (glass card + chevron) rides .q-select (#2660); the chevron-clearance
+     end pad is the kit default (#2663 B5) — only the START pad is per-surface. */
+  padding-block: 3px;
+  padding-inline-start: 6px;
   color: var(--q-foreground);
 }
 
@@ -503,7 +493,7 @@ async function copyPivotCsv() {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -524,7 +514,7 @@ async function copyPivotCsv() {
   min-width: 0;
   font-size: 13px;
   font-weight: var(--q-weight-semibold);
-  font-family: var(--q-mono-font-family, monospace);
+  font-family: var(--q-font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -533,7 +523,7 @@ async function copyPivotCsv() {
 .agg-chip {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-secondary) 30%, transparent);
   font-size: 11px;
   font-weight: var(--q-weight-semibold);
@@ -542,7 +532,7 @@ async function copyPivotCsv() {
 .count-chip {
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-primary) 15%, transparent);
   color: var(--q-primary);
   font-size: 11px;
@@ -552,7 +542,8 @@ async function copyPivotCsv() {
 .subgrid {
   max-height: 220px;
   overflow: auto;
-  margin: 8px 12px 8px 28px;
+  margin-block: 8px;
+  margin-inline: 28px 12px;
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
 }
@@ -566,7 +557,7 @@ async function copyPivotCsv() {
 .subgrid th,
 .subgrid td {
   padding: 3px 8px;
-  text-align: left;
+  text-align: start;
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
 }
@@ -581,7 +572,7 @@ async function copyPivotCsv() {
 .subgrid th {
   position: sticky;
   top: 0;
-  background: var(--q-card, var(--q-surface));
+  background: var(--q-card);
   font-weight: var(--q-weight-semibold);
 }
 </style>

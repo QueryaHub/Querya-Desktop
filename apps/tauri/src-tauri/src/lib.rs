@@ -4,6 +4,7 @@ pub mod extensions;
 pub mod mcp;
 mod portable;
 mod profiles;
+mod querya_log;
 mod secrets;
 mod ssh_tunnel;
 mod staging;
@@ -78,6 +79,23 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+/// #2691: the directory the persistent log lives in (Help → Open Logs
+/// Folder — Flutter `openLogsFolder` parity).
+#[tauri::command]
+fn logs_directory() -> String {
+    querya_log::logs_directory().display().to_string()
+}
+
+/// #2691: the end of the persistent log, oldest first (Help → Copy
+/// Diagnostics — Flutter `QueryaLog.tail` parity).
+#[tauri::command]
+fn log_tail(count: Option<usize>) -> Vec<String> {
+    querya_log::tail(
+        &querya_log::logs_directory(),
+        count.unwrap_or(querya_log::DEFAULT_TAIL),
+    )
+}
+
 /// #2106: portable state for the About badge (Flutter parity: the
 /// PreferencesAboutSection PORTABLE badge). `dataDir` is where local data
 /// lives right now — the `QueryaData` sidecar when portable, the OS
@@ -119,6 +137,10 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
 
     // Overlay + hiddenTitle + trafficLightPosition stay in tauri.conf.json (macOS).
     cfg.decorations = cfg!(target_os = "macos");
+    // #2730: the webview inspector is debug-only — Tauri 2 defaults
+    // devtools ON, so a release build would otherwise ship a live
+    // console/eval in production.
+    cfg.devtools = Some(cfg!(debug_assertions));
 
     WebviewWindowBuilder::from_config(app.handle(), &cfg)?.build()?;
     Ok(())
@@ -126,6 +148,15 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // #2691: the persistent log goes up BEFORE anything can log — every
+    // crate's `log::*` output lands in `{data}/logs/querya.log`.
+    crate::querya_log::install();
+    log::info!(
+        target: "querya",
+        "Querya {} starting on {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS
+    );
     let registry = std::sync::Arc::new(ConnectionRegistry::new());
     // #2375: the driver-session runtime shares the extension host's Arc —
     // one child-process registry, two state layers.
@@ -142,6 +173,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // #2622: native macOS 26 chrome. NSGlassEffectView is PRIVATE API —
+        // a macOS minor release can rename/remove it at any time; the plugin
+        // falls back to NSVisualEffectView (and Win/Linux is a no-op), so a
+        // broken private selector degrades the glass, never the app.
+        .plugin(tauri_plugin_liquid_glass::init())
         .manage(std::sync::Arc::clone(&registry))
         .manage(KeyringSecretStore::shared())
         .manage(SshTunnelRegistry::new())
@@ -165,7 +201,10 @@ pub fn run() {
             let store = match store_task.join() {
                 Ok(Ok(store)) => store,
                 Ok(Err(e)) => {
-                    eprintln!("profile store open failed, startup recovery pending: {e}");
+                    log::warn!(
+                        target: "querya",
+                        "profile store open failed, startup recovery pending: {e}"
+                    );
                     ProfileStore::deferred(ProfileStore::default_path(), e)
                 }
                 Err(_) => {
@@ -194,10 +233,14 @@ pub fn run() {
                     None,
                 ) {
                     Ok(McpStatus::Running { port, .. }) => {
-                        eprintln!("headless mcp: auto-started on port {port}")
+                        log::info!(target: "querya", "headless mcp: auto-started on port {port}")
                     }
-                    Ok(other) => eprintln!("headless mcp: auto-start reported {other:?}"),
-                    Err(e) => eprintln!("headless mcp: auto-start failed: {e}"),
+                    Ok(other) => {
+                        log::info!(target: "querya", "headless mcp: auto-start reported {other:?}")
+                    }
+                    Err(e) => {
+                        log::error!(target: "querya", "headless mcp: auto-start failed: {e}")
+                    }
                 }
             }
             app.manage(store);
@@ -205,6 +248,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            logs_directory,
+            log_tail,
             portable_info,
             host_platform,
             update_check,

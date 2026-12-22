@@ -12,14 +12,19 @@ import "./glass/glassShowcase.css";
 const props = defineProps<{ open: boolean }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{
   close: [];
   launchDemo: [];
   openPreferences: [];
 }>();
 
-const slides = [
+/* #2778 — a slide's action rides a field, not the visible title copy:
+   the openPreferences button used to key on `title === "Preferences"`,
+   which a title edit silently orphaned. */
+type TourSlide = { title: string; body: string; action?: "preferences" };
+
+const slides: TourSlide[] = [
   {
     title: "Welcome to Querya",
     body: "A lightweight desktop client for SQL and NoSQL — built around Fluid Motion and Liquid Glass.",
@@ -35,6 +40,7 @@ const slides = [
   {
     title: "Preferences",
     body: "Ctrl/Cmd+, opens Preferences — theme, Fluid Motion, editor, data grid limits, and more.",
+    action: "preferences",
   },
   {
     title: "Demo playground",
@@ -71,10 +77,7 @@ function back() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     // The page control steps its own pages on arrows — the dialog
     // handler must not double-step when focus is inside it (#2626).
     const target = e.target as HTMLElement | null;
@@ -127,7 +130,13 @@ onUnmounted(unsubTheme);
     >
       <header class="head">
         <p class="step">{{ index + 1 }} / {{ slides.length }}</p>
-        <button type="button" class="x" aria-label="Close" @click="emit('close')">
+        <button
+          type="button"
+          class="x"
+          aria-label="Close"
+          data-testid="welcome-tour-close"
+          @click="emit('close')"
+        >
           ✕
         </button>
       </header>
@@ -135,7 +144,8 @@ onUnmounted(unsubTheme);
       <p class="body">{{ slide.body }}</p>
       <!-- Kit page control + buttons (#2626 scope-note): the house look
            lands through the glassShowcase.css remap, bitoflab provides the
-           lens only. The close ✕ stays house chrome — e2e keys on `.x`. -->
+           lens only. The close ✕ stays house chrome — e2e keys on
+           `welcome-tour-close` (#2717 m13). -->
       <GlassPageControl
         v-model="index"
         :count="slides.length"
@@ -143,6 +153,17 @@ onUnmounted(unsubTheme);
         label="Tour slides"
       />
       <footer class="foot">
+        <!-- #2686 m5 — the slide advertises Ctrl/Cmd+,, so offer the
+             button the orphan openPreferences emit was waiting for.
+             #2778 — keyed on the slide's action field, not the title copy. -->
+        <GlassButton
+          v-if="slide.action === 'preferences'"
+          variant="glass"
+          size="sm"
+          @click="emit('openPreferences'); emit('close')"
+        >
+          Open Preferences
+        </GlassButton>
         <GlassButton
           v-if="index === slides.length - 2 || isLast"
           variant="glass"
@@ -166,7 +187,7 @@ onUnmounted(unsubTheme);
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-overlay);
   place-items: center;
   padding: 24px;
 }

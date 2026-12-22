@@ -9,7 +9,6 @@ import {
   pushUnique,
   renameInStack,
   splitVisible,
-  withoutConnection,
   type ConnectionErrorEntry,
 } from "./connectionErrorStack";
 
@@ -117,13 +116,15 @@ describe("connectionErrorStack — entryBelongsTo (#2655 review)", () => {
 });
 
 describe("connectionErrorStack — stack cap (#2655)", () => {
-  it("caps at 3 visible and reports the rest for the «+N» fold", () => {
+  it("caps at the 3 NEWEST and folds the oldest for the «+N» chip (#2663 C7)", () => {
     expect(CONNECTION_ERROR_STACK_CAP).toBe(3);
     const five = [1, 2, 3, 4, 5].map((n) => entry(`c${n}`, `err ${n}`));
     const { visible, overflow } = splitVisible(five);
     expect(visible).toHaveLength(3);
     expect(overflow).toBe(2);
-    expect(visible.map((e) => e.connectionId)).toEqual(["c1", "c2", "c3"]);
+    // Recency: the stack appends, so the visible slice is the newest CAP —
+    // the fold hides history, never the latest failure.
+    expect(visible.map((e) => e.connectionId)).toEqual(["c3", "c4", "c5"]);
   });
 
   it("a short stack folds nothing", () => {
@@ -133,14 +134,3 @@ describe("connectionErrorStack — stack cap (#2655)", () => {
   });
 });
 
-describe("connectionErrorStack — dismiss on success (#2655)", () => {
-  it("withoutConnection drops only that connection's entries", () => {
-    const list = pushUnique(
-      pushUnique(pushUnique([], entry("pg1", "refused")), entry("pg2", "refused")),
-      entry("pg1", "auth failed"),
-    );
-    expect(list).toHaveLength(3);
-    const next = withoutConnection(list, "pg1");
-    expect(next.map((e) => e.connectionId)).toEqual(["pg2"]);
-  });
-});

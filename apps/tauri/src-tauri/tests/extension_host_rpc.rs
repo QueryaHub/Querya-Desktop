@@ -6,6 +6,10 @@ use querya_desktop_tauri_lib::{ExtHostError, ExtensionHost, ExtensionStopOutcome
 // tests below — ungated they are unused imports on windows (-D warnings).
 #[cfg(unix)]
 use querya_desktop_tauri_lib::{ConnectionProfile, DriverKind, DriverSessionManager};
+// Same windows gate as the driver-session names above: only the
+// cfg(unix) fake-driver tests build db.query params.
+#[cfg(unix)]
+use querya_desktop_tauri_lib::extensions::driver_session::wire_connection_id;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -47,7 +51,10 @@ async fn echo_extension_handshake_ping_roundtrip_shutdown() {
     assert_eq!(info.extension_id, "querya.echo");
     assert_eq!(info.protocol_version, json!(1));
 
-    let pong = host.ping("echo-1").await.expect("ping");
+    let pong = host
+        .call("echo-1", "system.ping", None)
+        .await
+        .expect("ping");
     assert_eq!(pong, json!("pong"));
 
     let echoed = host
@@ -142,6 +149,40 @@ async fn ignore_shutdown_extension_is_killed_and_reported() {
     assert!(host.list().await.is_empty());
 }
 
+/// #2679: stop() raises the stopping flag BEFORE system.shutdown, so the
+/// child's clean post-shutdown exit is reaped as a STOP, never a crash:
+/// the outcome is the clean `Exited`, and the wasted respawn cycle (spawn
+/// + handshake) cannot burn the shutdown budget into a fabricated Killed.
+#[tokio::test]
+async fn clean_shutdown_reports_exited_without_wasted_respawn() {
+    let host = ExtensionHost::new();
+    host.start(
+        "stop-clean-1".into(),
+        echo_bin(),
+        vec![],
+        json!({
+            "queryaVersion": "0.1.0",
+            "pluginId": "querya.echo",
+        }),
+    )
+    .await
+    .expect("start");
+
+    let started = Instant::now();
+    let outcome = host.stop("stop-clean-1").await.expect("stop");
+    let elapsed = started.elapsed();
+
+    assert_eq!(outcome, ExtensionStopOutcome::Exited { code: Some(0) });
+    // The bug's teardown sat through the whole wasted-respawn cycle
+    // (~7 s = the 5 s shutdown timeout + the 2 s kill-report wait) before
+    // reporting Killed for a session that exited cleanly.
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "stop() took {elapsed:?} — the wasted-respawn path"
+    );
+    assert!(host.list().await.is_empty());
+}
+
 /// #2023: a chatty extension that overflows the ~64 KB stderr pipe buffer
 /// must not stall RPCs — the host drains stderr into a bounded tail.
 #[tokio::test]
@@ -163,10 +204,13 @@ async fn chatty_stderr_extension_stays_responsive() {
         .expect("start with flooded stderr");
     assert_eq!(info.extension_id, "querya.echo");
 
-    let pong = tokio::time::timeout(Duration::from_secs(5), host.ping("flood-1"))
-        .await
-        .expect("ping must not stall behind a full stderr pipe")
-        .expect("ping");
+    let pong = tokio::time::timeout(
+        Duration::from_secs(5),
+        host.call("flood-1", "system.ping", None),
+    )
+    .await
+    .expect("ping must not stall behind a full stderr pipe")
+    .expect("ping");
     assert_eq!(pong, json!("pong"));
 
     // The ring buffer captured diagnostics and stays bounded. The poll
@@ -1101,6 +1145,7 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
     // Crashed and evicts the manager's entry (and stops the host — the
     // two layers stay in lockstep). If the watchdog's respawn wins the
     // race the query succeeds, so kill again until the eviction lands.
+    let wire = wire_connection_id("crashy");
     let mut evicted = false;
     for _ in 0..10 {
         if let Some(pid) = host.child_pid(&session.session_id).await {
@@ -1110,7 +1155,11 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
         // the pause a fast query round-trips the UNREAPED child (the kill
         // is pending, not delivered) and every iteration "succeeds".
         tokio::time::sleep(Duration::from_millis(120)).await;
-        if manager.query("crashy", "SELECT 1", None).await.is_err() {
+        if manager
+            .call("crashy", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
+            .await
+            .is_err()
+        {
             evicted = true;
             break;
         }
@@ -1130,7 +1179,7 @@ async fn crashed_driver_child_reconnects_instead_of_colliding() {
     assert_eq!(again.connection_id, "crashy");
     assert!(
         manager
-            .query("crashy", "SELECT 1", None)
+            .call("crashy", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
             .await
             .is_ok(),
         "the reconnected session answers queries"
@@ -1186,7 +1235,13 @@ async fn respawned_driver_child_heals_instead_of_going_stale() {
     // The pre-fix shape: the call landed on the fresh child's plain
     // Rpc error, the session stayed stale, and ensure_connected kept
     // handing it back. The healed call answers instead.
-    let result = manager.query("staley", "SELECT 1", None).await;
+    let wire = wire_connection_id("staley");
+    let query = || async {
+        manager
+            .call("staley", "db.query", json!({ "connectionId": wire, "sql": "SELECT 1" }))
+            .await
+    };
+    let result = query().await;
     assert!(result.is_ok(), "the healed session answers: {result:?}");
     assert!(
         manager.status("staley").connected,
@@ -1194,8 +1249,24 @@ async fn respawned_driver_child_heals_instead_of_going_stale() {
     );
     // The healed child keeps answering (the counter is recorded once —
     // no re-heal loop).
-    assert!(manager.query("staley", "SELECT 1", None).await.is_ok());
+    assert!(query().await.is_ok());
 
     std::env::remove_var("QUERYA_EXTENSIONS_DIR");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #2784: a `--exit-code` beyond i32::MAX exits LOUD (2) with a message
+/// naming the cap — the old `as i32` cast wrapped 4294967297 to 1 silently,
+/// the last path escaping the loud policy (#2731 #17).
+#[test]
+fn exit_code_beyond_i32_max_exits_loud() {
+    let out = std::process::Command::new(echo_bin())
+        .args(["--exit-code", "4294967297"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("spawn echo bin");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "loud exit 2, stderr: {stderr}");
+    assert!(stderr.contains("i32::MAX"), "the message names the cap");
 }

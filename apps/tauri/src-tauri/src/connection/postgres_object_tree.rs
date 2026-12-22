@@ -6,13 +6,14 @@ use super::id::DriverKind;
 use super::introspect::{ColumnMeta, TableSchema};
 use super::object_tree::{
     column_id, database_id, db_tool_id, folder_id, named_object_id, parse_object_id,
-    relation_child_id, relation_id, schema_id, schemas_folder_id, DbToolKind, ObjectTreeProvider,
-    ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
+    pg_relation_kind, relation_child_id, relation_id, schema_id, schemas_folder_id, DbToolKind,
+    ObjectTreeProvider, ParsedObjectId, SchemaFolderKind, SqlObjectKind, SqlObjectNode,
 };
 use super::postgres::PostgresSession;
 use super::runtime;
 use sqlx::{AssertSqlSafe, Row};
 use std::fmt::Display;
+use std::sync::Arc;
 
 const DRIVER: DriverKind = DriverKind::Postgres;
 
@@ -164,7 +165,10 @@ impl PostgresObjectTree {
     /// connections_panel_pg_tree.dart:189-198,313), not directly under the
     /// database — the count rides the group's label.
     fn list_database_children(&self, database: &str) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let parent = database_id(DRIVER, database);
+        // #2706: parent/db strings shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let parent: Arc<str> = Arc::from(database_id(DRIVER, database));
+        let db_arc: Arc<str> = Arc::from(database);
         let mut nodes: Vec<SqlObjectNode> = DbToolKind::ALL
             .into_iter()
             .map(|tool| {
@@ -173,11 +177,11 @@ impl PostgresObjectTree {
                     tool.label().to_owned(),
                     tool.kind(),
                     None,
-                    Some(parent.clone()),
+                    Some(Arc::clone(&parent)),
                 )
                 // #2109 review: the tool row's detail query runs against
                 // THIS database (fetch_extensions / fetch_foreign_data).
-                .with_database(Some(database.to_owned()))
+                .with_database(Some(Arc::clone(&db_arc)))
             })
             .collect();
         // #2109 review: the count needs a CONNECT to the sibling
@@ -194,9 +198,9 @@ impl PostgresObjectTree {
                     label,
                     SqlObjectKind::Schemas,
                     None,
-                    Some(parent),
+                    Some(Arc::clone(&parent)),
                 )
-                .with_database(Some(database.to_owned())),
+                .with_database(Some(Arc::clone(&db_arc))),
             );
         }
         Ok(nodes)
@@ -231,7 +235,9 @@ impl PostgresObjectTree {
     /// row (#2109), so `parent` is the group id, not the database id.
     fn list_schemas(&self, database: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
         let (session, db) = self.db_of(database);
-        let parent = schemas_folder_id(DRIVER, &db);
+        // #2706: parent/db strings shared per expansion.
+        let parent: Arc<str> = Arc::from(schemas_folder_id(DRIVER, &db));
+        let db_arc: Arc<str> = Arc::from(db.as_str());
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
             // #2109 review — ACKNOWLEDGED deviation: the pg_namespace filter
@@ -261,9 +267,9 @@ impl PostgresObjectTree {
                         name,
                         SqlObjectKind::Schema,
                         None,
-                        Some(parent.clone()),
+                        Some(Arc::clone(&parent)),
                     )
-                    .with_database(Some(db.clone()))
+                    .with_database(Some(Arc::clone(&db_arc)))
                 })
                 .collect())
         })
@@ -274,7 +280,10 @@ impl PostgresObjectTree {
         database: Option<&str>,
         schema: &str,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
-        let parent = schema_id(DRIVER, database, schema);
+        // #2706: parent/schema/db strings shared per expansion.
+        let parent: Arc<str> = Arc::from(schema_id(DRIVER, database, schema));
+        let schema_arc: Arc<str> = Arc::from(schema);
+        let db_arc: Option<Arc<str>> = database.map(Arc::from);
         Ok(SchemaFolderKind::ALL
             .into_iter()
             .map(|folder| {
@@ -282,13 +291,13 @@ impl PostgresObjectTree {
                     folder_id(DRIVER, database, schema, folder),
                     folder.label().to_owned(),
                     SqlObjectKind::Folder,
-                    Some(schema.to_owned()),
-                    Some(parent.clone()),
+                    Some(Arc::clone(&schema_arc)),
+                    Some(Arc::clone(&parent)),
                 )
                 // #2109 review: mirror the id's own database segment —
                 // the folder belongs to the database its schema id names
                 // (the connected database for a legacy flat id).
-                .with_database(database.map(str::to_owned))
+                .with_database(db_arc.as_ref().map(Arc::clone))
             })
             .collect())
     }
@@ -388,7 +397,10 @@ impl PostgresObjectTree {
         filter: RelationFilter,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         let (session, db) = self.db_of(database);
-        let schema_owned = schema.to_owned();
+        let schema_owned: Arc<str> = Arc::from(schema);
+        // #2706: the db string is shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let db_arc: Arc<str> = Arc::from(db.as_str());
         let sql = match filter {
             RelationFilter::Tables => {
                 "SELECT c.relname, c.relkind::text
@@ -419,30 +431,27 @@ impl PostgresObjectTree {
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
             let rows = sqlx::query(sql)
-                .bind(&schema_owned)
+                .bind(&*schema_owned)
                 .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
 
-            let parent = folder_id(DRIVER, Some(&db), &schema_owned, filter.folder());
+            let parent: Arc<str> =
+                Arc::from(folder_id(DRIVER, Some(&db), &schema_owned, filter.folder()));
             Ok(rows
                 .into_iter()
                 .map(|r| {
                     let name: String = r.get(0);
                     let relkind: String = r.get(1);
-                    let kind = match relkind.as_str() {
-                        "v" => SqlObjectKind::View,
-                        "m" => SqlObjectKind::MaterializedView,
-                        _ => SqlObjectKind::Table,
-                    };
+                    let kind = pg_relation_kind(&relkind);
                     SqlObjectNode::new(
                         relation_id(DRIVER, Some(&db), kind, &schema_owned, &name),
                         name,
                         kind,
-                        Some(schema_owned.clone()),
-                        Some(parent.clone()),
+                        Some(Arc::clone(&schema_owned)),
+                        Some(Arc::clone(&parent)),
                     )
-                    .with_database(Some(db.clone()))
+                    .with_database(Some(Arc::clone(&db_arc)))
                 })
                 .collect())
         })
@@ -457,19 +466,22 @@ impl PostgresObjectTree {
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         let (session, db) = self.db_of(database);
-        let schema_owned = schema.to_owned();
+        let schema_owned: Arc<str> = Arc::from(schema);
+        // #2706: the db string is shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let db_arc: Arc<str> = Arc::from(db.as_str());
         // #2267: the hand-off future must be Send + 'static — the SQL text
         // is owned for the read, not borrowed from the parameter.
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
             let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-                .bind(&schema_owned)
+                .bind(&*schema_owned)
                 .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
 
-            let parent = folder_id(DRIVER, Some(&db), &schema_owned, folder);
+            let parent: Arc<str> = Arc::from(folder_id(DRIVER, Some(&db), &schema_owned, folder));
             Ok(rows
                 .into_iter()
                 .map(|r| {
@@ -478,10 +490,10 @@ impl PostgresObjectTree {
                         named_object_id(DRIVER, Some(&db), kind, &schema_owned, &name),
                         name,
                         kind,
-                        Some(schema_owned.clone()),
-                        Some(parent.clone()),
+                        Some(Arc::clone(&schema_owned)),
+                        Some(Arc::clone(&parent)),
                     )
-                    .with_database(Some(db.clone()))
+                    .with_database(Some(Arc::clone(&db_arc)))
                 })
                 .collect())
         })
@@ -496,19 +508,22 @@ impl PostgresObjectTree {
         kind: SqlObjectKind,
     ) -> ConnectionResult<Vec<SqlObjectNode>> {
         let (session, db) = self.db_of(database);
-        let schema_owned = schema.to_owned();
+        let schema_owned: Arc<str> = Arc::from(schema);
+        // #2706: the db string is shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let db_arc: Arc<str> = Arc::from(db.as_str());
         // #2267: the hand-off future must be Send + 'static — the SQL text
         // is owned for the read, not borrowed from the parameter.
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
             let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
-                .bind(&schema_owned)
+                .bind(&*schema_owned)
                 .fetch_all(&pool)
                 .await
                 .map_err(postgres_err)?;
 
-            let parent = folder_id(DRIVER, Some(&db), &schema_owned, folder);
+            let parent: Arc<str> = Arc::from(folder_id(DRIVER, Some(&db), &schema_owned, folder));
             Ok(rows
                 .into_iter()
                 .map(|r| {
@@ -519,10 +534,10 @@ impl PostgresObjectTree {
                         relation_child_id(DRIVER, Some(&db), kind, &schema_owned, &table, &name),
                         label,
                         kind,
-                        Some(schema_owned.clone()),
-                        Some(parent.clone()),
+                        Some(Arc::clone(&schema_owned)),
+                        Some(Arc::clone(&parent)),
                     )
-                    .with_database(Some(db.clone()))
+                    .with_database(Some(Arc::clone(&db_arc)))
                 })
                 .collect())
         })
@@ -539,13 +554,17 @@ impl PostgresObjectTree {
         // describe_relation (per-column PK correlated subquery +
         // pg_get_expr defaults + format_type) stays for the detail view.
         let (session, db) = self.db_of(database);
-        let schema_owned = schema.to_owned();
+        let schema_owned: Arc<str> = Arc::from(schema);
         let table_owned = table.to_owned();
+        // #2706: the db string is shared per expansion (Arc clone per
+        // node instead of a fresh String).
+        let db_arc: Arc<str> = Arc::from(db.as_str());
         // #2282 review: constrain the relation kind — the listing folders
         // query the same relkinds, so an expansion can only see the
         // relation the node was built from.
         let kinds = relation_kinds(kind);
-        let parent = relation_id(DRIVER, Some(&db), kind, schema, table);
+        // #2706: the parent id string is shared per expansion.
+        let parent: Arc<str> = Arc::from(relation_id(DRIVER, Some(&db), kind, schema, table));
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
             let rows = sqlx::query(
@@ -560,7 +579,7 @@ impl PostgresObjectTree {
                    AND NOT a.attisdropped
                  ORDER BY a.attnum",
             )
-            .bind(&schema_owned)
+            .bind(&*schema_owned)
             .bind(&table_owned)
             .bind(&kinds)
             .fetch_all(&pool)
@@ -574,10 +593,10 @@ impl PostgresObjectTree {
                         column_id(DRIVER, Some(&db), kind, &schema_owned, &table_owned, &name),
                         name,
                         SqlObjectKind::Column,
-                        Some(schema_owned.clone()),
-                        Some(parent.clone()),
+                        Some(Arc::clone(&schema_owned)),
+                        Some(Arc::clone(&parent)),
                     )
-                    .with_database(Some(db.clone()))
+                    .with_database(Some(Arc::clone(&db_arc)))
                 })
                 .collect())
         })
@@ -910,6 +929,16 @@ mod tests {
         let tables = tree.list_children(Some(&tables_folder.id)).expect("tables");
         assert!(tables.iter().any(|r| r.name == "customers"));
 
+        // #2731: the partitioned parent IS a relation, its child is not —
+        // the Tables folder already excludes children; the fixture gates
+        // itself (a pre-fixture volume simply has no events).
+        if tables.iter().any(|r| r.name == "events") {
+            assert!(
+                !tables.iter().any(|r| r.name == "events_2024"),
+                "the partition child must not ride the Tables folder"
+            );
+        }
+
         let customers = tables.iter().find(|r| r.name == "customers").unwrap();
         let cols = tree.list_children(Some(&customers.id)).expect("cols");
         assert!(cols.iter().any(|c| c.name == "id"));
@@ -942,6 +971,20 @@ mod tests {
             Some(connected_db.as_str())
         );
         assert_eq!(customers_count.kind, SqlObjectKind::Table);
+
+        // #2731: the count batch reads the SAME relation set as the tree —
+        // the parent carries a count row, the child never does.
+        if counts.iter().any(|c| c.name == "events" && c.schema == "shop") {
+            let events = counts
+                .iter()
+                .find(|c| c.name == "events" && c.schema == "shop")
+                .expect("the parent row is in the batch");
+            assert_eq!(events.kind, SqlObjectKind::Table);
+            assert!(
+                counts.iter().all(|c| c.name != "events_2024"),
+                "the partition child must not ride the count batch"
+            );
+        }
 
         session.disconnect().ok();
     }

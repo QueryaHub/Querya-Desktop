@@ -5,10 +5,12 @@
 
 use crate::connection::mongo::{mongo_guard, MongoSession};
 use crate::connection::{
-    assert_read_only, database_id, schema_id, ConnectionError, ConnectionId, ConnectionManager,
-    ConnectionRegistry, DriverKind, QueryEvent, SqlObjectKind, SqlObjectNode,
+    assert_read_only, database_id, folder_id, schema_id, schemas_folder_id, ConnectionError,
+    ConnectionId, ConnectionManager, ConnectionRegistry, DriverKind, QueryEvent, SchemaFolderKind,
+    SqlObjectKind, SqlObjectNode,
 };
 use crate::profiles::{McpActivityEntry, ProfileStore};
+use crate::staging::{quote_identifier, SqlDialect};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::handler::server::ServerHandler;
@@ -301,15 +303,156 @@ impl QueryaMcpServer {
         table: &str,
         schema: Option<&str>,
     ) -> Result<SqlObjectNode, String> {
+        let want = table.trim();
+        // #2724 #3: targeted descent first — the SQL tree's ids are
+        // deterministic, so a name/schema-targeted resolution costs
+        // O(depth-to-match) instead of the full catalog walk. Drivers
+        // without the 3-level SQL shape (redis, mongo, extensions) and
+        // any miss fall through to the walk, which keeps its contract.
+        if let Some(node) = self.resolve_table_targeted(id, want, schema)? {
+            return Ok(node);
+        }
         let nodes = self.table_nodes(id)?;
         let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
         nodes
             .iter()
-            .find(|n| {
-                n.name == table.trim() && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s))
-            })
+            .find(|n| n.name == want && want_schema.is_none_or(|s| n.schema.as_deref() == Some(s)))
             .cloned()
-            .ok_or_else(|| format!("table not found: {}", table.trim()))
+            .ok_or_else(|| format!("table not found: {want}"))
+    }
+
+    /// #2724 #3: descend the tree toward `(database, schema, table)` —
+    /// each `list_children` is one catalog query, so the targeted shape
+    /// replaces the whole-catalog walk for the three SQL drivers:
+    /// sqlite/mysql (root → schema → relations), pg (database → schemas →
+    /// relation folders → relations). A same-named table beats a view/
+    /// materialized view because this path checks the Tables folder
+    /// BEFORE Views/MaterializedViews — the targeted path's own priority.
+    /// That is NOT the walk's order: the walk is LIFO DFS, so it pops
+    /// siblings in reverse listing order and can resolve the VIEW/MV
+    /// first; #2282's Tables-first listing order belongs to the folder
+    /// tree itself (list_schema_folders), not to either resolution (#2745 #2).
+    /// A failing `list_children` falls through to the walk instead of
+    /// failing the whole call — the walk tolerates a broken subtree the
+    /// same way (#2745 #3).
+    fn resolve_table_targeted(
+        &self,
+        id: &ConnectionId,
+        table: &str,
+        schema: Option<&str>,
+    ) -> Result<Option<SqlObjectNode>, String> {
+        let Some(driver) = self.registry.driver_of(id) else {
+            return Ok(None);
+        };
+        let first_match = |nodes: Vec<SqlObjectNode>| {
+            nodes
+                .into_iter()
+                .find(|n| n.kind.is_relation() && n.name == table)
+        };
+        let list = |parent: &str| {
+            self.registry
+                .list_children(id, Some(parent))
+                .map_err(|e| e.to_string())
+        };
+        let want_schema = schema.map(str::trim).filter(|s| !s.is_empty());
+        match driver {
+            DriverKind::Sqlite => {
+                let parent = schema_id(DriverKind::Sqlite, None, want_schema.unwrap_or("main"));
+                Ok(match list(&parent) {
+                    Ok(nodes) => first_match(nodes),
+                    Err(e) => {
+                        eprintln!("mcp targeted resolve: skipping {parent:?}: {e}");
+                        None
+                    }
+                })
+            }
+            DriverKind::Mysql => {
+                let Ok(own) = self
+                    .registry
+                    .with_mysql(id, |s| Ok(s.database().to_owned()))
+                else {
+                    return Ok(None);
+                };
+                // A foreign `schema` resolves that database directly —
+                // the walk only lists the own one (#2745 #4).
+                let parent = schema_id(DriverKind::Mysql, None, want_schema.unwrap_or(&own));
+                Ok(match list(&parent) {
+                    Ok(nodes) => first_match(nodes),
+                    Err(e) => {
+                        eprintln!("mcp targeted resolve: skipping {parent:?}: {e}");
+                        None
+                    }
+                })
+            }
+            DriverKind::Postgres => {
+                let Ok(own) = self
+                    .registry
+                    .with_postgres(id, |s| Ok(s.database().to_owned()))
+                else {
+                    return Ok(None);
+                };
+                const RELATION_FOLDERS: [SchemaFolderKind; 3] = [
+                    SchemaFolderKind::Tables,
+                    SchemaFolderKind::Views,
+                    SchemaFolderKind::MaterializedViews,
+                ];
+                match want_schema {
+                    Some(s) => {
+                        for folder in RELATION_FOLDERS {
+                            let fid = folder_id(DriverKind::Postgres, Some(&own), s, folder);
+                            let nodes = match list(&fid) {
+                                Ok(nodes) => nodes,
+                                Err(e) => {
+                                    eprintln!("mcp targeted resolve: skipping folder {fid}: {e}");
+                                    continue;
+                                }
+                            };
+                            if let Some(node) = first_match(nodes) {
+                                return Ok(Some(node));
+                            }
+                        }
+                        Ok(None)
+                    }
+                    None => {
+                        // No schema given: the own database's schema nodes,
+                        // then each one's relation folders.
+                        let schemas = schemas_folder_id(DriverKind::Postgres, &own);
+                        let schema_nodes = match list(&schemas) {
+                            Ok(nodes) => nodes,
+                            Err(e) => {
+                                eprintln!("mcp targeted resolve: listing schemas {schemas:?}: {e}");
+                                return Ok(None);
+                            }
+                        };
+                        for schema_node in schema_nodes {
+                            if schema_node.kind != SqlObjectKind::Schema {
+                                continue;
+                            }
+                            for folder in RELATION_FOLDERS {
+                                let fid = folder_id(
+                                    DriverKind::Postgres,
+                                    Some(&own),
+                                    &schema_node.name,
+                                    folder,
+                                );
+                                let nodes = match list(&fid) {
+                                    Ok(nodes) => nodes,
+                                    Err(e) => {
+                                        eprintln!("mcp targeted resolve: skipping folder {fid}: {e}");
+                                        continue;
+                                    }
+                                };
+                                if let Some(node) = first_match(nodes) {
+                                    return Ok(Some(node));
+                                }
+                            }
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
     }
 
     /// One read-only statement accumulated into [`McpQueryResult`] — the
@@ -339,34 +482,44 @@ impl QueryaMcpServer {
         // take raw SQL, not an object id — the connection's own database
         // (#2109).
         self.registry
-            .execute_query(id, sql, Some(limit), None, false, true, None, None, move |ev| {
-                let mut out = sink.lock().expect("query output mutex");
-                match ev {
-                    QueryEvent::Columns { names } => out.columns = names,
-                    QueryEvent::Rows {
-                        rows: chunk,
-                        offset: _,
-                    } => {
-                        // #2292 R11: parse into raw cells, not a Value
-                        // tree — the batch was serialized once at the
-                        // stream and the tool result ships it as-is.
-                        let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
-                            serde_json::from_str(chunk.get())
-                                .map_err(|e| ConnectionError::io(e.to_string()))?;
-                        out.rows.extend(parsed);
+            .execute_query(
+                id,
+                sql,
+                Some(limit),
+                None,
+                false,
+                true,
+                None,
+                None,
+                move |ev| {
+                    let mut out = sink.lock().expect("query output mutex");
+                    match ev {
+                        QueryEvent::Columns { names } => out.columns = names,
+                        QueryEvent::Rows {
+                            rows: chunk,
+                            offset: _,
+                        } => {
+                            // #2292 R11: parse into raw cells, not a Value
+                            // tree — the batch was serialized once at the
+                            // stream and the tool result ships it as-is.
+                            let parsed: Vec<Vec<Box<serde_json::value::RawValue>>> =
+                                serde_json::from_str(chunk.get())
+                                    .map_err(|e| ConnectionError::io(e.to_string()))?;
+                            out.rows.extend(parsed);
+                        }
+                        QueryEvent::Done {
+                            row_count: n,
+                            truncated: t,
+                            ..
+                        } => {
+                            out.row_count = n;
+                            out.truncated = t;
+                        }
+                        QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
                     }
-                    QueryEvent::Done {
-                        row_count: n,
-                        truncated: t,
-                        ..
-                    } => {
-                        out.row_count = n;
-                        out.truncated = t;
-                    }
-                    QueryEvent::Error { error: err } => out.error = Some(err.to_string()),
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
             .map_err(|e| e.to_string())?;
 
         // The closure is consumed by the call above — the Arc has a single
@@ -426,7 +579,7 @@ impl QueryaMcpServer {
     /// without an ER loader (redis) and the catalog-error path fall back
     /// to the object tree's describe — columns, keys, defaults.
     fn schema_overview(&self, id: &ConnectionId) -> Result<serde_json::Value, String> {
-        if let Ok(erd) = self.registry.erd_schema(id, None, None, None, None) {
+        if let Ok(erd) = self.registry.erd_schema(id, None, None, None, None, None) {
             let references: HashMap<(&str, &str), String> = erd
                 .relations
                 .iter()
@@ -521,6 +674,9 @@ struct TableArgs {
     table: String,
     /// Schema from `list_tables` — disambiguates same-named relations
     /// under several schemas (pg/mysql); omit to take the first match.
+    /// On mysql a FOREIGN database name resolves here too (#2745 #4):
+    /// `list_tables` only shows the connection's own database, but
+    /// describe/sample accept any database name and qualify rows from it.
     #[serde(default)]
     schema: Option<String>,
 }
@@ -541,6 +697,9 @@ struct SampleRowsArgs {
     table: String,
     /// Schema from `list_tables` — disambiguates same-named relations
     /// under several schemas (pg/mysql); omit to take the first match.
+    /// On mysql a FOREIGN database name resolves here too (#2745 #4):
+    /// `list_tables` only shows the connection's own database, but
+    /// describe/sample accept any database name and qualify rows from it.
     #[serde(default)]
     schema: Option<String>,
     /// Number of rows, 1-100 (default 20).
@@ -601,14 +760,15 @@ struct McpTableInfo {
     /// The schema the relation lives in when the tree knows one (sqlite:
     /// `main`); lets `describe_table` resolve a same-named relation.
     #[serde(skip_serializing_if = "Option::is_none")]
-    schema: Option<String>,
+    schema: Option<Arc<str>>,
     /// The pg database the relation belongs to (#2109 tree level).
     #[serde(skip_serializing_if = "Option::is_none")]
-    database: Option<String>,
+    database: Option<Arc<str>>,
     /// `"view"` / `"materialized_view"`; plain tables omit the key
-    /// (Flutter `McpTableSummary.toJson` parity).
+    /// (Flutter `McpTableSummary.toJson` parity). The wire strings are the
+    /// enum's own snake_case serde names (#2708 #9) — no duplicated literals.
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<&'static str>,
+    kind: Option<SqlObjectKind>,
 }
 
 #[derive(Debug, Serialize)]
@@ -680,11 +840,11 @@ impl QueryaMcpServer {
                 name: n.name.clone(),
                 schema: n.schema.clone(),
                 database: n.database.clone(),
-                kind: match n.kind {
-                    SqlObjectKind::View => Some("view"),
-                    SqlObjectKind::MaterializedView => Some("materialized_view"),
-                    _ => None,
-                },
+                kind: matches!(
+                    n.kind,
+                    SqlObjectKind::View | SqlObjectKind::MaterializedView
+                )
+                .then_some(n.kind),
             })
             .collect();
         ok_json(&serde_json::json!({ "tables": tables }))
@@ -733,7 +893,9 @@ impl QueryaMcpServer {
         }
         // Read-only gate (#2018): the tool description always promised it,
         // the destructive guard alone let INSERT/UPDATE…WHERE/DDL through.
-        assert_read_only(&args.sql, driver).map_err(|e| e.to_string())?;
+        // #2807: the manifest family axis rides the gate.
+        let family = self.registry.family_of(&driver);
+        assert_read_only(&args.sql, driver, family.as_deref()).map_err(|e| e.to_string())?;
 
         let result = self.query_result(&id, &args.sql, MCP_MAX_ROWS)?;
         ok_json(&result)
@@ -752,12 +914,19 @@ impl QueryaMcpServer {
             .driver_of(&id)
             .ok_or_else(|| format!("connection not found: {id}"))?;
         let node = self.resolve_table_node(&id, &args.table, args.schema.as_deref())?;
-        let quote_mysql = matches!(driver, DriverKind::Mysql);
-        let name = quote_ident(&node.name, quote_mysql);
+        // mysql quotes with backticks, everything else with double quotes
+        // (Flutter `quoteIdentifier` parity) — the shared dml implementation
+        // is the third quoting site's source (#2708 #9).
+        let dialect = if matches!(driver, DriverKind::Mysql) {
+            SqlDialect::Mysql
+        } else {
+            SqlDialect::Postgres
+        };
+        let name = quote_identifier(&node.name, dialect);
         let qualified = match &node.schema {
             // pg: `schema.table`; mysql: the schema field IS the database;
             // sqlite: `main.table` — all valid qualifications.
-            Some(schema) => format!("{}.{}", quote_ident(schema, quote_mysql), name),
+            Some(schema) => format!("{}.{}", quote_identifier(schema, dialect), name),
             None => name,
         };
         let rows = args
@@ -807,7 +976,9 @@ impl QueryaMcpServer {
                 ));
             }
         };
-        assert_read_only(stripped, driver.clone()).map_err(|e| e.to_string())?;
+        // #2807: the manifest family axis rides the gate.
+        let family = self.registry.family_of(&driver);
+        assert_read_only(stripped, driver.clone(), family.as_deref()).map_err(|e| e.to_string())?;
         let McpQueryResult { columns, rows, .. } =
             self.query_result(&id, &explain_sql, MCP_MAX_ROWS)?;
 
@@ -1222,35 +1393,16 @@ fn activity_sql(tool: &str, arguments: &JsonObject) -> Option<String> {
     Some(text)
 }
 
-/// The stable refusal rule behind a tool error — the SQL guard's Display
-/// embeds the typed rule id; the Mongo guard's prose recovers the Flutter
-/// `McpMongoRefusal` ids. Anything else is a plain error, not a refusal.
+/// The stable refusal rule behind a tool error — both guards' Display
+/// embeds the typed rule id (the Flutter `McpMongoRefusal` vocabulary).
+/// Anything else is a plain error, not a refusal.
 fn activity_refusal_rule(error: &str) -> Option<String> {
-    if let Some(rest) = error.strip_prefix("sql guard (") {
-        return rest.split_once(')').map(|(rule, _)| rule.to_owned());
-    }
-    let rule = if error.contains("must be a JSON object") {
-        "mongo_not_a_document"
-    } else if error.contains("nested more than") {
-        "mongo_too_deep"
-    } else if error.contains("has more than") {
-        "mongo_too_large"
-    } else if error.contains("runs JavaScript") {
-        "mongo_js_operator"
-    } else {
-        return None;
-    };
-    Some(rule.to_owned())
-}
-
-/// mysql quotes with backticks, everything else with double quotes
-/// (Flutter `quoteIdentifier` parity).
-fn quote_ident(name: &str, mysql: bool) -> String {
-    if mysql {
-        format!("`{}`", name.replace('`', "``"))
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
+    // The guards' Display embeds the typed rule id — the parse reads the
+    // tag instead of reverse-matching prose (#2708 #4).
+    let rest = error
+        .strip_prefix("sql guard (")
+        .or_else(|| error.strip_prefix("mongo guard ("))?;
+    rest.split_once(')').map(|(rule, _)| rule.to_owned())
 }
 
 /// A raw JSON cell as the text the model reads: strings unquoted, other
@@ -1687,7 +1839,12 @@ mod tests {
         }
 
         // The fixture: two tables named `widget` under two schemas plus a
-        // materialized view; dropped again below (best-effort).
+        // materialized view. The same-schema table-vs-view collision
+        // #2745 #2 cannot live here — pg keeps tables and views in ONE
+        // namespace — so the two-schemas fixture below pins the
+        // qualifier resolution, and the mysql walk test pins the
+        // cross-database same-name shape. Dropped again below
+        // (best-effort).
         for statement in [
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
@@ -1721,7 +1878,12 @@ mod tests {
         })));
         let parsed: serde_json::Value = serde_json::from_str(&listed).expect("list_tables JSON");
         let tables = parsed["tables"].as_array().expect("tables array");
-        let widgets: Vec<_> = tables.iter().filter(|t| t["name"] == "widget").collect();
+        // Plain tables only — the walk also collects views and
+        // materialized views (they carry "kind"), so filter those out.
+        let widgets: Vec<_> = tables
+            .iter()
+            .filter(|t| t["name"] == "widget" && t.get("kind").is_none())
+            .collect();
         assert_eq!(widgets.len(), 2, "both widget tables: {listed}");
         for schema in ["mcp_walk_a", "mcp_walk_b"] {
             assert!(
@@ -1744,7 +1906,9 @@ mod tests {
             );
         }
 
-        // describe_table resolves a same-named table by its schema.
+        // describe_table resolves a same-named table by its schema — the
+        // table-vs-view collision itself (#2745 #2) cannot exist here
+        // (pg's ONE namespace), the mysql walk test pins it.
         let described = text_of(server.describe_table(Parameters(TableArgs {
             connection_id: id.as_str().to_owned(),
             table: "widget".into(),
@@ -1768,7 +1932,10 @@ mod tests {
             "DROP SCHEMA IF EXISTS mcp_walk_a CASCADE",
             "DROP SCHEMA IF EXISTS mcp_walk_b CASCADE",
         ] {
-            let _ = registry.execute_query(&id, statement, None, None, true, false, None, None, |_| Ok(()));
+            let _ =
+                registry.execute_query(&id, statement, None, None, true, false, None, None, |_| {
+                    Ok(())
+                });
         }
     }
 
@@ -1811,13 +1978,26 @@ mod tests {
         }
 
         // The fixture lands in the connection's own database — the DDL
-        // runs on the session's pool, whose default schema that is.
+        // runs on the session's pool, whose default schema that is. The
+        // foreign database (#2745 #4) proves the listing stays scoped
+        // while describe/sample resolve across it. A same-schema
+        // table-vs-view name collision is unreachable live — pg AND mysql
+        // each keep tables and views in one namespace — so #2745 #2's
+        // same-name shape lives CROSS-DATABASE here: the own database
+        // holds the table, the foreign one a same-named view, and the
+        // schema qualifier picks between them.
         for statement in [
+            "DROP DATABASE IF EXISTS mcp_mysql_foreign",
             "DROP TABLE IF EXISTS mcp_walk_widget",
             "CREATE TABLE mcp_walk_widget (id INT PRIMARY KEY, label VARCHAR(64))",
+            "CREATE DATABASE mcp_mysql_foreign",
+            "CREATE TABLE mcp_mysql_foreign.widget (id INT PRIMARY KEY, marker_col VARCHAR(32))",
+            "CREATE VIEW mcp_mysql_foreign.mcp_walk_widget AS SELECT id AS view_only_col FROM mcp_mysql_foreign.widget",
         ] {
             registry
-                .execute_query(&id, statement, None, None, true, false, None, None, |_| Ok(()))
+                .execute_query(&id, statement, None, None, true, false, None, None, |_| {
+                    Ok(())
+                })
                 .unwrap_or_else(|e| panic!("DDL `{statement}` failed: {e}"));
         }
 
@@ -1867,7 +2047,70 @@ mod tests {
             described.contains("label"),
             "mcp_walk_widget columns: {described}"
         );
+        // #2745 #2: the own database's TABLE must answer the qualified
+        // lookup — the foreign same-named VIEW's `view_only_col` does not
+        // leak into it.
+        assert!(
+            !described.contains("view_only_col"),
+            "the foreign same-named view must not leak in: {described}"
+        );
 
+        // #2745 #4: the cross-database resolve — the walk above never
+        // listed the foreign database, but describe_table/sample_rows
+        // accept its name and resolve (sample_rows qualifies it).
+        let text_of = |result: Result<CallToolResult, String>| -> String {
+            result
+                .expect("tool call")
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text(text) => text.text.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+        let foreign_described = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+        })));
+        assert!(
+            foreign_described.contains("marker_col"),
+            "the foreign database's table resolves: {foreign_described}"
+        );
+        // #2745 #2: the foreign database's SAME-NAMED view resolves too —
+        // the schema qualifier is what picks between the two.
+        let foreign_view = text_of(server.describe_table(Parameters(TableArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "mcp_walk_widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+        })));
+        assert!(
+            foreign_view.contains("view_only_col"),
+            "the foreign same-named view resolves: {foreign_view}"
+        );
+        // An empty table — the sample itself is the assertion: the
+        // qualification `mcp_mysql_foreign`.`widget` must run, not fail
+        // with "table not found" or an unqualified lookup.
+        let _sampled = text_of(server.sample_rows(Parameters(SampleRowsArgs {
+            connection_id: id.as_str().to_owned(),
+            table: "widget".into(),
+            schema: Some("mcp_mysql_foreign".into()),
+            rows: None,
+        })));
+
+        let _ = registry.execute_query(
+            &id,
+            "DROP DATABASE IF EXISTS mcp_mysql_foreign",
+            None,
+            None,
+            true,
+            false,
+            None,
+            None,
+            |_| Ok(()),
+        );
+        // The foreign view drops with its database; the own table goes.
         let _ = registry.execute_query(
             &id,
             "DROP TABLE IF EXISTS mcp_walk_widget",
@@ -2174,11 +2417,15 @@ mod tests {
         );
         assert_eq!(activity_refusal_rule("connection not found: x"), None);
         assert_eq!(
-            activity_refusal_rule("invalid config: filter must be a JSON object."),
+            activity_refusal_rule(
+                "mongo guard (mongo_not_a_document): filter must be a JSON object."
+            ),
             Some("mongo_not_a_document".to_owned())
         );
         assert_eq!(
-            activity_refusal_rule("invalid config: filter runs JavaScript on the server."),
+            activity_refusal_rule(
+                "mongo guard (mongo_js_operator): filter runs JavaScript on the server."
+            ),
             Some("mongo_js_operator".to_owned())
         );
 

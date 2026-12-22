@@ -1,6 +1,6 @@
 [package]
 name = "querya_desktop_tauri"
-version = "0.4.0"
+version = "0.5.0"
 description = "Querya Desktop (Tauri 2)"
 authors = ["QueryaHub"]
 edition = "2021"
@@ -39,13 +39,16 @@ tauri-build = { version = "2", features = [] }
 embed-resource = "3"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 url = "2"
 # The updater plugin's Update.date is a `time` crate OffsetDateTime.
 time = "0.3"
+# #2691: the persistent log rides the `log` facade — querya_log.rs installs
+# itself as the process-wide logger (Flutter `QueryaLog` parity).
+log = "0.4"
 serde = { version = "1", features = ["derive"] }
 # #2092: compound index keys keep their field order through the wire —
 # serde_json's default BTreeMap would sort them alphabetically.
@@ -64,6 +67,14 @@ semver = "1"
 # slices the first statement to keep the #2077 tolerance; the ToSql→Assign
 # rewrite is 0.44-only, so connection/id.rs keeps ToSqlOutput until sqlx
 # relaxes.
+# #2823 wave B1 re-verified 2026-12-21: the cap still stands. libsqlite3-sys
+# 0.41.0 and rusqlite 0.44.0 both published 2026-12-10, but sqlx-sqlite 0.9.1
+# (latest release 2026-11-18; sqlx main still caps <0.41.0, no cap-bump PR
+# open upstream) keeps the ranges disjoint — `rusqlite = "0.44"` fails the
+# resolver with the links conflict. 0.43 + libsqlite3-sys 0.40.0 stays; the
+# wave-B1 targets sqlx 0.9.1 / redis 1.8.5 and the pin rows (ipnetwork 0.21,
+# mac_address 1.1, bit-vec 0.8 — sqlx-core 0.9 requires ^0.21.1 / ^1.1.5 /
+# ^0.8) are already met on dev by waves 3/D. Tracker for 0.44: #2607.
 rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 # Wave 3 (#2451): 5 → 7. Only `dirs::data_dir` is used (portable.rs — the
 # profile/config root); the signature and the per-platform semantics are
@@ -72,7 +83,10 @@ dirs = "7"
 # The marketplace pipeline (#2318): download with retries, checksums,
 # extraction. reqwest dedupes with the updater plugin's (rustls).
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
-sha2 = "0.10"
+# Wave 4 (#2758): 0.10 → 0.11 — dedupes with the 20 other crates already
+# on sha2 0.11.3 (one sha2 in the graph). Breaking: digest 0.11 type
+# aliases → newtypes, edition 2024, MSRV 1.85 (the 1.94 floor holds).
+sha2 = "0.11"
 # Wave 3 (#2451): 2 → 9 — dedupes with tauri-plugin-updater's transitive
 # zip 9.9.0 (one zip in the graph). The reader API the marketplace pipeline
 # uses (ZipArchive::new / by_index / len / enclosed_name / size) is unchanged;
@@ -120,10 +134,19 @@ bit-vec = "0.8"
 # tokio-rustls-comp enables — the same rustls 0.23 already in the tree
 # (sqlx tls-rustls-ring / mongodb), so no second crypto backend.
 redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
-mongodb = "3.10.1"
+# Wave D (#2775): "3.10.1" → "3.11" is an intentional tightening — the lock
+# already resolved 3.11.0, and 3.11 is what the sqlx-0.9/rustls closure is
+# tested against; the floor now reads as a real requirement, not a typo'd pin.
+mongodb = "3.11"
 russh = { version = "0.66", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
+# #2622 native macOS 26 chrome. PINNED to 0.1.x on purpose: the plugin's
+# macOS 26 path is `NSGlassEffectView` — PRIVATE API. A macOS minor release
+# can rename/remove the private selector at any time; the price of that
+# breakage is the glass (the plugin falls back to NSVisualEffectView, and
+# Win/Linux never touches it). A 0.2 bump re-opens the pin decision.
+tauri-plugin-liquid-glass = "0.1.6"
 
 [target.'cfg(unix)'.dependencies]
 # The setsid/PDEATHSIG/kill(-pgid) group machinery (#2299) — the unix-only

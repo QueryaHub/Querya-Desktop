@@ -7,13 +7,24 @@
 
 use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
-use super::introspect::RelationRowCount;
+use super::introspect::{RelationRowCount, SchemaObjectKind};
 use super::mysql::{decode_text, MysqlSession};
-use super::object_tree::SqlObjectKind;
+use super::object_tree::{mysql_relation_kind, pg_relation_kind, SqlObjectKind};
 use super::postgres::PostgresSession;
 use super::runtime;
 use sqlx::Row;
 use std::fmt::Display;
+use std::sync::Arc;
+
+/// #2731 #18 — `reltuples` is -1 until the planner analyzes the
+/// relation; the production mapping lives HERE so its test exercises the
+/// real code path instead of a re-implementation.
+fn reltuples_to_count(reltuples: Option<i64>) -> Option<i64> {
+    match reltuples {
+        Some(n) if n >= 0 => Some(n),
+        _ => None,
+    }
+}
 
 fn pg_err(e: impl Display) -> ConnectionError {
     ConnectionError::driver(DriverKind::Postgres, e.to_string())
@@ -26,33 +37,40 @@ fn mysql_err(e: impl Display) -> ConnectionError {
 /// SQLite: exact `COUNT(*)` per table/view, in the tree's own listing
 /// order (tables before views, alphabetical within each).
 pub fn sqlite_counts(conn: &rusqlite::Connection) -> ConnectionResult<Vec<RelationRowCount>> {
-    let mut stmt = conn.prepare(
-        "SELECT name, type FROM sqlite_master \
-         WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-         ORDER BY type ASC, name ASC",
-    )?;
-    let listed = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, rusqlite::Error>>()?;
-    let mut out = Vec::with_capacity(listed.len());
-    for (name, kind) in listed {
-        let sql_kind = if kind == "view" {
-            SqlObjectKind::View
-        } else {
-            SqlObjectKind::Table
-        };
-        let count: i64 = conn.query_row(
-            &format!(
+    // #2731 #14: the tree's own listing IS the source — `list_tables`
+    // already owns the catalog query and its ordering.
+    let listed = super::sqlite_introspect::list_tables(conn)?;
+    // #2724 #8: ONE prepare+execute — a UNION ALL of per-relation counts
+    // replaces the format!+query_row-per-table N+1. The listed order
+    // (tables before views, alphabetical) IS the UNION ALL's row order.
+    let parts: Vec<String> = listed
+        .iter()
+        .map(|obj| {
+            format!(
                 "SELECT count(*) FROM {}",
-                super::sqlite_introspect::quote_ident(&name)
-            ),
-            [],
-            |r| r.get(0),
-        )?;
+                super::sqlite_introspect::quote_ident(&obj.name)
+            )
+        })
+        .collect();
+    let counts: Vec<i64> = if parts.is_empty() {
+        Vec::new()
+    } else {
+        let mut stmt = conn.prepare(&parts.join(" UNION ALL "))?;
+        let counts = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        counts
+    };
+    let mut out = Vec::with_capacity(listed.len());
+    for (obj, count) in listed.into_iter().zip(counts) {
+        let sql_kind = match obj.kind {
+            SchemaObjectKind::View => SqlObjectKind::View,
+            SchemaObjectKind::Table => SqlObjectKind::Table,
+        };
         out.push(RelationRowCount {
             database: None,
             schema: "main".to_owned(),
-            name,
+            name: obj.name,
             kind: sql_kind,
             row_count: Some(count),
         });
@@ -64,6 +82,9 @@ pub fn sqlite_counts(conn: &rusqlite::Connection) -> ConnectionResult<Vec<Relati
 /// the tree spans the sibling pools, so the counts must too. A denied
 /// sibling database is skipped: its relations stay searchable and only
 /// lose the count cell (the switcher's rows never fail on a count).
+/// Partition CHILDREN are excluded (#2731): the tree already reads them
+/// as not-a-relation (`NOT c.relispartition`, postgres_object_tree's
+/// Tables filter) — the two must not disagree on "relation".
 pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<RelationRowCount>> {
     let databases: Vec<String> = session.with_pool(|pool| {
         let pool = pool.clone();
@@ -82,13 +103,14 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
         // #2267 pattern: the hand-off future owns the database name for
         // the call; the loop keeps its own copy for the rows' segment.
         let db_for_query = database.clone();
-        let Ok(rows) = runtime::block_on_handed_off(async move {
+        let result = runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db_for_query).await?;
             sqlx::query(
                 "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::bigint
                  FROM pg_class c
                  JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE c.relkind IN ('r', 'p', 'v', 'm')
+                   AND NOT c.relispartition
                    AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
                    AND n.nspname NOT LIKE 'pg\\_temp%' ESCAPE '\\'
                    AND n.nspname NOT LIKE 'pg\\_toast\\_temp%' ESCAPE '\\'
@@ -97,9 +119,20 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
             .fetch_all(&pool)
             .await
             .map_err(pg_err)
-        }) else {
-            continue;
+        });
+        let rows = match result {
+            Ok(rows) => rows,
+            // #2731 #19: a denied sibling database used to vanish with no
+            // trace — the skip rides stderr like headless.rs's drops do.
+            Err(e) => {
+                eprintln!("row_counts: database `{database}` unreadable: {e}");
+                continue;
+            }
         };
+        // #2706: reserve for this database's rows, and share ONE db
+        // string across them (Arc clone per row, not database.clone()).
+        out.reserve(rows.len());
+        let db_arc: Arc<str> = Arc::from(database.as_str());
         for row in rows {
             let schema: String = row.get(0);
             let name: String = row.get(1);
@@ -108,21 +141,13 @@ pub fn postgres_counts(session: &PostgresSession) -> ConnectionResult<Vec<Relati
             // total — a NULL (or a future catalog change) degrades to
             // "no estimate" instead of panicking the batch.
             let reltuples: Option<i64> = row.get(3);
-            let kind = match relkind.as_str() {
-                "v" => SqlObjectKind::View,
-                "m" => SqlObjectKind::MaterializedView,
-                _ => SqlObjectKind::Table,
-            };
-            // reltuples is -1 until the planner analyzes the relation.
+            let kind = pg_relation_kind(&relkind);
             out.push(RelationRowCount {
-                database: Some(database.clone()),
+                database: Some(Arc::clone(&db_arc)),
                 schema,
                 name,
                 kind,
-                row_count: match reltuples {
-                    Some(n) if n >= 0 => Some(n),
-                    _ => None,
-                },
+                row_count: reltuples_to_count(reltuples),
             });
         }
     }
@@ -151,11 +176,9 @@ pub fn mysql_counts(session: &MysqlSession) -> ConnectionResult<Vec<RelationRowC
                 let schema = decode_text(&row, 0).map_err(mysql_err)?;
                 let name = decode_text(&row, 1).map_err(mysql_err)?;
                 let table_type = decode_text(&row, 2).map_err(mysql_err)?;
-                let kind = match table_type.as_str() {
-                    "VIEW" | "SYSTEM VIEW" => SqlObjectKind::View,
-                    "MATERIALIZED VIEW" => SqlObjectKind::MaterializedView,
-                    _ => SqlObjectKind::Table,
-                };
+                // Unknown TABLE_TYPE degrades to Table (old batch
+                // behaviour); the tree's own mapping is the source now.
+                let kind = mysql_relation_kind(&table_type).unwrap_or(SqlObjectKind::Table);
                 // A decode mismatch degrades to "no estimate" (the
                 // hidden count cell), never a failed batch; the u64→i64
                 // cast is checked so an out-of-range estimate hides too.
@@ -211,16 +234,15 @@ mod tests {
         assert!(users_at < view_at);
     }
 
-    /// The PG estimate mapping — `reltuples < 0` (never analyzed) is
-    /// `None`, the honest "no estimate", never a misleading zero.
+    /// The PG estimate mapping — #2731 #18: the test now runs the
+    /// PRODUCTION function (`reltuples_to_count`), not a copy of it.
+    /// `reltuples < 0` (never analyzed) is `None`, the honest "no
+    /// estimate", never a misleading zero.
     #[test]
     fn reltuples_negative_maps_to_none() {
-        let reltuples: i64 = -1;
-        let row_count = if reltuples < 0 {
-            None
-        } else {
-            Some(reltuples)
-        };
-        assert_eq!(row_count, None);
+        assert_eq!(reltuples_to_count(Some(-1)), None);
+        assert_eq!(reltuples_to_count(None), None);
+        assert_eq!(reltuples_to_count(Some(0)), Some(0));
+        assert_eq!(reltuples_to_count(Some(42)), Some(42));
     }
 }

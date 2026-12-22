@@ -8,7 +8,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { ErdSchema } from "../../api/connection";
 import type { Node } from "@vue-flow/core";
+import { chartPalette } from "../../charts/toEchartsOption";
 import { createErdActions, type ErdActionDeps } from "./erdActions";
+import { mixColor } from "./erdExport";
 import { schemaToFlow } from "./layout";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -95,6 +97,10 @@ function harness(overrides: Partial<ErdActionDeps> = {}) {
     getGroups: () => [],
     getFrameGroups: () => [],
     getNotes: () => [],
+    getHeaderColors: () => ({}),
+    // #2704 M2: the canvas hands the writer the drawn schema; tests use
+    // the full catalog unless they override it.
+    visibleSchema: () => fixture,
     ...overrides,
   };
   return { ...createErdActions(deps), relayout, refit, captureCanvas, deps };
@@ -168,6 +174,24 @@ describe("export flows (#2094)", () => {
     expect(svg).toContain('class="erd-edge"');
   });
 
+  it("SVG exports the DRAWN schema, not the full catalog (#2704 M2)", async () => {
+    // names detail: every card is header-only on screen — the export must
+    // agree (no column rows, no edge for a hidden table).
+    const drawn: ErdSchema = {
+      tables: [
+        { name: "users", columns: [] },
+        { name: "orders", columns: [] },
+      ],
+      relations: [],
+    };
+    const h = harness({ visibleSchema: () => drawn });
+    await h.run("svg");
+    const svg = String(writeCalls()[0]![1].contents);
+    expect(svg).toContain(">users</text>");
+    expect(svg).not.toContain(">PK</text>");
+    expect(svg).not.toContain("erd-edge");
+  });
+
   it("DBML carries the refs", async () => {
     await harness().run("dbml");
     const [, args] = writeCalls()[0]!;
@@ -200,6 +224,28 @@ describe("export flows (#2094)", () => {
     expect(svg).toContain(">Core</text>");
     expect(svg).toContain('class="erd-note"');
     expect(svg).toContain("check the FK");
+  });
+
+  it("the picked header color rides SVG and DBML (#2703)", async () => {
+    const palette = chartPalette();
+    const h = harness({ getHeaderColors: () => ({ orders: "type3" }) });
+    await h.run("dbml");
+    expect(String(writeCalls()[0]![1].contents)).toContain(
+      `headercolor: ${palette[2]}`,
+    );
+
+    vi.mocked(invoke).mockClear();
+    await h.run("svg");
+    const svg = String(writeCalls()[0]![1].contents);
+    // The orders card's header blends the picked slot over the card —
+    // the tint an unthreaded export (accent default) never contained.
+    const pickedTint = mixColor(palette[2]!, "#ffffff", 0.1);
+    expect(svg).toContain(pickedTint);
+
+    vi.mocked(invoke).mockClear();
+    const plain = harness();
+    await plain.run("svg");
+    expect(String(writeCalls()[0]![1].contents)).not.toContain(pickedTint);
   });
 
   it("PNG snapshots the canvas into bytes", async () => {

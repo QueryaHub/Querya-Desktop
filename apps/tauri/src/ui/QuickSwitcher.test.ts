@@ -25,15 +25,15 @@ vi.mock("../api/connection", async (importOriginal) => ({
   dbTableRowCounts: vi.fn(),
 }));
 
-// The node test env has no localStorage (the folders store reads it at
-// setup) — the ConnectionsPanel.test.ts precedent supplies the stub.
+// The folders store reads localStorage at setup; jsdom ships one, the
+// ConnectionsPanel.test.ts precedent's stub is belt-and-braces (#2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 const LIVE: LiveConnection = {
   id: "live1",
@@ -131,6 +131,13 @@ async function openSwitcher(initialQuery?: string) {
     return st?.roots.some((n) => n.children.s === "loaded") ?? false;
   });
   await flushPromises();
+  // #2711: the relations index fills in the store's IDLE sweep (#2650) —
+  // flushPromises rounds do not guarantee the idle callback landed, so a
+  // pre-filled query could race it (the flake the initialQuery test hit).
+  const tree = useObjectTreeStore();
+  for (let i = 0; i < 40 && tree.relationsFor(LIVE.id).length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
   return wrapper;
 }
 

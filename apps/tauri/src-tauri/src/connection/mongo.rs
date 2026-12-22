@@ -1180,14 +1180,54 @@ const MONGO_BANNED_OPERATORS: [&str; 3] = ["$where", "$function", "$accumulator"
 const MONGO_MAX_DEPTH: usize = 12;
 const MONGO_MAX_KEYS: usize = 500;
 
+/// Stable rule ids for typed IPC / future audit logs — mirrors
+/// `SqlGuardRule` (#2708 #4): the refusal rule travels as a type, not as
+/// prose the activity logger reverse-parses with `contains()`. The strings
+/// are the Flutter `McpMongoRefusal` ids (wire parity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MongoGuardRule {
+    /// The guard's argument was not a JSON object.
+    NotADocument,
+    /// Nested past [`MONGO_MAX_DEPTH`].
+    TooDeep,
+    /// Past [`MONGO_MAX_KEYS`] fields (or array items).
+    TooLarge,
+    /// `$where` / `$function` / `$accumulator` — a JS operator inside a
+    /// document.
+    JsOperator,
+    /// `mapReduce` / `eval` / `group` / `where` — the command NAME is the
+    /// JS (`refuse_command_js`). Distinct from [`MongoGuardRule::JsOperator`]:
+    /// the old prose codec attributed both to one id.
+    CommandJs,
+}
+
+impl MongoGuardRule {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotADocument => "mongo_not_a_document",
+            Self::TooDeep => "mongo_too_deep",
+            Self::TooLarge => "mongo_too_large",
+            Self::JsOperator => "mongo_js_operator",
+            Self::CommandJs => "mongo_js_command",
+        }
+    }
+}
+
+impl serde::Serialize for MongoGuardRule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// Flutter `McpMongoGuard.refusal` parity: server-side JavaScript, documents
 /// nested past [`MONGO_MAX_DEPTH`] and beyond [`MONGO_MAX_KEYS`] fields are
 /// refused before the query document reaches the server.
 pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), ConnectionError> {
     if !value.is_object() {
-        return Err(ConnectionError::invalid_config(format!(
-            "{what} must be a JSON object."
-        )));
+        return Err(ConnectionError::mongo_guard(
+            MongoGuardRule::NotADocument,
+            format!("{what} must be a JSON object."),
+        ));
     }
     fn walk(
         value: &serde_json::Value,
@@ -1196,24 +1236,29 @@ pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), Connecti
         what: &str,
     ) -> Result<(), ConnectionError> {
         if depth > MONGO_MAX_DEPTH {
-            return Err(ConnectionError::invalid_config(format!(
-                "{what} is nested more than {MONGO_MAX_DEPTH} levels deep."
-            )));
+            return Err(ConnectionError::mongo_guard(
+                MongoGuardRule::TooDeep,
+                format!("{what} is nested more than {MONGO_MAX_DEPTH} levels deep."),
+            ));
         }
         match value {
             serde_json::Value::Object(map) => {
                 for (key, inner) in map {
                     *keys += 1;
                     if *keys > MONGO_MAX_KEYS {
-                        return Err(ConnectionError::invalid_config(format!(
-                            "{what} has more than {MONGO_MAX_KEYS} fields."
-                        )));
+                        return Err(ConnectionError::mongo_guard(
+                            MongoGuardRule::TooLarge,
+                            format!("{what} has more than {MONGO_MAX_KEYS} fields."),
+                        ));
                     }
                     if MONGO_BANNED_OPERATORS.contains(&key.as_str()) {
-                        return Err(ConnectionError::invalid_config(format!(
-                            "{key} runs JavaScript on the server and is not allowed. \
-                             Use plain comparison operators ($eq, $gt, $in, ...)."
-                        )));
+                        return Err(ConnectionError::mongo_guard(
+                            MongoGuardRule::JsOperator,
+                            format!(
+                                "{key} runs JavaScript on the server and is not allowed. \
+                                 Use plain comparison operators ($eq, $gt, $in, ...)."
+                            ),
+                        ));
                     }
                     walk(inner, depth + 1, keys, what)?;
                 }
@@ -1223,9 +1268,10 @@ pub fn mongo_guard(value: &serde_json::Value, what: &str) -> Result<(), Connecti
                     // A huge `$in` list is as heavy as as many keys.
                     *keys += 1;
                     if *keys > MONGO_MAX_KEYS {
-                        return Err(ConnectionError::invalid_config(format!(
-                            "{what} has more than {MONGO_MAX_KEYS} fields or list items."
-                        )));
+                        return Err(ConnectionError::mongo_guard(
+                            MongoGuardRule::TooLarge,
+                            format!("{what} has more than {MONGO_MAX_KEYS} fields or list items."),
+                        ));
                     }
                     walk(item, depth + 1, keys, what)?;
                 }
@@ -1247,10 +1293,13 @@ const MONGO_JS_COMMANDS: [&str; 4] = ["mapReduce", "eval", "group", "where"];
 fn refuse_command_js(command: &Document) -> ConnectionResult<()> {
     for name in MONGO_JS_COMMANDS {
         if command.contains_key(name) {
-            return Err(ConnectionError::invalid_config(format!(
-                "{name} runs JavaScript on the server and is not allowed. \
-                 Use plain commands (find, aggregate, count, ...)."
-            )));
+            return Err(ConnectionError::mongo_guard(
+                MongoGuardRule::CommandJs,
+                format!(
+                    "{name} runs JavaScript on the server and is not allowed. \
+                     Use plain commands (find, aggregate, count, ...)."
+                ),
+            ));
         }
     }
     // `explain` WRAPS a command — `{explain: {mapReduce: …}}` hides the JS
@@ -1335,7 +1384,7 @@ pub struct MongoConnectParams {
     pub id: Option<ConnectionId>,
     /// Canonical ssl mode from the profile (#2415); `None` → the driver
     /// default.
-    pub ssl_mode: Option<String>,
+    pub ssl_mode: Option<super::ssl::SslMode>,
 }
 
 /// #2415: the canonical ssl mode → the driver's TLS option. Every mode
@@ -1343,9 +1392,9 @@ pub struct MongoConnectParams {
 /// no per-mode vocabulary — shortcut documented in `ssl::session_tls`);
 /// `None` keeps the driver default, so a pasted `tls=true` URI still
 /// applies.
-fn tls_option(ssl_mode: Option<&str>) -> Option<Tls> {
-    ssl_mode.map(|raw| {
-        if super::ssl::session_tls(raw) {
+fn tls_option(ssl_mode: Option<super::ssl::SslMode>) -> Option<Tls> {
+    ssl_mode.map(|mode| {
+        if super::ssl::session_tls(mode) {
             Tls::Enabled(TlsOptions::default())
         } else {
             Tls::Disabled
@@ -1404,7 +1453,8 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
     // whose entered context panicked plain `block_on` (#2267 pattern).
     // The hand-off future must own its captures ('static), so the ssl mode
     // and the ping's client clone move in; `params` and `client` outlive it.
-    let ssl_mode = params.ssl_mode.clone();
+    // SslMode is Copy — the hand-off future takes it by value (#2708 #7).
+    let ssl_mode = params.ssl_mode;
     let client = runtime::block_on_handed_off(async move {
         let mut opts = ClientOptions::parse(&uri)
             .await
@@ -1414,7 +1464,7 @@ pub fn open_mongo(params: MongoConnectParams) -> ConnectionResult<MongoSession> 
         // #2415: the session-layer TLS intent (canonical ssl mode) lands
         // here — after the URI parse so a mode always beats the scheme
         // default, and `None` keeps whatever the URI carried.
-        if let Some(tls) = tls_option(ssl_mode.as_deref()) {
+        if let Some(tls) = tls_option(ssl_mode) {
             opts.tls = Some(tls);
         }
         Client::with_options(opts)
@@ -1648,9 +1698,19 @@ mod tests {
     #[test]
     fn mongo_guard_refuses_js_depth_and_size() {
         let refusal = mongo_guard(&json!({ "$where": "this.age > 21" }), "filter")
-            .expect_err("a $where filter is refused")
-            .to_string();
-        assert!(refusal.contains("JavaScript"), "{refusal}");
+            .expect_err("a $where filter is refused");
+        // #2708 #4: the rule travels TYPED — no prose reverse-parse.
+        assert!(
+            matches!(
+                refusal,
+                ConnectionError::MongoGuard {
+                    rule: MongoGuardRule::JsOperator,
+                    ..
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert!(refusal.to_string().contains("JavaScript"));
 
         // 13 levels of nesting: deeper than MONGO_MAX_DEPTH.
         let mut deep = json!({ "leaf": 1 });
@@ -1725,9 +1785,15 @@ mod tests {
     /// default. Pure: no live server.
     #[test]
     fn tls_option_maps_the_canonical_modes() {
+        use super::super::ssl::SslMode;
         assert_eq!(tls_option(None), None);
-        assert_eq!(tls_option(Some("disable")), Some(Tls::Disabled));
-        for mode in ["prefer", "require", "verify-ca", "verify-full"] {
+        assert_eq!(tls_option(Some(SslMode::Disable)), Some(Tls::Disabled));
+        for mode in [
+            SslMode::Prefer,
+            SslMode::Require,
+            SslMode::VerifyCa,
+            SslMode::VerifyFull,
+        ] {
             assert_eq!(
                 tls_option(Some(mode)),
                 Some(Tls::Enabled(TlsOptions::default())),

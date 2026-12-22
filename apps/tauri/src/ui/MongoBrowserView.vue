@@ -106,9 +106,16 @@ const deleteTarget = ref<{ filter: string; label: string } | null>(null);
 /** The page's documents, parsed once from the Extended-JSON text the server
  * wrote (#2090): the views read the parsed values, the editor the text. */
 const documents = computed<Record<string, unknown>[]>(() =>
-  (result.value?.documents ?? []).map((raw) =>
-    JSON.parse(raw) as Record<string, unknown>,
-  ),
+  (result.value?.documents ?? []).map((raw) => {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      // #2731: one malformed document must not throw mid-render and take
+      // the whole pane down — the row rides as its raw EJSON text under a
+      // `raw` key (no `_id`, so the row's Edit/Delete stay hidden).
+      return { raw };
+    }
+  }),
 );
 
 /** The JSON view: the page as one Extended-JSON array, pretty-printed —
@@ -130,6 +137,15 @@ const firstShown = computed(() =>
   documents.value.length === 0 ? skip.value : skip.value + 1,
 );
 const lastShown = computed(() => skip.value + documents.value.length);
+
+/* #2686 m9 — an empty page past the end rendered "100–100 of M" for zero
+   documents; an empty page now reads «0 of M» like the zero-result case. */
+const rangeLabel = computed(() => {
+  const of = total.value === null ? "?" : total.value;
+  return documents.value.length === 0
+    ? `0 of ${of}`
+    : `${firstShown.value}–${lastShown.value} of ${of}`;
+});
 
 const dialogTitle = computed(() =>
   dialog.value.editing === null ? "Add document" : "Edit document",
@@ -220,14 +236,26 @@ function activeFilter(): string | null {
   return raw && raw !== "{}" ? raw : null;
 }
 
+/** C46/#2731: the Limit box's bound — ONE guard shared by runFind and the
+ * pager. An emptied box reaches Vue as `""` (v-model.number keeps the
+ * unparseable text); the pager used to step by `Number(limit) || 1` while
+ * runFind refused the same value — the mismatch is gone: every caller
+ * takes the validated number or the error. */
+function limitNumber(): number | null {
+  const limitN = Number(limit.value);
+  return Number.isInteger(limitN) && limitN >= 1 && limitN <= 1000
+    ? limitN
+    : null;
+}
+
 async function runFind() {
   const id = selectedConnectionId.value;
   if (!id || !selectedDb.value || !selectedColl.value) return;
 
   // C46: an emptied Limit box used to reach serde as "" — bound it here
   // so the error reads like the form, not like the wire.
-  const limitN = Number(limit.value);
-  if (!Number.isInteger(limitN) || limitN < 1 || limitN > 1000) {
+  const limitN = limitNumber();
+  if (limitN == null) {
     error.value = "Limit must be a whole number between 1 and 1000.";
     result.value = null;
     return;
@@ -280,13 +308,25 @@ async function loadTotal(filter: string | null, gen: number) {
 
 function goNextPage() {
   if (!canNext.value) return;
-  skip.value += Number(limit.value) || 1;
+  // #2731: the pager steps by the SAME validated limit runFind demands —
+  // an emptied box refuses with the form's error instead of stepping by 1.
+  const step = limitNumber();
+  if (step == null) {
+    error.value = "Limit must be a whole number between 1 and 1000.";
+    return;
+  }
+  skip.value += step;
   void runFind();
 }
 
 function goPrevPage() {
   if (!canPrev.value) return;
-  skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+  const step = limitNumber();
+  if (step == null) {
+    error.value = "Limit must be a whole number between 1 and 1000.";
+    return;
+  }
+  skip.value = Math.max(0, skip.value - step);
   void runFind();
 }
 
@@ -389,7 +429,7 @@ async function confirmDelete() {
   // A delete on the last row leaves an empty page — step back one page so
   // the user lands on documents instead of a blank pane.
   if (documents.value.length === 1 && skip.value > 0) {
-    skip.value = Math.max(0, skip.value - (Number(limit.value) || 1));
+    skip.value = Math.max(0, skip.value - (limitNumber() ?? 1));
   }
   await runFind();
 }
@@ -412,7 +452,7 @@ async function confirmDelete() {
         />
       </div>
       <template v-else>
-      <header class="toolbar">
+      <header class="toolbar q-glass-bar">
         <h2 data-testid="mongo-selected-coll">
           {{ selectedColl ?? "Select a collection" }}
         </h2>
@@ -437,15 +477,16 @@ async function confirmDelete() {
             data-testid="mongo-limit"
           />
         </label>
-        <button
-          type="button"
-          class="run"
+        <QueryaButton
+          variant="primary"
+          size="sm"
           data-testid="mongo-find"
-          :disabled="!selectedColl || loadingDocs"
+          :disabled="!selectedColl"
+          :loading="loadingDocs"
           @click="applyFilter"
         >
           Find
-        </button>
+        </QueryaButton>
         <QueryaButton
           variant="ghost"
           size="sm"
@@ -574,32 +615,27 @@ async function confirmDelete() {
         class="pager"
         data-testid="mongo-pager"
       >
-        <span class="muted">
-          {{ firstShown }}–{{ lastShown }} of
-          {{ total === null ? "?" : total }}
-        </span>
+        <span class="muted">{{ rangeLabel }}</span>
         <span class="spacer" />
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          size="sm"
           :disabled="!canPrev"
           data-testid="mongo-prev-page"
           @click="goPrevPage"
         >
           ‹ Prev
-        </button>
+        </QueryaButton>
         <span data-testid="mongo-page-indicator">
           {{ currentPage }} / {{ totalPages ?? "?" }}
         </span>
-        <button
-          type="button"
-          class="page"
+        <QueryaButton
+          size="sm"
           :disabled="!canNext"
           data-testid="mongo-next-page"
           @click="goNextPage"
         >
           Next ›
-        </button>
+        </QueryaButton>
       </footer>
       </template>
     </section>
@@ -647,7 +683,7 @@ async function confirmDelete() {
   min-height: 0;
   height: 100%;
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   overflow: hidden;
   background: var(--q-surface);
 }
@@ -655,8 +691,8 @@ async function confirmDelete() {
 .main {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  gap: 8px;
+  padding: 12px 16px;
   min-height: 0;
   overflow: auto;
 }
@@ -672,47 +708,49 @@ async function confirmDelete() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 8px 12px;
+  /* Glass chrome (#2624): the material rides `.q-glass-bar` — the scoped
+     box keeps only the layout/padding. */
 }
 
 .toolbar h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 16px;
   font-weight: 600;
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  font-size: 0.75rem;
+  gap: 3px;
+  font-size: 12px;
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
 .field.inline {
   flex-direction: row;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .field.narrow input {
-  width: 4.5rem;
+  width: 72px;
 }
 
 .field select,
 .field input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control);
+  padding: 6px 8px;
 }
 
 .field.inline input[type="text"] {
-  min-width: 12rem;
+  min-width: 192px;
   font-family: var(--q-font-mono);
 }
 
@@ -721,17 +759,17 @@ async function confirmDelete() {
 .new-coll-inline {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .new-coll-inline input {
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--q-foreground);
   background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: var(--q-radius-control);
+  padding: 6px 8px;
 }
 
 /* Row chrome reuses the connection-tree tokens (#2063 / audit C48):
@@ -744,13 +782,13 @@ async function confirmDelete() {
  * dead (docs/ui-audit-2026-12-08.md C48/C60). */
 .col {
   width: 100%;
-  text-align: left;
+  text-align: start;
   border: none;
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.45rem;
+  font-size: 13px;
+  padding: 6px 7px;
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
@@ -772,67 +810,35 @@ async function confirmDelete() {
  * primary pair: --q-primary / --q-primary-foreground (tokens.css:124-125
  * light #0e7490/#fff, :154-155 dark #22d3ee/#0a0a0a) — dead hex fallbacks
  * dropped. */
-.run {
-  font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  cursor: pointer;
-}
-
-.run:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .meta {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 65%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.5rem;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--q-border);
-  font-size: 0.8rem;
+  font-size: 13px;
 }
 
 .spacer {
-  margin-left: auto;
-}
-
-.page {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.page:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  margin-inline-start: auto;
 }
 
 .docs {
   margin: 0;
-  padding: 0.75rem;
+  padding: 12px;
   border-radius: 8px;
   border: 1px solid var(--q-border);
   /* C60: the #000 mix hard-coded a darkening step — swap to the per-theme
    * muted token (#f4f4f5 light / #18181b dark), same 88/12 ratio. */
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -842,7 +848,7 @@ async function confirmDelete() {
 
 .muted {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -851,6 +857,6 @@ async function confirmDelete() {
   /* C60: the only error string in the app not on --q-danger — #ef4444
    * fails AA on white (tokens.css:44-56). */
   color: var(--q-danger);
-  font-size: 0.85rem;
+  font-size: 13px;
 }
 </style>

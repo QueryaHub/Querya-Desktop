@@ -157,16 +157,17 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
         maxHeight: 600,
       ),
       title: const Text('Theme Studio'),
-      description: const Text('Customize color tokens with real-time UI preview'),
+      description:
+          const Text('Customize color tokens with real-time UI preview'),
       icon: const material.Icon(material.Icons.palette_outlined),
       showCloseButton: true,
       content: material.SizedBox(
         width: context.scaled(540),
         child: _loading
-              ? const material.Center(
-                  child: QueryaSpinner(size: QueryaSpinnerSize.lg),
-                )
-              : material.SingleChildScrollView(
+            ? const material.Center(
+                child: QueryaSpinner(size: QueryaSpinnerSize.lg),
+              )
+            : material.SingleChildScrollView(
                 child: material.Column(
                   crossAxisAlignment: material.CrossAxisAlignment.start,
                   children: [
@@ -208,7 +209,6 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                       ),
                       const material.SizedBox(height: 14),
                     ],
-
                     if (_error != null) ...[
                       material.Padding(
                         padding: const material.EdgeInsets.only(bottom: 12),
@@ -221,7 +221,6 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                         ),
                       ),
                     ],
-
                     if (_draft != null) ...[
                       material.Container(
                         decoration: material.BoxDecoration(
@@ -258,25 +257,27 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                   ],
                 ),
               ),
-        ),
-      actions: [
-        QueryaButton.secondary(
-          label: 'Reset from current',
-          onPressed: _loading ? null : () => unawaited(_loadDraft()),
-          size: QueryaControlSize.lg,
-        ),
-        if (_draft != null)
+      ),
+      footer: QueryaDialogActions(
+        secondary: [
           QueryaButton.secondary(
-            label: _exporting ? 'Exporting…' : 'Export theme…',
-            onPressed: _exporting ? null : () => unawaited(_exportDraft()),
+            label: 'Reset from current',
+            onPressed: _loading ? null : () => unawaited(_loadDraft()),
             size: QueryaControlSize.lg,
           ),
-        QueryaButton.primary(
+          if (_draft != null)
+            QueryaButton.secondary(
+              label: _exporting ? 'Exporting…' : 'Export theme…',
+              onPressed: _exporting ? null : () => unawaited(_exportDraft()),
+              size: QueryaControlSize.lg,
+            ),
+        ],
+        primary: QueryaButton.primary(
           label: 'Done',
           onPressed: () => material.Navigator.of(context).pop(),
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

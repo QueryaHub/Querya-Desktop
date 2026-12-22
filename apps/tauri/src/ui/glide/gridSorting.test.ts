@@ -51,6 +51,27 @@ describe("sortRowsWithIndices", () => {
     ]);
   });
 
+  it("mixed-type pairs compare on the build-time lowered form (#2723)", () => {
+    // numeric/dateTime cells falling through to the case-insensitive
+    // branch must not allocate a toLowerCase per comparison — the order
+    // is the lowered strRaw compare with the raw tie-break, unchanged.
+    const rows = [
+      ["10"],
+      ["apple"],
+      ["2024-01-15T10:30:00Z"],
+      ["Banana"],
+      ["Apple"],
+    ];
+    const out = sortRowsWithIndices(rows, 0, "ascending");
+    expect(texts(out.rows)).toEqual([
+      "10",
+      "2024-01-15T10:30:00Z",
+      "Apple",
+      "apple",
+      "Banana",
+    ]);
+  });
+
   it("keeps the display→model mapping stable for equal keys", () => {
     const rows = [["a", 1], ["a", 2], ["a", 3]];
     const out = sortRowsWithIndices(rows, 0, "ascending");

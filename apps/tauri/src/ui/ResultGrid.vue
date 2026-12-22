@@ -15,6 +15,7 @@ import {
   type GridPalette,
 } from "./glide/queryaGlideTheme";
 import { sortRowsWithIndices, type GridSortOrder } from "./glide/gridSorting";
+import { plural, str } from "../lib/strings";
 import GridStagingToolbar from "./GridStagingToolbar.vue";
 import QueryaContextMenu, { type CtxItem } from "./QueryaContextMenu.vue";
 import { useGridExport } from "./gridExport";
@@ -25,7 +26,9 @@ import CellInspectorDialog from "./CellInspectorDialog.vue";
 import {
   computeGridCalcStats,
   emptyGridCalcStats,
+  selectionValues,
   type GridCalcStats,
+  type SelectionRect,
 } from "./glide/gridCalc";
 import "@glideapps/glide-data-grid/dist/index.css";
 
@@ -119,11 +122,29 @@ function onCtxSelect(id: string) {
 }
 
 /* #2084: a staged edit or a new result re-evaluates the active filter —
-   the Flutter didUpdateWidget/_applyFilter refresh path. */
+   the Flutter didUpdateWidget/_applyFilter refresh path.
+   #2723: a stream bumps `revision` per batch, and the undebounced refresh
+   re-evaluated the whole filter matrix per batch (O(n²/batch) overall).
+   The debounce coalesces the burst, and while the query is RUNNING the
+   refresh defers to the completion edge — one evaluation for the final
+   result set instead of one per streamed batch. */
+const FILTER_REFRESH_DEBOUNCE_MS = 150;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 watch(
   [columns, revision, stagingRevision, isDirty],
-  () => filter.refresh(),
+  () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    if (running.value) return; // the completion watch below fires it
+    refreshTimer = setTimeout(() => filter.refresh(), FILTER_REFRESH_DEBOUNCE_MS);
+  },
 );
+watch(running, (isRunning) => {
+  if (isRunning) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+  filter.refresh();
+});
 
 const sortedView = computed(() => {
   const base = displayRows.value;
@@ -188,22 +209,37 @@ watch([filter.text, sortColumn, sortOrder], () => {
 
 /* #2083: the selection calc bar — aggregates recompute after a short
    pause (Flutter kSelectionStatsDebounce, 60ms), so a drag does not run
-   the maths on every selection step. */
+   the maths on every selection step. #2713 f3: the cellText EXTRACTION
+   rides the same debounce — a full-grid drag no longer pays Σ over steps
+   × selected cells (2.5M cellText); only the settled selection
+   materialises the values. */
 const calcStats = ref<GridCalcStats>(emptyGridCalcStats);
 let statsTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingRects: readonly SelectionRect[] = [];
 
-function onSelectionValuesChanged(values: string[]) {
+function onSelectionRectsChanged(rects: readonly SelectionRect[]) {
+  pendingRects = rects;
   clearTimeout(statsTimer);
-  if (values.length === 0) {
+  if (rects.length === 0) {
     calcStats.value = emptyGridCalcStats;
     return;
   }
   statsTimer = setTimeout(() => {
-    calcStats.value = computeGridCalcStats(values);
+    // The rects index the grid's display rows — read them at settle time
+    // (a stream growth keeps the indices; a replacement skips the
+    // out-of-range cells inside selectionValues).
+    const values = selectionValues(sortedView.value.rows, pendingRects);
+    calcStats.value =
+      values.length === 0
+        ? emptyGridCalcStats
+        : computeGridCalcStats(values);
   }, 60);
 }
 
-onBeforeUnmount(() => clearTimeout(statsTimer));
+onBeforeUnmount(() => {
+  clearTimeout(statsTimer);
+  clearTimeout(refreshTimer);
+});
 
 function render() {
   if (!root || !host.value) return;
@@ -224,7 +260,7 @@ function render() {
       onCellEdited,
       onRowActivated: onCellClicked,
       onCellInspect,
-      onSelectionValuesChanged,
+      onSelectionRectsChanged,
     }),
   );
 }
@@ -347,7 +383,7 @@ onBeforeUnmount(() => {
       :data-staging-dirty="isDirty ? 'true' : 'false'"
       :aria-label="
         isDirty
-          ? `Query results, ${changeCount} staged change(s)`
+          ? `Query results, ${changeCount} staged ${plural(str.change, changeCount)}`
           : 'Query results'
       "
       @contextmenu.prevent="onGridContextMenu"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, watch, onUnmounted } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import { useShellStatusStore } from "../stores/shellStatus";
@@ -33,7 +33,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
 const text = computed(() => cellText(props.value));
 const kind = computed(() => detectCellKind(text.value));
@@ -87,15 +87,7 @@ async function onCopy() {
   copyTimer = window.setTimeout(() => (copied.value = false), 2000);
 }
 
-function onKey(e: KeyboardEvent) {
-  if (props.open && e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(copyTimer);
 });
 
@@ -170,7 +162,7 @@ const KIND_LABEL: Record<CellKind, string> = {
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -215,7 +207,7 @@ h2 {
   flex: 1;
   min-height: 80px;
   overflow: auto;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);

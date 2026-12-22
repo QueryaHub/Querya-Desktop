@@ -8,6 +8,7 @@ import { useShellStatusStore } from "./stores/shellStatus";
 import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
+import { copyDiagnostics, openLogsFolder } from "./api/logs";
 import { profilesStartupError } from "./api/recovery";
 import { useShellNavStore } from "./stores/shellNav";
 import { useConfirmStore } from "./stores/confirm";
@@ -31,7 +32,11 @@ import {
   withThemeFade,
 } from "./theme/queryaTheme";
 import { provideQueryaMotion } from "./motion";
-import { bindGlassMotionBridge, glassLensSupported } from "./ui/glass/glassBridge";
+import {
+  bindGlassMotionBridge,
+  bindNativeGlassChrome,
+  glassLensSupported,
+} from "./ui/glass/glassBridge";
 import { anyTrapOpen } from "./ui/useFocusTrap";
 import {
   HELLO_PANEL_ID,
@@ -298,6 +303,12 @@ const idle: (cb: () => void) => void =
     ? (cb) => requestIdleCallback(cb)
     : (cb) => setTimeout(cb, 0);
 idle(() => void glassLensSupported());
+// #2622: native macOS 26 chrome (NSGlassEffectView; NSVisualEffectView on
+// macOS <26; no-op Win/Linux → .q-glass CSS stays the material). Boot idle
+// like the lens warm-up above: the chrome attach must not gate first paint.
+idle(() => {
+  void bindNativeGlassChrome();
+});
 
 const showEmpty = computed(() => surface.value === "empty");
 const showHome = computed(() => surface.value === "connectionHome");
@@ -643,6 +654,30 @@ function onOpenQuickSwitcher(query?: string) {
 
 function onOpenAbout() {
   aboutOpen.value = true;
+}
+
+/* #2691: the Help log items — Flutter `log_actions.dart` parity: open the
+   persistent log's folder in the file manager, or copy the diagnostics
+   report (version/OS + the end of the log) to the clipboard. */
+async function onOpenLogsFolder() {
+  try {
+    await openLogsFolder();
+  } catch (err) {
+    showToast(
+      `Could not open the logs folder: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+async function onCopyDiagnostics() {
+  try {
+    await copyDiagnostics();
+    showToast("Diagnostics copied to the clipboard.", "info");
+  } catch (err) {
+    showToast(
+      `Could not copy diagnostics: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 function onOpenToS() {
@@ -1040,8 +1075,6 @@ onMounted(async () => {
     await bootMain();
   } catch {
     status.setError("IPC unavailable");
-  } finally {
-    shell.markReady();
   }
 });
 
@@ -1053,6 +1086,9 @@ onUnmounted(() => {
 <template>
   <!-- Dialogs sit outside `.app-frame` so UI zoom cannot kill scrim blur. -->
   <div class="shell" data-testid="main-screen">
+    <!-- #2729: skip link — the first focusable element; keyboard users
+         skip the title bar / menubar / connections panel to <main>. -->
+    <a class="skip-link sr-only" href="#workspace-main">Skip to content</a>
     <div class="app-frame">
       <TitleBar
         @open-sqlite="onOpenSqlite"
@@ -1062,6 +1098,8 @@ onUnmounted(() => {
         @open-tour="onOpenTour"
         @open-about="onOpenAbout"
         @check-updates="onCheckUpdates"
+        @open-logs-folder="onOpenLogsFolder"
+        @copy-diagnostics="onCopyDiagnostics"
         @new-connection="onNewConnection()"
         @new-connection-from-url="onNewConnectionFromUrl()"
         @set-environment="onSetEnvironment"
@@ -1075,7 +1113,7 @@ onUnmounted(() => {
           @new-connection-from-url="onNewConnectionFromUrl"
           @new-folder="onNewFolder"
         />
-        <main class="workspace">
+        <main id="workspace-main" class="workspace" tabindex="-1">
           <div class="workspace-body">
             <WorkspaceEmptyHero
               v-if="showEmpty"
@@ -1134,7 +1172,7 @@ onUnmounted(() => {
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="toast"
+        class="toast q-toast-card"
         :class="`toast--${toast.variant}`"
       >
         {{ toast.text }}
@@ -1245,53 +1283,63 @@ onUnmounted(() => {
 .toast-host {
   position: fixed;
   bottom: 48px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* RTL-safe centring: auto inline margins + max-content width (the
+     translateX(-50%) of a 50% start inset centres wrong in RTL). */
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  z-index: 2200;
+  gap: var(--q-space-2);
+  z-index: var(--q-z-toast);
   pointer-events: none;
 }
 
+/* #2655/#2663 B3: the fixed toast scale + the whole glass-popup material
+   (width, card geometry, tint, blur, the @supports-not solid fallback)
+   ride the .q-toast-card kit recipe in glass.css. What stays scoped is
+   this surface's own width clamp. */
 .toast {
-  /* #2655: the fixed toast scale — the one token width every popup card
-     rides; long messages wrap inside instead of resizing per instance. */
-  width: var(--q-toast-w, 320px);
   max-width: min(480px, 90vw);
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 1.4;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
-  /* Glass overlay material (#2612 wave 1) — the toast is a popup over
-     content; strong tint + the glass.css @supports-not fallback keep it
-     readable on both paths. */
-  background: var(--q-glass-bg-strong, #fff);
-  color: var(--q-fg, #1a1a1a);
-  border: 1px solid var(--q-glass-border, rgb(0 0 0 / 0.12));
-  backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
-}
-
-/* Same no-backdrop fallback contract as glass.css: solid card when the
-   engine cannot blur (the semi-transparent tint needs the blur to read). */
-@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .toast {
-    background: var(--q-surface, #fff);
-  }
 }
 
 .toast--error {
-  border-color: var(--q-danger, #d33);
+  border-color: var(--q-danger);
 }
 
 .toast--info {
-  border-color: var(--q-accent, #36c);
+  border-color: var(--q-accent);
 }
 .shell {
   height: 100%;
   min-height: 100%;
+}
+
+/* #2729: the skip link's focused state — sr-only until :focus-visible,
+   then a floating chip above the title bar (outside the zoomed frame,
+   so fixed positioning is viewport-truth). */
+.skip-link:focus-visible {
+  position: fixed;
+  top: var(--q-space-2);
+  /* RTL-safe centring (see .toast-host): auto inline margins. */
+  inset-inline: 0;
+  width: max-content;
+  height: auto;
+  margin: 0 auto;
+  clip: auto;
+  clip-path: none;
+  overflow: visible;
+  white-space: nowrap;
+  padding: 6px var(--q-space-3);
+  border: 1px solid var(--q-border-hairline);
+  border-radius: var(--q-radius-control);
+  background: var(--q-card);
+  color: var(--q-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  z-index: var(--q-z-drop);
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
 }
 
 .app-frame {
@@ -1332,7 +1380,7 @@ onUnmounted(() => {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    z-index: 30;
+    z-index: var(--q-z-bar);
   }
 }
 

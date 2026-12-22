@@ -11,7 +11,7 @@
  * edits its manifest (full fidelity); everything else drafts from the
  * applied theme and exports as an `"<id>-edited"` copy.
  */
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useFocusTrap } from "./useFocusTrap";
@@ -49,7 +49,7 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, close);
 
 const themeStore = useThemeStore();
 const prefs = usePreferencesStore();
@@ -258,18 +258,12 @@ watch(
   { immediate: true },
 );
 
-function onKey(e: KeyboardEvent) {
-  // C127: window-level Escape with an open guard — the focus trap is
-  // Tab-only, and the overlay @keydown misses clicks on non-focusable
-  // copy (the hint text).
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    close();
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+onUnmounted(() => {
+  // #2731: close() clears the debounced preview, but an UNMOUNT without a
+  // close (the first teardown change) would let a scheduled previewNow
+  // fire on a dead component — the timer rides with the component.
+  closePreviewTimer();
+});
 </script>
 
 <template>
@@ -358,10 +352,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
           variant="secondary"
           size="lg"
           data-testid="studio-export"
-          :disabled="loading || draft == null || saving"
+          :disabled="loading || draft == null"
+          :loading="saving"
           @click="exportTheme"
         >
-          {{ saving ? "Saving…" : "Export theme…" }}
+          Export theme…
         </QueryaButton>
         <QueryaButton
           variant="primary"
@@ -379,7 +374,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -417,7 +412,7 @@ h2 {
 .ok {
   margin: 0;
   font-size: 12px;
-  color: var(--q-success, var(--q-muted-foreground));
+  color: var(--q-success);
 }
 
 .info-pill {
@@ -426,7 +421,7 @@ h2 {
   font-size: 12px;
   color: var(--q-muted-foreground);
   border: 1px solid var(--q-border);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-surface) 60%, transparent);
 }
 
@@ -437,7 +432,7 @@ h2 {
   gap: 14px;
   padding: 10px 12px;
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
 }
 
 .field-group {
@@ -475,7 +470,7 @@ h2 {
   height: 24px;
   padding: 0;
   border: 1px solid var(--q-border);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: none;
   cursor: pointer;
 }
@@ -483,9 +478,9 @@ h2 {
 .hex {
   height: 26px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
-  background: var(--q-sidebar-bg, transparent);
+  background: var(--q-sidebar-bg);
   color: var(--q-foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;

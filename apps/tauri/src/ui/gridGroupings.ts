@@ -6,6 +6,8 @@
  * display rows), exactly like the Dart engine's `List<List<String>>`.
  */
 
+import { userTotalOrder } from "../lib/collator";
+
 export const GROUPING_AGG_TYPES = ["count", "sum", "avg", "min", "max"] as const;
 export type GroupingAggType = (typeof GROUPING_AGG_TYPES)[number];
 
@@ -18,16 +20,15 @@ export const GROUPING_AGG_LABELS: Record<GroupingAggType, string> = {
   max: "MAX",
 };
 
-export const GROUP_SORT_BYS = ["count", "key", "aggregate"] as const;
-export type GroupSortBy = (typeof GROUP_SORT_BYS)[number];
+export type GroupSortBy = "count" | "key" | "aggregate";
 
-export interface GroupAggregationConfig {
+interface GroupAggregationConfig {
   aggType: GroupingAggType;
   /** The column SUM/AVG/MIN/MAX read from; null = COUNT only. */
   targetColIndex: number | null;
 }
 
-export const DEFAULT_AGG_CONFIG: GroupAggregationConfig = {
+const DEFAULT_AGG_CONFIG: GroupAggregationConfig = {
   aggType: "count",
   targetColIndex: null,
 };
@@ -44,7 +45,7 @@ export interface GroupedCategory {
   level: number;
 }
 
-export interface BuildGroupsOptions {
+interface BuildGroupsOptions {
   groupColIndices: number[];
   rows: string[][];
   aggConfig?: GroupAggregationConfig;
@@ -147,7 +148,8 @@ function buildSubGroups(
         cmp = a.count - b.count;
         break;
       case "key":
-        cmp = a.groupKey < b.groupKey ? -1 : a.groupKey > b.groupKey ? 1 : 0;
+        // The shared collator (#2729) — the group-key list is user-visible.
+        cmp = userTotalOrder(a.groupKey, b.groupKey);
         break;
       case "aggregate": {
         const aVal = a.aggValue ?? a.count;

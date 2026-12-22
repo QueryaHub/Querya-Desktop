@@ -1,6 +1,19 @@
 /**
  * QueryaButton — one control, four variants, three sizes (Flutter ui-kit).
  * Prefer <QueryaButton> / class="q-btn q-btn--*" over local .btn copies.
+ *
+ * Tooltips (#2725 codification): two systems, split by button shape —
+ *   · icon-only buttons  → data-tip + data-tip-pos (tooltip.css house
+ *     tooltip; there is no visible label to fall back on);
+ *   · labelled buttons   → the native title attribute (kit `title` prop),
+ *     which also serves as the accessible name.
+ * The disabled recipe is one language: opacity .5 + cursor:default
+ * (kit .q-btn:disabled) — raw buttons must not re-invent 0.45/0.6/
+ * not-allowed copies (#2725).
+ *
+ * Focus ring: the global `:where(button):focus-visible` rule in base.css
+ * draws the kit's inset ring for every button — kit and raw alike (#2726);
+ * no per-file focus rules here anymore.
  */
 
 :root {
@@ -52,13 +65,8 @@ a.q-btn {
     color var(--q-motion-fast) var(--q-motion-ease-enter);
 }
 
-.q-btn:focus-visible {
-  /* Flutter draws the focus ring as a 2px foregroundDecoration border on the
-     container itself — inset over the edge, not an outer halo
-     (querya_button.dart). */
-  outline: var(--q-focus-ring);
-  outline-offset: -2px;
-}
+/* The focus ring rides the global :where(button) rule in base.css (#2726)
+   — same inset recipe Flutter draws (querya_button.dart foregroundDecoration). */
 
 .q-btn:disabled,
 .q-btn[aria-disabled="true"] {

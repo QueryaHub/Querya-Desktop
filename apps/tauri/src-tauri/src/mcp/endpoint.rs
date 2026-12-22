@@ -117,6 +117,21 @@ impl McpEndpoint {
         }
     }
 
+    /// #2687: a CORRUPT endpoint file reads as a distinct outcome — the
+    /// `read`-as-`None` shape made "garbage file" indistinguishable from
+    /// "not running", and the shim printed "not running" for a file the
+    /// host had actually left behind. `None` = missing, `Err` = present
+    /// but unreadable/corrupt.
+    pub fn read_strict(path: &Path) -> io::Result<Option<Self>> {
+        match fs::read_to_string(path) {
+            Ok(raw) => serde_json::from_str(&raw)
+                .map(Some)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn clear(path: &Path) -> io::Result<()> {
         match fs::remove_file(path) {
             Ok(()) => Ok(()),

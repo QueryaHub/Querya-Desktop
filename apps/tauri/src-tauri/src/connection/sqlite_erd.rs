@@ -7,33 +7,43 @@ use std::collections::HashSet;
 
 /// Load tables + views + foreign keys for the ER canvas.
 ///
-/// When `focus` is set, only the neighbourhood within `depth` FK hops is kept.
+/// When `focus` is set, only the neighbourhood within `depth` FK hops is
+/// kept — and (#2724 #4) the neighbourhood is computed from the foreign
+/// keys BEFORE the columns load, so a focus preview PRAGMA-tables only the
+/// neighbourhood instead of every table of the whole database.
 pub fn load_schema(
     conn: &Connection,
     focus: Option<&str>,
     depth: usize,
 ) -> ConnectionResult<ErdSchema> {
     let relations = load_foreign_keys(conn)?;
+    let only: Option<HashSet<String>> = focus.map(|focus| {
+        let mut names = super::erd::neighbourhood(&relations, focus, depth);
+        // Always include focus even with zero FKs.
+        names.insert(focus.to_owned());
+        names
+    });
     let mut schema = ErdSchema {
-        tables: load_tables(conn)?,
+        tables: load_tables(conn, only.as_ref())?,
         relations,
         truncated: false,
     };
     schema.mark_foreign_keys();
     schema.annotate_relations();
 
-    if let Some(focus) = focus {
-        let names = super::erd::neighbourhood(&schema.relations, focus, depth);
-        // Always include focus even with zero FKs.
-        let mut names = names;
-        names.insert(focus.to_owned());
+    if let Some(names) = only {
+        // The tables are already neighbourhood-only; the relations still
+        // carry edges to tables outside it.
         schema.filter_tables(&names);
     }
 
     Ok(schema)
 }
 
-fn load_tables(conn: &Connection) -> ConnectionResult<Vec<ErdTable>> {
+fn load_tables(
+    conn: &Connection,
+    only: Option<&HashSet<String>>,
+) -> ConnectionResult<Vec<ErdTable>> {
     let mut stmt = conn.prepare(
         "SELECT name, type FROM sqlite_master \
          WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
@@ -48,6 +58,12 @@ fn load_tables(conn: &Connection) -> ConnectionResult<Vec<ErdTable>> {
     let mut tables = Vec::new();
     for row in rows {
         let (name, kind) = row?;
+        // #2724 #4: a non-neighbourhood table never pays the column and
+        // index PRAGMAs — the listing itself is one cheap sqlite_master
+        // scan.
+        if only.is_some_and(|only| !only.contains(&name)) {
+            continue;
+        }
         let is_view = kind == "view";
         let columns = load_columns(conn, &name, is_view)?;
         tables.push(ErdTable {
@@ -169,9 +185,9 @@ fn load_foreign_keys(conn: &Connection) -> ConnectionResult<Vec<ErdRelation>> {
         for row in rows {
             let (from_column, to_table, to_column) = row?;
             relations.push(ErdRelation {
-                from_table: table.clone(),
+                from_table: table.clone().into(),
                 from_column,
-                to_table,
+                to_table: to_table.into(),
                 to_column,
                 optional: false,
                 one_to_one: false,

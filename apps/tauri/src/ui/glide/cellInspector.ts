@@ -11,7 +11,7 @@ export type CellKind = "json" | "xml" | "binary" | "text";
 const HEX_BODY = /^[0-9a-fA-F]+$/;
 
 /** Flutter `_looksLikeJson` — braced/bracketed text. */
-export function looksLikeJson(text: string): boolean {
+function looksLikeJson(text: string): boolean {
   const t = text.trim();
   return (
     (t.startsWith("{") && t.endsWith("}")) ||
@@ -20,7 +20,7 @@ export function looksLikeJson(text: string): boolean {
 }
 
 /** Flutter `_looksLikeXml` — tag-bracketed text. */
-export function looksLikeXml(text: string): boolean {
+function looksLikeXml(text: string): boolean {
   const t = text.trim();
   return t.startsWith("<") && t.endsWith(">");
 }
@@ -31,7 +31,7 @@ export function looksLikeXml(text: string): boolean {
  * demands a stronger binary signal — a hex letter (a-f) AND (a prefix,
  * whitespace-separated pairs, or ≥8 hex chars) — so short word-shaped cells
  * ("cafe", "beef") and all-digit cells ("12345678") stay text. */
-export function looksLikeHex(text: string): boolean {
+function looksLikeHex(text: string): boolean {
   const t = text.trim();
   if (t.length < 4) return false;
   let hex = t;

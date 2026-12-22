@@ -16,7 +16,10 @@ import { glassSettings } from "@bitoflab/liquid-glass-core";
 import { createDogfoodBackend } from "./dogfoodBackend";
 import { useConnectionsStore } from "../src/stores/connections";
 import { useObjectTreeStore } from "../src/stores/objectTree";
+import { useQueryResultStore } from "../src/stores/queryResult";
 import { useShellNavStore } from "../src/stores/shellNav";
+import { useGridFilterStore } from "../src/stores/gridFilter";
+import ResultGrid from "../src/ui/ResultGrid.vue";
 
 /* ------------------------------------------------------------------ */
 /* Tauri runtime shim — the same window contract the webview injects. */
@@ -59,15 +62,21 @@ type FrameStats = {
 
 const deltas: number[] = [];
 const longTasks: number[] = [];
-const recording = false;
 let lastTs = 0;
 let bootTs = 0;
 let workloadRaf = 0;
+let gridApp: ReturnType<typeof createApp> | null = null;
+let gridHost: HTMLElement | null = null;
 
 function tick(ts: number) {
   if (lastTs !== 0) deltas.push(ts - lastTs);
   lastTs = ts;
-  if (recording || deltas.length < 100000) requestAnimationFrame(tick);
+  // #2704 m4: the 100k cap keeps the array bounded, but the rAF loop
+  // STAYED alive — before, one long session froze the recorder at the cap
+  // and every later phase measured frames: 0. Keep the loop running; the
+  // array is capped in place (drop the oldest delta past 100k).
+  if (deltas.length > 100000) deltas.shift();
+  requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
 
@@ -150,6 +159,10 @@ const probeCommands = (): ProbeCommand[] =>
 const connections = useConnectionsStore(pinia);
 const tree = useObjectTreeStore(pinia);
 const nav = useShellNavStore(pinia);
+/* #2711/#2723: the grid's measurement surface — the driver feeds rows and
+   filter text through these stores while ResultGrid renders for real. */
+const queryResult = useQueryResultStore(pinia);
+const gridFilter = useGridFilterStore(pinia);
 
 /** flushPromises-equivalent: let every microtask + render round land. */
 async function settle(rounds = 3): Promise<void> {
@@ -197,6 +210,21 @@ const probe = {
       await settle();
     }
     return out;
+  },
+
+  /** #2690: the boot recon storm — every saved dial fired AT ONCE (the
+   * field state: under `?fail=1` all five die and the #2655 stack fills
+   * in the same window). connectAll's sequential awaits would hide it. */
+  async storm(): Promise<number> {
+    const items = connections.items.slice();
+    await Promise.allSettled(items.map((c) => connections.ensureConnected(c.id)));
+    await settle();
+    return items.length;
+  },
+
+  /** The first saved connection's id — the expand-tree phase's target. */
+  conn0(): string {
+    return connections.items[0]?.id ?? "";
   },
 
   /** Expand one connection's tree root, then every expandable node down.
@@ -407,7 +435,55 @@ const probe = {
   chartOff(): void {
     document.getElementById("probe-chart")?.remove();
   },
-  stores: { connections, tree, nav },
+  /** #2705 — stream `batches`×`size` rows through queryResult with the
+   * grid open (ConnectionHome → sql tab), so the frame recorder watches
+   * the displayRows/Glide repaint path the front-allocation audit (#1)
+   * changed. Yields between batches like the real stream does. */
+  async streamGrid(batches: number, size: number): Promise<number> {
+    const query = queryResult;
+    const conn = connections.items[0];
+    if (conn != null) nav.selectConnection(conn.id);
+    nav.homeTab = "sql";
+    query.feedEvent({
+      type: "columns",
+      names: Array.from({ length: 8 }, (_, i) => `c${i}`),
+    });
+    await settle();
+    let offset = 0;
+    for (let b = 0; b < batches; b++) {
+      const rows = Array.from({ length: size }, (_, i) =>
+        Array.from({ length: 8 }, (_, c) =>
+          c === 0 ? null : `${offset + i}:${c}`,
+        ),
+      );
+      query.feedEvent({ type: "rows", rows, offset });
+      offset += size;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await settle();
+    return offset;
+  },
+
+  /** #2711/#2723: mount the REAL ResultGrid (store-driven, no props) into a
+   * fixed overlay — the grid renders through the same Vue→React→Glide path
+   * the app uses. The driver feeds it via stores.queryResult/gridFilter. */
+  gridMount(width = 1200, height = 640): void {
+    if (gridApp) return;
+    gridHost = document.createElement("div");
+    gridHost.id = "grid-probe";
+    gridHost.style.cssText = `position:fixed;left:0;top:0;z-index:99998;width:${width}px;height:${height}px;background:#101418`;
+    document.body.append(gridHost);
+    gridApp = createApp(ResultGrid);
+    gridApp.use(pinia);
+    gridApp.mount(gridHost);
+  },
+  gridUnmount(): void {
+    gridApp?.unmount();
+    gridApp = null;
+    gridHost?.remove();
+    gridHost = null;
+  },
+  stores: { connections, tree, nav, queryResult, gridFilter },
   bootMs: () => bootTs,
 };
 

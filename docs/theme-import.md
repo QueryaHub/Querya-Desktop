@@ -40,10 +40,10 @@ port `apps/tauri/src/theme/parser/vscodeColorMap.ts` +
 ## Behavior
 
 - **`type`**: selects brightness and default fallback
-  (`QueryaTheme.darkDefault` / `lightDefault`) by the canonical rule (#2388,
-  `themeType.ts`): `isDark = type != 'light'` — only a literal `light`
-  (trimmed, case-insensitive) picks light; `dark`, `hc`, `hcLight` and a
-  **missing** `type` are all dark.
+  (`QueryaTheme.darkDefault` / `lightDefault`) under the [canonical brightness
+  rule](theme-custom-json.md#canonical-brightness-rule-2388): only the literal
+  `"light"` is light; `"dark"`, `"hc"`, `"hcLight"` and a **missing** `type`
+  all render dark.
 - **Missing keys**: unchanged from the fallback theme.
 - **Unknown keys**: ignored; in debug builds a line is printed to the console.
 - **Invalid color values**: skipped for that key only.

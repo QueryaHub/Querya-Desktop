@@ -59,6 +59,26 @@ void main() {
       expect(theme.tokenColors, isEmpty);
     });
 
+    test('hc and hcLight manifests build dark QueryaTheme (#2388)', () {
+      QueryaTheme build(String type) => queryaThemeFromManifest(
+            QueryaThemeManifest.fromJsonString('''
+{
+  "schema": "querya.theme.v1",
+  "id": "hc-builder-fixture",
+  "name": "HC Builder Fixture",
+  "type": "$type",
+  "shadcn_colors": {},
+  "editor_colors": {}
+}
+'''),
+          );
+
+      // The canonical rule: only the literal `light` type builds light;
+      // `hc` and `hcLight` build dark, matching the registry scan.
+      expect(build('hc').brightness, Brightness.dark);
+      expect(build('hcLight').brightness, Brightness.dark);
+    });
+
     test('does not create ThemeData', () {
       final raw = File('test/fixtures/themes/querya_custom_dark.json')
           .readAsStringSync();

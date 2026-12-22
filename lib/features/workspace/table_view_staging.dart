@@ -11,31 +11,6 @@ import 'package:querya_desktop/features/workspace/save_error_description.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
-/// Outcome of [loadTableViewSchema] (success vs swallowed getTableSchema error).
-class TableViewSchemaLoad {
-  const TableViewSchemaLoad._({this.schema, this.error});
-
-  const TableViewSchemaLoad.ok(TableSchemaMeta schema) : this._(schema: schema);
-
-  const TableViewSchemaLoad.failed(Object error) : this._(error: error);
-
-  final TableSchemaMeta? schema;
-  final Object? error;
-
-  bool get isOk => schema != null;
-}
-
-/// Runs [fetch] and captures a failure instead of treating it as “no PK”.
-Future<TableViewSchemaLoad> loadTableViewSchema(
-  Future<TableSchemaMeta> Function() fetch,
-) async {
-  try {
-    return TableViewSchemaLoad.ok(await fetch());
-  } catch (e) {
-    return TableViewSchemaLoad.failed(e);
-  }
-}
-
 /// Status copy when [loadTableViewSchema] failed. Editing stays off.
 String tableViewSchemaUnavailableReason(Object error) {
   return 'Cannot edit: schema unavailable. $error. Refresh to retry.';
@@ -75,19 +50,6 @@ String? tableViewEditDisabledReason({
     return 'Cannot edit: no primary key detected';
   }
   return null;
-}
-
-/// Column name → SQL type from [schema], omitting empty types.
-Map<String, String> columnDataTypesFromSchema(TableSchemaMeta schema) {
-  return {
-    for (final c in schema.columns)
-      if (c.dataType.isNotEmpty) c.name: c.dataType,
-  };
-}
-
-/// Column name → schema flags used by INSERT (generated / defaults).
-Map<String, TableColumnMeta> columnMetaFromSchema(TableSchemaMeta schema) {
-  return {for (final c in schema.columns) c.name: c};
 }
 
 /// Disposes [previous] and returns a new buffer when [enabled].
@@ -135,64 +97,39 @@ Future<bool?> showDiscardTableEditsDialog({
     builder: (ctx) {
       return QueryaDialogCard(
         constraints: const material.BoxConstraints(maxWidth: 420),
-        child: material.Padding(
-          padding: const material.EdgeInsets.all(20),
-          child: material.Column(
-            mainAxisSize: material.MainAxisSize.min,
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            children: [
-              Text('Unsaved changes in "$tableTitle"').semiBold().large(),
-              const Gap(8),
-              Text(
-                'This table has $n pending $noun that have not been saved. '
-                'Continuing will discard them.',
-              ).muted().small(),
-              const Gap(20),
-              material.Align(
-                alignment: material.Alignment.centerRight,
-                child: material.Wrap(
-                  alignment: material.WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Cancel',
-                      onPressed: () => material.Navigator.of(ctx).pop(false),
-                      size: QueryaControlSize.md,
-                    ),
-                    QueryaButton.destructive(
-                      label: 'Discard',
-                      onPressed: () => material.Navigator.of(ctx).pop(true),
-                      size: QueryaControlSize.md,
-                    ),
-                  ],
-                ),
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
+                children: [
+                  Text('Unsaved changes in "$tableTitle"').semiBold().large(),
+                  const Gap(8),
+                  Text(
+                    'This table has $n pending $noun that have not been saved. '
+                    'Continuing will discard them.',
+                  ).muted().small(),
+                ],
               ),
-            ],
-          ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(false),
+              ),
+              destructive: QueryaButton.destructive(
+                label: 'Discard',
+                onPressed: () => material.Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
         ),
       );
     },
-  );
-}
-
-/// Throws unless a staged single-row DML statement matched exactly one row.
-///
-/// 0 rows means a stale key or concurrent delete; 2+ rows means an unkeyed
-/// table has duplicates and the statement would silently rewrite all of them.
-/// Callers run statements in a transaction, so throwing rolls the batch back.
-void expectDmlMatchedRows(int affectedRows) {
-  if (affectedRows == 1) return;
-  if (affectedRows > 1) {
-    throw StateError(
-      'Save failed: a statement matched $affectedRows rows instead of 1. '
-      'The table has duplicate rows or no unique key. '
-      'No changes were applied.',
-    );
-  }
-  throw StateError(
-    'Save failed: a statement matched 0 rows. '
-    'The row may have been changed or deleted. Refresh and try again.',
   );
 }
 
@@ -364,25 +301,20 @@ class _SaveFailedDialogState extends material.State<_SaveFailedDialog> {
                   ),
                 ),
               ),
-            const Gap(18),
-            material.Row(
-              mainAxisAlignment: material.MainAxisAlignment.end,
-              children: [
+            QueryaDialogActions(
+              secondary: [
                 QueryaButton.secondary(
                   label: _copied ? 'Copied' : 'Copy details',
                   icon: _copied
                       ? material.Icons.check_rounded
                       : material.Icons.copy_rounded,
                   onPressed: _copy,
-                  size: QueryaControlSize.md,
-                ),
-                const Gap(8),
-                QueryaButton.primary(
-                  label: 'OK',
-                  onPressed: () => material.Navigator.of(context).pop(),
-                  size: QueryaControlSize.md,
                 ),
               ],
+              primary: QueryaButton.primary(
+                label: 'OK',
+                onPressed: () => material.Navigator.of(context).pop(),
+              ),
             ),
           ],
         ),

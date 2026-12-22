@@ -27,6 +27,46 @@ export function anyTrapOpen() {
   return openTraps.value > 0;
 }
 
+/* ── #2696: the central Escape stack ─────────────────────────────────
+ * Every trap that closes on Escape registers here while it is open; one
+ * press walks the stack topmost-first and the first NON-SUSPENDED entry
+ * owns it — nested dialogs (Theme Studio over Preferences, the App-level
+ * Clear confirm over SqlQueryHistory) close one layer per press instead
+ * of every listener cascading. The listener is shared (added while the
+ * stack is non-empty) and runs in capture phase, matching the window
+ * listeners it replaces. */
+type TrapEntry = { suspended: () => boolean; escape: () => void };
+const escapeStack: TrapEntry[] = [];
+let escapeListenerLive = false;
+
+function onEscapeKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape") return;
+  for (let i = escapeStack.length - 1; i >= 0; i--) {
+    const entry = escapeStack[i]!;
+    if (entry.suspended()) continue;
+    event.preventDefault();
+    entry.escape();
+    return;
+  }
+}
+
+function pushEscapeEntry(entry: TrapEntry) {
+  escapeStack.push(entry);
+  if (!escapeListenerLive) {
+    window.addEventListener("keydown", onEscapeKeydown, true);
+    escapeListenerLive = true;
+  }
+}
+
+function popEscapeEntry(entry: TrapEntry) {
+  const at = escapeStack.indexOf(entry);
+  if (at !== -1) escapeStack.splice(at, 1);
+  if (escapeStack.length === 0 && escapeListenerLive) {
+    window.removeEventListener("keydown", onEscapeKeydown, true);
+    escapeListenerLive = false;
+  }
+}
+
 /**
  * Traps Tab focus inside an overlay while it is open and restores focus to
  * the element that opened it on close (#2138).
@@ -41,15 +81,26 @@ export function anyTrapOpen() {
  * the Tab handler no-ops, and `previous` / the focus bookkeeping survive —
  * only a real close (isOpen false) restores focus. Gating `isOpen` itself
  * would fire the close branch on obscure: the restore would steal focus
- * from the overlay on top and the re-entry would land on items[0].
+ * from the overlay on top and the re-entry would land on items[0]. The
+ * same suspension skips the entry on the Escape stack (#2696).
+ *
+ * `onEscape` (#2696) registers the trap's Escape close on the central
+ * stack — pass it instead of a per-component window listener; the stack
+ * guarantees one press pops the topmost non-suspended overlay.
  */
 export function useFocusTrap(
   isOpen: () => boolean,
   overlayRef: Ref<HTMLElement | null>,
   isSuspended?: () => boolean,
+  onEscape?: () => void,
 ) {
   let previous: HTMLElement | null = null;
   let trapped = false;
+
+  const escapeEntry: TrapEntry = {
+    suspended: () => isSuspended?.() === true,
+    escape: () => onEscape?.(),
+  };
 
   function onKeydown(event: KeyboardEvent) {
     // #2543: Ctrl/Cmd+Tab belongs to the workspace tab cycling, not the
@@ -90,6 +141,7 @@ export function useFocusTrap(
         trapped = true;
         openTraps.value += 1;
         window.addEventListener("keydown", onKeydown);
+        if (onEscape) pushEscapeEntry(escapeEntry);
         void nextTick(() => {
           const root = overlayRef.value;
           if (!root) return;
@@ -103,6 +155,7 @@ export function useFocusTrap(
           openTraps.value -= 1;
         }
         window.removeEventListener("keydown", onKeydown);
+        if (onEscape) popEscapeEntry(escapeEntry);
         const target = previous;
         previous = null;
         target?.focus();
@@ -119,5 +172,6 @@ export function useFocusTrap(
       openTraps.value -= 1;
     }
     window.removeEventListener("keydown", onKeydown);
+    if (onEscape) popEscapeEntry(escapeEntry);
   });
 }

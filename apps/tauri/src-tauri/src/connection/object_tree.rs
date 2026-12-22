@@ -4,6 +4,7 @@ use super::error::{ConnectionError, ConnectionResult};
 use super::id::DriverKind;
 use super::introspect::TableSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Catalog node kinds. Extra variants reserved for later driver epics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +42,35 @@ pub enum SqlObjectKind {
     /// #2624 — one Redis key: the leaf of the redis branch (db → key).
     /// The type badge rides `SqlObjectNode::badge`.
     Key,
+}
+
+/// #2731 #14 — the ONE pg_class `relkind` → kind mapping. The relation
+/// tree and the row-count batch must not disagree on what a view is; a
+/// new relkind lands here and both follow.
+pub fn pg_relation_kind(relkind: &str) -> SqlObjectKind {
+    match relkind {
+        "v" => SqlObjectKind::View,
+        "m" => SqlObjectKind::MaterializedView,
+        _ => SqlObjectKind::Table,
+    }
+}
+
+/// #2731 #14 — the ONE MySQL `information_schema.TABLE_TYPE` → kind
+/// mapping. `None` = a type no relation node carries (the count batch
+/// degrades those to `Table`, the tree drops them).
+///
+/// #2784 note: the pre-#14 tree mapping DROPPED "MATERIALIZED VIEW"
+/// (only the count batch carried it); a driver/engine that reports the
+/// type now grows tree nodes it never had. Dormant on MySQL proper
+/// (information_schema.TABLES never reports it there) — the intended
+/// single-source consequence of #14.
+pub fn mysql_relation_kind(table_type: &str) -> Option<SqlObjectKind> {
+    match table_type {
+        "VIEW" | "SYSTEM VIEW" => Some(SqlObjectKind::View),
+        "BASE TABLE" => Some(SqlObjectKind::Table),
+        "MATERIALIZED VIEW" => Some(SqlObjectKind::MaterializedView),
+        _ => None,
+    }
 }
 
 /// Schema-level folder keys (Flutter `connections_panel_pg_tree` parity).
@@ -205,6 +235,10 @@ impl SqlObjectKind {
 }
 
 /// Stable tree node shared across IPC and UI.
+/// #2706: the sibling-invariant strings (schema/database/parent_id) are
+/// `Arc<str>` — a 500-table expansion shared ONE allocation per value
+/// instead of cloning it per node. Wire-identical: serde serializes
+/// `Arc<str>` as the same JSON string, so the TS types do not move.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct SqlObjectNode {
@@ -213,7 +247,7 @@ pub struct SqlObjectNode {
     pub name: String,
     pub kind: SqlObjectKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub schema: Option<String>,
+    pub schema: Option<Arc<str>>,
     /// #2109 review — the PG database this node belongs to: the database
     /// the node's own query ran against, so a UI can disambiguate two
     /// same-named schemas under different databases without parsing the id.
@@ -221,9 +255,9 @@ pub struct SqlObjectNode {
     /// flat sqlite/mysql trees (mysql's `schema` field already IS the
     /// database; sqlite is single-file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub database: Option<String>,
+    pub database: Option<Arc<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<String>,
+    pub parent_id: Option<Arc<str>>,
     pub expandable: bool,
     /// #2624 — the driver's per-node metadata rendered as a trailing
     /// badge (a Redis key's type, a Mongo collection's document count, a
@@ -238,8 +272,8 @@ impl SqlObjectNode {
         id: String,
         name: String,
         kind: SqlObjectKind,
-        schema: Option<String>,
-        parent_id: Option<String>,
+        schema: Option<Arc<str>>,
+        parent_id: Option<Arc<str>>,
     ) -> Self {
         Self {
             id,
@@ -265,7 +299,7 @@ impl SqlObjectNode {
     /// #2109 review — builder-style database segment: the PG tree stamps
     /// each node with the database its query ran against (Database nodes
     /// and the flat sqlite/mysql providers keep `None`).
-    pub fn with_database(mut self, database: Option<String>) -> Self {
+    pub fn with_database(mut self, database: Option<Arc<str>>) -> Self {
         self.database = database;
         self
     }
@@ -277,9 +311,29 @@ pub trait ObjectTreeProvider: Send + Sync {
     fn describe(&self, object_id: &str) -> ConnectionResult<TableSchema>;
 }
 
+/// Append one encoded segment — single pass (#2706): a segment without
+/// `%`/`:` (the overwhelmingly common case) copies verbatim; the old
+/// double-`.replace()` shape allocated twice per segment even when
+/// nothing needed escaping.
+fn write_enc_segment(out: &mut String, s: &str) {
+    if !s.contains('%') && !s.contains(':') {
+        out.push_str(s);
+        return;
+    }
+    for ch in s.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            ':' => out.push_str("%3A"),
+            _ => out.push(ch),
+        }
+    }
+}
+
 /// Encode a path segment so `:` / `%` in names do not break ids.
 pub fn enc_segment(s: &str) -> String {
-    s.replace('%', "%25").replace(':', "%3A")
+    let mut out = String::with_capacity(s.len());
+    write_enc_segment(&mut out, s);
+    out
 }
 
 pub fn dec_segment(s: &str) -> String {
@@ -311,47 +365,54 @@ pub fn dec_segment(s: &str) -> String {
     out
 }
 
-/// #2109: the database segment the PG tree inserts right after the kind
-/// segment (`<db>:`, Flutter pg_tree parity — databases own their schemas);
-/// sqlite/mysql ids stay flat, so `None` contributes nothing and the legacy
-/// shapes below parse unchanged.
-fn db_seg(database: Option<&str>) -> String {
-    match database {
-        Some(db) => format!("{}:", enc_segment(db)),
-        None => String::new(),
+/// #2706: the single-pass id writer — `driver:<kind>:[<db>:]<seg>…` in
+/// ONE presized String. The old shape paid up to ~6 allocations per id
+/// (format!'s buffer + `db_seg`'s format! + two double-`.replace()`
+/// pairs); a 500-table expansion reclaimed thousands of small Strings.
+/// The wire shape is unchanged — `dec_segment` still round-trips it.
+fn id_with(driver: DriverKind, kind: &str, database: Option<&str>, segments: &[&str]) -> String {
+    let mut out = String::with_capacity(
+        driver.as_str().len()
+            + kind.len()
+            + 1
+            + database.map_or(0, str::len)
+            + segments.iter().map(|s| s.len()).sum::<usize>()
+            + segments.len(),
+    );
+    out.push_str(driver.as_str());
+    out.push(':');
+    out.push_str(kind);
+    if let Some(db) = database {
+        out.push(':');
+        write_enc_segment(&mut out, db);
     }
+    for seg in segments {
+        out.push(':');
+        write_enc_segment(&mut out, seg);
+    }
+    out
 }
 
 /// #2109: `driver:database:<db>` — the PG tree's database-level node id.
 pub fn database_id(driver: DriverKind, database: &str) -> String {
-    format!("{}:database:{}", driver.as_str(), enc_segment(database))
+    id_with(driver, "database", None, &[database])
 }
 
 /// #2109: `driver:<tool>:<db>` — a per-database tool row (Extensions /
 /// Foreign data) id.
 pub fn db_tool_id(driver: DriverKind, tool: DbToolKind, database: &str) -> String {
-    format!(
-        "{}:{}:{}",
-        driver.as_str(),
-        tool.as_str(),
-        enc_segment(database)
-    )
+    id_with(driver, tool.as_str(), None, &[database])
 }
 
 /// #2109: `driver:schemas:<db>` — the "Schemas (N)" group row a PG
 /// database nests its schemas inside (Flutter pg_tree parity:
 /// connections_panel_pg_tree.dart:313 `_PgSchemasNode`).
 pub fn schemas_folder_id(driver: DriverKind, database: &str) -> String {
-    format!("{}:schemas:{}", driver.as_str(), enc_segment(database))
+    id_with(driver, "schemas", None, &[database])
 }
 
 pub fn schema_id(driver: DriverKind, database: Option<&str>, schema: &str) -> String {
-    format!(
-        "{}:schema:{}{}",
-        driver.as_str(),
-        db_seg(database),
-        enc_segment(schema)
-    )
+    id_with(driver, "schema", database, &[schema])
 }
 
 pub fn folder_id(
@@ -360,13 +421,7 @@ pub fn folder_id(
     schema: &str,
     folder: SchemaFolderKind,
 ) -> String {
-    format!(
-        "{}:folder:{}{}:{}",
-        driver.as_str(),
-        db_seg(database),
-        enc_segment(schema),
-        folder.as_str()
-    )
+    id_with(driver, "folder", database, &[schema, folder.as_str()])
 }
 
 pub fn relation_id(
@@ -377,14 +432,7 @@ pub fn relation_id(
     name: &str,
 ) -> String {
     debug_assert!(kind.is_relation());
-    format!(
-        "{}:{}:{}{}:{}",
-        driver.as_str(),
-        kind.as_str(),
-        db_seg(database),
-        enc_segment(schema),
-        enc_segment(name)
-    )
+    id_with(driver, kind.as_str(), database, &[schema, name])
 }
 
 /// Column ids carry their parent relation's kind (#2282 review): a table
@@ -400,15 +448,7 @@ pub fn column_id(
     column: &str,
 ) -> String {
     debug_assert!(kind.is_relation());
-    format!(
-        "{}:{}:{}{}:{}:{}",
-        driver.as_str(),
-        kind.as_str(),
-        db_seg(database),
-        enc_segment(schema),
-        enc_segment(table),
-        enc_segment(column)
-    )
+    id_with(driver, kind.as_str(), database, &[schema, table, column])
 }
 
 /// Schema-scoped object (function / sequence / type / …).
@@ -419,14 +459,7 @@ pub fn named_object_id(
     schema: &str,
     name: &str,
 ) -> String {
-    format!(
-        "{}:{}:{}{}:{}",
-        driver.as_str(),
-        kind.as_str(),
-        db_seg(database),
-        enc_segment(schema),
-        enc_segment(name)
-    )
+    id_with(driver, kind.as_str(), database, &[schema, name])
 }
 
 /// Index or trigger scoped to a relation: `driver:kind:[db:]schema:table:name`.
@@ -438,15 +471,7 @@ pub fn relation_child_id(
     table: &str,
     name: &str,
 ) -> String {
-    format!(
-        "{}:{}:{}{}:{}:{}",
-        driver.as_str(),
-        kind.as_str(),
-        db_seg(database),
-        enc_segment(schema),
-        enc_segment(table),
-        enc_segment(name)
-    )
+    id_with(driver, kind.as_str(), database, &[schema, table, name])
 }
 
 /// Parsed object id. `database` carries the #2109 database segment —

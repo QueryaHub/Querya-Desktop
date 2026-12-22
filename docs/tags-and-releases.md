@@ -124,7 +124,22 @@ git-cliff --config cliff-tauri.toml --latest --strip header
 ```
 
 Версию таури-триплета поднимает [scripts/release/prepare_tauri.sh](../scripts/release/prepare_tauri.sh)
-(бамп + `--check` на совпадение трёх версий); теги создаёт [tauri-release.yml](../.github/workflows/tauri-release.yml).
+(бамп + `--check` на совпадение трёх версий; для пре-релиза `X.Y.Z-beta.N` скрипт дополнительно
+пинит `bundle.windows.wix.version` в `tauri.windows.conf.json` — msi-валидатору нужно числовое
+значение ProductVersion, без пина `beta.N` валит msi-таргет, как это случилось с beta.3).
+
+**Tag-ритуал таури-релиза (с 0.5.0-beta.4):** push аннотированного тега `querya-tauri-vX.Y.Z`
+на `dev` сам собирает полный набор ассетов — [tauri-release.yml](../.github/workflows/tauri-release.yml)
+(бандлы linux/win/mac + minisign-подпись + манифесты `querya-tauri-latest.json` / `-dev.json` +
+SHA256SUMS + GitHub pre-release, если в версии есть `-`) и package-джобы
+[tauri-ci.yml](../.github/workflows/tauri-ci.yml) (bundle-proof на самом теге; гейт
+`workflow_dispatch` / push@`epic/tauri-migration` сохранён как fallback). Ручной диспатч больше
+не обязателен — он остался для прогона без тега.
+
+**version-hint — подсказка, не гейт:** джобы `version-hint` (в `release.yml` — pubspec vs тег,
+в `tauri-release.yml` — триплет vs тег + `prepare_tauri.sh --check`) только предупреждают
+(`::warning::`) и не блокируют сборку: после авто version-bump на `main` pubspec легитимно
+новее номера тега, и строгий гейт падал бы на каждом релизе.
 
 Генерация git-cliff **не подключена** к `release.yml`; источник правды для релизов — **CHANGELOG.md**.
 
@@ -138,6 +153,7 @@ git-cliff --config cliff-tauri.toml --latest --strip header
 | [cliff.toml](../cliff.toml) | Правила changelog, Flutter-поток (локально) |
 | [cliff-tauri.toml](../cliff-tauri.toml) | То же для таури-тегов `querya-tauri-v*` (локально) |
 | [.github/workflows/tauri-release.yml](../.github/workflows/tauri-release.yml) | Tauri-релиз: push тега `querya-tauri-vX.Y.Z` или вручную |
+| [.github/workflows/tauri-ci.yml](../.github/workflows/tauri-ci.yml) | Tauri-CI: PR + push в `epic/tauri-migration` + **push тегов** `querya-tauri-v*` / `v*` (package-джобы = bundle-proof релизного тега) |
 
 ## Версия в приложении
 

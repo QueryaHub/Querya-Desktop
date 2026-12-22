@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import {
   applyTheme,
   themeFadeDuration,
@@ -69,7 +71,12 @@ const overlayRef = ref<HTMLElement | null>(null);
 // The Studio overlays this dialog (#2390 review): `obscured` SUSPENDS Tab
 // ownership — not the trap itself — so `previous` and the focus-restore
 // bookkeeping survive until the dialog really closes.
-useFocusTrap(() => props.open, overlayRef, () => props.obscured === true);
+useFocusTrap(
+  () => props.open,
+  overlayRef,
+  () => props.obscured === true,
+  () => emit("close"),
+);
 const emit = defineEmits<{
   close: [];
   /** #2390: the Theme Studio dialog is mounted by App (dialog-over-dialog
@@ -371,7 +378,11 @@ const mcpLiveLabel = computed(() => {
   if (!st) return mcpStoppedLabel;
   if (st.kind === "running") {
     const sessions = st.sessionCount === 1 ? "" : "s";
-    return `Running · port ${st.port} · ${st.sessionCount} session${sessions}`;
+    const base = `Running · port ${st.port} · ${st.sessionCount} session${sessions}`;
+    // #2776: a dead accept loop must not read as healthy (sshTunnel parity).
+    return st.dead
+      ? `${base} · listener dead${st.error ? ` (${st.error})` : ""}`
+      : base;
   }
   return mcpStoppedLabel;
 });
@@ -485,7 +496,8 @@ function activityState(entry: McpActivityEntry): string {
 
 function activityResult(entry: McpActivityEntry): string {
   if (entry.error) return entry.error;
-  const rows = entry.rowCount !== null ? `${entry.rowCount} row(s) · ` : "";
+  const rows =
+    entry.rowCount !== null ? `${formatCount(entry.rowCount, str.row)} · ` : "";
   return `${rows}${entry.durationMs} ms`;
 }
 
@@ -638,11 +650,6 @@ function clearSearch() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open || props.obscured) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-    return;
-  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
     searchEl.value?.focus();
@@ -1516,7 +1523,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2000;
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 4vh 5vw;
 }
@@ -1535,7 +1542,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 16px 12px 20px;
+  padding-block: var(--q-space-4) var(--q-space-3);
+  padding-inline: var(--q-space-5) var(--q-space-4);
   border-bottom: 1px solid var(--q-border-hairline);
   flex: 0 0 auto;
 }
@@ -1559,12 +1567,12 @@ onUnmounted(() => {
 .search-wrap {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: var(--q-control-h-md);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   padding: 0 10px;
-  margin-left: 20px;
+  margin-inline-start: var(--q-space-5);
   border-radius: var(--q-radius-control);
   background: var(--q-glass-bg);
   border: 1px solid var(--q-glass-border);
@@ -1614,9 +1622,9 @@ onUnmounted(() => {
   appearance: none;
   border: 0;
   background: transparent;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: var(--q-control-h-sm);
+  height: var(--q-control-h-sm);
+  border-radius: var(--q-radius-control);
   color: var(--q-muted-foreground);
   cursor: pointer;
   flex: 0 0 auto;
@@ -1637,8 +1645,8 @@ onUnmounted(() => {
 
 .rail {
   overflow: auto;
-  padding: 10px 8px;
-  border-right: 1px solid var(--q-border-hairline);
+  padding: 10px var(--q-space-2);
+  border-inline-end: 1px solid var(--q-border-hairline);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1651,12 +1659,12 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: var(--q-space-2) 10px;
+  border-radius: var(--q-radius-control);
   font: inherit;
   cursor: pointer;
   color: var(--q-foreground);
-  text-align: left;
+  text-align: start;
 }
 
 /* Glass pills (#2652/#2660): hover = the same foreground step the kit
@@ -1697,7 +1705,7 @@ onUnmounted(() => {
   font-weight: 600;
   line-height: 1;
   padding: 3px 5px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-muted-foreground) 50%, transparent);
   color: var(--q-foreground);
 }
@@ -1709,7 +1717,7 @@ onUnmounted(() => {
 
 .pane {
   overflow: auto;
-  padding: 16px 24px;
+  padding: var(--q-space-4) var(--q-space-6);
 }
 
 .section {
@@ -1733,11 +1741,11 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--q-space-4);
   padding: 6px 0;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   cursor: pointer;
-  margin-bottom: 4px;
+  margin-bottom: var(--q-space-1);
 }
 
 .switch-copy {
@@ -1761,9 +1769,9 @@ onUnmounted(() => {
 
 .field-row {
   display: flex;
-  gap: 12px;
+  gap: var(--q-space-3);
   align-items: flex-start;
-  margin: 12px 0 16px;
+  margin: var(--q-space-3) 0 var(--q-space-4);
 }
 
 .field-row-scale {
@@ -1792,27 +1800,28 @@ onUnmounted(() => {
 .field-control select {
   width: 100%;
   height: var(--q-control-h-lg);
-  padding: 0 32px 0 12px;
+  padding-block: 0;
+  padding-inline: var(--q-space-3) var(--q-space-8);
   font-size: 14px;
 }
 
 .field-hint {
-  margin: 4px 0 0;
+  margin: var(--q-space-1) 0 0;
   font-size: 11px;
   line-height: 1.35;
   color: var(--q-muted-foreground);
 }
 
 .card {
-  margin: 12px 0;
+  margin: var(--q-space-3) 0;
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: color-mix(in srgb, var(--q-muted-foreground) 6%, transparent);
 }
 
 .card-title {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 12px;
   font-weight: 650;
 }
@@ -1827,7 +1836,7 @@ onUnmounted(() => {
 .btn-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 
@@ -1858,7 +1867,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: var(--q-space-3);
 }
 
 .url-install-label {
@@ -1873,7 +1882,7 @@ onUnmounted(() => {
   border-radius: var(--q-radius-control);
   background: var(--q-sidebar-bg);
   color: var(--q-foreground);
-  padding: 0 12px;
+  padding: 0 var(--q-space-3);
   font: inherit;
   font-size: 13px;
 }
@@ -1882,7 +1891,7 @@ onUnmounted(() => {
    extensions-section's voice. */
 .theme-skips {
   margin: 6px 0 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 12px;
   line-height: 1.4;
   color: var(--q-muted-foreground);
@@ -1897,7 +1906,7 @@ onUnmounted(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--q-space-1);
   max-height: 220px;
   overflow-y: auto;
 }
@@ -1905,12 +1914,14 @@ onUnmounted(() => {
 .theme-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   width: 100%;
-  text-align: left;
-  border: 1px solid var(--q-border);
+  text-align: start;
+  /* Kit secondary glass recipe (#2726) — flat-outline retired. */
+  border: 1px solid var(--q-border-hairline);
   border-radius: var(--q-radius-control);
-  background: transparent;
+  background: var(--q-glass-bg);
+  box-shadow: var(--q-vibrancy-edge);
   color: var(--q-foreground);
   padding: 6px 10px;
   font: inherit;
@@ -1918,8 +1929,8 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.theme-row:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--q-primary) 7%, transparent);
+.theme-row:hover:not(:disabled):not(.on) {
+  background: var(--q-glass-bg-strong);
 }
 
 .theme-row.on {
@@ -1927,8 +1938,10 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--q-primary) 12%, transparent);
 }
 
+/* #2725: the single disabled recipe — kit opacity .5 + cursor:default
+   (the 0.6 drift joined the 0.45/not-allowed pair). */
 .theme-row:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: default;
 }
 
@@ -1945,7 +1958,7 @@ onUnmounted(() => {
   color: var(--q-muted-foreground);
   border: 1px solid var(--q-border-strong);
   border-radius: 999px;
-  padding: 1px 8px;
+  padding: 1px var(--q-space-2);
   white-space: nowrap;
 }
 
@@ -1962,7 +1975,7 @@ onUnmounted(() => {
   background: transparent;
   color: var(--q-muted-foreground);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: var(--q-space-1) 10px;
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -1976,7 +1989,7 @@ onUnmounted(() => {
 }
 
 .sc-group {
-  margin-bottom: 16px;
+  margin-bottom: var(--q-space-4);
 }
 
 .sc-head {
@@ -1993,16 +2006,16 @@ onUnmounted(() => {
   margin: 0;
   padding: 0;
   border: 1px solid var(--q-border-strong);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
 .sc-row {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--q-space-4);
   align-items: center;
-  padding: 10px 12px;
+  padding: 10px var(--q-space-3);
   border-bottom: 1px solid var(--q-border-strong);
 }
 
@@ -2014,7 +2027,7 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--q-space-1);
   justify-content: flex-end;
 }
 
@@ -2025,7 +2038,7 @@ onUnmounted(() => {
 }
 
 .or {
-  margin: 0 4px;
+  margin: 0 var(--q-space-1);
   font-size: 10px;
   color: var(--q-muted-foreground);
 }
@@ -2035,7 +2048,7 @@ kbd {
   font-size: 11px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
 }
@@ -2056,7 +2069,7 @@ kbd {
 }
 
 .about-name {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 15px;
   font-weight: 650;
 }
@@ -2079,7 +2092,7 @@ kbd {
 .share-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 12px;
   cursor: pointer;
 }
@@ -2100,14 +2113,14 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--q-space-2);
 }
 
 .token-value {
   display: block;
   margin: 0 0 10px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted-foreground) 8%, transparent);
   font-family: var(--q-font-mono);
   font-size: 11px;
@@ -2129,7 +2142,7 @@ kbd {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 0;
+  padding: var(--q-space-2) 0;
   border-top: 1px solid var(--q-border-strong);
 }
 
@@ -2230,8 +2243,9 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px 14px 20px;
+  gap: var(--q-space-4);
+  padding-block: var(--q-space-3) 14px;
+  padding-inline: var(--q-space-5) var(--q-space-4);
   border-top: 1px solid var(--q-border-hairline);
 }
 

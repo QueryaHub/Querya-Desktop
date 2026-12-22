@@ -118,7 +118,7 @@ const detailLabels: Record<ErdDetail, string> = {
 </script>
 
 <template>
-  <div class="erd-toolbar" data-testid="erd-toolbar">
+  <div class="erd-toolbar q-glass-bar" data-testid="erd-toolbar">
     <!-- Detail level for every card; a card collapsed by hand stays
          collapsed (#1278 parity). -->
     <div
@@ -312,6 +312,8 @@ const detailLabels: Record<ErdDetail, string> = {
 </template>
 
 <style scoped>
+/* Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+   box keeps only the layout/border. */
 .erd-toolbar {
   display: flex;
   align-items: center;
@@ -319,7 +321,13 @@ const detailLabels: Record<ErdDetail, string> = {
   flex: 0 0 auto;
   padding: 6px 8px;
   border-bottom: 1px solid var(--q-border-hairline);
-  background: var(--q-surface);
+  /* #2624 review: backdrop-filter turns the bar into a stacking context,
+     and the later `.erd-canvas` sibling (position:relative) would paint
+     over it — trapping `.drop`'s z-index inside the bar. A positioned
+     toolbar with a local z paints above the canvas; 1 stays within the
+     #2726 component-local literal band (1–5). */
+  position: relative;
+  z-index: 1;
 }
 
 .detail {
@@ -339,9 +347,9 @@ const detailLabels: Record<ErdDetail, string> = {
 
 .drop {
   position: absolute;
-  z-index: 30;
+  z-index: var(--q-z-drop);
   top: calc(100% + 4px);
-  left: 0;
+  inset-inline-start: 0;
   min-width: 190px;
 }
 </style>

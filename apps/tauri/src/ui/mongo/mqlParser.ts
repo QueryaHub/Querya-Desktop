@@ -19,7 +19,7 @@
 //!   tagging Int64.
 
 /** `MqlMethod`'s wire form — camelCase like `mql_parser.dart`'s enum. */
-export type MqlMethodName =
+type MqlMethodName =
   | "find"
   | "findOne"
   | "count"
@@ -486,8 +486,12 @@ function parseValue(text: string): unknown {
       : parsed;
   }
   if (trimmed.startsWith("RegExp(") && trimmed.endsWith(")")) {
-    const args = trimmed.slice(7, -1).split(",");
-    const pattern = stripQuotes(args[0]!.trim());
+    // #2731: a naive split(",") cut `RegExp("a,b","i")` at the FIRST
+    // comma — the pattern kept "^a" and lost the rest. The shared
+    // top-level splitter keeps commas inside the quotes intact.
+    const args = splitTopLevelArguments(trimmed.slice(7, -1));
+    // `RegExp()` — the splitter returns [] for an empty body.
+    const pattern = stripQuotes((args[0] ?? "").trim());
     // Dart keeps the pattern and drops the options — the shell's RegExp.
     return { $regularExpression: { pattern, options: "" } };
   }

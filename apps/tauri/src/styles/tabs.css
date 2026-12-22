@@ -9,6 +9,8 @@
 .q-tab-pill {
   position: absolute;
   top: 0;
+  /* Physical left on purpose: the pill rides a JS translateX of
+     offsetLeft (useSlidingPill) — physical geometry, not an inline edge. */
   left: 0;
   height: 100%;
   width: 0;
@@ -40,7 +42,16 @@
   cursor: pointer;
   padding: 0 10px;
   position: relative;
+  /* Component-local: the active tab paints over the row's bottom border. */
   z-index: 1;
+}
+
+/* Roving-focus ring inside the strip (mirrors .q-menu-item in menu.css,
+ * #2725): the global :where(button) rule covers it, the explicit rule
+ * keeps the tab strip self-documenting like the menu does. */
+.q-tab-btn:focus-visible {
+  outline: var(--q-focus-ring);
+  outline-offset: -2px;
 }
 
 .q-tab-row [aria-selected="true"] .q-tab-btn,

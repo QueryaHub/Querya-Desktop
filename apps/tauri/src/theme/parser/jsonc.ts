@@ -46,9 +46,34 @@ export function stripJsonc(input: string): string {
     }
 
     if (ch === ",") {
+      // #2702: the lookahead skips comments too — a trailing comma
+      // followed by `/* c */ }` must still drop, else the strip output
+      // keeps the comma and JSON.parse rejects it (the Rust port's fix).
       let j = i + 1;
-      while (j < len && isWhitespace(input[j] as string)) {
-        j++;
+      for (;;) {
+        while (j < len && isWhitespace(input[j] as string)) {
+          j++;
+        }
+        const n1 = j + 1 < len ? input[j + 1] : "";
+        if (input[j] === "/" && n1 === "/") {
+          j += 2;
+          while (j < len && input[j] !== "\n") {
+            j++;
+          }
+          continue;
+        }
+        if (input[j] === "/" && n1 === "*") {
+          j += 2;
+          while (j < len) {
+            if (input[j] === "*" && j + 1 < len && input[j + 1] === "/") {
+              j += 2;
+              break;
+            }
+            j++;
+          }
+          continue;
+        }
+        break;
       }
       if (j < len && (input[j] === "}" || input[j] === "]")) {
         i++;

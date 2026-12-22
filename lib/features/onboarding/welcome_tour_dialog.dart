@@ -288,11 +288,11 @@ class _WelcomeTourDialogState extends State<WelcomeTourDialog> {
                       const material.SizedBox(width: 4),
                     ],
                     QueryaIconButton(
-icon: const material.Icon(material.Icons.close_rounded),
-tooltip: 'Close',
-size: QueryaControlSize.sm,
-onPressed: _finish,
-),
+                      icon: const material.Icon(material.Icons.close_rounded),
+                      tooltip: 'Close',
+                      size: QueryaControlSize.sm,
+                      onPressed: _finish,
+                    ),
                   ],
                 ),
                 const material.SizedBox(height: 18),
@@ -332,68 +332,60 @@ onPressed: _finish,
                     wb: wb,
                   ),
                 ),
-                const material.SizedBox(height: 20),
-
                 // Footer controls & Step dots
-                material.Row(
-                  children: [
-                    // Step indicator dots (clickable)
-                    material.Row(
-                      mainAxisSize: material.MainAxisSize.min,
-                      children: List.generate(_totalSteps, (index) {
-                        final active = index == _currentStep;
-                        return material.GestureDetector(
-                          onTap: () => _goToStep(index),
-                          behavior: material.HitTestBehavior.opaque,
-                          child: material.Container(
-                            padding: const material.EdgeInsets.symmetric(
-                              horizontal: 3,
-                              vertical: 6,
-                            ),
-                            child: material.AnimatedContainer(
-                              duration: context.motionDuration(QueryaMotion.fast),
-                              curve: context.motionCurve(QueryaMotion.enter),
-                              width: active ? 22 : 6,
-                              height: 6,
-                              decoration: material.BoxDecoration(
-                                color: active
-                                    ? wb.accent
-                                    : wb.mutedForeground.withValues(alpha: 0.3),
-                                borderRadius: material.BorderRadius.circular(3),
-                              ),
+                QueryaDialogActions(
+                  showDivider: false,
+                  // Step indicator dots (clickable)
+                  leading: material.Row(
+                    mainAxisSize: material.MainAxisSize.min,
+                    children: List.generate(_totalSteps, (index) {
+                      final active = index == _currentStep;
+                      return material.GestureDetector(
+                        onTap: () => _goToStep(index),
+                        behavior: material.HitTestBehavior.opaque,
+                        child: material.Container(
+                          padding: const material.EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 6,
+                          ),
+                          child: material.AnimatedContainer(
+                            duration: context.motionDuration(QueryaMotion.fast),
+                            curve: context.motionCurve(QueryaMotion.enter),
+                            width: active ? 22 : 6,
+                            height: 6,
+                            decoration: material.BoxDecoration(
+                              color: active
+                                  ? wb.accent
+                                  : wb.mutedForeground.withValues(alpha: 0.3),
+                              borderRadius: material.BorderRadius.circular(3),
                             ),
                           ),
-                        );
-                      }),
-                    ),
-                    const material.Spacer(),
-
-                    // Action buttons
+                        ),
+                      );
+                    }),
+                  ),
+                  cancel: _currentStep > 0
+                      ? null
+                      : QueryaButton.ghost(
+                          key: const Key('welcome_tour_skip_button'),
+                          label: 'Skip',
+                          onPressed: _finish,
+                        ),
+                  secondary: [
                     if (_currentStep > 0)
                       QueryaButton.secondary(
                         key: const Key('welcome_tour_prev_button'),
                         label: 'Back',
                         onPressed: _previous,
-                        size: QueryaControlSize.lg,
-                      )
-                    else
-                      QueryaButton.ghost(
-                        key: const Key('welcome_tour_skip_button'),
-                        label: 'Skip',
-                        onPressed: _finish,
-                        size: QueryaControlSize.lg,
                       ),
-                    const material.SizedBox(width: 8),
-
-                    QueryaButton.primary(
-                      key: const Key('welcome_tour_next_button'),
-                      label: _currentStep == _totalSteps - 1
-                            ? 'Get Started'
-                            : 'Next',
-                      onPressed: _next,
-                      size: QueryaControlSize.lg,
-                    ),
                   ],
+                  primary: QueryaButton.primary(
+                    key: const Key('welcome_tour_next_button'),
+                    label: _currentStep == _totalSteps - 1
+                        ? 'Get Started'
+                        : 'Next',
+                    onPressed: _next,
+                  ),
                 ),
               ],
             ),
@@ -491,7 +483,8 @@ onPressed: _finish,
           key: const ValueKey(5),
           cmdCtrl: cmdCtrl,
           wb: wb,
-          onLaunchDemo: widget.onLaunchDemo != null ? _launchDemoAndClose : null,
+          onLaunchDemo:
+              widget.onLaunchDemo != null ? _launchDemoAndClose : null,
           onGoHome: widget.onGoHome != null ? _goHomeAndClose : null,
         );
     }
@@ -619,8 +612,7 @@ class _TourSlideView extends StatelessWidget {
                   tipText,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: context.colors.foreground
-                        .withValues(alpha: 0.9),
+                    color: context.colors.foreground.withValues(alpha: 0.9),
                     height: 1.35,
                   ),
                 ),
@@ -682,8 +674,11 @@ class _HotkeysMatrixSlideView extends StatelessWidget {
                 child: material.Column(
                   crossAxisAlignment: material.CrossAxisAlignment.start,
                   children: [
-                    const Text('Keyboard Shortcuts Cheat Sheet').semiBold().base(),
-                    const Text('Master Querya like a pro with instant key bindings.')
+                    const Text('Keyboard Shortcuts Cheat Sheet')
+                        .semiBold()
+                        .base(),
+                    const Text(
+                            'Master Querya like a pro with instant key bindings.')
                         .muted()
                         .xSmall(),
                   ],

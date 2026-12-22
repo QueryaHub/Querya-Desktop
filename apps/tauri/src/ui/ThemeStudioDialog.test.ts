@@ -32,12 +32,12 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 // The preferences.test.ts / PreferencesDialog.test.ts precedent: this env
 // falls localStorage through to node — the store reads it at setup.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 // The motion provider reads the system preference at boot (the
 // PreferencesDialog.test.ts precedent — the test host stands in for App).
@@ -164,6 +164,21 @@ describe("ThemeStudioDialog (#2390)", () => {
     expect(
       document.documentElement.getAttribute("data-palette"),
     ).toBe("querya-dark-edited");
+  });
+
+  it("clears the debounced preview on unmount, not only on close (#2731)", async () => {
+    vi.useFakeTimers();
+    const { wrapper, store } = await studio();
+    const before = store.appliedTheme?.colors.primary;
+    const hex = wrapper.get("[data-testid='studio-hex-interface-primary']");
+    await hex.setValue("#ff00aa");
+    await hex.trigger("change");
+    // Unmount WITHOUT a close: a scheduled previewNow must not fire on a
+    // dead component — the timer rides with the component.
+    wrapper.unmount();
+    vi.advanceTimersByTime(200);
+    await flushPromises();
+    expect(store.appliedTheme?.colors.primary).toBe(before);
   });
 
   it("an invalid hex shows the error voice and leaves the draft alone", async () => {

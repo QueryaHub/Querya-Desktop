@@ -6,7 +6,7 @@ use super::manager::ConnectionSession;
 use super::runtime;
 use super::url_sanitize::strip_userinfo;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
-use sqlx::{AssertSqlSafe, Pool, Postgres};
+use sqlx::{AssertSqlSafe, ConnectOptions, Pool, Postgres};
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
@@ -214,7 +214,15 @@ impl PostgresSession {
         let sql = sql.to_owned();
         runtime::block_on_handed_off(async move {
             let pool = session.pool_for(&db).await?;
-            super::postgres_query::execute_streaming(&pool, &sql, limit, timeout_secs, cancel, None, emit)
+            super::postgres_query::execute_streaming(
+                &pool,
+                &sql,
+                limit,
+                timeout_secs,
+                cancel,
+                None,
+                emit,
+            )
         })
     }
 
@@ -376,7 +384,7 @@ pub struct PostgresConnectParams {
     pub id: Option<ConnectionId>,
     /// Canonical ssl mode (the `ssl` vocabulary, #2020); `None` →
     /// `Prefer`, and on the URL path whatever `?sslmode=` said.
-    pub ssl_mode: Option<String>,
+    pub ssl_mode: Option<super::ssl::SslMode>,
 }
 
 /// Open a Postgres pool and return a live session.
@@ -401,10 +409,7 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
 
     // Canonical ssl vocabulary → sqlx enum (#2020); an explicit form value
     // wins over the URL's own `?sslmode=` (the form is the source of truth).
-    let ssl_from_form = match params.ssl_mode.as_deref() {
-        Some(raw) => Some(super::ssl::pg_ssl_mode(raw).map_err(ConnectionError::invalid_config)?),
-        None => None,
-    };
+    let ssl_from_form = params.ssl_mode.map(super::ssl::pg_ssl_mode);
 
     // Also accept full URLs in host for power users (`postgres://…`).
     let opts = if host.contains("://") {
@@ -448,9 +453,21 @@ pub fn open_postgres(params: PostgresConnectParams) -> ConnectionResult<Postgres
     // whose entered context panicked plain `block_on` (#2267 pattern).
     let connect_opts = opts.clone();
     let pool = runtime::block_on_handed_off(async move {
-        pg_pool_options(4).connect_with(connect_opts).await
-    })
-    .map_err(|e| ConnectionError::driver(DriverKind::Postgres, e.to_string()))?;
+        let res = pg_pool_options(4).connect_with(connect_opts.clone()).await;
+        match res {
+            Ok(pool) => Ok(pool),
+            // #2698: the pool's acquire budget swallows the real connect
+            // cause behind a bare `PoolTimedOut` — probe once, directly,
+            // to recover it.
+            Err(e) => {
+                let probe_opts = connect_opts.clone();
+                Err(
+                    super::error::pool_error(DriverKind::Postgres, e, || probe_opts.connect())
+                        .await,
+                )
+            }
+        }
+    })?;
 
     let probe_pool = pool.clone();
     runtime::block_on_handed_off(async move {

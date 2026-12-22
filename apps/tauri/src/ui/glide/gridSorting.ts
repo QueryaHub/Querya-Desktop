@@ -16,7 +16,9 @@ interface SortKey {
   numVal?: number;
   /** dateTime — epoch millis */
   dtMs?: number;
-  /** string — lowercased form */
+  /** lowercased form — every type but nullOrEmpty carries it (#2723:
+   * the mixed-type comparator branch used to re-lowercase inside
+   * compareSortKeys, O(n log n) allocations on mixed columns). */
   strLower?: string;
   /** raw text (numeric/dateTime/string carry their source value) */
   strRaw: string;
@@ -56,17 +58,22 @@ function computeSortKey(val: string): SortKey {
     return { type: "nullOrEmpty", strRaw: val };
   }
   if (NUMERIC_RE.test(val)) {
-    return { type: "numeric", numVal: Number(val), strRaw: val };
+    return {
+      type: "numeric",
+      numVal: Number(val),
+      strLower: val.toLowerCase(),
+      strRaw: val,
+    };
   }
   const ms = Date.parse(val);
   if (!Number.isNaN(ms)) {
-    return { type: "dateTime", dtMs: ms, strRaw: val };
+    return { type: "dateTime", dtMs: ms, strLower: val.toLowerCase(), strRaw: val };
   }
   return { type: "string", strLower: val.toLowerCase(), strRaw: val };
 }
 
 /** Flutter `_SortKey.compareTo`. */
-export function compareSortKeys(a: SortKey, b: SortKey): number {
+function compareSortKeys(a: SortKey, b: SortKey): number {
   if (a.type === "nullOrEmpty" && b.type === "nullOrEmpty") return 0;
   if (a.type === "nullOrEmpty") return 1;
   if (b.type === "nullOrEmpty") return -1;
@@ -79,11 +86,10 @@ export function compareSortKeys(a: SortKey, b: SortKey): number {
   }
 
   // Mixed numeric/dateTime/string pairs fall through to the case-insensitive
-  // raw comparison, exactly as the Dart key does.
-  const aLower =
-    a.type === "string" ? a.strLower! : a.strRaw.toLowerCase();
-  const bLower =
-    b.type === "string" ? b.strLower! : b.strRaw.toLowerCase();
+  // raw comparison, exactly as the Dart key does. #2723: every non-null key
+  // carries its lowered form from build time — no per-comparison toLowerCase.
+  const aLower = a.strLower ?? a.strRaw.toLowerCase();
+  const bLower = b.strLower ?? b.strRaw.toLowerCase();
   if (aLower < bLower) return -1;
   if (aLower > bLower) return 1;
   if (a.strRaw < b.strRaw) return -1;
@@ -91,7 +97,7 @@ export function compareSortKeys(a: SortKey, b: SortKey): number {
   return 0;
 }
 
-export interface SortedGridRows {
+interface SortedGridRows {
   rows: unknown[][];
   /** `indices[i]` = the model row now shown at display row `i`. */
   indices: number[];

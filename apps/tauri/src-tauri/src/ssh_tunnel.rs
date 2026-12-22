@@ -21,6 +21,17 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+/// #2678: idle timings. A stock OpenSSH with `ClientAliveInterval=0` sends
+/// nothing while idle, so the client keepalive must fire WELL before the
+/// inactivity timeout — its replies reset the timer and the idle tunnel
+/// survives instead of dying with `InactivityTimeout` after 5 minutes.
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(300);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
+/// #2687: transient accept-error budget — a failing accept retries with a
+/// short backoff; only persistent failures kill the listener.
+const MAX_ACCEPT_RETRIES: u32 = 3;
+const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(500);
+
 /// One ProxyJump hop of the chain (#2102): dialled through the previous
 /// hop's direct-tcpip channel and authenticated with its OWN credentials
 /// (per-hop keys/passwords).
@@ -77,9 +88,9 @@ pub struct SshTunnelInfo {
     pub remote_host: String,
     pub remote_port: u16,
     /// #2034: the session died (server disconnect / inactivity timeout /
-    /// relay failure) — the registry keeps the row flagged until the next
-    /// `open` purges it, so `list` tells the truth instead of showing a
-    /// zombie tunnel alive.
+    /// relay failure). #2678: the session watcher prunes the row on death,
+    /// so a flagged-dead row only ever surfaces once — `list` tells the
+    /// truth instead of showing a zombie tunnel alive.
     pub dead: bool,
     /// #2034: the first relay/accept/session error the tunnel saw — the
     /// list output is the UI surface (was stderr-only). An error does NOT
@@ -203,7 +214,8 @@ struct LiveTunnel {
     /// intermediate session outlives the channels it drives.
     sessions: Vec<Arc<client::Handle<ClientHandler>>>,
     /// #2034: set when the accept loop dies or a relay fails — `list`
-    /// merges it into the info, the next `open` purges the row.
+    /// merges it into the info; the session watcher prunes the row on
+    /// session death (#2678), `open` purges dead rows as the backstop.
     dead: Arc<AtomicBool>,
     /// The first error text (#2034) — the list surface.
     last_error: Arc<Mutex<Option<String>>>,
@@ -211,6 +223,14 @@ struct LiveTunnel {
 
 /// Stop a tunnel's tasks — `close` AND the dead purge (#2034) share it.
 fn retire(live: LiveTunnel) {
+    retire_async(live, false);
+}
+
+/// `join=true` (the `close_async` path): the caller waits for the
+/// disconnect thread, so `close_async` never returns with the sessions
+/// still unwinding. The synchronous `close` / purge paths keep `false` —
+/// they may run on a runtime thread, where joining would park a worker.
+fn retire_async(live: LiveTunnel, join: bool) {
     live.stop.store(true, Ordering::SeqCst);
     live.stop_notify.notify_waiters();
     live.accept_task.abort();
@@ -218,24 +238,43 @@ fn retire(live: LiveTunnel) {
     let sessions = live.sessions;
     // Disconnect off the caller's thread so `close` is safe from inside
     // `runtime::block_on` (nested block_on panics). The chain unwinds
-    // bastion-first — each intermediate session keeps its own channel.
-    std::thread::spawn(move || {
+    // bastion-first — `sessions` is jump-hosts-first (open order), so
+    // reverse it: each intermediate session keeps its own channel.
+    let joined = std::thread::spawn(move || {
         crate::connection::runtime::block_on(async move {
-            for session in sessions {
+            for session in sessions.into_iter().rev() {
                 let _ = session
                     .disconnect(Disconnect::ByApplication, "tunnel closed", "en")
                     .await;
             }
         });
     });
+    if join {
+        let _ = joined.join();
+    }
 }
 
 /// In-memory tunnel registry managed by Tauri.
-#[derive(Default)]
 pub struct SshTunnelRegistry {
-    inner: Mutex<HashMap<String, LiveTunnel>>,
+    /// The `Arc` half feeds the session-death pruner (#2678) — the watcher
+    /// drops the dead row the moment the session task ends.
+    inner: Arc<Mutex<HashMap<String, LiveTunnel>>>,
     /// Pinned host keys file; `None` → `~/.ssh/known_hosts`.
     known_hosts: Option<PathBuf>,
+    /// #2678: idle session timings (test constructors shorten them).
+    inactivity_timeout: Duration,
+    keepalive_interval: Option<Duration>,
+}
+
+impl Default for SshTunnelRegistry {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(HashMap::new())),
+            known_hosts: None,
+            inactivity_timeout: INACTIVITY_TIMEOUT,
+            keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        }
+    }
 }
 
 impl SshTunnelRegistry {
@@ -246,8 +285,8 @@ impl SshTunnelRegistry {
     /// Pin against a specific known_hosts file (tests; `None` = ~/.ssh).
     pub fn with_known_hosts(path: impl Into<PathBuf>) -> Self {
         Self {
-            inner: Mutex::new(HashMap::new()),
             known_hosts: Some(path.into()),
+            ..Self::default()
         }
     }
 
@@ -260,7 +299,14 @@ impl SshTunnelRegistry {
         request: SshTunnelOpenRequest,
     ) -> Result<SshTunnelInfo, SshTunnelError> {
         validate(&request)?;
-        let (info, live) = open_tunnel(request, self.known_hosts.clone()).await?;
+        let (info, live) = open_tunnel(
+            request,
+            self.known_hosts.clone(),
+            self.inactivity_timeout,
+            self.keepalive_interval,
+            Arc::clone(&self.inner),
+        )
+        .await?;
         let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
         // #2034: purge the dead rows first — a second open for the same
         // remote must not leak the dead first tunnel forever.
@@ -279,12 +325,49 @@ impl SshTunnelRegistry {
     }
 
     pub fn close(&self, id: &str) -> Result<bool, SshTunnelError> {
-        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
-        let Some(live) = guard.remove(id) else {
+        // Detached on purpose (join=false): a blocking caller may sit on a
+        // runtime thread — `retire` joins there and parks the worker. The
+        // `open` purge path detaches for the same reason.
+        match self.take_live(id)? {
+            Some(live) => {
+                retire_async(live, false);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Joins the disconnect thread before returning (#2687) — the async
+    /// counterpart of [`Self::close`] for callers that must observe the
+    /// tunnel fully retired. Safe from any context: the join happens on the
+    /// caller's thread only when one exists, else handed to a blocking-pool
+    /// thread like [`crate::connection::runtime::block_on_handed_off`].
+    pub async fn close_async(&self, id: &str) -> Result<bool, SshTunnelError> {
+        let removed = {
+            let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
+            guard.remove(id)
+        };
+        let Some(live) = removed else {
             return Ok(false);
         };
-        retire(live);
+        // #2687: join the disconnect thread — close_async() must not return
+        // while the sessions still unwind. From inside a runtime context,
+        // `thread::join` on a blocking-pool helper is the safe drive (the
+        // runtime's own threads must not park on the join).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let _ = tokio::task::spawn_blocking(move || retire_async(live, true)).await;
+        } else {
+            retire_async(live, true);
+        }
         Ok(true)
+    }
+
+    /// Remove the registry entry for `id` (the close/clear half). The
+    /// poison propagates like every sibling lock — a silent `.ok()` would
+    /// hide a logic fault behind a false "already gone" (#2687 review).
+    fn take_live(&self, id: &str) -> Result<Option<LiveTunnel>, SshTunnelError> {
+        let mut guard = self.inner.lock().map_err(|_| SshTunnelError::Poisoned)?;
+        Ok(guard.remove(id))
     }
 
     pub fn list(&self) -> Result<Vec<SshTunnelInfo>, SshTunnelError> {
@@ -403,10 +486,17 @@ async fn connect_hop(
 async fn open_tunnel(
     request: SshTunnelOpenRequest,
     known_hosts: Option<PathBuf>,
+    inactivity_timeout: Duration,
+    keepalive_interval: Option<Duration>,
+    // The registry map — the session watcher prunes the row on death (#2678).
+    prune_map: Arc<Mutex<HashMap<String, LiveTunnel>>>,
 ) -> Result<(SshTunnelInfo, LiveTunnel), SshTunnelError> {
     let config = Arc::new(Config {
         nodelay: true,
-        inactivity_timeout: Some(Duration::from_secs(300)),
+        inactivity_timeout: Some(inactivity_timeout),
+        // #2678: keepalive toward a silent fleet (ClientAliveInterval=0) —
+        // the replies reset the inactivity timer, so the idle tunnel lives.
+        keepalive_interval,
         ..Default::default()
     });
 
@@ -487,7 +577,13 @@ async fn open_tunnel(
     let accept_task = {
         let dead = Arc::clone(&dead);
         let last_error = Arc::clone(&last_error);
+        // #2687: the backoff sleep stays wakeable by close.
+        let accept_notify_retry = Arc::clone(&accept_notify);
         tokio::spawn(async move {
+            // #2687: a transient accept error no longer kills the listener —
+            // bounded retries with backoff; the tunnel dies only when the
+            // errors persist (the status stays honest via `dead`).
+            let mut accept_fails = 0u32;
             loop {
                 if stop_flag.load(Ordering::SeqCst) {
                     break;
@@ -497,6 +593,7 @@ async fn open_tunnel(
                     _ = accept_notify.notified() => break,
                     accepted = listener.accept() => match accepted {
                         Ok((socket, origin)) => {
+                            accept_fails = 0;
                             let handle = Arc::clone(&handle);
                             let remote_host = remote_host.clone();
                             let relay_dead = Arc::clone(&dead);
@@ -527,15 +624,28 @@ async fn open_tunnel(
                             });
                         }
                         Err(e) => {
-                            // #2034: the accept loop itself died.
+                            // #2034/#2687: surface the error, but a transient
+                            // failure (EMFILE, ECONNABORTED) retries instead of
+                            // killing the listener — the watcher still flags a
+                            // real session death. Bounded: after MAX_ACCEPT_
+                            // RETRIES the tunnel dies as before.
                             eprintln!("ssh tunnel accept error: {e}");
-                            dead.store(true, Ordering::SeqCst);
                             if let Ok(mut guard) = last_error.lock() {
                                 if guard.is_none() {
                                     *guard = Some(format!("accept: {e}"));
                                 }
                             }
-                            break;
+                            accept_fails += 1;
+                            if accept_fails >= MAX_ACCEPT_RETRIES {
+                                dead.store(true, Ordering::SeqCst);
+                                break;
+                            }
+                            // Retry, but wake on close while backing off.
+                            let _ = tokio::time::timeout(
+                                ACCEPT_RETRY_BACKOFF,
+                                accept_notify_retry.notified(),
+                            )
+                            .await;
                         }
                     },
                 }
@@ -553,6 +663,9 @@ async fn open_tunnel(
         let watch = watch_handle;
         let stop_watcher = watch_stop;
         let stop_notify_watcher = watch_notify;
+        // #2678: prune on death — when the session task ends, the row goes
+        // with it, so `list` never shows a zombie tunnel again.
+        let prune_id = id.clone();
         tokio::spawn(async move {
             loop {
                 // #2034 review: bounded by the tunnel's lifetime — the
@@ -570,6 +683,14 @@ async fn open_tunnel(
                     if let Ok(mut guard) = last_error.lock() {
                         if guard.is_none() {
                             *guard = Some("session closed".into());
+                        }
+                    }
+                    // Prune on death (#2678): retire the row NOW — the
+                    // frontend un-marks a missing id just the same (#2540
+                    // review: missing IS the death).
+                    if let Ok(mut guard) = prune_map.lock() {
+                        if let Some(live) = guard.remove(&prune_id) {
+                            retire(live);
                         }
                     }
                     break;
@@ -1121,9 +1242,9 @@ mod tests {
         });
     }
 
-    /// #2034: a relay failure flags the tunnel dead with the error text
-    /// (the list surface, not stderr), and the next `open` purges the
-    /// dead row instead of leaking it forever.
+    /// #2034: a relay failure surfaces the error text (the list surface,
+    /// not stderr) without killing the tunnel; #2678: the session death that
+    /// follows prunes the row from the registry instead of leaking it.
     #[test]
     fn dead_relay_tunnel_is_flagged_and_purged() {
         if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
@@ -1189,26 +1310,27 @@ mod tests {
                 "a per-connection failure is not the tunnel's death"
             );
 
-            // The session's death (the server goes away) is what flags the
-            // tunnel — the watcher polls `is_closed` within its 200 ms tick.
+            // The session's death (the server goes away) is what retires the
+            // tunnel — the watcher polls `is_closed` within its 200 ms tick
+            // and PRUNES the row on death (#2678), so the registry stops
+            // showing the zombie instead of flagging it.
             bastion_task.abort();
-            let mut dead = false;
+            let mut pruned = false;
             for _ in 0..60 {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 if registry
                     .list()
                     .unwrap()
                     .into_iter()
-                    .find(|t| t.id == info.id)
-                    .is_some_and(|t| t.dead)
+                    .all(|t| t.id != info.id)
                 {
-                    dead = true;
+                    pruned = true;
                     break;
                 }
             }
-            assert!(dead, "the session watcher flags the dead tunnel");
+            assert!(pruned, "the session watcher prunes the dead tunnel");
 
-            // The next open purges the dead row. The fresh bastion holds a
+            // The registry holds only the fresh tunnel. The fresh bastion holds a
             // fresh random key — re-seed the TOFU file so the second open
             // learns it instead of failing KeyChanged.
             let (bastion2_port, bastion2_task) = spawn_ssh_bastion().await;
@@ -1233,6 +1355,126 @@ mod tests {
             registry.close(&info2.id).unwrap();
             backend_task.abort();
             bastion2_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    /// #2678: the keepalive keeps an idle tunnel alive — a 1 s inactivity
+    /// timeout dies at ~1 s without keepalive replies; with them the tunnel
+    /// survives well past the timeout, unflagged.
+    #[test]
+    fn keepalive_keeps_idle_tunnel_alive() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("keepalive");
+            let registry = SshTunnelRegistry {
+                known_hosts: Some(known_hosts.clone()),
+                inactivity_timeout: Duration::from_secs(1),
+                keepalive_interval: Some(Duration::from_millis(200)),
+                ..Default::default()
+            };
+            let info = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: backend_port,
+                    ..base_request()
+                })
+                .await
+                .expect("open tunnel");
+
+            // Idle 2.5× the inactivity timeout — the keepalive replies keep
+            // resetting it, so the session never hits InactivityTimeout.
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            let row = registry
+                .list()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == info.id)
+                .expect("the keepalive-alive tunnel is still listed");
+            assert!(!row.dead, "the idle tunnel must not die without traffic");
+            // And it still forwards after the idle stretch.
+            let mut client = TcpStream::connect(("127.0.0.1", info.local_port))
+                .await
+                .expect("connect local forward");
+            client.write_all(b"ping-after-idle").await.unwrap();
+            let mut buf = [0u8; 32];
+            let n = tokio::time::timeout(Duration::from_secs(3), client.read(&mut buf))
+                .await
+                .expect("read timeout")
+                .expect("read");
+            assert_eq!(&buf[..n], b"ping-after-idle");
+
+            assert!(registry.close(&info.id).unwrap());
+            backend_task.abort();
+            bastion_task.abort();
+            let _ = std::fs::remove_file(&known_hosts);
+        });
+    }
+
+    /// #2678: a tunnel that idles PAST the inactivity timeout dies, and the
+    /// session watcher prunes its registry row — `list` stops showing the
+    /// dead tunnel instead of keeping a zombie forever.
+    #[test]
+    fn idle_tunnel_is_pruned_after_inactivity_timeout() {
+        if std::env::var_os("QUERYA_SKIP_SSH").is_some() {
+            return;
+        }
+        crate::connection::runtime::block_on(async {
+            let (_backend_port, backend_task) = spawn_echo_backend().await;
+            let (bastion_port, bastion_task) = spawn_ssh_bastion().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            let known_hosts = temp_known_hosts("idle-prune");
+            // No keepalive: the silent test server cannot save the session,
+            // so the 400 ms inactivity timeout kills it while idle.
+            let registry = SshTunnelRegistry {
+                known_hosts: Some(known_hosts.clone()),
+                inactivity_timeout: Duration::from_millis(400),
+                keepalive_interval: None,
+                ..Default::default()
+            };
+            let info = registry
+                .open_async(SshTunnelOpenRequest {
+                    bastion_host: "127.0.0.1".into(),
+                    bastion_port,
+                    username: "querya".into(),
+                    password: Some("tunnel".into()),
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: 9,
+                    ..base_request()
+                })
+                .await
+                .expect("open tunnel");
+
+            // Idle past the timeout: the session dies, the watcher flags it
+            // dead and prunes the row (its own 200 ms poll included).
+            let mut pruned = false;
+            for _ in 0..60 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if registry
+                    .list()
+                    .unwrap()
+                    .into_iter()
+                    .all(|t| t.id != info.id)
+                {
+                    pruned = true;
+                    break;
+                }
+            }
+            assert!(pruned, "the dead idle tunnel was pruned from the registry");
+
+            backend_task.abort();
+            bastion_task.abort();
             let _ = std::fs::remove_file(&known_hosts);
         });
     }

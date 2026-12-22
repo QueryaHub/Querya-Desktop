@@ -23,15 +23,16 @@ vi.mock("../api/sshTunnel", async (importOriginal) => ({
   sshTunnelList: vi.fn(),
 }));
 
-// The node test env has no localStorage — the ConnectionsPanel.test.ts
-// precedent supplies an in-memory stub (the console's history rides it).
+// The console's history rides localStorage; jsdom ships one, the
+// ConnectionsPanel.test.ts precedent's in-memory stub is belt-and-braces
+// (#2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 const KEYS = ["user:100", "user:200", "session:abc"];
 
@@ -263,5 +264,13 @@ describe("RedisCliConsole (#2089)", () => {
     expect(entries).not.toContain("channel closed");
     expect(conns.byId.get("conn1")?.connected).toBe(false);
     expect(conns.byId.get("conn1")?.sshTunnelId).toBeNull();
+  });
+});
+
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("RedisCliConsole glass material (#2624)", () => {
+  it("the console head rides the glass-bar material", async () => {
+    const wrapper = await mountConsole();
+    expect(wrapper.get(".cli-head").classes()).toContain("q-glass-bar");
   });
 });

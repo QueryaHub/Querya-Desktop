@@ -59,7 +59,7 @@ export class VsCodeThemeParseException extends Error {
   }
 }
 
-export interface VsCodeThemeManifestInit {
+interface VsCodeThemeManifestInit {
   readonly name?: string | null;
   readonly type?: string | null;
   readonly colors?: Readonly<Record<string, string>>;

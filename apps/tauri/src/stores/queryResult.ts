@@ -350,8 +350,13 @@ export const useQueryResultStore = defineStore("queryResult", () => {
         });
       }
       if (!isCurrent(gen)) return; // a newer run owns the store now (#2033)
-      // #2081: one history entry per successful run, with the text that ran
-      // — Flutter generic_sql_workspace's recordSqlQueryHistory parity.
+      // #2081: one history entry per run WITHOUT a surfaced error, with
+      // the text that ran — Flutter generic_sql_workspace's
+      // recordSqlQueryHistory parity. #2779 MIN-7: the chosen rule is
+      // "history = runs that finished clean", NOT "runs that resolved" —
+      // a mid-stream `error` event (the promise RESOLVES, error.value is
+      // set) is skipped just like a rejected run, so a half-streamed
+      // result never lands in the history picker as if it succeeded.
       // Fire-and-forget: a failed persist must not fail the run.
       if (!error.value) {
         // #2039: the `historyMax` preference rides the record as the prune
@@ -432,7 +437,7 @@ export const useQueryResultStore = defineStore("queryResult", () => {
    * them; each goes to the driver on its own, like Flutter's per-statement
    * `delegate.executeQuery`), and the run stops at the first error with the
    * Flutter-parity surface «Statement k of n failed (line L): msg». The grid
-   * shows the first statement that returned columns — else the last
+   * shows the last statement that returned columns — else the last
    * statement — and the status bar carries the script summary.
    *
    * #2078: resolves with the FAILED statement's document offset (or null on
@@ -492,8 +497,9 @@ export const useQueryResultStore = defineStore("queryResult", () => {
     const startedAt = Date.now();
     let affectedTotal = 0;
     let affectedKnown = false;
-    // Flutter's `shown` rule: the first result with columns wins; until one
-    // lands, the last column-less result stands in.
+    // Flutter's `shown` rule: the LAST result with columns wins (each
+    // column-bearing result replaces the shown one); until one lands, the
+    // last column-less result stands in.
     let shown: {
       columns: string[];
       rows: unknown[][];

@@ -27,6 +27,7 @@ on:
     - cron: "23 4 * * 1"
 
 permissions:
+  contents: read # actions/checkout needs to clone the repo
   packages: write
 
 jobs:
@@ -34,6 +35,10 @@ jobs:
     name: Mirror the live-db images
     runs-on: ubuntu-latest
     steps:
+      # The Copy step sources .github/scripts/pull_classify.sh — the
+      # workspace must actually contain the repo.
+      - uses: actions/checkout@v4
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -49,6 +54,9 @@ jobs:
           # The copy step records what it pushed; the verify step consumes
           # the SAME list — the verifier can never check a tag the copier
           # did not just push.
+          # One shared permanent/transient classification for all the
+          # pull-backoff loops (review: the list had drifted once).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
           MIRROR_LIST="$RUNNER_TEMP/mirrored-images.txt"
           : > "$MIRROR_LIST"
           echo "list=$MIRROR_LIST" >> "$GITHUB_OUTPUT"
@@ -82,11 +90,10 @@ jobs:
                   return 0
                 fi
                 echo "$out"
-                case "$out" in
-                  *"manifest unknown"*|*"repository does not exist"*|*"pull access denied"*|*"access to the resource is denied"*|*"authentication required"*)
-                    echo "::notice::$src is permanently unavailable; next source"
-                    break ;;
-                esac
+                if pull_is_permanent "$out"; then
+                  echo "::notice::$src is permanently unavailable; next source"
+                  break
+                fi
                 if [ "$i" -lt 5 ]; then sleep $((15 * 2 ** (i - 1))); fi
               done
             done

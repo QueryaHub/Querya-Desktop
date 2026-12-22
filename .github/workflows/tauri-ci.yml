@@ -2,6 +2,12 @@ name: Tauri CI
 
 # Path-filtered checks for apps/tauri only. Flutter jobs in ci.yml stay untouched
 # and do not run on PRs whose base is epic/tauri-migration.
+# Tag pushes also run the check jobs; the package jobs below gate on the
+# querya-tauri-v* stream (what prepare_tauri.sh tags) — the release tag gets
+# the same bundle proof as epic pushes, without a manual dispatch (the full
+# asset set — .sig + updater manifests + GitHub Release — is tauri-release.yml's
+# job, triggered by the same tag; a Flutter v* tag gets the checks only, no
+# signing secrets and no package proof).
 on:
   pull_request:
     branches: [epic/tauri-migration, dev, main]
@@ -12,6 +18,9 @@ on:
       - .github/workflows/tauri-ci.yml
   push:
     branches: [epic/tauri-migration]
+    tags:
+      - 'querya-tauri-v*'
+      - 'v*'
     paths:
       - apps/tauri/**
       - test/fixtures/themes/**
@@ -21,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  packages: read # GHCR's mirror-mysql pull (docker/login-action)
 
 concurrency:
   group: tauri-ci-${{ github.workflow }}-${{ github.ref }}
@@ -244,6 +254,79 @@ jobs:
         with:
           workspaces: apps/tauri/src-tauri -> target
 
+      - name: Log in to GHCR (the mysql mirror)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The live-db images all go through ONE source hierarchy (#2705 pull
+      # triage): the GHCR mirror (mirror-mysql.yml keeps it fresh), then
+      # docker.io, then Google's library mirror (no Docker Hub auth at all).
+      # Docker Hub's anonymous 429 windows outlasted every backoff (runs
+      # 49894740022 → 49897785877, and postgres on 49901194786); a missing
+      # mirror package (404) is permanent and skips the backoff at once.
+      # The resolved refs land in step outputs the Start-* steps consume.
+      - name: Resolve the live-db images (GHCR mirror first)
+        id: images
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          # One shared permanent/transient classification for all the
+          # pull-backoff loops (review: the list had drifted once).
+          . "$GITHUB_WORKSPACE/.github/scripts/pull_classify.sh"
+          # A SHARED deadline bounds the TOTAL backoff against the step
+          # cap — per-source budgets (3 sources × 225s × 5 images) alone
+          # could outrun it. Assignment-first (never echo "x=$(resolve..)"):
+          # set -e must see resolve's exit status, or a failed image would
+          # write an empty output and fail open into `docker run ""`.
+          DEADLINE=$((SECONDS + 2100))
+          resolve() {
+            local name=$1 tag=$2 src out
+            local short=${name##*/}
+            local -a refs=("ghcr.io/queryahub/mirror-${short}:${tag}")
+            if [[ "$name" == */* ]]; then
+              # Namespaced: the gcr library mirror usually 404s these —
+              # the permanent fast-path costs one round-trip.
+              refs+=("docker.io/$name:$tag" "mirror.gcr.io/$name:$tag")
+            else
+              refs+=("docker.io/library/$name:$tag"
+                    "mirror.gcr.io/library/$name:$tag")
+            fi
+            for src in "${refs[@]}"; do
+              if [ "$SECONDS" -ge "$DEADLINE" ]; then
+                echo "::error::resolve budget exhausted before $name:$tag" >&2
+                return 1
+              fi
+              for i in 1 2 3 4 5; do
+                if out=$(docker pull "$src" 2>&1); then
+                  echo "$src"
+                  return 0
+                fi
+                echo "::warning::$src pull failed (attempt $i)" >&2
+                echo "$out" >&2
+                if pull_is_permanent "$out"; then
+                  echo "::notice::$src is permanently unavailable; next source" >&2
+                  break
+                fi
+                if [ "$i" -lt 5 ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
+                  sleep $((15 * 2 ** (i - 1)))
+                fi
+              done
+            done
+            echo "::error::no source yielded $name:$tag" >&2
+            return 1
+          }
+          {
+            mysql=$(resolve mysql 8.0);            echo "mysql=$mysql"
+            postgres=$(resolve postgres 16-alpine); echo "postgres=$postgres"
+            redis=$(resolve redis 7-alpine);       echo "redis=$redis"
+            mongo=$(resolve mongo 7);              echo "mongo=$mongo"
+            clickhouse=$(resolve clickhouse/clickhouse-server 24.8)
+            echo "clickhouse=$clickhouse"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Start MySQL for the live introspection tests
         # #2268: the tree decode is only proven against a real MySQL 8 —
         # information_schema strings arrive as VARBINARY there, and without
@@ -252,6 +335,8 @@ jobs:
         # MySQL 8's default caching_sha2_password: sqlx completes the full
         # auth with the password over the container's auto-generated TLS —
         # the same route the dev-stack 8.4 container takes.
+        # 5: the image pull budget lives in the resolve step — this step
+        # is container start + readiness probe.
         timeout-minutes: 5
         run: |
           docker run -d --name mysql-live -p 3306:3306 \
@@ -259,10 +344,24 @@ jobs:
             -e MYSQL_DATABASE=querya \
             -e MYSQL_USER=querya \
             -e MYSQL_PASSWORD=querya \
-            mysql:8.0
+            "${{ steps.images.outputs.mysql }}"
+          # Readiness proves the REAL server on the path the tests take,
+          # fail-closed: the host TCP probe only opens once networking is
+          # up (the image's bootstrap phase skips it, and mysqladmin ping
+          # exits 0 even on access denied — the old probe raced that
+          # phase into 1045 on root), SELECT 1 proves querya really
+          # authenticates, and the GRANT is the third proof — it sticks
+          # only once root's password has landed. The GRANT itself: the
+          # entrypoint grants querya ALL only on querya.*, while the MCP
+          # cross-database test (#2745 #4) creates and drops its foreign
+          # database AS querya (1044 otherwise, IF EXISTS or not) — so
+          # scope one extra grant to that database.
           for _ in $(seq 1 60); do
-            if docker exec mysql-live mysqladmin -uquerya -pquerya --silent ping 2>/dev/null; then
-              echo "MySQL is up"
+            if (exec 3<>/dev/tcp/127.0.0.1/3306) 2>/dev/null &&
+               docker exec mysql-live mysql -uquerya -pquerya -e "SELECT 1" >/dev/null 2>&1 &&
+               docker exec mysql-live mysql -uroot -proot \
+                 -e "GRANT ALL PRIVILEGES ON mcp_mysql_foreign.* TO 'querya'@'%'"; then
+              echo "MySQL is up and granted"
               exit 0
             fi
             sleep 2
@@ -285,7 +384,7 @@ jobs:
             -e POSTGRES_PASSWORD=querya \
             -e POSTGRES_DB=querya \
             -v "$GITHUB_WORKSPACE/docker/postgres/init:/docker-entrypoint-initdb.d:ro" \
-            postgres:16-alpine
+            "${{ steps.images.outputs.postgres }}"
           for _ in $(seq 1 60); do
             if (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; then
               if docker exec pg-live psql -U querya -d querya \
@@ -306,7 +405,8 @@ jobs:
         # own keys.
         timeout-minutes: 3
         run: |
-          docker run -d --name redis-live -p 6379:6379 redis:7-alpine
+          docker run -d --name redis-live -p 6379:6379 \
+            "${{ steps.images.outputs.redis }}"
           for _ in $(seq 1 30); do
             if docker exec redis-live redis-cli ping 2>/dev/null | grep -q PONG; then
               echo "Redis is up"
@@ -333,7 +433,7 @@ jobs:
             -e MONGO_INITDB_ROOT_USERNAME=querya \
             -e MONGO_INITDB_ROOT_PASSWORD=querya \
             -v "$GITHUB_WORKSPACE/docker/mongo/init:/docker-entrypoint-initdb.d:ro" \
-            mongo:7
+            "${{ steps.images.outputs.mongo }}"
           for _ in $(seq 1 60); do
             if docker exec mongo-live mongosh --quiet -u querya -p querya \
                  --authenticationDatabase admin \
@@ -358,7 +458,7 @@ jobs:
           docker run -d --name clickhouse-live -p 8123:8123 \
             -e CLICKHOUSE_USER=querya \
             -e CLICKHOUSE_PASSWORD=querya \
-            clickhouse/clickhouse-server:24.8
+            "${{ steps.images.outputs.clickhouse }}"
           for _ in $(seq 1 60); do
             if curl -sf http://127.0.0.1:8123/ping >/dev/null 2>&1; then
               echo "ClickHouse is up"
@@ -552,8 +652,8 @@ jobs:
   package-linux:
     name: Linux packages (AppImage + deb)
     # Proves `tauri.linux.conf.json` targets for release (#1906). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -684,8 +784,8 @@ jobs:
   package-windows:
     name: Windows installers (NSIS + MSI)
     # Proves `tauri.windows.conf.json` targets for release (#1908). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -826,8 +926,8 @@ jobs:
   package-macos:
     name: macOS bundles (app + dmg)
     # Proves `tauri.macos.conf.json` targets for release (#1907). Heavier than
-    # check/test — keep on epic pushes + manual runs, not every PR path noise.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/epic/tauri-migration')
+    # check/test — keep on epic pushes, release tags and manual runs, not every PR path noise.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/epic/tauri-migration' || startsWith(github.ref, 'refs/tags/querya-tauri-v')))
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

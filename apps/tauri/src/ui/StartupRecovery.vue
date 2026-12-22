@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { formatConnectionError } from "../api/connection";
+import { useFocusTrap } from "./useFocusTrap";
 import {
   profilesBackupDatabase,
   profilesRetryOpen,
@@ -20,6 +21,12 @@ import QueryaIcon from "./icons/QueryaIcon.vue";
  */
 defineProps<{ error: string }>();
 const emit = defineEmits<{ recovered: [] }>();
+
+/* #2729: the one modal of the 25 without a focus trap — the screen owns
+   the whole window, so the trap is always open and its open-focus lands
+   on the primary action (Retry). */
+const rootRef = ref<HTMLElement | null>(null);
+useFocusTrap(() => true, rootRef);
 
 const busy = ref(false);
 const status = ref<{ message: string; isError: boolean } | null>(null);
@@ -89,6 +96,7 @@ async function onSafeMode() {
 
 <template>
   <div
+    ref="rootRef"
     class="recovery"
     data-testid="startup-recovery"
     role="dialog"
@@ -164,7 +172,7 @@ async function onSafeMode() {
 .recovery {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: var(--q-z-overlay);
   display: grid;
   place-items: center;
   padding: 32px;
@@ -209,7 +217,7 @@ h1 {
   margin: 0;
   padding: 12px;
   border: 1px solid var(--q-border);
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-muted) 30%, transparent);
   font-family: var(--q-font-mono);
   font-size: 12px;
@@ -221,7 +229,7 @@ h1 {
 
 .status {
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   font-size: 13px;
   font-weight: 500;
 }

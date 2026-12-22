@@ -44,7 +44,7 @@ jobs:
           # The same checks the bump script runs; here they only warn — the
           # tag is already pushed (parity: release.yml version-hint).
           if ! ./scripts/release/prepare_tauri.sh --check; then
-            echo "::warning::prepare_tauri.sh --check: Cargo.toml / package.json / tauri.conf.json disagree."
+            echo "::warning::prepare_tauri.sh --check: the triplet disagrees (or the msi wix.version pin is stale)."
           fi
 
       - name: Warn when the tag and the Tauri triplet differ
@@ -166,16 +166,12 @@ jobs:
   package-macos:
     name: macOS bundles (dmg + updater app)
     runs-on: macos-latest
-    timeout-minutes: 45
+    # 60 (not 45 like the other jobs): the bundler blocks on `notarytool
+    # submit --wait` when the APPLE_* secrets are set (#2627).
+    timeout-minutes: 60
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      # Optional — the bundler stays unsigned without them (apps/tauri/README.md).
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -198,11 +194,72 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      # Apple signing + notarization (#2627, apps/tauri/README.md table).
+      # Step-level, not job-level: only these two steps see the secrets.
+      # Empty secrets still start the codesign path (`security import -f
+      # pkcs12` fails on an empty certificate), so the build step unsets them
+      # while APPLE_CERTIFICATE is empty — the bundle then stays unsigned
+      # (parity: tauri-ci.yml). Owner fills the secrets in repo settings;
+      # the next tag is then signed + notarized + stapled.
       - name: Build app + dmg (signed updater artifacts)
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "::warning::APPLE_CERTIFICATE not set — bundle stays unsigned (#2627: fill the Apple secrets in repo settings)."
+            echo "**macOS bundles: unsigned** (no \`APPLE_CERTIFICATE\` secret yet, #2627)." >> "$GITHUB_STEP_SUMMARY"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          else
+            echo "**macOS bundles: signed + notarized** (#2627)." >> "$GITHUB_STEP_SUMMARY"
+          fi
           rm -rf src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
           pnpm tauri:build:macos
+
+      # codesign verifies, the notarization ticket is accepted by Gatekeeper,
+      # and the staple is on the artifacts (#2627 done-when). No-op unsigned.
+      - name: Verify codesign + notarization + staple
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "Unsigned build — skipping verification."
+            exit 0
+          fi
+          set -euo pipefail
+          APP="$(ls -d src-tauri/target/release/bundle/macos/*.app)"
+          DMG="$(ls src-tauri/target/release/bundle/dmg/*.dmg)"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      # Tauri 2.13.1 names the updater archive Querya.app.tar.gz — no arch — and
+      # gen_tauri_manifest.sh reads darwin-aarch64/darwin-x86_64 from the name
+      # (it warn-skips otherwise). Stamp the runner arch (arm64/x86_64; the
+      # script reads both) into the archive and its signature before upload.
+      - name: Stamp the target arch into the updater archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/release/bundle/macos
+          arch="$(uname -m)"
+          count=0
+          for f in *.app.tar.gz; do
+            base="${f%.app.tar.gz}"
+            mv "$f" "${base}_${arch}.app.tar.gz"
+            # Fail closed: a missing signature means the signing step broke —
+            # a silent skip would ship an arch-named archive with no updater sig.
+            test -s "$f.sig" || { echo "no (non-empty) $f.sig next to $f — signing broke?" >&2; exit 1; }
+            mv "$f.sig" "${base}_${arch}.app.tar.gz.sig"
+            count=$((count + 1))
+          done
+          test "$count" -eq 1 || { echo "expected exactly 1 *.app.tar.gz, got $count" >&2; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -279,7 +336,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          (cd artifacts && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
+          (cd artifacts && find . -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
 
       - name: Release notes
         id: notes
@@ -312,16 +369,19 @@ jobs:
           body_path: release-notes.md
           prerelease: ${{ steps.kind.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.kind.outputs.prerelease == 'true' && 'false' || 'true' }}
+          # upload-artifact keeps the bundle subdirectories (appimage/, nsis/,
+          # msi/, dmg/, macos/) — the globs must cross them. The first tag
+          # proved it: single-star patterns uploaded only the flat manifests.
           files: |
-            artifacts/*.AppImage
-            artifacts/*.AppImage.tar.gz
-            artifacts/*.deb
-            artifacts/*.exe
-            artifacts/*.nsis.zip
-            artifacts/*.msi
-            artifacts/*.dmg
-            artifacts/*.app.tar.gz
-            artifacts/*.sig
+            artifacts/**/*.AppImage
+            artifacts/**/*.AppImage.tar.gz
+            artifacts/**/*.deb
+            artifacts/**/*.exe
+            artifacts/**/*.nsis.zip
+            artifacts/**/*.msi
+            artifacts/**/*.dmg
+            artifacts/**/*.app.tar.gz
+            artifacts/**/*.sig
             artifacts/querya-tauri-latest.json
             artifacts/querya-tauri-latest-dev.json
             artifacts/SHA256SUMS.txt

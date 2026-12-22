@@ -58,3 +58,40 @@ describe("toEchartsOption chart palette (#2069)", () => {
     expect(y.splitLine.lineStyle).toEqual({ color: "#27272a", opacity: 1 });
   });
 });
+
+describe("toEchartsOption whole ticks on integer data (#2781)", () => {
+  const yOf = (opt: { yAxis?: unknown }) =>
+    opt.yAxis as { minInterval?: number };
+
+  it("sets minInterval 1 for an integer dataset with no aggregation", () => {
+    const opt = toEchartsOption({ ...opts, type: "bar" });
+    expect(yOf(opt).minInterval).toBe(1);
+  });
+
+  it("sets minInterval 1 for an integer count dataset", () => {
+    const opt = toEchartsOption({
+      ...opts,
+      type: "bar",
+      aggregation: "count",
+    });
+    expect(yOf(opt).minInterval).toBe(1);
+  });
+
+  it("keeps the divided axis for fractional aggregates", () => {
+    const opt = toEchartsOption({
+      ...opts,
+      type: "bar",
+      aggregation: "avg",
+    });
+    expect(yOf(opt).minInterval).toBeUndefined();
+  });
+
+  it("keeps the divided axis when values are fractional", () => {
+    const fractional: ChartSeries = {
+      points: [{ label: "a", value: 0.6 }],
+      droppedRows: 0,
+    };
+    const opt = toEchartsOption({ ...opts, type: "bar", series: fractional });
+    expect(yOf(opt).minInterval).toBeUndefined();
+  });
+});

@@ -7,12 +7,18 @@
  *
  * The engine is a plain module (no DOM, no Vue) so the worker thread can
  * import it: `filterRowIndicesAdaptive` runs the evaluation synchronously
- * below `threshold` rows and offloads to a Web Worker above it — the
+ * below the worker gate and offloads to a Web Worker at or above it — the
  * Flutter `foundation.compute` isolate threshold parity.
  */
 
-/** Default threshold for offloading filtering to a worker (Flutter `kFilterIsolateThreshold`). */
-export const kFilterWorkerThreshold = 3000;
+/** #2713 f2 — the worker gate counts CELLS (rows × cols), not rows: the
+ * structuredClone cost is measured per cell (~18–20 ms per 100k cells at
+ * 5k×20, gridRenderPerf.bench), while the sync free-text worst case is
+ * ~3.4 ms per 100k cells — below the gate the clone outweighs the
+ * offload, so small payloads stay on the main thread. 200k cells = 10k
+ * rows at the audit's 20-column shape (the issue's 10–15k-row window,
+ * generalised across column counts). */
+export const kFilterWorkerCellThreshold = 200_000;
 
 // -----------------------------------------------------------------------------
 // Cell coercion — the staging buffer's `rowsToStrings` semantics (NULL →
@@ -58,7 +64,17 @@ const BETWEEN_RE = /^BETWEEN\s+/i;
 const AND_KW_RE = /^AND\s+/i;
 const LIKE_RE = /^(NOT\s+)?(ILIKE|LIKE)\s+/i;
 const COMPARISON_RE = /^(>=|<=|!=|<>|==|=|>|<|:)/;
-const IDENTIFIER_RE = /^[a-zA-Z_]\w*/;
+/* #2686 m8 — a bare CJK (or any non-ASCII) column name must parse as an
+   identifier, not degrade to free text: \w is ASCII-only, so the class
+   also accepts every non-ASCII code point (BMP range keeps the UTF-16
+   index math of matchAt intact — surrogate halves each match once). */
+const IDENTIFIER_RE = /^[a-zA-Z_\u0080-\uFFFF][\w\u0080-\uFFFF]*/;
+
+/* #2723 — the sticky variants used to be recompiled per matchAt call (the
+   tokenize loop calls it per input position). Compiled once per source
+   regex; the callers all pass module-level constants, and the lastIndex
+   rewrite keeps a shared instance safe single-threaded. */
+const stickyCache = new WeakMap<RegExp, RegExp>();
 
 /**
  * Prefix-anchored match at [start] — the Dart `matchAsPrefix` parity.
@@ -70,10 +86,57 @@ function matchAt(re: RegExp, input: string, start: number): RegExpExecArray | nu
   // that offset — a plain exec would let a `\b`-leading regex find a later
   // occurrence. The source's `^` is dropped: with sticky it would fight
   // the offset (caret matches only index 0).
-  const sticky = new RegExp(re.source.replace(/^\^/, ""), re.flags + "y");
+  let sticky = stickyCache.get(re);
+  if (sticky == null) {
+    sticky = new RegExp(re.source.replace(/^\^/, ""), re.flags + "y");
+    stickyCache.set(re, sticky);
+  }
   sticky.lastIndex = start;
   const m = sticky.exec(input);
   return m && m.index === start ? m : null;
+}
+
+/* #2723 — the lowered cell matrix. Every predicate lowercased each cell
+   per evaluation; the row-matrix identity is stable across filter
+   keystrokes (the gridFilter store's displayCache materialization), so a
+   WeakMap on the rows array turns O(n·m) toLowerCase per keystroke into
+   one build per matrix identity. The worker path posts fresh row copies,
+   so it misses and pays the build once per request — same as before. */
+const loweredCache = new WeakMap<
+  object,
+  {
+    lowered: string[][];
+    length: number;
+    /** #2705's sentinel, mirrored: the gridFilter store GROWS its
+     * materialized matrix in place during a stream, so the entry extends
+     * the tail when the length only grew; a replaced head (columns reset)
+     * rebuilds. */
+    first: readonly string[] | undefined;
+  }
+>();
+
+function loweredRows(
+  rows: readonly (readonly string[])[],
+): readonly string[][] {
+  const hit = loweredCache.get(rows);
+  if (
+    hit != null &&
+    rows.length >= hit.length &&
+    (rows.length === 0 || hit.first === rows[0])
+  ) {
+    for (let i = hit.length; i < rows.length; i++) {
+      hit.lowered.push(rows[i]!.map((c) => c.toLowerCase()));
+    }
+    hit.length = rows.length;
+    return hit.lowered;
+  }
+  const lowered = rows.map((r) => r.map((c) => c.toLowerCase()));
+  loweredCache.set(rows, {
+    lowered,
+    length: rows.length,
+    first: rows[0],
+  });
+  return lowered;
 }
 
 function tokenize(input: string, lowerColumns: string[]): FilterToken[] {
@@ -478,7 +541,7 @@ function likeToRegExp(pattern: string, caseSensitive: boolean): RegExp {
   return new RegExp(out, caseSensitive ? "" : "i");
 }
 
-export class PredicateNode {
+class PredicateNode {
   readonly colIndex: number;
   readonly op: string;
   readonly targetValue: string;
@@ -522,9 +585,18 @@ export class PredicateNode {
     this.numMax = this.betweenMax == null ? null : toNumberOrNull(this.betweenMax);
   }
 
-  evaluate(row: readonly string[], _lowerColumns: readonly string[]): boolean {
+  evaluate(
+    row: readonly string[],
+    _lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
     if (this.colIndex < 0 || this.colIndex >= row.length) return false;
     const cellValue = row[this.colIndex]!;
+    // #2723 — the pre-lowered cell when the caller holds a lowered matrix;
+    // lowering then trimming equals the old lowercase().trim() for these
+    // cases (case-folding never moves whitespace).
+    const lowerCell =
+      loweredRow != null ? loweredRow[this.colIndex]! : cellValue.toLowerCase();
 
     switch (this.kind) {
       case "isNull":
@@ -532,9 +604,9 @@ export class PredicateNode {
       case "isNotNull":
         return !isNullCell(cellValue);
       case "inList":
-        return this.inSet.has(cellValue.toLowerCase().trim());
+        return this.inSet.has(lowerCell.trim());
       case "notInList":
-        return !this.inSet.has(cellValue.toLowerCase().trim());
+        return !this.inSet.has(lowerCell.trim());
       case "between": {
         const min = this.betweenMin;
         const max = this.betweenMax;
@@ -587,18 +659,17 @@ export class PredicateNode {
           case "contains":
             // `:` alone is numeric equality.
             if (this.op === ":") return Math.abs(numCell - this.numTarget) < 1e-9;
-            return lowerCellContains(cellValue, this.lowerTarget);
+            return lowerCell.includes(this.lowerTarget);
         }
       }
     }
 
     // String / lexicographic comparison.
-    const lowerCell = cellValue.toLowerCase();
     switch (this.cmp) {
       case "eq":
         return lowerCell === this.lowerTarget;
       case "contains":
-        return lowerCellContains(cellValue, this.lowerTarget);
+        return lowerCell.includes(this.lowerTarget);
       case "ne":
         return lowerCell !== this.lowerTarget;
       case "gt":
@@ -621,20 +692,23 @@ function toNumberOrNull(s: string): number | null {
 }
 
 function isNullCell(cellValue: string): boolean {
+  // #2686 m9 — "" counts as NULL by DESIGN: Dart parity
+  // (grid_filter_engine.dart:357 `cellValue.isEmpty`), the staging
+  // buffer's rowsToStrings never emits "" for a real NULL anyway.
   return cellValue === "NULL" || cellValue === "null" || cellValue === "";
 }
 
-/** Dart `String.contains` — substring, case-sensitive (callers lowercase). */
-function lowerCellContains(cell: string, lowerTarget: string): boolean {
-  return cell.toLowerCase().includes(lowerTarget);
-}
 
 // -----------------------------------------------------------------------------
 // AST
 // -----------------------------------------------------------------------------
 
-export abstract class FilterAstNode {
-  abstract evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean;
+abstract class FilterAstNode {
+  abstract evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean;
 }
 
 class AndNode extends FilterAstNode {
@@ -644,8 +718,15 @@ class AndNode extends FilterAstNode {
   ) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return this.left.evaluate(row, lowerColumns) && this.right.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return (
+      this.left.evaluate(row, lowerColumns, loweredRow) &&
+      this.right.evaluate(row, lowerColumns, loweredRow)
+    );
   }
 }
 
@@ -656,8 +737,15 @@ class OrNode extends FilterAstNode {
   ) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return this.left.evaluate(row, lowerColumns) || this.right.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return (
+      this.left.evaluate(row, lowerColumns, loweredRow) ||
+      this.right.evaluate(row, lowerColumns, loweredRow)
+    );
   }
 }
 
@@ -665,8 +753,12 @@ class NotNode extends FilterAstNode {
   constructor(private readonly child: FilterAstNode) {
     super();
   }
-  evaluate(row: readonly string[], lowerColumns: readonly string[]): boolean {
-    return !this.child.evaluate(row, lowerColumns);
+  evaluate(
+    row: readonly string[],
+    lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    return !this.child.evaluate(row, lowerColumns, loweredRow);
   }
 }
 
@@ -676,9 +768,16 @@ class FreeTextNode extends FilterAstNode {
     super();
     this.lowerTerm = term.toLowerCase();
   }
-  evaluate(row: readonly string[], _lowerColumns: readonly string[]): boolean {
-    for (let c = 0; c < row.length; c++) {
-      if (row[c]!.toLowerCase().includes(this.lowerTerm)) return true;
+  evaluate(
+    row: readonly string[],
+    _lowerColumns: readonly string[],
+    loweredRow?: readonly string[],
+  ): boolean {
+    // #2723 — the lowered matrix hits `includes` directly; the fallback
+    // keeps the per-cell lowercase for a caller without one.
+    const cells = loweredRow ?? row.map((c) => c.toLowerCase());
+    for (let c = 0; c < cells.length; c++) {
+      if (cells[c]!.includes(this.lowerTerm)) return true;
     }
     return false;
   }
@@ -785,9 +884,12 @@ export function filterRowIndices(
     const ast = new FilterParser(tokens).parse();
     if (ast == null) return fallbackSubstringFilter(trimmed, rows);
 
+    // #2723 — one lowered-matrix build per rows identity, then the
+    // predicates read the pre-lowered cells.
+    const lowered = loweredRows(rows);
     const matching: number[] = [];
     for (let r = 0; r < rows.length; r++) {
-      if (ast.evaluate(rows[r]!, lowerColumns)) matching.push(r);
+      if (ast.evaluate(rows[r]!, lowerColumns, lowered[r])) matching.push(r);
     }
     return matching;
   } catch {
@@ -806,15 +908,16 @@ function fallbackSubstringFilter(
     .filter((t) => t.length > 0);
   if (terms.length === 0) return rows.map((_, i) => i);
 
+  // #2723 — the shared lowered-matrix cache serves this path too.
+  const lowered = loweredRows(rows);
   const result: number[] = [];
   for (let r = 0; r < rows.length; r++) {
-    const row = rows[r]!;
-    const lowered = row.map((c) => c.toLowerCase());
+    const row = lowered[r]!;
     let matchAll = true;
     for (const term of terms) {
       let termMatch = false;
-      for (let c = 0; c < lowered.length; c++) {
-        if (lowered[c]!.includes(term)) {
+      for (let c = 0; c < row.length; c++) {
+        if (row[c]!.includes(term)) {
           termMatch = true;
           break;
         }
@@ -844,43 +947,70 @@ type FilterWorkerResponse = { id: number; indices: number[] };
 
 let worker: Worker | null = null;
 let nextId = 1;
-const pending = new Map<number, (indices: number[]) => void>();
+const pending = new Map<
+  number,
+  { resolve: (indices: number[]) => void; reject: (err: unknown) => void }
+>();
+
+/** #2779 MIN-3: a crashed/terminated worker answers NOTHING — reject every
+ * parked request so the caller can fall back to the synchronous filter
+ * instead of the grid silently sticking on the old match set, and drop the
+ * dead worker so the next filter recreates it. */
+function failPending(err: unknown) {
+  const parked = [...pending.values()];
+  pending.clear();
+  for (const p of parked) p.reject(err);
+}
 
 function getWorker(): Worker {
   if (!worker) {
-    worker = new Worker(new URL("./filter.worker.ts", import.meta.url), {
+    // #2779 review: capture the constructed worker in a local — the
+    // error listener retires ONLY its own instance (`worker === dead`
+    // guard), so a stale event after a resetFilterWorker() replacement
+    // cannot null the fresh worker.
+    const dead = new Worker(new URL("./filter.worker.ts", import.meta.url), {
       type: "module",
     });
-    worker.addEventListener("message", (ev: MessageEvent<FilterWorkerResponse>) => {
-      const resolve = pending.get(ev.data.id);
+    dead.addEventListener("message", (ev: MessageEvent<FilterWorkerResponse>) => {
+      const entry = pending.get(ev.data.id);
       pending.delete(ev.data.id);
-      resolve?.(ev.data.indices);
+      entry?.resolve(ev.data.indices);
     });
+    dead.addEventListener("error", (ev: ErrorEvent) => {
+      // A stale event after a resetFilterWorker() replacement is a
+      // no-op — failPending() must not reject the FRESH worker's entries.
+      if (worker !== dead) return;
+      worker = null;
+      dead.terminate();
+      failPending(ev.error ?? new Error(ev.message || "filter worker failed"));
+    });
+    worker = dead;
   }
   return worker;
 }
 
 /**
  * Adaptively evaluates [filterText] against [rows]: synchronously below
- * `threshold` rows, offloaded to a Web Worker at or above it (Flutter
- * `filterRowIndicesAdaptive` / `foundation.compute` parity, #2084).
+ * `cellThreshold` payload cells (rows × cols, #2713 f2), offloaded to a
+ * Web Worker at or above it (Flutter `filterRowIndicesAdaptive` /
+ * `foundation.compute` parity, #2084).
  */
 export function filterRowIndicesAdaptive(
   filterText: string,
   columns: readonly string[],
   rows: readonly (readonly string[])[],
-  threshold: number = kFilterWorkerThreshold,
+  cellThreshold: number = kFilterWorkerCellThreshold,
 ): Promise<number[]> {
   const trimmed = filterText.trim();
   if (trimmed === "" || columns.length === 0 || rows.length === 0) {
     return Promise.resolve(rows.map((_, i) => i));
   }
-  if (rows.length < threshold) {
+  if (rows.length * columns.length < cellThreshold) {
     return Promise.resolve(filterRowIndices(filterText, columns, rows));
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const id = nextId++;
-    pending.set(id, resolve);
+    pending.set(id, { resolve, reject });
     const request: FilterWorkerRequest = {
       id,
       filterText,
@@ -895,5 +1025,5 @@ export function filterRowIndicesAdaptive(
 export function resetFilterWorker(): void {
   worker?.terminate();
   worker = null;
-  pending.clear();
+  failPending(new Error("filter worker reset"));
 }

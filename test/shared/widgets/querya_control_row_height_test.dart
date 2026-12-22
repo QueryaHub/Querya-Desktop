@@ -11,11 +11,24 @@ import 'package:querya_desktop/shared/widgets/querya_tab_strip.dart';
 
 import '../../support/querya_theme_test_shell.dart';
 
-material.Widget _row({QueryaControlSize? size, double uiScale = 1}) {
+material.Widget _row({
+  QueryaControlSize? size,
+  double uiScale = 1,
+  double textScale = 1,
+}) {
   final controls = material.Row(
     mainAxisSize: material.MainAxisSize.min,
     crossAxisAlignment: material.CrossAxisAlignment.start,
     children: [
+      QueryaButton(
+        key: const material.ValueKey('button'),
+        variant: QueryaButtonVariant.secondary,
+        // Short on purpose: at text scale 1.5 the test font is square, and
+        // the row must fit the 800 px window without overflowing.
+        label: 'Go',
+        size: size,
+        onPressed: () {},
+      ),
       QueryaIconButton(
         key: const material.ValueKey('icon'),
         icon: const material.Icon(material.Icons.refresh),
@@ -29,8 +42,8 @@ material.Widget _row({QueryaControlSize? size, double uiScale = 1}) {
           key: const material.ValueKey('dropdown'),
           value: 'a',
           items: const [
-            QueryaDropdownItem(value: 'a', label: 'Alpha'),
-            QueryaDropdownItem(value: 'b', label: 'Beta'),
+            QueryaDropdownItem(value: 'a', label: 'A'),
+            QueryaDropdownItem(value: 'b', label: 'B'),
           ],
           onSelected: (_) {},
           size: size,
@@ -55,13 +68,18 @@ material.Widget _row({QueryaControlSize? size, double uiScale = 1}) {
   return queryaThemeTestShell(
     child: QueryaUiScaleScope(
       scale: uiScale,
-      child: material.Center(child: controls),
+      child: material.MediaQuery(
+        data: material.MediaQueryData(
+          textScaler: material.TextScaler.linear(textScale),
+        ),
+        child: material.Center(child: controls),
+      ),
     ),
   );
 }
 
 void main() {
-  const keys = ['icon', 'dropdown', 'search', 'tabs'];
+  const keys = ['button', 'icon', 'dropdown', 'search', 'tabs'];
 
   Future<List<double>> heights(WidgetTester tester) async {
     await tester.pump();
@@ -72,15 +90,25 @@ void main() {
     ];
   }
 
-  group('one control size gives one row height (#1333)', () {
+  group('one control size gives one row height (#1333, #1340)', () {
     for (final size in QueryaControlSize.values) {
-      for (final scale in [1.0, 1.25]) {
-        testWidgets('${size.name} at ui scale $scale', (tester) async {
-          await tester.pumpWidget(_row(size: size, uiScale: scale));
+      for (final scale in [0.9, 1.0, 1.25]) {
+        for (final textScale in [1.0, 1.5]) {
+          testWidgets('${size.name} at ui scale $scale, text scale $textScale',
+              (tester) async {
+            await tester.pumpWidget(
+              _row(size: size, uiScale: scale, textScale: textScale),
+            );
 
-          final expected = size.height * scale;
-          expect(await heights(tester), everyElement(closeTo(expected, 0.01)));
-        });
+            final expected = size.height * scale;
+            expect(
+              await heights(tester),
+              everyElement(closeTo(expected, 0.01)),
+            );
+            // No control overflows its fixed height at this text scale.
+            expect(tester.takeException(), isNull);
+          });
+        }
       }
     }
 
@@ -131,7 +159,8 @@ void main() {
       }
     });
 
-    testWidgets('buttons, menus, dropdowns and tabs in one scope share a height',
+    testWidgets(
+        'buttons, menus, dropdowns and tabs in one scope share a height',
         (tester) async {
       // A toolbar like the ERD one: nothing sets its own size.
       await tester.pumpWidget(

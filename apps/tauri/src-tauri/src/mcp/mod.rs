@@ -12,4 +12,3 @@ pub use endpoint::McpEndpoint;
 pub use host::{McpController, McpError, McpStatus};
 #[allow(unused_imports)]
 pub use server::QueryaMcpServer;
-pub use shim::{run_shim, APP_NOT_RUNNING};

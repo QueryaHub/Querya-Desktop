@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 import { QueryaIcon } from "./icons";
@@ -24,7 +24,7 @@ const props = defineProps<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => onCancel());
 const emit = defineEmits<{
   apply: [script: string];
   cancel: [];
@@ -110,23 +110,6 @@ function onCancel() {
   emit("cancel");
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    onCancel();
-  }
-}
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
-// The listener is window-level (C127 pattern) — register only while open.
-watch(
-  () => props.open,
-  (open) => {
-    if (open) window.addEventListener("keydown", onKey, true);
-    else window.removeEventListener("keydown", onKey, true);
-  },
-  { immediate: true },
-);
 </script>
 
 <template>
@@ -233,7 +216,7 @@ watch(
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -280,7 +263,7 @@ h2 {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   font-size: 12px;
   font-weight: 600;
   max-width: 100%;
@@ -302,7 +285,7 @@ h2 {
 
 .pill {
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   font-size: 11px;
   font-weight: 600;
 }
@@ -327,7 +310,7 @@ h2 {
 
 .pk-warning {
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-warning) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--q-warning) 40%, transparent);
   color: var(--q-muted-foreground);
@@ -356,7 +339,7 @@ h2 {
   width: 100%;
   box-sizing: border-box;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: var(--q-canvas);
   color: var(--q-foreground);
@@ -383,7 +366,7 @@ h2 {
   gap: 8px;
   margin: 12px 0 0;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
   color: var(--q-muted-foreground);
   font-size: 11.5px;

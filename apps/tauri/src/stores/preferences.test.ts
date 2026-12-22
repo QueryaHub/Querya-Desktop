@@ -4,18 +4,19 @@ import { nextTick } from "vue";
 import { useShellStatusStore } from "./shellStatus";
 import { usePreferencesStore } from "./preferences";
 
-// The node test env has no localStorage, and the preferences store touches
-// document.documentElement at setup (its immediate watch) (#2131).
+// The preferences store touches localStorage and document.documentElement
+// at setup (its immediate watch, #2131); jsdom ships both, the in-memory
+// stub is belt-and-braces (#2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
-(globalThis as Record<string, unknown>).document = {
+});
+vi.stubGlobal("document", {
   documentElement: { style: { setProperty: () => {} } },
-};
+});
 
 describe("usePreferencesStore reset (#2131)", () => {
   beforeEach(() => {

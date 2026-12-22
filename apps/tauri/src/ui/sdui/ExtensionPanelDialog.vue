@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "../useFocusTrap";
 import {
   extHostCall,
@@ -26,7 +26,7 @@ import SduiPanelRenderer from "./SduiPanelRenderer.vue";
 const props = defineProps<{ open: boolean; extensionId: string }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const loading = ref(false);
@@ -154,6 +154,11 @@ async function boot() {
   }
 }
 
+// `immediate`: the App-mounted instance starts closed (the teardown
+// branch is a no-op then); a mount with open=true — the async chunk
+// resolving after the shell already flipped `open` — must boot without a
+// toggle (the ThemeStudioDialog pattern; the #2111 e2e hit it on a cold
+// module registry).
 watch(
   () => props.open,
   async (open) => {
@@ -165,6 +170,7 @@ watch(
       await teardown();
     }
   },
+  { immediate: true },
 );
 
 onUnmounted(() => {
@@ -188,18 +194,9 @@ async function onAction(e: SduiActionEvent) {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
 
-onMounted(() => window.addEventListener("keydown", onKey));
 // The teardown half lives in the unmounted-flag hook above (#2310 U14:
 // this block used to register a second, dead teardown).
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
@@ -276,9 +273,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-dialog);
   place-items: center;
-  padding: 24px;
+  padding: var(--q-space-6);
 }
 
 .shell {
@@ -297,15 +294,15 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .status--error {
-  color: var(--q-danger, #e35d6a);
+  color: var(--q-danger);
 }
 
 .stderr {
   margin: 0;
   max-height: 140px;
   overflow: auto;
-  padding: 8px;
-  border-radius: 8px;
+  padding: var(--q-space-2);
+  border-radius: var(--q-radius-md);
   border: 1px solid var(--q-border-strong);
   background: var(--q-sidebar-bg);
   font-family: var(--q-font-mono);
@@ -328,7 +325,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   position: sticky;
   bottom: -20px;
   margin-bottom: -20px;
-  padding-bottom: 20px;
+  padding-bottom: var(--q-space-5);
   background: var(--q-surface);
   display: flex;
   justify-content: flex-end;

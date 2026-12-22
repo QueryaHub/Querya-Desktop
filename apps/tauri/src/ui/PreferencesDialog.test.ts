@@ -46,21 +46,22 @@ vi.mock("../api/mcp", () => ({
   mcpStop: vi.fn(),
 }));
 
-// The node test env has no localStorage, and the dialog's setup reads
-// the stored theme + the preferences store at mount (#2131 precedent —
-// same stubs as preferences.test.ts).
+// The dialog's setup reads the stored theme + the preferences store at
+// mount; jsdom ships localStorage, the in-memory stub is belt-and-braces
+// (#2131 precedent — same stubs as preferences.test.ts, #2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 // NOTE: no document stub here — the mount needs jsdom's real document
-// (createElement); only localStorage falls through to node in this env.
+// (createElement), which jsdom ships. (#2792)
 
 // matchMedia: the motion provider reads the system preference at boot —
-// this env does not provide it, and the dialog mounts through it.
+// jsdom ships it and the guard below never fires; the stub is
+// belt-and-braces (#2792).
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -628,6 +629,8 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     sessionCount: 1,
     endpointPath: "/ep/mcp-endpoint.json",
     token,
+    dead: false,
+    error: null,
   });
 
   const entry = (over: Partial<McpActivityEntry> = {}): McpActivityEntry => ({
@@ -726,12 +729,12 @@ describe("PreferencesDialog MCP activity + token (#2098)", () => {
     const rows = wrapper.findAll(".activity-row");
     expect(rows).toHaveLength(2);
     // Flutter `_ActivityRow`: tool · connection, client + time, the SQL
-    // preview and the `N row(s) · M ms` result line.
+    // preview and the `N rows · M ms` result line (the shared count formatter).
     expect(rows[0].text()).toContain("run_query");
     expect(rows[0].text()).toContain("shop");
     expect(rows[0].text()).toContain("claude");
     expect(rows[0].text()).toContain("SELECT 1");
-    expect(rows[0].text()).toContain("2 row(s) · 7 ms");
+    expect(rows[0].text()).toContain("2 rows · 7 ms");
     expect(rows[0].get(".activity-state--ok").text()).toBe("✓");
     expect(rows[1].text()).toContain("refused: read_only");
     expect(rows[1].get(".activity-state--warn").text()).toBe("⊘");
@@ -772,8 +775,12 @@ describe("PreferencesDialog glass controls (#2652)", () => {
     expect(switchVue).toMatch(
       /\.q-switch\s*\{[^}]*border:\s*1px solid var\(--q-border-hairline\)/,
     );
-    // The focus ring stays the kit token (keyboard-only by :focus-visible).
-    expect(switchVue).toMatch(/\.q-switch:focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\)/);
+    // The focus ring moved to the global :where(button) rule in base.css
+    // (#2726) — the switch IS a button, so the per-file ring is subsumed.
+    expect(switchVue).not.toMatch(/\.q-switch:focus-visible/);
+    expect(read("src/styles/base.css")).toMatch(
+      /:where\(button\):focus-visible\s*\{\s*outline:\s*var\(--q-focus-ring\);\s*outline-offset:\s*-2px/,
+    );
   });
 
   it("the select trigger is a glass card with a chevron, not a flat fill", () => {

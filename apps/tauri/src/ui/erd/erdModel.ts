@@ -9,6 +9,7 @@
  * are unit-testable without a canvas (#1362 parity).
  */
 import type { ErdSchema, ErdTable } from "../../api/connection";
+import { userTotalOrder } from "../../lib/collator";
 
 /** How much of each card the diagram shows (#1278 parity). */
 export type ErdDetail = "names" | "keys" | "all";
@@ -72,12 +73,12 @@ export const HEADER_SLOTS = ["type1", "type2", "type3", "type4", "type5"] as con
 
 export type ErdSlot = (typeof HEADER_SLOTS)[number];
 
-export const NOTE_DEFAULT_WIDTH = 200;
-export const NOTE_DEFAULT_HEIGHT = 110;
+const NOTE_DEFAULT_WIDTH = 200;
+const NOTE_DEFAULT_HEIGHT = 110;
 export const NOTE_MIN_WIDTH = 120;
 export const NOTE_MIN_HEIGHT = 60;
 
-export function isSlot(v: unknown): v is ErdSlot {
+function isSlot(v: unknown): v is ErdSlot {
   return typeof v === "string" && (HEADER_SLOTS as readonly string[]).includes(v);
 }
 
@@ -245,7 +246,9 @@ function viewToJson(v: ErdSavedViewDoc): Record<string, unknown> {
   return {
     id: v.id,
     name: v.name,
-    tables: [...v.tables].sort(),
+    // #2729: the shared collator — these id orders are user-visible
+    // (saved-view tables), not engine parity.
+    tables: [...v.tables].sort(userTotalOrder),
     layout: layoutFromJson(v.layout, false),
   };
 }
@@ -259,8 +262,8 @@ function layoutFromJson(
     positions: Object.fromEntries(
       Object.entries(s.positions).map(([k, p]) => [k, [round1(p.x), round1(p.y)]]),
     ),
-    collapsed: [...s.collapsed].sort(),
-    hidden: [...s.hidden].sort(),
+    collapsed: [...s.collapsed].sort(userTotalOrder),
+    hidden: [...s.hidden].sort(userTotalOrder),
     detail: s.detail,
   };
   if (s.scale != null) json.scale = s.scale;
@@ -344,7 +347,7 @@ function viewFromJson(v: unknown): ErdSavedViewDoc | null {
 }
 
 /** Null when `json` is not a layout this version can read. */
-export function layoutFromJsonDoc(json: unknown): ErdSavedLayoutDoc | null {
+function layoutFromJsonDoc(json: unknown): ErdSavedLayoutDoc | null {
   if (typeof json !== "object" || json === null || Array.isArray(json))
     return null;
   const j = json as Record<string, unknown>;
@@ -635,8 +638,8 @@ export function nearestTable(
 
 // ---- Markdown-light note text (erd_note_text.dart parity) ------------------
 
-export type ErdNoteRun = { text: string; bold: boolean };
-export type ErdNoteLine = { runs: ErdNoteRun[]; bullet: boolean };
+type ErdNoteRun = { text: string; bold: boolean };
+type ErdNoteLine = { runs: ErdNoteRun[]; bullet: boolean };
 
 /** `**bold**` and `- ` lists; everything else is plain. An unclosed `**`
  * is kept as typed. */
@@ -671,6 +674,12 @@ export function parseErdNote(text: string): ErdNoteLine[] {
 
 // ---- Search + visibility (ErdLayoutEngine ports) ---------------------------
 
+/* #2723: the search re-lowered every table name per keystroke — names
+   recur across keystrokes, so the lowered form is memoised. Bounded by
+   distinct names across every schema opened this session (module-level,
+   never cleared; #2746 m3). */
+const loweredNameCache = new Map<string, string>();
+
 /** The tables whose name contains `query`, at most `limit`, best first. */
 export function matchTables(
   schema: ErdSchema,
@@ -678,7 +687,16 @@ export function matchTables(
   limit = 8,
 ): ErdTable[] {
   const q = query.toLowerCase();
-  return schema.tables.filter((t) => t.name.toLowerCase().includes(q)).slice(0, limit);
+  return schema.tables
+    .filter((t) => {
+      let lowered = loweredNameCache.get(t.name);
+      if (lowered === undefined) {
+        lowered = t.name.toLowerCase();
+        loweredNameCache.set(t.name, lowered);
+      }
+      return lowered.includes(q);
+    })
+    .slice(0, limit);
 }
 
 /**

@@ -5,14 +5,6 @@ import {
   type SshTunnelForm,
 } from "./sshTunnel";
 
-export type SchemaObjectKind = "table" | "view";
-
-export type SchemaObject = {
-  name: string;
-  kind: SchemaObjectKind;
-  schema?: string | null;
-};
-
 /* "database" / "extension" / "foreign_data" (#2109 — Flutter pg_tree
  * parity: the PG tree grows a database level whose children include the
  * Extensions / Foreign data tool rows). */
@@ -49,25 +41,39 @@ export type SqlObjectNode = {
   parent_id?: string | null;
   expandable: boolean;
   /** #2624 — driver metadata as a trailing badge (redis key type, mongo
-   * doc count, redis db key count); absent = no badge. */
-  badge?: string | null;
+   * doc count, redis db key count); absent = no badge (#2709: Rust
+   * skip_serializing_if → never null on the wire). */
+  badge?: string;
   /**
    * #2109 review — the PG database the node's query ran against, set on
    * schema-level and deeper nodes (Rust mirror: SqlObjectNode.database).
    * Absent for mysql (its schema already carries the name), sqlite and
-   * Database-root nodes.
+   * Database-root nodes (#2709: Rust skip_serializing_if → absent, not null).
    */
-  database?: string | null;
+  database?: string;
 };
 
 /** Mirrors Rust `ConnectionError` (serde tag = kind). */
-export type SqlGuardRule = "empty_query" | "single_statement" | "parse_error";
+/* #2709 — the fourth Rust token (sql_guard.rs:47 `Self::ReadOnly`). */
+type SqlGuardRule =
+  | "empty_query"
+  | "single_statement"
+  | "parse_error"
+  | "read_only";
 
-export type DangerousSqlKind =
+type DangerousSqlKind =
   | "drop"
   | "truncate"
   | "unconditional_delete"
   | "unconditional_update";
+
+/** Mirrors Rust `MongoGuardRule` — the Flutter `McpMongoRefusal` ids (#2708). */
+type MongoGuardRule =
+  | "mongo_not_a_document"
+  | "mongo_too_deep"
+  | "mongo_too_large"
+  | "mongo_js_operator"
+  | "mongo_js_command";
 
 export type ConnectionError =
   | { kind: "not_found"; id: string }
@@ -78,17 +84,12 @@ export type ConnectionError =
   | { kind: "io"; message: string }
   | { kind: "driver"; driver: string; message: string }
   | { kind: "sql_guard"; rule: SqlGuardRule; message: string }
+  | { kind: "mongo_guard"; rule: MongoGuardRule; message: string }
   | {
       kind: "needs_confirmation";
       danger: DangerousSqlKind;
       message: string;
     };
-
-/** Typed profile-store failures from the Rust `ProfileStoreError` (#2126). */
-export type ProfileStoreError =
-  | { kind: "io"; message: string }
-  | { kind: "db"; message: string }
-  | { kind: "invalid"; message: string };
 
 export type ColumnMeta = {
   name: string;
@@ -379,12 +380,13 @@ export type ConnectionTestConfig =
 
 /** #2101: the Test Connection outcome — success with the round-trip
  * `latencyMs`, or the driver's `error` text (mirrors the Rust
- * `ConnectionTestOutcome`). */
-export type ConnectionTestOutcome = {
-  ok: boolean;
-  latencyMs: number;
-  error?: string | null;
-};
+ * `ConnectionTestOutcome`). #2709: a discriminated union — Rust skips
+ * `error` on ok:true (skip_serializing_if) and the false path ALWAYS
+ * carries it, so the old `error?: string | null` made every consumer
+ * null-check a field that was never null. */
+type ConnectionTestOutcome =
+  | { ok: true; latencyMs: number }
+  | { ok: false; latencyMs: number; error: string };
 
 /** #2101: the feedback surface's backend — connect, probe, tear down, and
  * report the latency the Test Connection button shows. */
@@ -414,7 +416,8 @@ export async function dbDescribeObject(
 /**
  * Table/view DDL text (#2104 — the DDL dialog): sqlite answers the stored
  * `sqlite_master.sql`, mysql `SHOW CREATE`, postgres `pg_get_viewdef` or
- * an assembled CREATE TABLE.
+ * an assembled CREATE TABLE. Extension drivers ride `db.getObjectDDL`
+ * (#2807); a driver without it answers an Rpc error.
  */
 export async function dbObjectDdl(
   id: string,
@@ -423,43 +426,43 @@ export async function dbObjectDdl(
   return invoke<string>("db_object_ddl", { id, objectId });
 }
 
-export type FunctionOverload = {
+type FunctionOverload = {
   signature: string;
   definition: string;
 };
 
-export type IndexListRow = {
+type IndexListRow = {
   table_name: string;
   index_name: string;
   definition: string;
   size_bytes: number;
 };
 
-export type TriggerListRow = {
+type TriggerListRow = {
   table_name: string;
   trigger_name: string;
   definition: string;
 };
 
-export type TypeListRow = {
+type TypeListRow = {
   name: string;
   type_kind: string;
 };
 
 /** #2109 — one row of the per-database Extensions listing. */
-export type ExtensionRow = {
+type ExtensionRow = {
   name: string;
   version: string;
 };
 
 /** #2109 — one foreign-data wrapper; `handler` is null on legacy rows. */
-export type FdwRow = {
+type FdwRow = {
   name: string;
   handler: string | null;
 };
 
 /** #2109 — one foreign server mapped to a wrapper. */
-export type ForeignServerRow = {
+type ForeignServerRow = {
   server_name: string;
   fdw_name: string;
 };
@@ -603,7 +606,7 @@ export async function dbSqliteOverview(id: string): Promise<SqliteOverview> {
 }
 
 /** Mirrors Rust `PostgresOverview` / `PgDatabaseStats` (#2109). */
-export type PgDatabaseStats = {
+type PgDatabaseStats = {
   name: string;
   size_bytes: number;
   num_backends: number;
@@ -643,7 +646,7 @@ export async function dbPostgresOverview(
 }
 
 /** Mirrors Rust `MySqlOverview` / `MySqlSchemaStats` (#2109). */
-export type MySqlSchemaStats = {
+type MySqlSchemaStats = {
   name: string;
   size_bytes: number;
   table_count: number;
@@ -725,6 +728,9 @@ export async function dbErdSchema(
   opts?: {
     schema?: string | null;
     focus?: string | null;
+    /** #2702: the schema the focused tree node lives in — a bare focus
+     * name existing in several schemas (PG) resolves to this one. */
+    focusSchema?: string | null;
     depth?: number | null;
     /** #2109: the focused object's tree id — loads that object's PG
      * database catalog. Absent → the connection's own database
@@ -736,12 +742,13 @@ export async function dbErdSchema(
     id,
     schema: opts?.schema ?? null,
     focus: opts?.focus ?? null,
+    focusSchema: opts?.focusSchema ?? null,
     depth: opts?.depth ?? null,
     objectId: opts?.objectId ?? null,
   });
 }
 
-export function isConnectionError(err: unknown): err is ConnectionError {
+function isConnectionError(err: unknown): err is ConnectionError {
   return (
     !!err &&
     typeof err === "object" &&
@@ -781,16 +788,57 @@ export function isAuthError(err: unknown): boolean {
   return AUTH_ERROR_MARKERS.some((marker) => lower.includes(marker));
 }
 
+/** Strips the trailing `(os error N)` noise rust io::Error leaves in bodies. */
+function stripOsErrorNoise(message: string): string {
+  return message.replace(/\s*\(os error \d+\)/gi, "").trim();
+}
+
+/**
+ * #2698: human cause body for a driver error. Drivers leak raw Display —
+ * sqlx's `PoolTimedOut` (which on the Rust side now carries the probe's
+ * cause), reqwest's url dump, mongo's server-selection topology dump,
+ * os-error tails. Map the known shapes to cause-first phrases; anything
+ * unrecognized passes through minus the os-error noise.
+ */
+export function humanizeDriverBody(message: string): string {
+  const m = message.trim();
+  // reqwest / the clickhouse driver: "HTTP request error: error sending
+  // request for url (http://host:port/)" — name the failed request.
+  const httpSend = /error sending request for url\s*\(([^)]*)\)/i.exec(m);
+  if (httpSend) return `http request failed: ${stripOsErrorNoise(httpSend[1])}`;
+  // mongodb server-selection dump: "Server selection timeout: No available
+  // servers. Topology: { Type: …, Servers: [ { …, Error: <cause> } ] }" —
+  // keep the cause, drop the topology dump.
+  if (/server selection timeout/i.test(m)) {
+    const cause = /\bError:\s*([^\]}]+)/i.exec(m)?.[1];
+    return cause
+      ? `server timed out — ${humanizeDriverBody(cause)}`
+      : "server timed out";
+  }
+  // sqlx pool budget expired (the pg/mysql connect path recovers the cause
+  // behind it — this is the residual shape from query/tree paths).
+  if (/pool timed out while waiting for an open connection/i.test(m)) {
+    return "server timed out";
+  }
+  if (/connection refused/i.test(m)) return "server refused connection";
+  if (/(?:connect|socket|handshake|stream)[^.]*timed out|timed out (?:connecting|while connecting)/i.test(m)) {
+    return "server timed out";
+  }
+  return stripOsErrorNoise(m);
+}
+
 export function formatConnectionError(err: unknown): string {
   if (typeof err === "string") return err;
   if (isConnectionError(err)) {
     switch (err.kind) {
       case "sql_guard":
         return `sql_guard: ${err.rule}: ${err.message}`;
+      case "mongo_guard":
+        return `mongo_guard: ${err.rule}: ${err.message}`;
       case "needs_confirmation":
         return err.message;
       case "driver":
-        return `${err.driver}: ${err.message}`;
+        return `${err.driver}: ${humanizeDriverBody(err.message)}`;
       case "not_found":
       case "already_connected":
       case "disconnected":

@@ -55,17 +55,6 @@ export async function profilesConnectMongo(opts: {
   });
 }
 
-export async function mongoListDatabases(id: string): Promise<string[]> {
-  return invoke<string[]>("mongo_list_databases", { id });
-}
-
-export async function mongoListCollections(
-  id: string,
-  database: string,
-): Promise<string[]> {
-  return invoke<string[]>("mongo_list_collections", { id, database });
-}
-
 export async function mongoFind(
   id: string,
   opts: {
@@ -152,7 +141,7 @@ export async function mongoDeleteDocument(
 /// #2091: the MQL console's executor result — Flutter `MongoQueryResult`
 /// on the wire: each document as the JSON text the server wrote, plus the
 /// human summary and the elapsed milliseconds.
-export type MongoMqlResult = {
+type MongoMqlResult = {
   documents: string[];
   summary: string;
   isMutation: boolean;
@@ -189,12 +178,6 @@ export type MongoIndexInfo = {
   sizeBytes: number | null;
 };
 
-/// #2092: one tree row's stats — nulls when collStats failed for it.
-export type MongoCollectionStat = {
-  name: string;
-  count: number | null;
-  size: number | null;
-};
 
 /// #2092: the selected collection's indexes.
 export async function mongoListIndexes(
@@ -245,16 +228,6 @@ export async function mongoDropIndex(
   return invoke<void>("mongo_drop_index", { id, database, collection, name });
 }
 
-/// #2092: per-collection doc counts and sizes — the tree's counts column.
-export async function mongoCollectionStats(
-  id: string,
-  database: string,
-): Promise<MongoCollectionStat[]> {
-  return invoke<MongoCollectionStat[]>("mongo_collection_stats", {
-    id,
-    database,
-  });
-}
 
 /// #2092: create a collection from the tree's input row.
 export async function mongoCreateCollection(

@@ -38,7 +38,15 @@ jobs:
   dispatch:
     name: Tell the registry and the template
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # The producing workflow discriminates: `Release` (Flutter) also starts
+    # on a Tauri tag (`*.*.*` glob-matches querya-tauri-vX.Y.Z) and would
+    # announce the SAME version a second time through the other stream's
+    # hooks run — the Tauri tag belongs to the `Tauri Release` stream only.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'Tauri Release' ||
+        !startsWith(github.event.workflow_run.head_branch, 'querya-tauri-v')))
     steps:
       - name: Resolve the version
         id: v

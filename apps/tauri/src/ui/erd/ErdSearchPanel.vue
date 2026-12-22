@@ -49,7 +49,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="search-panel" data-testid="erd-search-panel">
+  <div class="search-panel q-glass-card" data-testid="erd-search-panel">
     <input
       ref="input"
       v-model="text"
@@ -79,11 +79,12 @@ function onKey(e: KeyboardEvent) {
 <style scoped>
 /* #2597: a floating card — bg + border + shadow — so the overlay reads as
    its own surface instead of an input bleeding into the node header under
-   it, plus the issue's 8–12 px offset off the canvas edge. */
+   it, plus the issue's 8–12 px offset off the canvas edge.
+ * Glass chrome (#2624): the material rides `.q-glass-card`; the scoped
+ * box keeps only the geometry (size, padding, radius, shadow, border). */
 .search-panel {
   width: 260px;
   padding: 8px;
-  background: var(--q-surface);
   border: 1px solid var(--q-border-strong);
   border-radius: var(--q-radius-sm);
   box-shadow: var(--q-shadow-sm);
@@ -109,7 +110,7 @@ function onKey(e: KeyboardEvent) {
   margin-top: 4px;
   background: var(--q-surface);
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
@@ -128,7 +129,7 @@ function onKey(e: KeyboardEvent) {
   background: transparent;
   color: var(--q-foreground);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

@@ -41,6 +41,7 @@ class RedisKeyEditor extends material.StatefulWidget {
 
   /// Wire key for GET/SET/DEL when [keyName] is only a UTF-8/hex label.
   final Object? keyArg;
+
   /// Optional controller for querying dirty-state from the parent widget.
   final RedisKeyEditorController? controller;
   final VoidCallback? onBack;
@@ -77,6 +78,7 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
   // String value
   RedisBulkValue? _stringValue;
   final _stringController = material.TextEditingController();
+
   /// The text that was last loaded from the server (null = not yet loaded).
   String? _savedStringText;
 
@@ -247,7 +249,9 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       padding: const material.EdgeInsets.only(top: 12),
       child: material.Center(
         child: QueryaButton.secondary(
-          label: _loadingMore ? 'Loading...' : 'Load more ($_loadedCount / $_collectionTotal)',
+          label: _loadingMore
+              ? 'Loading...'
+              : 'Load more ($_loadedCount / $_collectionTotal)',
           onPressed: _loadingMore ? null : () => _loadMore(),
           size: QueryaControlSize.sm,
         ),
@@ -322,7 +326,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       if (!mounted) return;
       setState(() {
         _loadingMore = false;
-        _error = failureMessage('Load failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis);
+        _error = failureMessage('Load failed', e,
+            where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis);
       });
     }
   }
@@ -341,7 +346,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       _clearSuccessAfterDelay();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('Save failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('Save failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -382,7 +388,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       widget.onKeyRenamed?.call(newBulk);
     } catch (e, st) {
       if (mounted) {
-        setState(() => _error = failureMessage('Rename failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+        setState(() => _error = failureMessage('Rename failed', e,
+            where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
       }
     }
   }
@@ -402,7 +409,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       widget.onKeyDeleted?.call();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('Delete failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('Delete failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -422,7 +430,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       _clearSuccessAfterDelay();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('TTL failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('TTL failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -434,7 +443,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('HSET failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('HSET failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -453,7 +463,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('HDEL failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('HDEL failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -465,7 +476,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('RPUSH failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('RPUSH failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -490,7 +502,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('LSET failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('LSET failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -522,14 +535,16 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
         try {
           await widget.connection.lrem(_cmdKey, 1, sentinel);
         } catch (cleanupError, cleanupStack) {
-          logIgnored('RedisKeyEditor.cleanup sentinel', cleanupError, cleanupStack);
+          logIgnored(
+              'RedisKeyEditor.cleanup sentinel', cleanupError, cleanupStack);
         }
         rethrow;
       }
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('LREM failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('LREM failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -548,7 +563,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('SADD failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('SADD failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -567,7 +583,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('SREM failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('SREM failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -579,7 +596,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('ZADD failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('ZADD failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -598,7 +616,8 @@ class _RedisKeyEditorState extends material.State<RedisKeyEditor> {
       await _load();
     } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = failureMessage('ZREM failed', e, where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
+      setState(() => _error = failureMessage('ZREM failed', e,
+          where: 'RedisKeyEditor', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -1039,13 +1058,13 @@ class _RedisTtlDialogContentState
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Apply',
           onPressed: () {
             final val = int.tryParse(_controller.text.trim());
@@ -1054,9 +1073,9 @@ class _RedisTtlDialogContentState
             }
             Navigator.of(context).pop();
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }
@@ -1105,13 +1124,13 @@ class _RedisRenameDialogContentState
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Rename',
           onPressed: () {
             final val = _controller.text.trim();
@@ -1119,9 +1138,9 @@ class _RedisRenameDialogContentState
               Navigator.of(context).pop(val);
             }
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

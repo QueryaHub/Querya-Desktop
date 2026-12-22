@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { ref } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import QueryaButton from "./QueryaButton.vue";
 
@@ -8,7 +8,7 @@ import QueryaButton from "./QueryaButton.vue";
 /// chooses which connection runs it. The app owns the target resolution
 /// (the flutter `ExtensionCommandSync` picker lives in App.vue); this
 /// dialog only lists the candidates and emits the chosen connection id.
-export type PickerCandidate = { connectionId: string; name: string };
+type PickerCandidate = { connectionId: string; name: string };
 
 const props = defineProps<{
   open: boolean;
@@ -23,20 +23,8 @@ const emit = defineEmits<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 
-function onKey(e: KeyboardEvent) {
-  // C127: window-level Escape with an open guard — the focus trap is
-  // Tab-only, and the overlay @keydown misses clicks on non-focusable
-  // copy (the hint text). Every other overlay wires this.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
@@ -83,7 +71,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -117,7 +105,7 @@ h2 {
 .candidates button {
   width: 100%;
   justify-content: flex-start;
-  text-align: left;
+  text-align: start;
 }
 
 footer {

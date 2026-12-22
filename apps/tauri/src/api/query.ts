@@ -8,7 +8,7 @@ export type QueryEvent =
       type: "done";
       row_count: number;
       truncated: boolean;
-      affected_rows?: number | null;
+      affected_rows?: number;
       elapsed_ms: number;
     }
   | { type: "error"; error: ConnectionError };

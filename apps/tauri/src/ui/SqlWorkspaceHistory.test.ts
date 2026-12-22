@@ -32,15 +32,17 @@ vi.mock("../api/query", () => ({
   dbCancelQuery: vi.fn(async () => true),
 }));
 
-// The DisconnectLiveState.test.ts precedent: the node test env has no
-// localStorage and no matchMedia/ResizeObserver.
+// The DisconnectLiveState.test.ts precedent: the theme/motion readers need
+// matchMedia, which jsdom ships (the guard never fires); the localStorage
+// stub is belt-and-braces and ResizeObserver comes from vitest.setup.ts
+// (#2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -53,13 +55,8 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-if (typeof globalThis.ResizeObserver !== "function") {
-  (globalThis as Record<string, unknown>).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-}
+// ResizeObserver: vitest.setup.ts installs the functional one before the
+// file body, so the old per-file never-firing stub here was dead code. (#2775)
 
 const ENTRY: SqlHistoryEntry = {
   id: 1,

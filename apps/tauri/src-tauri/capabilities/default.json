@@ -10,6 +10,7 @@
     "opener:default",
     "dialog:default",
     "updater:allow-check",
+    "liquid-glass:default",
     "dialog:allow-open",
     "core:window:allow-close",
     "core:window:allow-minimize",

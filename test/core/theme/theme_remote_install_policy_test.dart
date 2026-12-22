@@ -56,11 +56,25 @@ void main() {
         ),
         isFalse,
       );
+      // CGNAT (RFC 6598, 100.64.0.0/10): shared space is not public —
+      // and the /10 boundary holds (100.128.x stays outside).
+      expect(
+        ThemeRemoteInstallPolicy.isAllowedUrl(
+          Uri.parse('https://100.64.0.5/theme.json'),
+          allowLocalhostInDebug: false,
+        ),
+        isFalse,
+      );
+      expect(
+        ThemeRemoteInstallPolicy.isAllowedUrl(
+          Uri.parse('https://100.128.0.1/theme.json'),
+          allowLocalhostInDebug: false,
+        ),
+        isTrue,
+      );
     });
 
-    test(
-        'rejects link-local, unique-local, unspecified, and multicast IPv6 addresses',
-        () {
+    test('rejects link-local, unique-local, unspecified, and multicast IPv6 addresses', () {
       expect(
         ThemeRemoteInstallPolicy.isAllowedUrl(
           Uri.parse('https://[fe80::1]/theme.json'),
