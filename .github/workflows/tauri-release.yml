@@ -383,29 +383,30 @@ jobs:
       # would coexist with this run's (the #2838 wave force-moved
       # querya-tauri-v0.5.0-beta.4 onto the 0.5.0 commit — its old
       # Querya_0.5.0-beta.4_* assets would sit next to the new 0.5.0 ones).
-      # Delete the release first; softprops recreates it from this run's
-      # artifacts, so the page shows exactly what this tag builds now.
-      # --cleanup-tag=false keeps the tag pointer the run checked out.
-      - name: Delete a stale release (re-tag safety)
+      # Delete ALL releases of the tag first — a re-pointed tag may carry
+      # more than one and `gh release delete` is ambiguous there; the API
+      # loop also leaves the tag pointer the run checked out untouched.
+      # TAG is compared in bash, never interpolated into the jq filter
+      # (security review 4a9487b6). Delete-first is fail-CLOSED: only the
+      # 404 a concurrent run's delete leaves is tolerated; a genuine gh
+      # failure fails the step rather than skipping the delete silently.
+      - name: Delete the tag's releases (re-tag safety)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
-          # Delete-first is fail-CLOSED: a broken gh call must not skip the
-          # delete silently and leave the old assets next to the new ones —
-          # only a genuinely missing release (the fresh-tag case) is a skip.
-          err="$RUNNER_TEMP/release-delete.err"
-          if gh release delete "$TAG" --yes --cleanup-tag=false 2>"$err"; then
-            echo "::notice::deleted the stale release for $TAG (re-tag safety)"
-          elif grep -qiE 'could not match|not found' "$err"; then
-            echo "::notice::no existing release for $TAG — nothing to delete"
-          else
-            cat "$err" >&2
-            exit 1
-          fi
-          rm -f "$err"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | [.id, .tag_name] | @tsv' |
+          while IFS=$'\t' read -r id tag_name; do
+            if [ "$tag_name" = "$TAG" ]; then
+              echo "deleting release ${id} of tag ${TAG} (re-tag safety)"
+              out="$(gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" 2>&1)" || {
+                [[ "$out" == *404* ]] || { echo "$out" >&2; exit 1; }
+              }
+            fi
+          done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
