@@ -16,9 +16,10 @@
 #   The query's sink is ANY argument to a parameter named password/salt/
 #   iv/nonce, so a test fixture literal always fires. 16 of the 17 are
 #   fixture passwords inside #[cfg(test)] (commands.rs, url_sanitize.rs,
-#   secrets/store.rs); the 17th is the tauri `generate_handler!` expansion
-#   at src/lib.rs — a command-name string literal attributed to the macro
-#   call. No production code carries a hard-coded credential.
+#   secrets/store.rs); the 17th (src/lib.rs) is the tauri `generate_handler!`
+#   expansion — its `match` on the command name is a constant-arm match,
+#   which this query counts as a source, and the taint lands on the
+#   Connect* commands' `password` params. A macro artifact, not a credential.
 #
 # rust/unsafe-deserialization — 15 alerts, all critical.
 #   Every hit is the MCP test harness doing `serde_json::from_str(line
