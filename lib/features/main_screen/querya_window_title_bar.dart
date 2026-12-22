@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
@@ -14,13 +15,17 @@ import 'package:querya_desktop/features/settings/preferences_dialog.dart';
 import 'package:querya_desktop/shared/widgets/connection_environment_badge.dart';
 import 'package:querya_desktop/features/extensions/presentation/pages/extension_manager_dialog.dart';
 import 'package:querya_desktop/features/help/about_dialog.dart';
+import 'package:querya_desktop/features/help/log_actions.dart';
 import 'package:querya_desktop/features/updater/update_available_badge.dart';
 import 'package:querya_desktop/features/updater/update_controller.dart';
 import 'package:querya_desktop/features/updater/update_dialog.dart';
 import 'package:querya_desktop/core/actions/sql_editor_actions.dart';
 import 'package:querya_desktop/shared/widgets/querya_icon_button.dart';
 import 'package:querya_desktop/shared/widgets/querya_text.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:gap/gap.dart';
+import 'package:flutter/widgets.dart';
+import 'package:querya_desktop/shared/widgets/querya_context_menu.dart';
+import 'package:querya_desktop/shared/widgets/querya_menu_bar.dart';
 
 /// Custom bitsdojo title bar styled from [QueryaThemeScope] workbench tokens.
 class QueryaWindowTitleBar extends StatelessWidget {
@@ -64,13 +69,13 @@ class QueryaWindowTitleBar extends StatelessWidget {
   @visibleForTesting
   static WindowButtonColors windowButtonColors(BuildContext context) {
     final wb = context.workbench;
-    final cs = Theme.of(context).colorScheme;
+    final colors = context.colors;
     return WindowButtonColors(
       iconNormal: wb.mutedForeground,
       mouseOver: wb.surface.withValues(alpha: 0.85),
       mouseDown: wb.borderSubtle.withValues(alpha: 0.55),
-      iconMouseOver: cs.foreground,
-      iconMouseDown: cs.foreground,
+      iconMouseOver: colors.foreground,
+      iconMouseDown: colors.foreground,
     );
   }
 
@@ -106,6 +111,9 @@ class QueryaWindowTitleBar extends StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
+    // The menu items' own contexts are deactivated once the menu closes, and
+    // a dialog opens a frame later: dialogs open from this one (#1777).
+    final titleBarContext = context;
     final wb = context.workbench;
     final environment = activeConnection?.environment;
     final buttonColors = windowButtonColors(context);
@@ -144,13 +152,11 @@ class QueryaWindowTitleBar extends StatelessWidget {
                       const Gap(12),
                     ] else
                       const Gap(12),
-                    Menubar(
-                      border: false,
-                      popoverOffset: const Offset(0, 8),
+                    QueryaMenuBar(
                       children: [
-                        MenuButton(
+                        QueryaMenuItem(
                           subMenu: [
-                            MenuButton(
+                            QueryaMenuItem(
                                 trailing: Text(
                                   Platform.isMacOS
                                       ? 'Cmd+Shift+N'
@@ -165,7 +171,7 @@ class QueryaWindowTitleBar extends StatelessWidget {
                                   );
                                 },
                                 child: const Text('New Query')),
-                            MenuButton(
+                            QueryaMenuItem(
                                 trailing: Text(
                                   Platform.isMacOS ? 'Cmd+O' : 'Ctrl+O',
                                 ).xSmall().muted(),
@@ -178,7 +184,7 @@ class QueryaWindowTitleBar extends StatelessWidget {
                                   );
                                 },
                                 child: const Text('Open...')),
-                            MenuButton(
+                            QueryaMenuItem(
                                 trailing: Text(
                                   Platform.isMacOS ? 'Cmd+S' : 'Ctrl+S',
                                 ).xSmall().muted(),
@@ -192,8 +198,8 @@ class QueryaWindowTitleBar extends StatelessWidget {
                                 },
                                 child: const Text('Save')),
                             if (activeConnection != null && onGoHome != null) ...[
-                              const MenuDivider(),
-                              MenuButton(
+                              const QueryaMenuDivider(),
+                              QueryaMenuItem(
                                 leading: const material.Icon(
                                   material.Icons.home_rounded,
                                   size: 18,
@@ -205,16 +211,16 @@ class QueryaWindowTitleBar extends StatelessWidget {
                                 child: const Text('Close Workspace (Home)'),
                               ),
                             ],
-                            const MenuDivider(),
-                            MenuButton(
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
                                 onPressed: (_) => appWindow.close(),
                                 child: const Text('Exit')),
                           ],
                           child: const Text('File'),
                         ),
-                        MenuButton(
+                        QueryaMenuItem(
                           subMenu: [
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.search_rounded,
                                 size: 18,
@@ -222,10 +228,10 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               trailing: Text(
                                 Platform.isMacOS ? 'Cmd+P' : 'Ctrl+P',
                               ).xSmall().muted(),
-                              onPressed: (ctx) => showCommandPalette(ctx),
+                              onPressed: (_) => showCommandPalette(titleBarContext),
                               child: const Text('Command Palette…'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.swap_horiz_rounded,
                                 size: 18,
@@ -233,40 +239,41 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               trailing: Text(
                                 Platform.isMacOS ? 'Cmd+K' : 'Ctrl+K',
                               ).xSmall().muted(),
-                              onPressed: (ctx) {
-                                final host = QueryaCommandHost.maybeOf(ctx);
+                              onPressed: (_) {
+                                final host =
+                                    QueryaCommandHost.maybeOf(titleBarContext);
                                 if (host?.onShowQuickSwitcher != null) {
                                   host!.onShowQuickSwitcher!('');
                                 } else {
-                                  showQuickSwitcher(ctx);
+                                  showQuickSwitcher(titleBarContext);
                                 }
                               },
                               child: const Text('Go to Object…'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.tune_rounded,
                                 size: 18,
                               ),
-                              onPressed: (ctx) => showPreferencesDialog(ctx),
+                              onPressed: (_) => showPreferencesDialog(titleBarContext),
                               child: const Text('Preferences…'),
                             ),
-                            const MenuDivider(),
-                            MenuButton(
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.extension_rounded,
                                 size: 18,
                               ),
-                              onPressed: (ctx) =>
-                                  showExtensionManagerDialog(ctx),
+                              onPressed: (_) =>
+                                  showExtensionManagerDialog(titleBarContext),
                               child: const Text('Extensions…'),
                             ),
                           ],
                           child: const Text('Edit'),
                         ),
-                        MenuButton(
+                        QueryaMenuItem(
                           subMenu: [
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.view_sidebar_rounded,
                                 size: 18,
@@ -277,8 +284,8 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onToggleSidebar?.call(),
                               child: const Text('Toggle Sidebar'),
                             ),
-                            const MenuDivider(),
-                            MenuButton(
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.auto_awesome_rounded,
                                 size: 18,
@@ -290,8 +297,8 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               child: const Text('Welcome & Tutorial…'),
                             ),
                             if (activeConnection != null && onGoHome != null) ...[
-                              const MenuDivider(),
-                              MenuButton(
+                              const QueryaMenuDivider(),
+                              QueryaMenuItem(
                                 leading: const material.Icon(
                                   material.Icons.home_rounded,
                                   size: 18,
@@ -308,9 +315,9 @@ class QueryaWindowTitleBar extends StatelessWidget {
                           ],
                           child: const Text('View'),
                         ),
-                        MenuButton(
+                        QueryaMenuItem(
                           subMenu: [
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                   material.Icons.add_link_rounded,
                                   size: 18),
@@ -320,7 +327,7 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onNewDatabaseConnection(),
                               child: const Text('New Database Connection'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                   material.Icons.link_rounded,
                                   size: 18),
@@ -328,15 +335,16 @@ class QueryaWindowTitleBar extends StatelessWidget {
                                   onNewDatabaseConnectionFromUrl(),
                               child: const Text('New Connection from URL'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                   material.Icons.settings_rounded,
                                   size: 18),
-                              onPressed: (ctx) => showDriverManagerDialog(ctx),
+                              onPressed: (_) =>
+                                  showDriverManagerDialog(titleBarContext),
                               child: const Text('Driver Manager'),
                             ),
-                            const MenuDivider(),
-                            MenuButton(
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
                               enabled: activeConnection != null,
                               leading: const material.Icon(
                                   material.Icons.power_rounded,
@@ -344,7 +352,7 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onConnect?.call(),
                               child: const Text('Connect'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               enabled: activeConnection != null,
                               leading: const material.Icon(
                                   material.Icons.refresh_rounded,
@@ -352,7 +360,7 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onReconnect?.call(),
                               child: const Text('Invalidate/Reconnect'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                               enabled: activeConnection != null,
                               leading: const material.Icon(
                                   material.Icons.power_off_rounded,
@@ -360,15 +368,15 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onDisconnect?.call(),
                               child: const Text('Disconnect'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                                 onPressed: (_) => onDisconnectAll?.call(),
                                 child: const Text('Disconnect All')),
-                            MenuButton(
+                            QueryaMenuItem(
                                 enabled: activeConnection != null,
                                 onPressed: (_) => onDisconnectOthers?.call(),
                                 child: const Text('Disconnect Others')),
-                            const MenuDivider(),
-                            MenuButton(
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
                               enabled: activeConnection != null,
                               leading: const material.Icon(
                                   material.Icons.lock_outline_rounded,
@@ -384,9 +392,9 @@ class QueryaWindowTitleBar extends StatelessWidget {
                           ],
                           child: const Text('Connection'),
                         ),
-                        MenuButton(
+                        QueryaMenuItem(
                           subMenu: [
-                            MenuButton(
+                            QueryaMenuItem(
                               leading: const material.Icon(
                                 material.Icons.auto_awesome_rounded,
                                 size: 18,
@@ -397,17 +405,28 @@ class QueryaWindowTitleBar extends StatelessWidget {
                               onPressed: (_) => onOpenWelcomeTour?.call(),
                               child: const Text('Welcome & Quick Tour…'),
                             ),
-                            const MenuDivider(),
-                            MenuButton(
-                                onPressed: (ctx) => showAboutDialog(ctx),
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
+                                onPressed: (_) => showAboutDialog(titleBarContext),
                                 child: const Text('About')),
-                            MenuButton(
-                              onPressed: (ctx) => showUpdateDialog(ctx),
+                            QueryaMenuItem(
+                              onPressed: (_) => showUpdateDialog(titleBarContext),
                               child: const Text('Check for Updates…'),
                             ),
-                            MenuButton(
+                            QueryaMenuItem(
                                 onPressed: (_) => openQueryaDocumentation(),
                                 child: const Text('Documentation')),
+                            const QueryaMenuDivider(),
+                            QueryaMenuItem(
+                              onPressed: (_) =>
+                                  unawaited(openLogsFolder(titleBarContext)),
+                              child: const Text('Open Logs Folder'),
+                            ),
+                            QueryaMenuItem(
+                              onPressed: (_) =>
+                                  unawaited(copyDiagnostics(titleBarContext)),
+                              child: const Text('Copy Diagnostics'),
+                            ),
                           ],
                           child: const Text('Help'),
                         ),

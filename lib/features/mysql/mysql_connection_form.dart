@@ -1,3 +1,6 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
@@ -26,6 +29,7 @@ Future<ConnectionRow?> showMysqlConnectionForm(
   BuildContext context, {
   int? folderId,
   ConnectionRow? initial,
+  ConnectionSaveGate? onSave,
 }) async {
   return showAppDialog<ConnectionRow>(
     context: context,
@@ -35,16 +39,18 @@ Future<ConnectionRow?> showMysqlConnectionForm(
       child: _MysqlConnectionFormContent(
         folderId: folderId,
         initial: initial,
+        onSave: onSave,
       ),
     ),
   );
 }
 
 class _MysqlConnectionFormContent extends material.StatefulWidget {
-  const _MysqlConnectionFormContent({this.folderId, this.initial});
+  const _MysqlConnectionFormContent({this.folderId, this.initial, this.onSave});
 
   final int? folderId;
   final ConnectionRow? initial;
+  final ConnectionSaveGate? onSave;
 
   @override
   material.State<_MysqlConnectionFormContent> createState() =>
@@ -248,12 +254,33 @@ class _MysqlConnectionFormContentState
       if (mounted) {
         _showTestResult(result.ok ? 'success' : (result.error ?? 'failed'));
       }
-    } catch (e) {
-      if (mounted) _showTestResult('error: $e');
+    } catch (e, st) {
+      if (mounted) _showTestResult(failureMessage('error', e, where: 'MysqlConnectionForm', stack: st, driver: DatabaseDriver.mysql));
     }
   }
 
-  void _save() {
+  bool _submitting = false;
+
+  /// Closes the form with [row] once the save gate (creation flows) accepts it;
+  /// when it refuses, the form stays open with everything typed and shows why
+  /// (#1758).
+  Future<void> _finish(ConnectionRow row) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      final error = await widget.onSave?.call(row);
+      if (!mounted) return;
+      if (error != null) {
+        _showTestResult('error: $error');
+        return;
+      }
+      material.Navigator.of(context).pop(row);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _save() async {
     if (!_formValidNotifier.value) return;
     _syncUriSslParams();
     final name = _nameController.text.trim();
@@ -296,7 +323,7 @@ class _MysqlConnectionFormContentState
     row = row.withSshTunnelConfig(_sshConfig.enabled ? _sshConfig : null);
     row = row.withEnvironment(_environment);
     row = row.copyWith(removeSavedPassword: _removeSavedPassword);
-    material.Navigator.of(context).pop(row);
+    await _finish(row);
   }
 
   @override
@@ -332,7 +359,7 @@ class _MysqlConnectionFormContentState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final theme = context.colors;
 
     return QueryaDialogCard(
       constraints: WindowLayout.dialogConstraints(
@@ -394,9 +421,9 @@ class _MysqlConnectionFormContentState
                     children: [
                       const Text('Connection Name').small().semiBold(),
                       const Gap(8),
-                      TextField(
+                      QueryaTextField(
                       controller: _nameController,
-                      placeholder: const Text('My MySQL Server'),
+                      placeholder: 'My MySQL Server',
                     ),
                     const Gap(16),
                     const Text('Connection URI (optional)').small().semiBold(),
@@ -412,11 +439,9 @@ class _MysqlConnectionFormContentState
                       'prefer/require encrypt; verify_* needs sslrootcert.',
                     ).muted().small(),
                     const Gap(8),
-                    TextField(
+                    QueryaTextField(
                       controller: _connectionStringController,
-                      placeholder: const Text(
-                        'mysql://user:pass@host:3306/dbname?ssl-mode=disable',
-                      ),
+                      placeholder: 'mysql://user:pass@host:3306/dbname?ssl-mode=disable',
                     ),
                     const Gap(16),
                     ConnectionHostPortSection(

@@ -1,3 +1,5 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:file_selector/file_selector.dart';
@@ -36,7 +38,7 @@ class _PreferencesAppearanceSectionState
   bool _installingFromUrl = false;
   bool _openingThemesFolder = false;
 
-  Future<void> _setThemeMode(ThemeMode mode) async {
+  Future<void> _setThemeMode(material.ThemeMode mode) async {
     await _controller.setThemeMode(mode);
   }
 
@@ -152,31 +154,29 @@ class _PreferencesAppearanceSectionState
         final themes = c.availableThemes;
         final refreshingThemes = c.isLoadingAvailableThemes;
 
-    return material.SingleChildScrollView(
-      primary: false,
-      child: material.Column(
-        crossAxisAlignment: material.CrossAxisAlignment.start,
-        children: [
-          const Text('Appearance').semiBold().small().foreground(),
+        return material.Column(
+          crossAxisAlignment: material.CrossAxisAlignment.start,
+          children: [
+            const Text('Appearance').semiBold().small().foreground(),
           const material.SizedBox(height: 8),
           PreferencesFieldRow(
             label: 'Theme mode',
-            control: PreferencesDropdownMenu<ThemeMode>(
+            control: PreferencesDropdownMenu<material.ThemeMode>(
               value: c.themeMode,
               onSelected: (v) {
-                if (v != null) unawaited(_setThemeMode(v));
+                if (v != null) runReported(context, () => _setThemeMode(v), where: 'PreferencesAppearanceSection', failedAction: 'The setting was not saved');
               },
               entries: const [
                 material.DropdownMenuEntry(
-                  value: ThemeMode.system,
+                  value: material.ThemeMode.system,
                   label: 'System (match OS)',
                 ),
                 material.DropdownMenuEntry(
-                  value: ThemeMode.dark,
+                  value: material.ThemeMode.dark,
                   label: 'Dark',
                 ),
                 material.DropdownMenuEntry(
-                  value: ThemeMode.light,
+                  value: material.ThemeMode.light,
                   label: 'Light',
                 ),
               ],
@@ -190,7 +190,7 @@ class _PreferencesAppearanceSectionState
               selectedThemeId: c.effectiveSelectedThemeId,
               expandToParent: true,
               isLoading: refreshingThemes,
-              onSelected: (id) => unawaited(_setThemeById(id)),
+              onSelected: (id) => runReported(context, () => _setThemeById(id), where: 'PreferencesAppearanceSection', failedAction: 'The setting was not saved'),
               onPreviewTheme: _previewThemeById,
             ),
           ),
@@ -204,7 +204,7 @@ class _PreferencesAppearanceSectionState
                 c.selectedThemeLoadError!,
                 style: material.TextStyle(
                   fontSize: 12,
-                  color: Theme.of(context).colorScheme.destructive,
+                  color: context.colors.destructive,
                 ),
               ),
             ),
@@ -235,7 +235,7 @@ class _PreferencesAppearanceSectionState
             subtitle: const Text(
               'Smooth transitions when switching dark/light or presets. Requires Motion Full or Reduced.',
             ).muted().xSmall(),
-            onChanged: (v) => unawaited(_setThemeAnimation(v)),
+            onChanged: (v) => runReported(context, () => _setThemeAnimation(v), where: 'PreferencesAppearanceSection', failedAction: 'The setting was not saved'),
           ),
           const material.SizedBox(height: 12),
           PreferencesFieldRow(
@@ -275,10 +275,10 @@ class _PreferencesAppearanceSectionState
           material.Container(
             padding: const material.EdgeInsets.all(14),
             decoration: material.BoxDecoration(
-              color: Theme.of(context).colorScheme.muted.withValues(alpha: 0.14),
+              color: context.colors.muted.withValues(alpha: 0.14),
               borderRadius: material.BorderRadius.circular(8),
               border: material.Border.all(
-                color: Theme.of(context).colorScheme.border.withValues(alpha: 0.25),
+                color: context.colors.border.withValues(alpha: 0.25),
               ),
             ),
             child: material.Column(
@@ -342,7 +342,7 @@ class _PreferencesAppearanceSectionState
                     _importError!,
                     style: material.TextStyle(
                       fontSize: 12,
-                      color: Theme.of(context).colorScheme.destructive,
+                      color: context.colors.destructive,
                     ),
                   ),
                 ],
@@ -352,7 +352,7 @@ class _PreferencesAppearanceSectionState
                     _folderOpenError!,
                     style: material.TextStyle(
                       fontSize: 12,
-                      color: Theme.of(context).colorScheme.destructive,
+                      color: context.colors.destructive,
                     ),
                   ),
                 ],
@@ -365,10 +365,9 @@ class _PreferencesAppearanceSectionState
             'Install from URL requires HTTPS and optional SHA-256 verification. '
             'VS Code JSON/JSONC (.colors subset) and Querya custom JSON are supported.',
           ),
-        ],
-      ),
+          ],
+        );
+      },
     );
-  },
-);
   }
 }

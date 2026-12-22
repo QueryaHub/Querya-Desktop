@@ -79,7 +79,7 @@
     ]
   }
   ```
-* **Действие ядра:** Рендерит узлы. При клике на "развернуть" шлет RPC-запрос `fetchTreeChildren("tables")` в плагин.
+* **Действие ядра:** Рендерит узлы. При клике на "развернуть" шлет RPC-запрос `db.expandTreeNode("tables")` в плагин (wire-имя; в ТЗ исторически фигурировал `fetchTreeChildren`).
 
 ### 3.3. Context Menus & Toolbars (Контекстные меню)
 * Плагин может запрашивать добавление пунктов в меню (например, `id: "ch_optimize_table"`, `label: "Optimize Table"`).
@@ -93,9 +93,11 @@
 2. **Registration (Регистрация):** Если найден драйвер (например, `querya-clickhouse-plugin`), он добавляется в список доступных баз в UI.
 3. **Activation (Запуск процесса):** Когда пользователь нажимает "Создать подключение ClickHouse", ядро делает `Process.start('~/.querya/extensions/clickhouse/plugin.exe')`.
 4. **Handshake (Рукопожатие):** Процесс запускается, ядро и плагин обмениваются версиями протокола JSON-RPC и проверяют совместимость.
-5. **UI Request:** Ядро запрашивает `getConnectionSchema()`. Плагин отдает JSON формы.
-6. **Execution (Работа):** Форма заполнена. Ядро шлет `connect(credentials)`. Далее идут запросы `executeSql()`, плагин возвращает данные таблиц.
-7. **Termination (Остановка):** При закрытии приложения или соединения, ядро шлет команду `shutdown()`, а затем вызывает `process.kill()` для очистки ресурсов ОС.
+5. **UI Request:** Форма подключения читается хостом из ФАЙЛА (`connectionFormSchema` из манифеста) — wire-метода для неё нет; дерево приходит через `db.getSchemaTree`.
+6. **Execution (Работа):** Форма заполнена. Ядро шлет `db.connect(credentials)`. Далее идут запросы `db.query`, плагин возвращает данные таблиц (мутации — `db.mutate`).
+7. **Termination (Остановка):** При закрытии приложения или соединения ядро шлет `system.shutdown`, а затем убивает процесс/группу для очистки ресурсов ОС.
+
+> **Wire-имена (канон):** `system.handshake` / `system.ping` / `system.shutdown` / `system.injectCredentials`, `db.connect` / `db.disconnect` / `db.query` / `db.mutate` / `db.getSchemaTree` / `db.expandTreeNode` / `db.getTableSchema` / `db.getCapabilities` / `db.getServerStats` / `db.getObjectMetadata` / `db.cancelQuery`, плюс `panel.get` у SDUI-расширений. Имена в ТЗ (`fetchTreeChildren`, `executeSql`, `getConnectionSchema`) — исторические; полный набор из 16 методов с уровнями обязательности — в `tz-block-c-rpc-bridge.md` §2.1.
 
 ---
 

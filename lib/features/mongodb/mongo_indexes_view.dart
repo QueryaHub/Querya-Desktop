@@ -1,8 +1,13 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/mongodb/mongo_create_index_dialog.dart';
 import 'package:querya_desktop/features/mongodb/mongo_index_info.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -173,12 +178,15 @@ class _MongoIndexesViewState extends material.State<MongoIndexesView> {
         variant: AppToastVariant.success,
       );
       unawaited(_load());
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
-      showAppToast(
-        context: context,
-        message: 'Failed to drop index: $e',
-        variant: AppToastVariant.error,
+      reportError(
+        context,
+        e,
+        stack: st,
+        where: 'MongoIndexesView',
+        action: 'Failed to drop index',
+        driver: DatabaseDriver.mongodb,
       );
     }
   }
@@ -187,7 +195,7 @@ class _MongoIndexesViewState extends material.State<MongoIndexesView> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     return material.Container(
       color: cs.background,
@@ -262,7 +270,7 @@ class _MongoIndexesViewState extends material.State<MongoIndexesView> {
     );
   }
 
-  material.Widget _buildHeader(ColorScheme cs) {
+  material.Widget _buildHeader(QueryaUiColors cs) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: cs.card,
@@ -335,9 +343,9 @@ class _IndexCard extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
-    return Card(
+    return QueryaCard(
       child: material.Padding(
         padding: const material.EdgeInsets.all(14),
         child: material.Row(
@@ -406,7 +414,9 @@ class _IndexCard extends material.StatelessWidget {
                       material.SelectableText(
                         index.keysFormatted,
                         style: const material.TextStyle(
-                          fontFamily: 'monospace',
+                          fontFamily: QueryaTypography.mono,
+                          fontFamilyFallback:
+                              QueryaTypography.monoFontFamilyFallback,
                           fontSize: 12,
                           fontWeight: material.FontWeight.w500,
                         ),

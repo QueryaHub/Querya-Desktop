@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/motion/querya_cross_fade_stack.dart';
 import 'package:querya_desktop/core/storage/local_db.dart' show ConnectionRow;
@@ -16,6 +17,7 @@ class SqliteWorkspaceHome extends material.StatefulWidget {
     this.sqlTabRequestToken = 0,
     this.lastSelectedSqliteObject,
     this.onRestoreLastSelectedObject,
+    this.onOpenTable,
     this.isReadOnly = false,
   });
 
@@ -26,6 +28,9 @@ class SqliteWorkspaceHome extends material.StatefulWidget {
   /// Remembers the last visited table/view for 1-click return.
   final ({String name, SqliteObjectKind kind})? lastSelectedSqliteObject;
   final VoidCallback? onRestoreLastSelectedObject;
+
+  /// Opens a table from the Overview page.
+  final void Function(String name)? onOpenTable;
 
   @override
   material.State<SqliteWorkspaceHome> createState() =>
@@ -78,7 +83,7 @@ class _SqliteWorkspaceHomeState extends material.State<SqliteWorkspaceHome> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -86,7 +91,7 @@ class _SqliteWorkspaceHomeState extends material.State<SqliteWorkspaceHome> {
           constraints: const material.BoxConstraints(minHeight: 44),
           padding: const material.EdgeInsets.symmetric(horizontal: 12),
           decoration: material.BoxDecoration(
-            color: theme.colorScheme.muted.withValues(alpha: 0.6),
+            color: colors.muted.withValues(alpha: 0.6),
           ),
           child: material.Row(
             children: [
@@ -96,7 +101,7 @@ class _SqliteWorkspaceHomeState extends material.State<SqliteWorkspaceHome> {
                 material.Icon(
                   material.Icons.lock_outline_rounded,
                   size: 14,
-                  color: theme.colorScheme.mutedForeground,
+                  color: colors.mutedForeground,
                 ),
               ],
               if (widget.lastSelectedSqliteObject != null &&
@@ -130,6 +135,7 @@ class _SqliteWorkspaceHomeState extends material.State<SqliteWorkspaceHome> {
               SqliteOverviewTab(
                 key: ValueKey('sqlite_overview_${widget.connectionRow.id}'),
                 connectionRow: widget.connectionRow,
+                onOpenTable: widget.onOpenTable,
               ),
               SqliteSqlWorkspace(
                 key: ValueKey('sqlite_sql_${widget.connectionRow.id}'),

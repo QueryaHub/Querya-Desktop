@@ -1,6 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -16,7 +18,6 @@ import 'package:querya_desktop/core/theme/theme_definition.dart';
 import 'package:querya_desktop/core/extensions/extension_paths.dart';
 import 'package:querya_desktop/core/extensions/local_extension_registry.dart';
 import 'package:querya_desktop/core/theme/theme_registry_service.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this._root);
@@ -120,7 +121,7 @@ void main() {
   test('load defaults to dark preset', () async {
     final c = ThemeController.instance;
     await c.load();
-    expect(c.themeMode, ThemeMode.dark);
+    expect(c.themeMode, material.ThemeMode.dark);
     expect(c.preset, QueryaThemePreset.queryaDark);
     expect(c.activeTheme, QueryaTheme.darkDefault);
     expect(c.isLoaded, isTrue);
@@ -136,9 +137,9 @@ void main() {
   test('setThemeMode light persists and updates activeTheme', () async {
     final c = ThemeController.instance;
     await c.load();
-    await c.setThemeMode(ThemeMode.light);
+    await c.setThemeMode(material.ThemeMode.light);
     expect(c.activeTheme, QueryaTheme.lightDefault);
-    expect(await AppSettings.instance.getThemeMode(), ThemeMode.light);
+    expect(await AppSettings.instance.getThemeMode(), material.ThemeMode.light);
     expect(
       await AppSettings.instance.getThemePreset(),
       QueryaThemePreset.queryaLight,
@@ -148,9 +149,9 @@ void main() {
   test('resetToDefaults restores dark', () async {
     final c = ThemeController.instance;
     await c.load();
-    await c.setThemeMode(ThemeMode.light);
+    await c.setThemeMode(material.ThemeMode.light);
     await c.resetToDefaults();
-    expect(c.themeMode, ThemeMode.dark);
+    expect(c.themeMode, material.ThemeMode.dark);
     expect(c.activeTheme, QueryaTheme.darkDefault);
   });
 
@@ -179,8 +180,6 @@ void main() {
     );
   });
 
-
-
   test('setThemeAnimationEnabled persists and reset clears', () async {
     final c = ThemeController.instance;
     await c.load();
@@ -198,10 +197,10 @@ void main() {
   test('clearColorOverrides does not reset theme mode', () async {
     final c = ThemeController.instance;
     await c.load();
-    await c.setThemeMode(ThemeMode.light);
+    await c.setThemeMode(material.ThemeMode.light);
     await c.setWorkbenchColor('editor.background', const Color(0xFF111111));
     await c.clearColorOverrides();
-    expect(c.themeMode, ThemeMode.light);
+    expect(c.themeMode, material.ThemeMode.light);
     expect(c.activeTheme, QueryaTheme.lightDefault);
   });
 
@@ -219,14 +218,47 @@ void main() {
 
       expect(c.selectedThemeId, 'fixture-custom-dark');
       expect(c.selectedThemeLoadError, isNull);
-      expect(
-          c.activeTheme.colorScheme.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
       expect(await AppSettings.instance.getSelectedThemeId(),
           'fixture-custom-dark');
       expect(
         await AppSettings.instance.getSelectedThemeSource(),
         'filesystem',
       );
+    });
+
+    test('setThemeById pins dark mode for hc themes (#2388)', () async {
+      final c = ThemeController.instance;
+      for (final type in ['hc', 'hcLight']) {
+        final id = 'rule-hc-$type';
+        await File(p.join(themesDir.path, '$id.json')).writeAsString('''
+{
+  "schema": "querya.theme.v1",
+  "id": "$id",
+  "name": "Rule $type",
+  "type": "$type",
+  "shadcn_colors": {},
+  "editor_colors": {}
+}
+''');
+      }
+      await c.load();
+
+      for (final type in ['hc', 'hcLight']) {
+        await c.setThemeById('rule-hc-$type');
+
+        expect(c.selectedThemeLoadError, isNull, reason: type);
+        expect(c.activeTheme.brightness, material.Brightness.dark,
+            reason: type);
+        // Registry scan → mode mapping: the canonical rule (type != 'light'
+        // => dark) pins the mode dark, and it persists.
+        expect(c.themeMode, material.ThemeMode.dark, reason: type);
+        expect(
+          await AppSettings.instance.getThemeMode(),
+          material.ThemeMode.dark,
+          reason: type,
+        );
+      }
     });
 
     test('previewThemeById does not change activeTheme', () async {
@@ -276,7 +308,8 @@ void main() {
       await c.load();
       await c.setThemeById('fixture-custom-dark');
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
-      await Directory(p.join(extDir.path, 'fixture-custom-dark')).delete(recursive: true);
+      await Directory(p.join(extDir.path, 'fixture-custom-dark'))
+          .delete(recursive: true);
 
       await c.load();
 
@@ -319,7 +352,8 @@ void main() {
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
       final themeExt = Directory(p.join(extDir.path, 'fixture-custom-dark'));
       await themeExt.create();
-      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json')).copy(p.join(themeExt.path, 'theme.json'));
+      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json'))
+          .copy(p.join(themeExt.path, 'theme.json'));
       await File(p.join(themeExt.path, 'manifest.json')).writeAsString('''{
         "schema": "querya.extension.v1",
         "id": "fixture-custom-dark",
@@ -333,8 +367,7 @@ void main() {
       await c.setThemeById('fixture-custom-dark');
 
       expect(c.selectedThemeLoadError, isNull);
-      expect(
-          c.activeTheme.colorScheme.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
     });
 
     test('setPreset clears registry selection', () async {
@@ -351,6 +384,27 @@ void main() {
 
       expect(c.selectedThemeId, isNull);
       expect(c.activeTheme, QueryaTheme.lightDefault);
+      expect(await AppSettings.instance.getSelectedThemeId(), isNull);
+    });
+
+    test(
+        'setThemeMode clears conflicting registry selection and aligns preset (#1577)',
+        () async {
+      final c = ThemeController.instance;
+      await _copyFixture(
+        'querya_custom_dark.json',
+        File(p.join(themesDir.path, 'querya_custom_dark.json')),
+      );
+      await c.load();
+      await c.setThemeById('fixture-custom-dark');
+      expect(c.selectedThemeId, 'fixture-custom-dark');
+      expect(c.activeTheme.brightness, Brightness.dark);
+
+      await c.setThemeMode(material.ThemeMode.light);
+
+      expect(c.selectedThemeId, isNull);
+      expect(c.activeTheme, QueryaTheme.lightDefault);
+      expect(c.preset, QueryaThemePreset.queryaLight);
       expect(await AppSettings.instance.getSelectedThemeId(), isNull);
     });
 
@@ -396,7 +450,7 @@ void main() {
     test('resetToDefaults keeps built-in themes in picker list', () async {
       final c = ThemeController.instance;
       await c.load();
-      await c.setThemeMode(ThemeMode.light);
+      await c.setThemeMode(material.ThemeMode.light);
       await c.resetToDefaults();
 
       expect(
@@ -419,7 +473,8 @@ void main() {
       final extDir = ExtensionPaths.mockExtensionsDirectory!;
       final themeExt = Directory(p.join(extDir.path, 'fixture-custom-dark'));
       await themeExt.create();
-      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json')).copy(p.join(themeExt.path, 'theme.json'));
+      await File(p.join('test/fixtures/themes', 'querya_custom_dark.json'))
+          .copy(p.join(themeExt.path, 'theme.json'));
       await File(p.join(themeExt.path, 'manifest.json')).writeAsString('''{
         "schema": "querya.extension.v1",
         "id": "fixture-custom-dark",
@@ -495,27 +550,26 @@ void main() {
         c.availableThemes.map((theme) => theme.id),
         contains('fixture-custom-dark'),
       );
-      expect(
-          c.activeTheme.colorScheme.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(c.activeTheme.colors.primary, parseQueryaThemeColor('#38BDF8'));
     });
   });
 
-  group('ThemeMode.system platform brightness listener (#899)', () {
+  group('material.ThemeMode.system platform brightness listener (#899)', () {
     test(
-        'listens to platform brightness when ThemeMode.system and updates activeTheme',
+        'listens to platform brightness when material.ThemeMode.system and updates activeTheme',
         () async {
       final c = ThemeController.instance;
       await c.load();
 
       // Initially not system, so should not observe
-      await c.setThemeMode(ThemeMode.dark);
+      await c.setThemeMode(material.ThemeMode.dark);
       expect(c.isObservingPlatformBrightness, isFalse);
 
       // Set to system mode with dark platform brightness
       TestWidgetsFlutterBinding.instance.platformDispatcher
           .platformBrightnessTestValue = Brightness.dark;
-      await c.setThemeMode(ThemeMode.system);
-      expect(c.themeMode, ThemeMode.system);
+      await c.setThemeMode(material.ThemeMode.system);
+      expect(c.themeMode, material.ThemeMode.system);
       expect(c.isObservingPlatformBrightness, isTrue);
       expect(c.activeTheme.brightness, Brightness.dark);
 
@@ -545,7 +599,7 @@ void main() {
         expect(c.activeTheme.brightness, Brightness.dark);
 
         // Switching away from system unregisters observer
-        await c.setThemeMode(ThemeMode.light);
+        await c.setThemeMode(material.ThemeMode.light);
         expect(c.isObservingPlatformBrightness, isFalse);
       } finally {
         c.removeListener(listener);
@@ -557,11 +611,11 @@ void main() {
     test('cleans up brightness observer on resetToDefaults', () async {
       final c = ThemeController.instance;
       await c.load();
-      await c.setThemeMode(ThemeMode.system);
+      await c.setThemeMode(material.ThemeMode.system);
       expect(c.isObservingPlatformBrightness, isTrue);
 
       await c.resetToDefaults();
-      expect(c.themeMode, ThemeMode.dark);
+      expect(c.themeMode, material.ThemeMode.dark);
       expect(c.isObservingPlatformBrightness, isFalse);
     });
   });

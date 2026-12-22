@@ -50,5 +50,12 @@ Querya-Desktop-*.flatpak
 Querya-Desktop-*.AppImage
 Querya-Desktop-*.zip
 
+# Session artifacts (UI-audit / parity screenshots, MCP scratch)
+.mcp.json
+.playwright-mcp/
+/audit-*.png
+/parity-*.png
+apps/tauri/extensions/hello-panel/querya-ext-hello-panel
+
 # Cargo build output of the hello-panel sidecar crate (apps/tauri/src-tauri)
 apps/tauri/src-tauri/target/

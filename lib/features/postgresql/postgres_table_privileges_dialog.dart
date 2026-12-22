@@ -1,9 +1,11 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/database/postgres_connection.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/database/postgres_metadata.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Shows [information_schema.role_table_grants] for a table/view/matview.
 Future<void> showPostgresTablePrivilegesDialog({
@@ -77,7 +79,7 @@ class _PrivilegesDialogBodyState extends material.State<_PrivilegesDialogBody> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final theme = context.colors;
     final mq = material.MediaQuery.sizeOf(context);
     final hInset = WindowLayout.dialogVerticalInset(mq.height) * 2;
     final wInset = WindowLayout.dialogHorizontalInset(mq.width) * 2;
@@ -119,7 +121,9 @@ class _PrivilegesDialogBodyState extends material.State<_PrivilegesDialogBody> {
                     material.Text(
                       '${widget.schema}.${widget.tableName}',
                       style: material.TextStyle(
-                        fontFamily: 'monospace',
+                        fontFamily: QueryaTypography.mono,
+                        fontFamilyFallback:
+                            QueryaTypography.monoFontFamilyFallback,
                         fontSize: 12,
                         color: theme.mutedForeground,
                       ),
@@ -135,27 +139,18 @@ class _PrivilegesDialogBodyState extends material.State<_PrivilegesDialogBody> {
               ),
               const QueryaDivider(height: 1),
               material.Expanded(child: _buildListArea(theme)),
-              const QueryaDivider(height: 1),
-              material.Padding(
-                padding: const material.EdgeInsets.all(12),
-                child: material.Row(
-                  mainAxisAlignment: material.MainAxisAlignment.end,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Close',
-                      onPressed: () => material.Navigator.of(context).pop(),
-                      size: QueryaControlSize.lg,
-                    ),
-                    if (!_loading && _error == null) ...[
-                      const Gap(8),
-                      QueryaButton.secondary(
-                        label: 'Reload',
-                        onPressed: _load,
-                        size: QueryaControlSize.lg,
-                      ),
-                    ],
-                  ],
+              QueryaDialogActions(
+                cancel: QueryaButton.ghost(
+                  label: 'Close',
+                  onPressed: () => material.Navigator.of(context).pop(),
                 ),
+                secondary: [
+                  if (!_loading && _error == null)
+                    QueryaButton.secondary(
+                      label: 'Reload',
+                      onPressed: _load,
+                    ),
+                ],
               ),
             ],
           ),
@@ -164,7 +159,7 @@ class _PrivilegesDialogBodyState extends material.State<_PrivilegesDialogBody> {
     );
   }
 
-  material.Widget _buildListArea(ColorScheme theme) {
+  material.Widget _buildListArea(QueryaUiColors theme) {
     if (_loading) {
       return const material.Center(
         child: QueryaSpinner(size: QueryaSpinnerSize.md),
@@ -214,7 +209,8 @@ class _PrivilegesDialogBodyState extends material.State<_PrivilegesDialogBody> {
                 child: material.Text(
                   r.privilegeType,
                   style: material.TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: QueryaTypography.mono,
+                    fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                     fontSize: 12,
                     color: theme.foreground,
                   ),

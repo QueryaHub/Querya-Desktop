@@ -1,9 +1,14 @@
-import 'dart:async' show unawaited;
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:flutter/widgets.dart';
+import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
+import 'package:querya_desktop/core/layout/ui_scale.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/storage/app_settings.dart';
+import 'package:querya_desktop/core/updater/installers/update_install_context.dart';
 import 'package:querya_desktop/core/updater/update_manifest.dart';
 import 'package:querya_desktop/features/settings/preferences_about_section.dart';
 import 'package:querya_desktop/features/settings/preferences_appearance_section.dart';
@@ -50,6 +55,16 @@ class _PreferencesDialogContent extends material.StatefulWidget {
 class PreferencesDialogContentState
     extends material.State<_PreferencesDialogContent> {
   late PreferencesCategory _selectedCategory;
+
+  /// Panes opened at least once. They stay mounted (offstage when not
+  /// selected), so going back to one does not reload it or flash its empty
+  /// state, and each keeps its own scroll position.
+  final _visited = <PreferencesCategory>{};
+
+  /// The last widget built for each visited pane. A pane that is not shown
+  /// reuses it, so a rebuild of the dialog (a category tap, a keystroke in
+  /// the search) does not rebuild every hidden pane too.
+  final _paneWidgets = <PreferencesCategory, material.Widget>{};
   final _searchController = material.TextEditingController();
   final _searchFocusNode = material.FocusNode();
   String _searchQuery = '';
@@ -90,19 +105,20 @@ class PreferencesDialogContentState
     setState(() => _searchQuery = query.trim());
   }
 
+  // One after another on purpose: sqflite serializes queries on one database
+  // anyway, and concurrent ones each start a lock-wait timer.
   Future<void> _load() async {
+    final s = AppSettings.instance;
     try {
-      final startup = await AppSettings.instance.getCheckForUpdatesOnStartup();
-      final channel = await AppSettings.instance.getUpdateChannel();
-      final destructive =
-          await AppSettings.instance.getConfirmDestructiveOperations();
-      final pg = await AppSettings.instance.getPostgresSqlStmtTimeoutSeconds();
-      final my = await AppSettings.instance.getMysqlSqlStmtTimeoutSeconds();
-      final sqlite =
-          await AppSettings.instance.getSqliteSqlStmtTimeoutSeconds();
-      final rows = await AppSettings.instance.getSqlResultMaxRows();
-      final hist = await AppSettings.instance.getSqlHistoryMaxEntries();
-      final font = await AppSettings.instance.getSqlEditorFontSize();
+      final startup = await s.getCheckForUpdatesOnStartup();
+      final channel = await s.getUpdateChannel();
+      final destructive = await s.getConfirmDestructiveOperations();
+      final pg = await s.getPostgresSqlStmtTimeoutSeconds();
+      final my = await s.getMysqlSqlStmtTimeoutSeconds();
+      final sqlite = await s.getSqliteSqlStmtTimeoutSeconds();
+      final rows = await s.getSqlResultMaxRows();
+      final hist = await s.getSqlHistoryMaxEntries();
+      final font = await s.getSqlEditorFontSize();
       if (!mounted) return;
       setState(() {
         _checkUpdatesOnStartup = startup;
@@ -115,7 +131,11 @@ class PreferencesDialogContentState
         _historyMax = hist;
         _fontSize = font;
       });
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      // The dialog stays on its defaults; leave a trace of why (a broken
+      // settings database, an I/O error) for whoever reads the log (#1637).
+      debugPrint('PreferencesDialog: could not load the preferences: $error\n$stackTrace');
+    }
   }
 
   Future<void> _setCheckUpdatesOnStartup(bool enabled) async {
@@ -210,8 +230,7 @@ class PreferencesDialogContentState
         );
         count += matching.length;
       case PreferencesCategory.about:
-        if ('about version storage directory cache logs sqlite'
-            .contains(q)) {
+        if ('about version storage directory cache logs sqlite'.contains(q)) {
           count++;
         }
     }
@@ -220,7 +239,8 @@ class PreferencesDialogContentState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    _visited.add(_selectedCategory);
+    final theme = context.colors;
     final onPopover = theme.popoverForeground;
 
     return material.CallbackShortcuts(
@@ -290,7 +310,8 @@ class PreferencesDialogContentState
                               ),
                               const Gap(8),
                               material.Expanded(
-                                child: material.TextField(
+                                child: QueryaTextField(
+ framed: false,
                                   controller: _searchController,
                                   focusNode: _searchFocusNode,
                                   onChanged: (val) {
@@ -315,17 +336,7 @@ class PreferencesDialogContentState
                                     fontSize: 12,
                                     color: theme.foreground,
                                   ),
-                                  decoration: material.InputDecoration(
-                                    hintText: 'Filter preferences... (Ctrl+F)',
-                                    hintStyle: material.TextStyle(
-                                      fontSize: 12,
-                                      color: theme.mutedForeground
-                                          .withValues(alpha: 0.6),
-                                    ),
-                                    border: material.InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: material.EdgeInsets.zero,
-                                  ),
+                                  placeholder: 'Filter preferences… (Ctrl+F)',
                                 ),
                               ),
                               if (_searchQuery.isNotEmpty)
@@ -347,11 +358,11 @@ class PreferencesDialogContentState
                       ),
                       const Gap(8),
                       QueryaIconButton(
-icon: const material.Icon(material.Icons.close_rounded),
-tooltip: 'Close',
-size: QueryaControlSize.sm,
-onPressed: () => material.Navigator.of(context).pop(),
-),
+                        icon: const material.Icon(material.Icons.close_rounded),
+                        tooltip: 'Close',
+                        size: QueryaControlSize.sm,
+                        onPressed: () => material.Navigator.of(context).pop(),
+                      ),
                     ],
                   ),
                 ),
@@ -361,45 +372,44 @@ onPressed: () => material.Navigator.of(context).pop(),
                   child: material.Row(
                     crossAxisAlignment: material.CrossAxisAlignment.stretch,
                     children: [
-                            // Left Category Rail
-                            material.Container(
-                              width: 184,
-                              decoration: material.BoxDecoration(
-                                border: material.Border(
-                                  right: material.BorderSide(
-                                    color: theme.border.withValues(alpha: 0.28),
-                                  ),
-                                ),
-                              ),
-                              child: material.SingleChildScrollView(
-                                padding: const material.EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 10,
-                                ),
-                                child: material.Column(
-                                  crossAxisAlignment:
-                                      material.CrossAxisAlignment.stretch,
-                                  children: [
-                                    for (final cat
-                                        in PreferencesCategory.values)
-                                      _buildCategoryRailTile(cat, theme),
-                                  ],
-                                ),
-                              ),
+                      // Left Category Rail
+                      material.Container(
+                        width: context.scaled(184),
+                        decoration: material.BoxDecoration(
+                          border: material.Border(
+                            right: material.BorderSide(
+                              color: theme.border.withValues(alpha: 0.28),
                             ),
+                          ),
+                        ),
+                        child: material.SingleChildScrollView(
+                          padding: const material.EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 10,
+                          ),
+                          child: material.Column(
+                            crossAxisAlignment:
+                                material.CrossAxisAlignment.stretch,
+                            children: [
+                              for (final cat in PreferencesCategory.values)
+                                _buildCategoryRailTile(cat, theme),
+                            ],
+                          ),
+                        ),
+                      ),
 
-                            // Right Detail Content Area
-                            material.Expanded(
-                              child: material.SingleChildScrollView(
-                                padding: const material.EdgeInsets.symmetric(
-                                  horizontal: 24,
-                                  vertical: 16,
-                                ),
-                                child: _buildSelectedCategoryPane(theme),
-                              ),
-                            ),
+                      // Right Detail Content Area
+                      material.Expanded(
+                        child: material.Stack(
+                          children: [
+                            for (final cat in PreferencesCategory.values)
+                              if (_visited.contains(cat))
+                                _buildPaneHost(cat, theme),
                           ],
                         ),
+                      ),
+                    ],
+                  ),
                 ),
 
                 // Footer Actions
@@ -421,9 +431,30 @@ onPressed: () => material.Navigator.of(context).pop(),
     );
   }
 
+  material.Widget _buildPaneHost(PreferencesCategory cat, QueryaUiColors theme) {
+    final selected = cat == _selectedCategory;
+    return material.Offstage(
+      key: material.ValueKey('preferences_pane_${cat.name}'),
+      offstage: !selected,
+      child: material.TickerMode(
+        enabled: selected,
+        child: material.SingleChildScrollView(
+          primary: false,
+          padding: const material.EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 16,
+          ),
+          child: selected
+              ? _paneWidgets[cat] = _buildPane(cat, theme)
+              : _paneWidgets[cat] ?? _buildPane(cat, theme),
+        ),
+      ),
+    );
+  }
+
   material.Widget _buildCategoryRailTile(
     PreferencesCategory cat,
-    ColorScheme theme,
+    QueryaUiColors theme,
   ) {
     final isSelected = _selectedCategory == cat;
     final matches = _matchCountForCategory(cat);
@@ -498,8 +529,8 @@ onPressed: () => material.Navigator.of(context).pop(),
     );
   }
 
-  material.Widget _buildSelectedCategoryPane(ColorScheme theme) {
-    switch (_selectedCategory) {
+  material.Widget _buildPane(PreferencesCategory cat, QueryaUiColors theme) {
+    switch (cat) {
       case PreferencesCategory.general:
         return _buildGeneralSection(theme);
       case PreferencesCategory.appearance:
@@ -519,7 +550,7 @@ onPressed: () => material.Navigator.of(context).pop(),
     }
   }
 
-  material.Widget _buildGeneralSection(ColorScheme theme) {
+  material.Widget _buildGeneralSection(QueryaUiColors theme) {
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.start,
       children: [
@@ -529,25 +560,32 @@ onPressed: () => material.Navigator.of(context).pop(),
           'Application startup behavior and update release channels.',
         ),
         const material.SizedBox(height: 14),
-
         PreferencesSwitchRow(
           value: _checkUpdatesOnStartup,
-          title: const Text('Check for updates automatically on startup').small(),
+          title:
+              const Text('Check for updates automatically on startup').small(),
           subtitle: const Text(
             'Silently checks GitHub Releases when Querya starts to notify you of new features.',
           ).muted().xSmall(),
-          onChanged: (v) => unawaited(_setCheckUpdatesOnStartup(v)),
+          onChanged: (v) => runReported(context, () => _setCheckUpdatesOnStartup(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved'),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesFieldRow(
+          key: const material.ValueKey('release_channel_row'),
           label: 'Release channel',
-          hint:
-              'Stable receives thoroughly tested monthly updates. Beta receives early releases with experimental features.',
+          // On a package install the channel does nothing: the package
+          // manager brings the updates, stable only (#1497).
+          hint: UpdateInstallContext.currentIsPackageManagerInstall
+              ? 'Updates come from your package manager (stable releases '
+                  'only), so the release channel does not apply to this install.'
+              : 'Stable receives thoroughly tested monthly updates. Beta receives early releases with experimental features.',
           control: PreferencesDropdownMenu<UpdateChannel>(
-            value: _updateChannel,
+            enabled: !UpdateInstallContext.currentIsPackageManagerInstall,
+            value: UpdateInstallContext.currentIsPackageManagerInstall
+                ? UpdateChannel.stable
+                : _updateChannel,
             onSelected: (v) {
-              if (v != null) unawaited(_setUpdateChannel(v));
+              if (v != null) runReported(context, () => _setUpdateChannel(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved');
             },
             entries: const [
               material.DropdownMenuEntry(
@@ -565,7 +603,7 @@ onPressed: () => material.Navigator.of(context).pop(),
     );
   }
 
-  material.Widget _buildSqlSection(ColorScheme theme) {
+  material.Widget _buildSqlSection(QueryaUiColors theme) {
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.start,
       children: [
@@ -575,13 +613,12 @@ onPressed: () => material.Navigator.of(context).pop(),
           'Global statement timeouts, editor formatting, and query history.',
         ),
         const material.SizedBox(height: 16),
-
         PreferencesFieldRow(
           label: 'Editor font size',
           control: PreferencesDropdownMenu<double>(
             value: _fontSize,
             onSelected: (v) {
-              if (v != null) unawaited(_setFont(v));
+              if (v != null) runReported(context, () => _setFont(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved');
             },
             entries: const [
               material.DropdownMenuEntry(value: 11.0, label: '11 pt'),
@@ -593,18 +630,17 @@ onPressed: () => material.Navigator.of(context).pop(),
             ],
           ),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesFieldRow(
           label: 'PostgreSQL timeout',
-          hint: 'Statement timeout applied to queries on PostgreSQL connections.',
+          hint:
+              'Statement timeout applied to queries on PostgreSQL connections.',
           control: SqlStatementTimeoutDropdown(
             value: _pgTimeout,
             expandToParent: true,
-            onChanged: (v) => unawaited(_setPg(v)),
+            onChanged: (v) => runReported(context, () => _setPg(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved'),
           ),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesFieldRow(
           label: 'MySQL timeout',
@@ -613,10 +649,9 @@ onPressed: () => material.Navigator.of(context).pop(),
           control: SqlStatementTimeoutDropdown(
             value: _mysqlTimeout,
             expandToParent: true,
-            onChanged: (v) => unawaited(_setMysql(v)),
+            onChanged: (v) => runReported(context, () => _setMysql(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved'),
           ),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesFieldRow(
           label: 'SQLite timeout',
@@ -625,18 +660,18 @@ onPressed: () => material.Navigator.of(context).pop(),
           control: SqlStatementTimeoutDropdown(
             value: _sqliteTimeout,
             expandToParent: true,
-            onChanged: (v) => unawaited(_setSqlite(v)),
+            onChanged: (v) => runReported(context, () => _setSqlite(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved'),
           ),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesFieldRow(
           label: 'Query history limit',
-          hint: 'Per connection and database. Older queries are trimmed automatically.',
+          hint:
+              'Per connection and database. Older queries are trimmed automatically.',
           control: PreferencesDropdownMenu<int>(
             value: _historyMax,
             onSelected: (v) {
-              if (v != null) unawaited(_setHistoryMax(v));
+              if (v != null) runReported(context, () => _setHistoryMax(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved');
             },
             entries: [
               for (final n in kSqlHistoryMaxEntriesPresets)
@@ -647,7 +682,6 @@ onPressed: () => material.Navigator.of(context).pop(),
             ],
           ),
         ),
-
         const material.SizedBox(height: 16),
         PreferencesSwitchRow(
           value: _confirmDestructive,
@@ -655,23 +689,22 @@ onPressed: () => material.Navigator.of(context).pop(),
           subtitle: const Text(
             'Displays confirmation modal before running DROP, TRUNCATE, or unconditional DELETE queries.',
           ).muted().xSmall(),
-          onChanged: (v) => unawaited(_setConfirmDestructive(v)),
+          onChanged: (v) => runReported(context, () => _setConfirmDestructive(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved'),
         ),
       ],
     );
   }
 
-  material.Widget _buildDataGridSection(ColorScheme theme) {
+  material.Widget _buildDataGridSection(QueryaUiColors theme) {
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.start,
       children: [
         const Text('Data Grid & Results').semiBold().small().foreground(),
         const material.SizedBox(height: 6),
         const PreferencesHint(
-          'Configure virtualization limits, column sizing, and result viewing.',
+          'How many rows a query result loads into the grid.',
         ),
         const material.SizedBox(height: 16),
-
         PreferencesFieldRow(
           label: 'Max rows in results',
           hint:
@@ -679,7 +712,7 @@ onPressed: () => material.Navigator.of(context).pop(),
           control: PreferencesDropdownMenu<int>(
             value: _maxRows,
             onSelected: (v) {
-              if (v != null) unawaited(_setMaxRows(v));
+              if (v != null) runReported(context, () => _setMaxRows(v), where: 'PreferencesDialog', failedAction: 'The setting was not saved');
             },
             entries: [
               for (final n in kSqlResultMaxRowsPresets)
@@ -689,16 +722,6 @@ onPressed: () => material.Navigator.of(context).pop(),
                 ),
             ],
           ),
-        ),
-
-        const material.SizedBox(height: 16),
-        PreferencesSwitchRow(
-          value: _confirmDestructive,
-          title: const Text('Confirm DML staging applications').small(),
-          subtitle: const Text(
-            'Requests confirmation before applying staged row inserts, deletes, or cell updates.',
-          ).muted().xSmall(),
-          onChanged: (v) => unawaited(_setConfirmDestructive(v)),
         ),
       ],
     );

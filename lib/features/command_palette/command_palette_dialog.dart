@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
 import 'package:querya_desktop/core/actions/querya_command.dart';
@@ -156,7 +157,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     final hits = _hits;
     final selectedIndex =
         hits.isEmpty ? 0 : _selected.clamp(0, hits.length - 1);
@@ -187,11 +188,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                child: TextField(
+                child: QueryaTextField(
                   controller: _controller,
                   focusNode: _focusNode,
                   autofocus: true,
-                  placeholder: const Text('Type a command…'),
+                  placeholder: 'Type a command…',
                   onSubmitted: (_) {
                     if (_objectPrefix) {
                       _openQuickSwitcher();
@@ -238,9 +239,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 color: active
-                                    ? theme.colorScheme.primary
+                                    ? colors.primary
                                         .withValues(alpha: 0.12)
-                                    : Colors.transparent,
+                                    : material.Colors.transparent,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Padding(

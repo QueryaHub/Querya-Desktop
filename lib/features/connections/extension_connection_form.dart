@@ -1,3 +1,8 @@
+import 'package:querya_desktop/features/connections/connection_save_gate.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,6 +28,7 @@ Future<ConnectionRow?> showExtensionConnectionForm(
   required DriverContribution driver,
   int? folderId,
   ConnectionRow? initial,
+  ConnectionSaveGate? onSave,
 }) {
   return showAppDialog<ConnectionRow>(
     context: context,
@@ -34,6 +40,7 @@ Future<ConnectionRow?> showExtensionConnectionForm(
         driver: driver,
         folderId: folderId,
         initial: initial,
+        onSave: onSave,
       ),
     ),
   );
@@ -45,12 +52,14 @@ class _ExtensionConnectionFormContent extends material.StatefulWidget {
     required this.driver,
     this.folderId,
     this.initial,
+    this.onSave,
   });
 
   final ExtensionManifest manifest;
   final DriverContribution driver;
   final int? folderId;
   final ConnectionRow? initial;
+  final ConnectionSaveGate? onSave;
 
   @override
   material.State<_ExtensionConnectionFormContent> createState() =>
@@ -107,16 +116,37 @@ class _ExtensionConnectionFormContentState
             ? 'Connection form schema not found for this driver.'
             : null;
       });
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _loadError = 'Failed to load connection form: $e';
+        _loadError = failureMessage('Failed to load connection form', e, where: 'ExtensionConnectionForm', stack: st, driver: DatabaseDriver.extension);
       });
     }
   }
 
-  void _save() {
+  bool _submitting = false;
+
+  /// Closes the form with [row] once the save gate (creation flows) accepts it;
+  /// when it refuses, the form stays open with everything typed and shows why
+  /// (#1758).
+  Future<void> _finish(ConnectionRow row) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      final error = await widget.onSave?.call(row);
+      if (!mounted) return;
+      if (error != null) {
+        setState(() => _testMessage = error);
+        return;
+      }
+      material.Navigator.of(context).pop(row);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _save() async {
     final schema = _schema;
     if (schema == null) return;
     final values = _formKey.currentState?.collectValues();
@@ -133,7 +163,7 @@ class _ExtensionConnectionFormContentState
       folderId: widget.folderId,
       initial: widget.initial,
     ).withEnvironment(_environment);
-    material.Navigator.of(context).pop(row);
+    await _finish(row);
   }
 
   Future<void> _testConnection() async {
@@ -182,12 +212,12 @@ class _ExtensionConnectionFormContentState
             ? 'Connection successful.'
             : 'Connection successful — server version $version.';
       });
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
       setState(() {
         _testing = false;
         _testSucceeded = false;
-        _testMessage = 'Connection failed: $e';
+        _testMessage = failureMessage('Connection failed', e, where: 'ExtensionConnectionForm', stack: st, driver: DatabaseDriver.extension);
       });
     }
   }
@@ -195,6 +225,7 @@ class _ExtensionConnectionFormContentState
   @override
   material.Widget build(material.BuildContext context) {
     final theme = context.colors;
+    final wb = context.workbench;
     final title = _isEditing
         ? 'Edit ${widget.driver.displayName}'
         : widget.driver.displayName;
@@ -234,9 +265,9 @@ class _ExtensionConnectionFormContentState
                     children: [
                       const Text('Connection name').small().muted(),
                       const material.SizedBox(height: 4),
-                      TextField(
+                      QueryaTextField(
                         controller: _nameController,
-                        placeholder: const Text('My ClickHouse'),
+                        placeholder: 'My ClickHouse',
                       ),
                       const material.SizedBox(height: 16),
                       EnvironmentSection(
@@ -267,7 +298,7 @@ class _ExtensionConnectionFormContentState
                           style: material.TextStyle(
                             fontSize: 12,
                             color: _testSucceeded
-                                ? material.Colors.green
+                                ? wb.success
                                 : theme.destructive,
                           ),
                         ),
@@ -323,7 +354,8 @@ Map<String, Object?> _sduiInitialValuesFromConnection(ConnectionRow row) {
           values[key] = entry.value;
         }
       }
-    } catch (_) {
+    } catch (e, st) {
+      logIgnored('ExtensionConnectionForm.driverOptions', e, st);
       // Ignore malformed driverOptions; host fields still apply.
     }
   }

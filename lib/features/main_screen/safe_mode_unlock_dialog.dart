@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/security/connection_environment.dart';
 import 'package:querya_desktop/core/security/safe_mode.dart';
@@ -66,29 +67,29 @@ class _SafeModeUnlockDialogState extends material.State<SafeModeUnlockDialog> {
         children: [
           Text('Type $phrase to confirm').small().muted(),
           const Gap(8),
-          TextField(
+          QueryaTextField(
             key: const material.Key('safe_mode_unlock_field'),
             controller: _controller,
             autofocus: true,
-            placeholder: Text(phrase),
+            placeholder: phrase,
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _confirm(),
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.of(context).pop(false),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.destructive(
+        destructive: QueryaButton.destructive(
           key: const material.Key('safe_mode_unlock_confirm'),
           label: 'Unlock for $minutes minutes',
           onPressed: _valid ? _confirm : null,
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

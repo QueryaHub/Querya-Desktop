@@ -1,12 +1,16 @@
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/destructive_sql_detector.dart';
 import 'package:querya_desktop/core/database/redis_bulk.dart';
 import 'package:querya_desktop/core/database/redis_connection.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/workspace/destructive_query_dialog.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
@@ -284,7 +288,9 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
           });
         }
       }
-    } catch (_) {}
+    } catch (e, st) {
+      logIgnored('RedisCliWorkspace.loadHistory', e, st);
+    }
   }
 
   Future<void> _saveHistory() async {
@@ -296,7 +302,9 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
         _historyStorageKey,
         jsonEncode(capped),
       );
-    } catch (_) {}
+    } catch (e, st) {
+      logIgnored('RedisCliWorkspace.saveHistory', e, st);
+    }
   }
 
   @override
@@ -580,7 +588,7 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     return material.Container(
       color: cs.card,
@@ -621,7 +629,9 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                   child: Text(
                     '${widget.connection.host}:${widget.connection.port} [db$_currentDb]',
                     style: material.TextStyle(
-                      fontFamily: 'monospace',
+                      fontFamily: QueryaTypography.mono,
+                      fontFamilyFallback:
+                          QueryaTypography.monoFontFamilyFallback,
                       fontSize: 11,
                       color: cs.mutedForeground,
                     ),
@@ -699,7 +709,9 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                         child: Text(
                           suggestion,
                           style: material.TextStyle(
-                            fontFamily: 'monospace',
+                            fontFamily: QueryaTypography.mono,
+                            fontFamilyFallback:
+                                QueryaTypography.monoFontFamilyFallback,
                             fontSize: 11,
                             fontWeight: material.FontWeight.w600,
                             color: cs.primary,
@@ -730,7 +742,8 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                 Text(
                   'db$_currentDb >',
                   style: material.TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: QueryaTypography.mono,
+                    fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                     fontSize: 13,
                     fontWeight: material.FontWeight.w600,
                     color: cs.primary,
@@ -756,11 +769,11 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                       }
                       return KeyEventResult.ignored;
                     },
-                    child: TextField(
+                    child: QueryaTextField(
                       controller: _inputController,
                       focusNode: _inputFocusNode,
                       autofocus: true,
-                      placeholder: const Text('Enter Redis command (Tab to autocomplete)...'),
+                      placeholder: 'Enter Redis command (Tab to autocomplete)...',
                       onSubmitted: (_) => _submitCommand(),
                     ),
                   ),
@@ -781,7 +794,7 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
     );
   }
 
-  Widget _buildEntryItem(RedisCliEntry entry, ColorScheme cs) {
+  Widget _buildEntryItem(RedisCliEntry entry, QueryaUiColors cs) {
     return material.Container(
       margin: const material.EdgeInsets.only(bottom: 10),
       padding: const material.EdgeInsets.all(8),
@@ -801,7 +814,8 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
               Text(
                 'db${entry.database} > ',
                 style: material.TextStyle(
-                  fontFamily: 'monospace',
+                  fontFamily: QueryaTypography.mono,
+                  fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                   fontSize: 12,
                   fontWeight: material.FontWeight.w600,
                   color: cs.primary,
@@ -811,7 +825,8 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                 child: Text(
                   entry.command,
                   style: const material.TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: QueryaTypography.mono,
+                    fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                     fontSize: 12,
                     fontWeight: material.FontWeight.w600,
                   ),
@@ -831,7 +846,9 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
                   child: Text(
                     '${entry.latencyMs} ms',
                     style: material.TextStyle(
-                      fontFamily: 'monospace',
+                      fontFamily: QueryaTypography.mono,
+                      fontFamilyFallback:
+                          QueryaTypography.monoFontFamilyFallback,
                       fontSize: 10,
                       color: cs.mutedForeground,
                     ),
@@ -858,7 +875,8 @@ class _RedisCliWorkspaceState extends material.State<RedisCliWorkspace> {
           material.SelectableText(
             entry.output,
             style: material.TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 12,
               color: entry.isError
                   ? cs.destructive

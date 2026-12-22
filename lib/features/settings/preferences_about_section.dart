@@ -1,4 +1,6 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:querya_desktop/core/extensions/extension_paths.dart';
 import 'package:querya_desktop/core/platform/open_directory.dart';
 import 'package:querya_desktop/core/storage/app_data_root.dart';
@@ -8,16 +10,30 @@ import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
-class PreferencesAboutSection extends StatelessWidget {
+class PreferencesAboutSection extends material.StatefulWidget {
   const PreferencesAboutSection({super.key});
 
-  static const String appVersion = '0.4.17';
   static const String githubRepoUrl =
       'https://github.com/QueryaHub/Querya-Desktop';
 
   @override
+  material.State<PreferencesAboutSection> createState() =>
+      _PreferencesAboutSectionState();
+}
+
+class _PreferencesAboutSectionState
+    extends material.State<PreferencesAboutSection> {
+  // Created once: a future made in build() would restart on every rebuild of
+  // the dialog (every keystroke in its search) and make these rows flicker.
+  late final Future<String> _version = PackageInfo.fromPlatform()
+      .then((i) => i.version)
+      .catchError((Object _) => '');
+  late final Future<bool> _portable = AppDataRoot.isPortableMode();
+
+  static const githubRepoUrl = PreferencesAboutSection.githubRepoUrl;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
 
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.start,
@@ -26,10 +42,10 @@ class PreferencesAboutSection extends StatelessWidget {
         material.Container(
           padding: const material.EdgeInsets.all(16),
           decoration: material.BoxDecoration(
-            color: theme.colorScheme.muted.withValues(alpha: 0.18),
+            color: context.colors.muted.withValues(alpha: 0.18),
             borderRadius: material.BorderRadius.circular(8),
             border: material.Border.all(
-              color: theme.colorScheme.border.withValues(alpha: 0.25),
+              color: context.colors.border.withValues(alpha: 0.25),
             ),
           ),
           child: material.Row(
@@ -38,17 +54,23 @@ class PreferencesAboutSection extends StatelessWidget {
                 width: 48,
                 height: 48,
                 decoration: material.BoxDecoration(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                  color: context.colors.primary.withValues(alpha: 0.12),
                   borderRadius: material.BorderRadius.circular(8),
                   border: material.Border.all(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                    color: context.colors.primary.withValues(alpha: 0.3),
                   ),
                 ),
                 child: material.Center(
-                  child: material.Icon(
-                    QueryaIcons.database,
-                    size: 24,
-                    color: theme.colorScheme.primary,
+                  child: material.Image.asset(
+                    'assets/images/querya_logo.png',
+                    width: 28,
+                    height: 28,
+                    filterQuality: material.FilterQuality.medium,
+                    errorBuilder: (_, __, ___) => material.Icon(
+                      QueryaIcons.database,
+                      size: 24,
+                      color: context.colors.primary,
+                    ),
                   ),
                 ),
               ),
@@ -62,9 +84,14 @@ class PreferencesAboutSection extends StatelessWidget {
                         .large()
                         .foreground(),
                     const material.SizedBox(height: 2),
-                    const Text('Version $appVersion (Desktop Build)')
-                        .muted()
-                        .small(),
+                    FutureBuilder<String>(
+                      future: _version,
+                      builder: (context, snapshot) => Text(
+                        snapshot.data?.isNotEmpty == true
+                            ? 'Version ${snapshot.data} (Desktop Build)'
+                            : 'Desktop Build',
+                      ).muted().small(),
+                    ),
                     const material.SizedBox(height: 4),
                     const Text('Fast, native multi-database management studio.')
                         .muted()
@@ -85,7 +112,7 @@ class PreferencesAboutSection extends StatelessWidget {
         const material.SizedBox(height: 12),
 
         FutureBuilder<bool>(
-          future: AppDataRoot.isPortableMode(),
+          future: _portable,
           builder: (context, snapshot) {
             final isPortable = snapshot.data ?? false;
             if (!isPortable) return const SizedBox.shrink();
@@ -93,10 +120,10 @@ class PreferencesAboutSection extends StatelessWidget {
               margin: const material.EdgeInsets.only(bottom: 12),
               padding: const material.EdgeInsets.all(12),
               decoration: material.BoxDecoration(
-                color: theme.colorScheme.muted.withValues(alpha: 0.25),
+                color: context.colors.muted.withValues(alpha: 0.25),
                 borderRadius: material.BorderRadius.circular(6),
                 border: material.Border.all(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                  color: context.colors.primary.withValues(alpha: 0.3),
                 ),
               ),
               child: material.Row(

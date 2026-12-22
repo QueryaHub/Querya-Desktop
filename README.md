@@ -122,7 +122,8 @@ Whether you are navigating multi-million row datasets, authoring complex analyti
 ## Installation
 
 ### Linux
-**Debian / Ubuntu (APT repository, updates with `apt upgrade`):**
+
+**Debian / Ubuntu (APT repository — updates arrive with `sudo apt update && sudo apt upgrade`):**
 
 ```bash
 curl -fsSL https://repo.querya.app/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/querya.gpg
@@ -133,31 +134,67 @@ sudo apt update && sudo apt install querya-desktop
 **Fedora / RHEL (DNF repository):**
 
 ```bash
-sudo dnf config-manager --add-repo https://repo.querya.app/rpm/querya.repo
+sudo curl -fsSL https://repo.querya.app/rpm/querya.repo -o /etc/yum.repos.d/querya.repo
 sudo dnf install querya-desktop
 ```
 
-Or download the latest `.deb`, `.AppImage`, or `.tar.gz` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases):
+Or download the latest `.deb`, `.AppImage`, `.rpm`, or `.flatpak` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases):
 
 ```bash
 # Debian / Ubuntu (.deb)
-sudo dpkg -i querya-desktop-linux-amd64.deb
-sudo apt-get install -f
+sudo apt install ./Querya-Desktop-*-linux.deb
 
-# AppImage (Standalone executable)
-chmod +x querya-desktop-*.AppImage
-./querya-desktop-*.AppImage
+# Fedora / RHEL (.rpm; dnf also installs its dependencies, such as libsecret)
+sudo dnf install ./Querya-Desktop-*-linux.rpm
+
+# AppImage (standalone executable; Ubuntu 22.04+ requires libfuse2)
+# Ubuntu 22.04+: sudo apt install libfuse2   # or libfuse2t64
+chmod +x Querya-Desktop-*-linux.AppImage
+./Querya-Desktop-*-linux.AppImage
+
+# Arch Linux (AUR)
+yay -S querya-desktop
+
+# Flatpak (local bundle)
+flatpak install --user ./Querya-Desktop-*-linux.flatpak
 ```
 
 > **Note:** Linux builds utilize `libsecret-1` for OS-level credential protection. Ensure `libsecret-1-0` is installed on your system.
+
+> **APT/DNF repositories:** `repo.querya.app` is served from the `QueryaHub/repo` GitHub Pages site; setup steps and key rotation live in [`docs/packaging.md`](docs/packaging.md).
 
 ### Windows
 Download the Windows installer (`.exe`) or portable archive (`.zip`) from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases). Run the setup to automatically register `.sql` and `.sqlite` file associations.
 
 ### macOS
-Download the universal `.dmg` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases), mount the disk image, and drag **Querya** into your `Applications` folder.
+Requires **macOS 10.15 (Catalina) or later**; the app is a universal build (Apple silicon and Intel).
+
+1. Download `Querya-Desktop-<version>-macos.dmg` from [Releases](https://github.com/QueryaHub/Querya-Desktop/releases), open it and drag **Querya Desktop** into `Applications`.
+2. Start it from `Applications`, not from the disk image or `Downloads`: there macOS runs a temporary read-only copy, and the in-app update cannot replace it.
+
+> **Unsigned builds.** A release built without the Developer ID secrets is ad-hoc signed, and Gatekeeper blocks its first launch:
+> - **macOS 14 and earlier:** Control-click (right-click) the app → **Open** → **Open**.
+> - **macOS 15 and later:** that no longer works. Try to open the app once, then go to **System Settings → Privacy & Security**, find "Querya Desktop was blocked…" and click **Open Anyway**.
+> - Or clear the quarantine flag in Terminal:
+>   ```bash
+>   xattr -dr com.apple.quarantine "/Applications/Querya Desktop.app"
+>   ```
+>
+> The unsigned build is not sandboxed and behaves like the signed one (connections, SSH keys, extensions, MCP, in-app updates); only this first-launch step differs. See [macOS signing](docs/macos-signing.md).
 
 ---
+
+### Verify your download
+
+Every release ships `SHA256SUMS.txt` and a signed build provenance attestation:
+
+```bash
+# checksums (Linux / macOS)
+sha256sum --check --ignore-missing SHA256SUMS.txt
+
+# provenance: proves the file was built by this repository's release workflow
+gh attestation verify Querya-Desktop-*-linux.AppImage --repo QueryaHub/Querya-Desktop
+```
 
 ## Building from Source
 

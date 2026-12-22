@@ -13,8 +13,9 @@ import 'package:querya_desktop/core/erd/erd_layout.dart';
 import 'package:querya_desktop/core/erd/erd_model.dart';
 import 'package:querya_desktop/core/erd/erd_router.dart';
 import 'package:querya_desktop/features/erd/erd_view.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_search_panel.dart';
 import 'package:querya_desktop/features/erd/erd_source.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 
 import '../../support/fake_sql_execution_delegate.dart';
 import '../../support/querya_theme_test_shell.dart';
@@ -32,6 +33,11 @@ ErdSchema sample() => ErdSchema.fromCatalog(
         ['orders', 'x', 'ghost', 'id'],
       ],
     );
+
+/// [sql] without the table-name filter `columnsSql(tables: ...)` adds, so a
+/// fake can recognise the catalog query whatever tables it asks for.
+String _unfiltered(String sql) => sql.replaceAll(
+    RegExp(r"\n  AND (c\.relname|c\.table_name|m\.name) IN \([^)]*\)"), '');
 
 void main() {
   group('ErdSchema.fromCatalog', () {
@@ -148,7 +154,7 @@ void main() {
     test('loadNeighbourhood loads only the tables around the one asked for',
         () async {
       final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(rows: [
             ['a', 'id', 'INTEGER', '1'],
             ['b', 'id', 'INTEGER', '1'],
@@ -181,7 +187,7 @@ void main() {
             ['users', 'org_id', 'orgs', 'id'],
           ]);
         }
-        if (sql == ErdCatalog.columnsSql(SqlDialect.postgres)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.postgres)) {
           return const SqlExecutionResult(rows: [
             ['users', 'id', 'integer', '1'],
             ['users', 'org_id', 'integer', '0'],
@@ -205,7 +211,7 @@ void main() {
 
     test('a PostgreSQL table with no keys is found by its columns', () async {
       final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.postgres, schema: 'public')) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.postgres, schema: 'public')) {
           return const SqlExecutionResult(rows: [
             ['lonely', 'id', 'integer', '1'],
             ['other', 'id', 'integer', '1'],
@@ -230,13 +236,13 @@ void main() {
             ['sales.orders', 'customer_id', 'customers', 'id'],
           ]);
         }
-        if (sql == ErdCatalog.columnsSql(SqlDialect.postgres, schema: 'sales')) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.postgres, schema: 'sales')) {
           return const SqlExecutionResult(rows: [
             ['sales.orders', 'id', 'integer', '1'],
             ['sales.orders', 'customer_id', 'integer', '0'],
           ]);
         }
-        if (sql == ErdCatalog.columnsSql(SqlDialect.postgres)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.postgres)) {
           return const SqlExecutionResult(rows: [
             ['customers', 'id', 'integer', '1'],
             ['users', 'id', 'integer', '1'],
@@ -253,9 +259,66 @@ void main() {
       expect(s.relations, hasLength(1));
     });
 
+    test('the neighbourhood asks only for its tables (#1572)', () async {
+      final asked = <String>[];
+      final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (sql == ErdCatalog.foreignKeysSql(SqlDialect.sqlite)) {
+          return const SqlExecutionResult(rows: [
+            ['b', 'a_id', 'a', 'id'],
+          ]);
+        }
+        asked.add(sql);
+        return const SqlExecutionResult();
+      });
+      await ErdCatalog.loadNeighbourhood(delegate, SqlDialect.sqlite, table: 'a');
+      expect(asked.single, contains("AND m.name IN ('a', 'b')"));
+    });
+
+    test('a schema larger than the row limit does not lose the tables asked for',
+        () async {
+      // The whole-schema query is cut at the row limit before `target`; the
+      // filtered one returns it.
+      final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (sql.contains("m.name IN ('target')")) {
+          return const SqlExecutionResult(rows: [
+            ['target', 'id', 'INTEGER', '1'],
+            ['target', 'name', 'TEXT', '0'],
+          ]);
+        }
+        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          return SqlExecutionResult(
+            isTruncated: true,
+            rows: [for (var i = 0; i < 100; i++) ['t$i', 'id', 'INTEGER', '1']],
+          );
+        }
+        return const SqlExecutionResult();
+      });
+      final s = await ErdCatalog.loadNeighbourhood(
+        delegate,
+        SqlDialect.sqlite,
+        table: 'target',
+      );
+      expect(s.tables.single.columns.map((c) => c.name), ['id', 'name']);
+      expect(s.truncated, isFalse);
+    });
+
+    test('columnsSql filters by table name in every dialect', () {
+      expect(
+        ErdCatalog.columnsSql(SqlDialect.postgres, schema: 'sales', tables: ["o'rders"]),
+        allOf(contains("nspname = 'sales'"), contains("AND c.relname IN ('o''rders')")),
+      );
+      expect(ErdCatalog.columnsSql(SqlDialect.mysql, tables: ['a', 'b']),
+          contains("AND c.table_name IN ('a', 'b')"));
+      expect(ErdCatalog.viewColumnsSql(SqlDialect.sqlite, tables: ['v']),
+          contains("AND m.name IN ('v')"));
+      expect(ErdCatalog.columnsSql(SqlDialect.sqlite, tables: const []),
+          contains('AND 1 = 0'));
+      expect(ErdCatalog.columnsSql(SqlDialect.sqlite), isNot(contains(' IN (')));
+    });
+
     test('load runs both queries through the delegate', () async {
       final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(rows: [
             ['a', 'id', 'INTEGER', '1'],
           ]);
@@ -655,7 +718,7 @@ void main() {
   group('ErdView', () {
     FakeSqlExecutionDelegate delegate() =>
         FakeSqlExecutionDelegate(onExecute: (sql) {
-          if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
             return const SqlExecutionResult(rows: [
               ['users', 'id', 'INTEGER', '1'],
               ['orders', 'user_id', 'INTEGER', '0'],
@@ -902,7 +965,7 @@ void main() {
         (t) async {
       await t.binding.setSurfaceSize(const material.Size(1200, 800));
       final wide = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return SqlExecutionResult(rows: [
             for (var i = 0; i < 20; i++) ['t$i', 'id', 'INTEGER', '1'],
             ['child', 'id', 'INTEGER', '1'],
@@ -940,6 +1003,67 @@ void main() {
       await t.pump();
       expect(erdCardBuilds, greaterThan(0));
       expect(erdCardBuilds, lessThanOrEqualTo(3));
+    });
+
+    testWidgets('a diagram of many tables mounts its cards over several frames',
+        (t) async {
+      await t.binding.setSurfaceSize(const material.Size(1200, 800));
+      final big = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          return SqlExecutionResult(rows: [
+            for (var i = 0; i < 100; i++) ['t$i', 'id', 'INTEGER', '1'],
+          ]);
+        }
+        return const SqlExecutionResult();
+      });
+      await t.pumpWidget(queryaThemeTestShell(
+        child: ErdView(
+            source: SqlErdSource(delegate: big, dialect: SqlDialect.sqlite)),
+      ));
+      int cards() => find
+          .byWidgetPredicate((w) =>
+              w.key is material.ValueKey<String> &&
+              (w.key! as material.ValueKey<String>).value.startsWith('erd_table_t'))
+          .evaluate()
+          .length;
+      await t.pump();
+      await t.pump();
+      expect(cards(), inInclusiveRange(1, 99),
+          reason: 'the first frame does not carry every card');
+      for (var i = 0; i < 10; i++) {
+        await t.pump();
+      }
+      expect(cards(), 100);
+    });
+
+    testWidgets('opening the search rebuilds the diagram but not its cards',
+        (t) async {
+      await t.binding.setSurfaceSize(const material.Size(1200, 800));
+      final wide = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          return SqlExecutionResult(rows: [
+            for (var i = 0; i < 20; i++) ['t$i', 'id', 'INTEGER', '1'],
+          ]);
+        }
+        return const SqlExecutionResult();
+      });
+      await t.pumpWidget(queryaThemeTestShell(
+        child: ErdView(
+            source: SqlErdSource(delegate: wide, dialect: SqlDialect.sqlite)),
+      ));
+      await t.pump();
+      await t.pump();
+      await t.pump();
+
+      // Ctrl+F sets state on the diagram; no card looks different afterwards.
+      erdCardBuilds = 0;
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await t.pump();
+      expect(find.byType(ErdSearchPanel), findsOneWidget);
+      expect(erdCardBuilds, 0,
+          reason: 'the diagram rebuilt, the 20 cards were reused');
     });
 
     testWidgets('Copy Mermaid puts the diagram on the clipboard', (t) async {
@@ -1051,7 +1175,7 @@ void main() {
         (t) async {
       await t.binding.setSurfaceSize(const material.Size(1200, 800));
       final junction = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(rows: [
             ['orders', 'id', 'INTEGER', '1'],
             ['order_items', 'order_id', 'INTEGER', '1'],
@@ -1087,7 +1211,7 @@ void main() {
     /// users <- orders; lonely has no relation.
     FakeSqlExecutionDelegate threeTables() =>
         FakeSqlExecutionDelegate(onExecute: (sql) {
-          if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
             return const SqlExecutionResult(rows: [
               ['users', 'id', 'INTEGER', '1'],
               ['orders', 'id', 'INTEGER', '1'],
@@ -1180,7 +1304,7 @@ void main() {
     testWidgets('a large diagram fits the viewport on first load', (t) async {
       await t.binding.setSurfaceSize(const material.Size(1200, 800));
       final tall = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return SqlExecutionResult(rows: [
             for (final table in ['a', 'b', 'c'])
               for (var i = 0; i < 400; i++) [table, 'col$i', 'INTEGER', '0'],
@@ -1244,7 +1368,7 @@ void main() {
       await t.binding.setSurfaceSize(const material.Size(1200, 800));
       String? opened;
       final sales = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(rows: [
             ['sales.orders', 'id', 'INTEGER', '1'],
           ]);
@@ -1335,7 +1459,7 @@ void main() {
         (t) async {
       await t.binding.setSurfaceSize(const material.Size(1200, 800));
       final wide = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(rows: [
             ['users', 'id', 'INTEGER', '1'],
             ['orders', 'id', 'INTEGER', '1'],
@@ -1373,6 +1497,63 @@ void main() {
       await t.tap(find.byKey(const material.ValueKey('querya_tab_All')));
       await t.pump();
       expect(find.text('amount'), findsOneWidget);
+    });
+
+    testWidgets('SVG export trims to the drawn schema (#2716)', (t) async {
+      await t.binding.setSurfaceSize(const material.Size(1200, 800));
+      final wide = FakeSqlExecutionDelegate(onExecute: (sql) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+          return const SqlExecutionResult(rows: [
+            ['users', 'id', 'INTEGER', '1'],
+            ['orders', 'id', 'INTEGER', '1'],
+            ['orders', 'user_id', 'INTEGER', '0'],
+            ['orders', 'amount', 'REAL', '0'],
+          ]);
+        }
+        return const SqlExecutionResult(rows: [
+          ['orders', 'user_id', 'users', 'id'],
+        ]);
+      });
+      final saved = <String, Uint8List>{};
+      await t.pumpWidget(queryaThemeTestShell(
+        child: ErdView(
+          source: SqlErdSource(delegate: wide, dialect: SqlDialect.sqlite),
+          onSaveFile: (n, b) async => saved[n] = b,
+        ),
+      ));
+      await t.pump();
+      await t.pump();
+
+      Future<String> exportSvg() async {
+        saved.remove('erd.svg');
+        await t.tap(find.byKey(const material.ValueKey('erd_export')));
+        await t.pump();
+        await t.tap(find.text('SVG'));
+        // The export reads its setting first, which is real I/O.
+        for (var i = 0; i < 40 && !saved.containsKey('erd.svg'); i++) {
+          await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await t.pump();
+        }
+        return utf8.decode(saved['erd.svg']!);
+      }
+
+      // Keys-only density: the writer sees the drawn schema, so the
+      // non-key column never reaches the SVG (parity with the Tauri
+      // visibleOf-schema writer, #2704 M2 / #2715).
+      await t.tap(find.byKey(const material.ValueKey('querya_tab_Keys')));
+      await t.pump();
+      final keysSvg = await exportSvg();
+      expect(keysSvg, contains('>user_id</text>'));
+      expect(keysSvg, isNot(contains('>amount</text>')));
+
+      // Names: header-only cards — the SVG keeps the table names but no
+      // column rows.
+      await t.tap(find.byKey(const material.ValueKey('querya_tab_Names')));
+      await t.pump();
+      final namesSvg = await exportSvg();
+      expect(namesSvg, contains('>orders</text>'));
+      expect(namesSvg, isNot(contains('>user_id</text>')));
     });
 
     testWidgets('a failed load shows a titled state with Retry', (t) async {
@@ -1414,7 +1595,7 @@ void main() {
 
     test('a cut catalog is reported as truncated', () async {
       final delegate = FakeSqlExecutionDelegate(onExecute: (sql) {
-        if (sql == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
+        if (_unfiltered(sql) == ErdCatalog.columnsSql(SqlDialect.sqlite)) {
           return const SqlExecutionResult(
             rows: [
               ['users', 'id', 'INTEGER', '1'],

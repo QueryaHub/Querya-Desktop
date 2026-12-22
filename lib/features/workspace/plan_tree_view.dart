@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart' as material;
-import 'package:querya_desktop/features/workspace/query_plan.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 
 /// The plan as a tree, top-down. The node with the largest own cost is
@@ -97,7 +97,7 @@ class _PlanRow extends material.StatelessWidget {
           color: hottest ? wb.accent.withValues(alpha: 0.12) : null,
           border: material.Border.all(
             color: selected
-                ? Theme.of(context).colorScheme.foreground
+                ? context.colors.foreground
                 : hottest
                     ? wb.accent
                     : wb.borderSubtle,

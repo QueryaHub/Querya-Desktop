@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// Querya-standard SSL certificate query parameters (aligned with PostgreSQL).
 const kSslRootCertParam = 'sslrootcert';
@@ -55,7 +56,8 @@ SslCertificatePaths extractSslCertificatePathsFromString(String? raw) {
       clientCert: params[kSslCertParam],
       clientKey: params[kSslKeyParam],
     );
-  } catch (_) {
+  } catch (e) {
+    logIgnored('ssl_certificate_support.paths', e);
     return const SslCertificatePaths();
   }
 }
@@ -165,20 +167,37 @@ Future<String?> resolveMongoTlsCertificateKeyFile({
 
   final certBytes = await File(certPath).readAsString();
   final keyBytes = await File(keyPath).readAsString();
-  final dir = await Directory.systemTemp.createTemp(kMongoTlsTempPrefix);
-  if (!Platform.isWindows) {
-    try {
-      await Process.run('chmod', ['700', dir.path]);
-    } catch (_) {}
-  }
+  // The pid in the name lets another instance's start-up cleanup see that this
+  // directory is in use.
+  final dir = await Directory.systemTemp
+      .createTemp('$kMongoTlsTempPrefix${pid}_');
   final merged = File('${dir.path}/client.pem');
-  await merged.writeAsString('$certBytes\n$keyBytes\n', flush: true);
-  if (!Platform.isWindows) {
-    try {
-      await Process.run('chmod', ['600', merged.path]);
-    } catch (_) {}
+  try {
+    if (!Platform.isWindows) {
+      await _chmod('700', dir.path, 'TLS temp directory');
+      // Empty and 0600 before the key goes in, so it is never readable with
+      // the default mode.
+      await merged.create();
+      await _chmod('600', merged.path, 'TLS client key file');
+    }
+    await merged.writeAsString('$certBytes\n$keyBytes\n', flush: true);
+  } catch (_) {
+    await cleanupMongoTlsTempFile(merged.path);
+    rethrow;
   }
   return merged.path;
+}
+
+/// `Process.run` does not throw on a non-zero exit, so check it: a key file
+/// that stayed at the default mode must not be handed out silently.
+Future<void> _chmod(String mode, String path, String what) async {
+  final result = await Process.run('chmod', [mode, path]);
+  if (result.exitCode != 0) {
+    throw FileSystemException(
+      'Could not restrict permissions of the $what: ${result.stderr}'.trim(),
+      path,
+    );
+  }
 }
 
 /// Reliably deletes a temporary MongoDB TLS certificate file and its parent temp directory.
@@ -199,11 +218,36 @@ Future<void> cleanupMongoTlsTempFile(String? filePath) async {
     if (await parent.exists()) {
       await parent.delete(recursive: true);
     }
-  } catch (_) {}
+  } catch (e) {
+    logIgnored('ssl_certificate_support', e);
+  }
 }
 
-/// Cleans up any stale temporary MongoDB TLS directories left from previous sessions.
-Future<void> cleanupStaleMongoTlsTempFiles() async {
+final _tlsTempOwnerPid = RegExp('^$kMongoTlsTempPrefix(\\d+)_');
+
+Future<bool> _isProcessAlive(int owner) async {
+  if (owner == pid) return true;
+  try {
+    if (Platform.isWindows) {
+      final result =
+          await Process.run('tasklist', ['/FI', 'PID eq $owner', '/NH']);
+      return result.exitCode != 0 || '${result.stdout}'.contains('$owner');
+    }
+    return (await Process.run('kill', ['-0', '$owner'])).exitCode == 0;
+  } catch (e) {
+    // Cannot tell: leave the directory alone.
+    logIgnored('ssl_certificate_support', e);
+    return true;
+  }
+}
+
+/// Cleans up stale temporary MongoDB TLS directories left from previous
+/// sessions. A directory named for a process that is still running belongs to
+/// another Querya instance and is kept; [isProcessAlive] is for tests.
+Future<void> cleanupStaleMongoTlsTempFiles({
+  Future<bool> Function(int pid)? isProcessAlive,
+}) async {
+  final alive = isProcessAlive ?? _isProcessAlive;
   try {
     final tempDir = Directory.systemTemp;
     if (!await tempDir.exists()) return;
@@ -212,13 +256,19 @@ Future<void> cleanupStaleMongoTlsTempFiles() async {
         final name =
             entity.uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
         if (name.startsWith(kMongoTlsTempPrefix)) {
+          final owner = _tlsTempOwnerPid.firstMatch(name)?.group(1);
+          if (owner != null && await alive(int.parse(owner))) continue;
           try {
             await entity.delete(recursive: true);
-          } catch (_) {}
+          } catch (e) {
+            logIgnored('ssl_certificate_support', e);
+          }
         }
       }
     }
-  } catch (_) {}
+  } catch (e) {
+    logIgnored('ssl_certificate_support', e);
+  }
 }
 
 String buildRedisConnectionUri({

@@ -1,5 +1,6 @@
+import 'package:querya_desktop/core/util/log_ignored.dart';
 import 'dart:async';
-import 'dart:math' show max, min;
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -8,7 +9,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, LogicalKeyboardKey;
 import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
-import 'package:querya_desktop/features/erd/erd_canvas_controls.dart';
 import 'package:querya_desktop/features/erd/erd_card_measure.dart';
 import 'package:querya_desktop/core/erd/erd_catalog.dart';
 import 'package:querya_desktop/features/erd/erd_source.dart';
@@ -18,6 +18,8 @@ import 'package:querya_desktop/features/erd/erd_exporter.dart';
 import 'package:querya_desktop/core/erd/erd_geometry.dart';
 import 'package:querya_desktop/features/erd/erd_group_dialog.dart';
 import 'package:querya_desktop/features/erd/erd_note_dialog.dart';
+import 'package:querya_desktop/features/erd/erd_view_controller.dart';
+import 'package:querya_desktop/features/erd/erd_viewport.dart';
 import 'package:querya_desktop/features/erd/erd_view_name_dialog.dart';
 import 'package:querya_desktop/core/erd/erd_group_ops.dart';
 import 'package:querya_desktop/core/erd/erd_layout.dart';
@@ -26,23 +28,23 @@ import 'package:querya_desktop/core/erd/erd_model.dart';
 import 'package:querya_desktop/core/erd/erd_note_ops.dart';
 import 'package:querya_desktop/core/erd/erd_saved_layout.dart';
 import 'package:querya_desktop/core/erd/erd_router.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_canvas.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_card_cache.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_card_inputs.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_edge_tip_label.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_export_menu.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_group_frame.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_note_card.dart';
-import 'package:querya_desktop/features/erd/widgets/erd_relation_painter.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_search_panel.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_status_body.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_group_menu.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_table_menu.dart';
+import 'package:querya_desktop/features/erd/widgets/erd_toolbar.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_views_menu.dart';
 import 'package:querya_desktop/features/erd/widgets/erd_table_card.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 import 'package:querya_desktop/shared/widgets/app_toast.dart';
-import 'package:querya_desktop/features/workspace/sql_editor_chrome.dart';
-import 'package:querya_desktop/shared/widgets/querya_button.dart';
 import 'package:querya_desktop/shared/widgets/querya_spinner.dart';
-import 'package:querya_desktop/shared/widgets/querya_tab_strip.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:querya_desktop/shared/widgets/querya_context_menu.dart';
 
 // Moved out of this file (#1362); re-exported for existing importers.
 export 'package:querya_desktop/features/erd/widgets/erd_relation_painter.dart'
@@ -120,6 +122,7 @@ class ErdView extends material.StatefulWidget {
 class _ErdViewState extends material.State<ErdView>
     implements ErdExportSource {
   late final ErdExporter _exporter = ErdExporter(this);
+  final _c = ErdViewController();
 
   final _boundaryKey = material.GlobalKey();
   ErdSchema? _schema;
@@ -132,8 +135,6 @@ class _ErdViewState extends material.State<ErdView>
   /// click or search: their edges are highlighted. A picked table stays
   /// highlighted when the mouse leaves.
   final _hovered = material.ValueNotifier<String?>(null);
-  String? _dragging;
-  String? _selected;
   bool _routeScheduled = false;
 
   /// The focus the edges draw. Every card has its own notifier in
@@ -141,64 +142,37 @@ class _ErdViewState extends material.State<ErdView>
   /// hover rebuilds the cards it touches and not the whole canvas.
   final _focus = material.ValueNotifier<String?>(null);
   final _cardStates = <String, material.ValueNotifier<ErdCardFocus>>{};
-  Map<String, Set<String>> _neighbours = const {};
 
   /// Density: only PK and FK columns, cards collapsed to their header, and
   /// tables hidden from the diagram. Layout and routing follow the visible
   /// schema from [_visibleOf].
-  ErdDetail _detail = ErdDetail.all;
-  final Set<String> _collapsed = {};
-  final Set<String> _hidden = {};
 
   /// A relation picked by a click on its edge (#1281): its two tables and
   /// columns are highlighted and its label stays until Esc.
-  ErdRelation? _pickedRelation;
 
   /// Many-to-many link tables and what they link: `users and roles` (#1281).
-  Map<String, String> _junctions = const {};
 
   /// Header colour picked per table (palette slot names, #1276).
-  final Map<String, String> _headerColors = {};
 
   /// The user's table groups, saved with the layout (#1282).
-  final List<ErdGroup> _groups = [];
 
   /// Tables marked with Shift / Ctrl / Cmd + click, to be grouped.
-  final Set<String> _marked = {};
 
   /// The group whose frame is being dragged by its title.
-  String? _draggingGroup;
 
   /// Saved views of the diagram (#1284), the one the user is in, and the
   /// *All tables* state while a view is active.
-  final List<ErdSavedView> _views = [];
-  String? _activeView;
-  ErdSavedLayout _base = const ErdSavedLayout();
 
   /// Sticky notes on the canvas, saved with the layout (#1283).
-  final List<ErdNote> _notes = [];
-  String? _draggingNote;
 
   /// Relation under the pointer and the pointer position in canvas space.
   final _edgeTipNotifier =
       material.ValueNotifier<(ErdRelation, material.Offset)?>(null);
 
-  bool _searchOpen = false;
-  String _query = '';
   final _searchController = material.TextEditingController();
   final _searchFocus = material.FocusNode();
   final _canvasFocus = material.FocusNode();
-  final _viewportKey = material.GlobalKey();
-
-  final _transform = material.TransformationController();
-
-  static const double _minScale = 0.2;
-  static const double _maxScale = 3;
-  static const double _zoomStep = 1.25;
-
-  /// Lowest zoom: [_minScale], or lower when the whole diagram needs it to
-  /// fit the viewport (a schema of a few hundred tables).
-  double _zoomFloor = _minScale;
+  final _viewport = ErdViewport();
 
   /// Saves of the layout wait for a pause in the changes.
   Timer? _saveTimer;
@@ -215,8 +189,8 @@ class _ErdViewState extends material.State<ErdView>
       _saveTimer!.cancel();
       unawaited(_saveNow());
     }
-    _transform.removeListener(_scheduleSave);
-    _transform.dispose();
+    _viewport.transform.removeListener(_scheduleSave);
+    _viewport.dispose();
     _hovered.dispose();
     _focus.dispose();
     for (final card in _cardStates.values) {
@@ -234,7 +208,7 @@ class _ErdViewState extends material.State<ErdView>
     super.initState();
     _searchFocus.addListener(_onSearchFocus);
     _hovered.addListener(_syncFocus);
-    _transform.addListener(_scheduleSave);
+    _viewport.transform.addListener(_scheduleSave);
     _load();
   }
 
@@ -245,13 +219,13 @@ class _ErdViewState extends material.State<ErdView>
   void _onSearchFocus() {
     if (!mounted ||
         _searchFocus.hasFocus ||
-        !_searchOpen ||
+        !_c.searchOpen ||
         _searchController.text.isNotEmpty) {
       return;
     }
     setState(() {
-      _searchOpen = false;
-      _query = '';
+      _c.searchOpen = false;
+      _c.query = '';
     });
     _canvasFocus.requestFocus();
   }
@@ -272,12 +246,12 @@ class _ErdViewState extends material.State<ErdView>
       // The state to show: the diagram's own, or the view it was left in.
       var saved = stored;
       if (stored != null) {
-        _base = stored;
-        _views
+        _c.base = stored;
+        _c.views
           ..clear()
           ..addAll(stored.views);
-        _activeView = stored.activeView;
-        final view = _viewById(_activeView);
+        _c.activeView = stored.activeView;
+        final view = _c.viewById(_c.activeView);
         if (view != null) {
           saved = view.asLayout(
               {for (final t in schema.tables) t.name}, stored.headerColors);
@@ -285,13 +259,14 @@ class _ErdViewState extends material.State<ErdView>
       }
       setState(() {
         _schema = schema;
-        _neighbours = ErdLayoutEngine.neighbourMap(schema);
-        _junctions = ErdLayoutEngine.junctionMap(schema);
-        _pickedRelation = null;
-        if (saved != null) _applyState(saved, colours: true);
-        _marked.clear();
+        _c.neighbours = ErdLayoutEngine.neighbourMap(schema);
+        _c.junctions = ErdLayoutEngine.junctionMap(schema);
+        _c.pickedRelation = null;
+        if (saved != null) _c.applyState(saved, colours: true);
+        _c.marked.clear();
         _setLayout(ErdLayoutEngine.withSaved(_compute(_visibleOf(schema)), saved));
         _loading = false;
+        _cardCache.reset(schema.tables.length);
       });
       if (schema.truncated) {
         showAppToast(
@@ -309,9 +284,7 @@ class _ErdViewState extends material.State<ErdView>
         final translation = saved?.translation;
         if (scale != null && translation != null) {
           _restoring = true;
-          _transform.value = Matrix4.identity()
-            ..translate(translation.dx, translation.dy)
-            ..scale(scale);
+          _viewport.set(scale: scale, translation: translation);
           _restoring = false;
         } else {
           _fit();
@@ -328,30 +301,6 @@ class _ErdViewState extends material.State<ErdView>
     }
   }
 
-  /// The state of the diagram a [ErdSavedLayout] holds: what is collapsed
-  /// and hidden, the detail, groups and notes. Header colours belong to the
-  /// diagram, so a view switch leaves them ([colours] false).
-  void _applyState(ErdSavedLayout s, {required bool colours}) {
-    _collapsed
-      ..clear()
-      ..addAll(s.collapsed);
-    _hidden
-      ..clear()
-      ..addAll(s.hidden);
-    _detail = s.detail;
-    if (colours) {
-      _headerColors
-        ..clear()
-        ..addAll(s.headerColors);
-    }
-    _groups
-      ..clear()
-      ..addAll(s.groups);
-    _notes
-      ..clear()
-      ..addAll(s.notes);
-  }
-
   /// Layout with cards measured in this view's fonts and text scale.
   ErdLayout _compute(ErdSchema schema) {
     final measure = ErdCardMeasure(
@@ -360,47 +309,26 @@ class _ErdViewState extends material.State<ErdView>
     );
     return ErdLayout.compute(schema,
         measure: measure.width,
-        groups: [for (final g in _allGroups()) g.tables]);
-  }
-
-  /// The user's groups, then one per schema for the tables in none when the
-  /// diagram spans several schemas.
-  List<ErdGroup> _allGroups() {
-    final schema = _schema;
-    if (schema == null) return List.of(_groups);
-    return [
-      ..._groups,
-      ...erdSchemaGroups([for (final t in schema.tables) t.name], _groups),
-    ];
-  }
-
-  ErdGroup? _groupOf(String table) => ErdGroupOps.groupOf(_groups, table);
-
-  void _replaceGroups(List<ErdGroup> groups) {
-    final next = List.of(groups);
-    _groups
-      ..clear()
-      ..addAll(next);
+        groups: [for (final g in _c.allGroups(_schema)) g.tables]);
   }
 
   /// Asks for a name and groups [tables], taking them out of other groups.
   Future<void> _newGroup(Set<String> tables) async {
     if (tables.isEmpty) return;
-    final n = ErdGroupOps.nextNameNumber(_groups);
+    final n = ErdGroupOps.nextNameNumber(_c.groups);
     final text = await showErdGroupDialog(context,
         title: 'New group', action: 'Create', name: 'Group $n');
     if (text == null || !mounted) return;
+    late final String id;
     setState(() {
-      _replaceGroups(ErdGroupOps.withNewGroup(
-        _groups,
+      id = _c.createGroup(
         tables: tables,
         tableNames: [for (final t in _schema?.tables ?? const <ErdTable>[]) t.name],
         name: text.name,
         note: text.note,
-      ));
-      _marked.clear();
+      );
     });
-    _gatherIfCovering(_groups.last.id);
+    _gatherIfCovering(id);
     _scheduleSave();
   }
 
@@ -408,26 +336,23 @@ class _ErdViewState extends material.State<ErdView>
   /// packed into one block, the other cards stay (#1282).
   void _gatherIfCovering(String id) {
     final layout = _layout;
-    final i = _groups.indexWhere((g) => g.id == id);
+    final i = _c.groups.indexWhere((g) => g.id == id);
     if (layout == null || i < 0) return;
-    final tables = _groups[i].tables;
+    final tables = _c.groups[i].tables;
     if (!layout.frameCoversOthers(tables)) return;
     setState(() {
       _setLayout(layout.gather(tables));
-      _followTables(layout);
+      _c.followTables(layout, _layout);
     });
     showAppToast(
       context: context,
-      message: 'Moved the tables of "${_groups[i].name}" together so its '
+      message: 'Moved the tables of "${_c.groups[i].name}" together so its '
           'frame covers no other table.',
     );
   }
 
   void _addToGroup(String id, Set<String> tables) {
-    setState(() {
-      _replaceGroups(ErdGroupOps.addTables(_groups, id, tables));
-      if (_groups.any((g) => g.id == id)) _marked.clear();
-    });
+    setState(() => _c.addToGroup(id, tables));
     _gatherIfCovering(id);
     _scheduleSave();
   }
@@ -444,19 +369,18 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   void _updateGroup(String id, ErdGroup Function(ErdGroup) change) {
-    final i = _groups.indexWhere((g) => g.id == id);
-    if (i < 0) return;
-    setState(() => _groups[i] = change(_groups[i]));
-    _scheduleSave();
+    var found = false;
+    setState(() => found = _c.updateGroup(id, change));
+    if (found) _scheduleSave();
   }
 
   void _ungroup(String id) {
-    setState(() => _groups.removeWhere((g) => g.id == id));
+    setState(() => _c.ungroup(id));
     _scheduleSave();
   }
 
   void _removeFromGroup(String table) {
-    setState(() => _replaceGroups(ErdGroupOps.ungroupTables(_groups, {table})));
+    setState(() => _c.removeFromGroup(table));
     _scheduleSave();
   }
 
@@ -466,12 +390,10 @@ class _ErdViewState extends material.State<ErdView>
     final keys = HardwareKeyboard.instance;
     if (keys.isShiftPressed || keys.isControlPressed || keys.isMetaPressed) {
       _canvasFocus.requestFocus();
-      setState(() {
-        if (!_marked.remove(table)) _marked.add(table);
-      });
+      setState(() => _c.toggleMarked(table));
       return;
     }
-    if (_marked.isNotEmpty) setState(_marked.clear);
+    if (_c.marked.isNotEmpty) setState(_c.marked.clear);
     _pick(table);
   }
 
@@ -481,11 +403,11 @@ class _ErdViewState extends material.State<ErdView>
     final schema = _schema;
     if (schema == null) return;
     setState(() {
-      _activeView = viewId;
-      _selected = null;
-      _pickedRelation = null;
-      _marked.clear();
-      _applyState(target, colours: false);
+      _c.activeView = viewId;
+      _c.selected = null;
+      _c.pickedRelation = null;
+      _c.marked.clear();
+      _c.applyState(target, colours: false);
       _setLayout(ErdLayoutEngine.withSaved(_compute(_visibleOf(schema)), target));
     });
     _syncFocus();
@@ -494,9 +416,7 @@ class _ErdViewState extends material.State<ErdView>
       final scale = target.scale, translation = target.translation;
       if (scale != null && translation != null) {
         _restoring = true;
-        _transform.value = Matrix4.identity()
-          ..translate(translation.dx, translation.dy)
-          ..scale(scale);
+        _viewport.set(scale: scale, translation: translation);
         _restoring = false;
       } else {
         _fit();
@@ -508,17 +428,11 @@ class _ErdViewState extends material.State<ErdView>
   /// Switches to the view [id], or to *All tables* for null.
   void _switchView(String? id) {
     final schema = _schema;
-    if (schema == null || id == _activeView) return;
+    if (schema == null || id == _c.activeView) return;
     _captureCurrent();
-    if (id == null) {
-      _showState(null, _base);
-      return;
-    }
-    final view = _viewById(id);
-    if (view == null) return;
-    _showState(
-        id,
-        view.asLayout({for (final t in schema.tables) t.name}, _headerColors));
+    final target =
+        _c.stateOfView(id, {for (final t in schema.tables) t.name});
+    if (target != null) _showState(id, target);
   }
 
   /// Saves what the diagram shows as a new view and moves into it.
@@ -528,76 +442,34 @@ class _ErdViewState extends material.State<ErdView>
     final name = await showErdViewNameDialog(context,
         title: 'New view',
         action: 'Save',
-        name: 'View ${_views.length + 1}');
+        name: 'View ${_c.views.length + 1}');
     if (name == null || !mounted) return;
-    final fromAll = _viewById(_activeView) == null;
     _captureCurrent();
-    // The tables hidden by hand now belong to the view; All tables shows
-    // every table, always.
-    if (fromAll) _base = _base.showingAll();
-    var n = 1;
-    while (_views.any((v) => v.id == 'v$n')) {
-      n++;
-    }
-    setState(() {
-      _views.add(ErdSavedView(
-        id: 'v$n',
-        name: name,
-        tables: {
-          for (final t in schema.tables)
-            if (!_hidden.contains(t.name)) t.name,
-        },
-        layout: _current(),
-      ));
-      _activeView = 'v$n';
-    });
+    setState(() => _c.addViewFromCurrent(
+          name: name,
+          current: _current(),
+          tableNames: [for (final t in schema.tables) t.name],
+        ));
     _scheduleSave();
   }
 
   Future<void> _renameView() async {
-    final view = _viewById(_activeView);
+    final view = _c.viewById(_c.activeView);
     if (view == null) return;
     final name = await showErdViewNameDialog(context,
         title: 'Rename view', action: 'Rename', name: view.name);
     if (name == null || !mounted) return;
-    final i = _views.indexWhere((v) => v.id == view.id);
-    if (i < 0) return;
-    setState(() => _views[i] = _views[i].copyWith(name: name));
-    _scheduleSave();
+    var found = false;
+    setState(() => found = _c.renameView(view.id, name));
+    if (found) _scheduleSave();
   }
 
   /// Deletes the active view and goes back to *All tables*.
   void _deleteView() {
-    final id = _activeView;
+    final id = _c.activeView;
     if (id == null) return;
-    _views.removeWhere((v) => v.id == id);
-    _showState(null, _base);
-  }
-
-  /// Moves the notes attached to a table by what the table moved, from
-  /// [before] to the current layout.
-  void _followTables(ErdLayout before) {
-    final after = _layout;
-    if (after == null || _notes.every((n) => n.attachedTo == null)) return;
-    for (var i = 0; i < _notes.length; i++) {
-      final t = _notes[i].attachedTo;
-      if (t == null) continue;
-      final a = before.positions[t], b = after.positions[t];
-      if (a == null || b == null || a == b) continue;
-      final d = b - a;
-      _notes[i] = _notes[i]
-          .copyWith(x: _notes[i].x + d.dx, y: _notes[i].y + d.dy);
-    }
-  }
-
-  /// Canvas point at the middle of what the viewport shows.
-  material.Offset _viewCentre() {
-    final vs = _viewportSize();
-    if (vs == null) return const material.Offset(60, 60);
-    final inverse = Matrix4.inverted(_transform.value);
-    final p = material.MatrixUtils.transformPoint(
-        inverse, vs.center(material.Offset.zero));
-    return p;
+    _c.removeView(id);
+    _showState(null, _c.base);
   }
 
   Future<void> _addNote() async {
@@ -605,8 +477,8 @@ class _ErdViewState extends material.State<ErdView>
         title: 'New note', action: 'Add');
     if (text == null || !mounted) return;
     final note =
-        ErdNoteOps.create(_notes, text: text, centre: _viewCentre());
-    setState(() => _notes.add(note));
+        ErdNoteOps.create(_c.notes, text: text, centre: _viewport.centre());
+    setState(() => _c.addNote(note));
     _scheduleSave();
   }
 
@@ -618,29 +490,22 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   void _updateNote(String id, ErdNote Function(ErdNote) change) {
-    final i = _notes.indexWhere((n) => n.id == id);
-    if (i < 0) return;
-    setState(() => _notes[i] = change(_notes[i]));
-    _scheduleSave();
+    var found = false;
+    setState(() => found = _c.updateNote(id, change));
+    if (found) _scheduleSave();
   }
 
   void _deleteNote(String id) {
-    setState(() => _notes.removeWhere((n) => n.id == id));
+    setState(() => _c.deleteNote(id));
     _scheduleSave();
   }
 
   void _noteDragMove(String id, material.Offset screenDelta) {
-    final i = _notes.indexWhere((n) => n.id == id);
-    if (i < 0) return;
-    final moved = ErdNoteOps.moved(_notes[i], screenDelta, _scale);
-    setState(() => _notes[i] = moved);
+    setState(() => _c.moveNote(id, screenDelta, _viewport.scale));
   }
 
   void _noteResize(String id, material.Offset screenDelta) {
-    final i = _notes.indexWhere((n) => n.id == id);
-    if (i < 0) return;
-    final resized = ErdNoteOps.resized(_notes[i], screenDelta, _scale);
-    setState(() => _notes[i] = resized);
+    setState(() => _c.resizeNote(id, screenDelta, _viewport.scale));
   }
 
   /// The table nearest to a note's middle, to attach it to.
@@ -651,16 +516,6 @@ class _ErdViewState extends material.State<ErdView>
     return ErdNoteOps.nearestTable(n, layout, _visibleOf(schema));
   }
 
-  /// Canvas size: the cards and every note.
-  material.Size _canvasSize(ErdLayout layout) {
-    var w = layout.size.width, h = layout.size.height;
-    for (final n in _notes) {
-      w = max(w, n.x + n.width + ErdLayout.margin);
-      h = max(h, n.y + n.height + ErdLayout.margin);
-    }
-    return material.Size(w, h);
-  }
-
   /// Tint of a note without a colour over the canvas, on screen and in the
   /// exports.
   static const double _noteTint = 0.07;
@@ -669,15 +524,15 @@ class _ErdViewState extends material.State<ErdView>
         note: n,
         tint: _noteTint,
         slotColor: _slotColor,
-        dragging: _draggingNote == n.id,
+        dragging: _c.draggingNote == n.id,
         onFocusCanvas: _canvasFocus.requestFocus,
-        onDragStart: () => setState(() => _draggingNote = n.id),
+        onDragStart: () => setState(() => _c.draggingNote = n.id),
         onDragMove: (d) => _noteDragMove(n.id, d),
         onDragEnd: () {
-          setState(() => _draggingNote = null);
+          setState(() => _c.draggingNote = null);
           _scheduleSave();
         },
-        onDragCancel: () => setState(() => _draggingNote = null),
+        onDragCancel: () => setState(() => _c.draggingNote = null),
         onEdit: () => unawaited(_editNote(n)),
         onChange: (change) => _updateNote(n.id, change),
         onAttachNearest: () {
@@ -691,16 +546,16 @@ class _ErdViewState extends material.State<ErdView>
         onResizeEnd: _scheduleSave,
       );
 
-  void _groupDragStart(String id) => setState(() => _draggingGroup = id);
+  void _groupDragStart(String id) => setState(() => _c.draggingGroup = id);
 
   /// Moves every visible table of [group] by [screenDelta], keeping its frame
   /// inside the canvas.
   void _groupDragMove(ErdGroup group, material.Offset screenDelta) {
     final layout = _layout;
-    if (_draggingGroup != group.id || layout == null) return;
+    if (_c.draggingGroup != group.id || layout == null) return;
     final frame = layout.frameOf(group.tables);
     if (frame == null) return;
-    final scale = _scale;
+    final scale = _viewport.scale;
     var delta = screenDelta / (scale == 0 ? 1 : scale);
     delta = material.Offset(
         max(delta.dx, -frame.left), max(delta.dy, -frame.top));
@@ -709,14 +564,14 @@ class _ErdViewState extends material.State<ErdView>
         for (final t in group.tables)
           if (layout.positions[t] case final p?) t: p + delta,
       });
-      _followTables(layout);
+      _c.followTables(layout, _layout);
     });
     _scheduleRoutes();
   }
 
   void _groupDragEnd() {
-    if (_draggingGroup == null) return;
-    setState(() => _draggingGroup = null);
+    if (_c.draggingGroup == null) return;
+    setState(() => _c.draggingGroup = null);
     _scheduleSave();
   }
 
@@ -742,49 +597,18 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   /// What the diagram shows and how it is arranged right now.
-  ErdSavedLayout _current() {
-    final m = _transform.value;
-    final t = m.getTranslation();
-    return ErdSavedLayout(
-      positions: Map.of(_layout?.positions ?? const {}),
-      collapsed: Set.of(_collapsed),
-      hidden: Set.of(_hidden),
-      detail: _detail,
-      headerColors: Map.of(_headerColors),
-      groups: List.of(_groups),
-      notes: List.of(_notes),
-      scale: m.getMaxScaleOnAxis(),
-      translation: material.Offset(t.x, t.y),
-    );
-  }
+  ErdSavedLayout _current() => _c.snapshot(
+        positions: _layout?.positions ?? const {},
+        scale: _viewport.scale,
+        translation: _viewport.translation,
+      );
 
   /// Writes the current state to where it belongs: the active view, or the
   /// diagram's own (*All tables*) state.
   void _captureCurrent() {
     final schema = _schema;
     if (schema == null || _layout == null) return;
-    final cur = _current();
-    final i = _views.indexWhere((v) => v.id == _activeView);
-    if (i < 0) {
-      _base = cur;
-      return;
-    }
-    _views[i] = ErdSavedView(
-      id: _views[i].id,
-      name: _views[i].name,
-      tables: {
-        for (final t in schema.tables)
-          if (!_hidden.contains(t.name)) t.name,
-      },
-      layout: cur,
-    );
-  }
-
-  ErdSavedView? _viewById(String? id) {
-    for (final v in _views) {
-      if (v.id == id) return v;
-    }
-    return null;
+    _c.capture(_current(), [for (final t in schema.tables) t.name]);
   }
 
   Future<void> _saveNow() async {
@@ -792,13 +616,9 @@ class _ErdViewState extends material.State<ErdView>
     if (!_persists || layout == null) return;
     _captureCurrent();
     try {
-      await widget.layoutStore!.write(
-        widget.layoutKey!,
-        // The diagram's own state, with the header colours as they are now.
-        _base.withViews(List.of(_views), _activeView,
-            headerColors: Map.of(_headerColors)),
-      );
-    } catch (_) {
+      await widget.layoutStore!.write(widget.layoutKey!, _c.toStore());
+    } catch (e, st) {
+      logIgnored('ErdView.saveLayout', e, st);
       // Keeping the layout is a convenience: a failed write is not an error
       // the user can act on.
     }
@@ -815,9 +635,9 @@ class _ErdViewState extends material.State<ErdView>
   /// The schema as drawn, for the current density and visibility.
   ErdSchema _visibleOf(ErdSchema schema) => ErdLayoutEngine.visibleOf(
         schema,
-        hidden: _hidden,
-        collapsed: _collapsed,
-        detail: _detail,
+        hidden: _c.hidden,
+        collapsed: _c.collapsed,
+        detail: _c.detail,
       );
 
   /// Recomputes the layout for the current density and visibility.
@@ -834,7 +654,7 @@ class _ErdViewState extends material.State<ErdView>
       _setLayout(arrange || current == null
           ? computed
           : ErdLayoutEngine.withSaved(computed, ErdSavedLayout(positions: current.positions)));
-      if (current != null) _followTables(current);
+      if (current != null) _c.followTables(current, _layout);
     });
     _scheduleSave();
   }
@@ -842,44 +662,37 @@ class _ErdViewState extends material.State<ErdView>
   void _autoLayout() => _reflow(arrange: true);
 
   void _toggleCollapsed(String table) {
-    setState(() {
-      if (!_collapsed.remove(table)) _collapsed.add(table);
-    });
+    setState(() => _c.toggleCollapsed(table));
     _reflow();
   }
 
   void _hide(String table) {
-    setState(() {
-      _hidden.add(table);
-      _marked.remove(table);
-      // A pick on a hidden table would leave every card faded.
-      if (_selected == table) _selected = null;
-    });
+    setState(() => _c.hide(table));
     _syncFocus();
     _reflow();
   }
 
   void _showAllTables() {
-    setState(_hidden.clear);
+    setState(_c.hidden.clear);
     _reflow();
   }
 
   void _dragStart(String table) {
-    setState(() => _dragging = table);
+    setState(() => _c.dragging = table);
     _syncFocus();
   }
 
   /// [screenDelta] is in screen pixels; the canvas may be zoomed.
   void _dragMove(String table, material.Offset screenDelta) {
     final layout = _layout;
-    if (_dragging != table || layout == null) return;
-    final scale = _transform.value.getMaxScaleOnAxis();
+    if (_c.dragging != table || layout == null) return;
+    final scale = _viewport.scale;
     final delta = screenDelta / (scale == 0 ? 1 : scale);
     // The card follows the pointer at once; the edges are routed once per frame.
     setState(() {
       _layout =
           layout.withPosition(table, layout.positions[table]! + delta);
-      _followTables(layout);
+      _c.followTables(layout, _layout);
     });
     _scheduleRoutes();
   }
@@ -899,8 +712,8 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   void _dragEnd() {
-    if (_dragging == null) return;
-    setState(() => _dragging = null);
+    if (_c.dragging == null) return;
+    setState(() => _c.dragging = null);
     _syncFocus();
     _scheduleSave();
   }
@@ -911,42 +724,15 @@ class _ErdViewState extends material.State<ErdView>
   /// The table whose relations are highlighted: the one being dragged, then
   /// the picked one, then the one under the mouse.
 
-  double get _scale => _transform.value.getMaxScaleOnAxis();
-
-  /// Size of the diagram viewport, once it has been laid out.
-  material.Size? _viewportSize() {
-    final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-    return box != null && box.hasSize ? box.size : null;
-  }
-
-  /// Sets the zoom to [target], keeping the scene point under [focal] still.
-  void _setScale(double target, material.Offset focal) {
-    final s = target.clamp(_zoomFloor, _maxScale).toDouble();
-    final t = _transform.value.getTranslation();
-    final current = material.Offset(t.x, t.y);
-    final next = focal - (focal - current) * (s / _scale);
-    _transform.value = Matrix4.identity()..translate(next.dx, next.dy)..scale(s);
-  }
-
-  void _zoomBy(double factor) {
-    final vs = _viewportSize();
-    if (vs == null) return;
-    _setScale(_scale * factor, vs.center(material.Offset.zero));
-  }
+  void _zoomBy(double factor) => _viewport.zoomBy(factor);
 
   /// Fits the whole diagram into the viewport, centred, never enlarged.
   void _fit() {
     final layout = _layout;
-    final vs = _viewportSize();
-    if (layout == null || vs == null) return;
+    if (layout == null) return;
     // The cards and every note: a note placed away from the cards counts.
-    final size = _canvasSize(layout);
-    final s = ErdLayout.fitScale(size, vs);
-    final floor = min(_minScale, s);
-    if (floor != _zoomFloor) setState(() => _zoomFloor = floor);
-    final tx = (vs.width - size.width * s) / 2;
-    final ty = (vs.height - size.height * s) / 2;
-    _transform.value = Matrix4.identity()..translate(tx, ty)..scale(s);
+    final floorMoved = _viewport.fit(_c.canvasSize(layout));
+    if (floorMoved ?? false) setState(() {});
   }
 
   /// Picks a table from the search: centres it, closes the search and gives
@@ -955,8 +741,8 @@ class _ErdViewState extends material.State<ErdView>
     _selectTable(schema, name);
     _searchController.clear();
     setState(() {
-      _searchOpen = false;
-      _query = '';
+      _c.searchOpen = false;
+      _c.query = '';
     });
     _canvasFocus.requestFocus();
   }
@@ -964,17 +750,13 @@ class _ErdViewState extends material.State<ErdView>
   /// Picks a table and centres the view on it, keeping the zoom.
   void _selectTable(ErdSchema schema, String name) {
     final layout = _layout;
-    final vs = _viewportSize();
     final table = schema.tables.firstWhere((t) => t.name == name);
-    if (layout != null && vs != null) {
+    if (layout != null) {
       final p = layout.positions[name]!;
-      final centre = material.Offset(p.dx + layout.widthFor(name) / 2,
-          p.dy + ErdLayout.cardHeight(table) / 2);
-      final s = _scale;
-      final t = vs.center(material.Offset.zero) - centre * s;
-      _transform.value = Matrix4.identity()..translate(t.dx, t.dy)..scale(s);
+      _viewport.centreOn(material.Offset(p.dx + layout.widthFor(name) / 2,
+          p.dy + ErdLayout.cardHeight(table) / 2));
     }
-    setState(() => _selected = name);
+    setState(() => _c.selected = name);
     _syncFocus();
   }
 
@@ -982,14 +764,8 @@ class _ErdViewState extends material.State<ErdView>
   /// the zoom and search shortcuts work after a click anywhere on it.
   void _clearSelection() {
     _canvasFocus.requestFocus();
-    if (_selected == null && _pickedRelation == null && _marked.isEmpty) {
-      return;
-    }
-    setState(() {
-      _selected = null;
-      _pickedRelation = null;
-      _marked.clear();
-    });
+    if (!_c.clearPicks()) return;
+    setState(() {});
     _edgeTipNotifier.value = null;
     _syncFocus();
   }
@@ -1003,10 +779,7 @@ class _ErdViewState extends material.State<ErdView>
       return;
     }
     _canvasFocus.requestFocus();
-    setState(() {
-      _pickedRelation = hit;
-      _selected = null;
-    });
+    setState(() => _c.pickRelation(hit));
     _edgeTipNotifier.value = (hit, p);
     _syncFocus();
   }
@@ -1014,50 +787,42 @@ class _ErdViewState extends material.State<ErdView>
   /// A click on a card picks it.
   void _pick(String name) {
     _canvasFocus.requestFocus();
-    setState(() {
-      _selected = name;
-      _pickedRelation = null;
-    });
+    setState(() => _c.pick(name));
     _edgeTipNotifier.value = null;
     _syncFocus();
   }
 
   void _openSearch() {
-    setState(() => _searchOpen = true);
+    setState(() => _c.searchOpen = true);
     material.WidgetsBinding.instance
         .addPostFrameCallback((_) => _searchFocus.requestFocus());
   }
 
-  /// Escape: closes the search when it is open, else clears the pick. One
-  /// Esc never does both, so closing the search keeps the table found.
+  /// Escape: one step per press (see [ErdViewController.escape]); closing
+  /// the search keeps the table found.
   void _escape() {
-    if (_searchOpen) {
-      _searchController.clear();
-      setState(() {
-        _searchOpen = false;
-        _query = '';
-      });
-      _canvasFocus.requestFocus();
-      return;
-    }
-    if (_pickedRelation != null) {
-      setState(() => _pickedRelation = null);
-      _edgeTipNotifier.value = null;
-      _syncFocus();
-      return;
-    }
-    if (_marked.isNotEmpty) {
-      setState(_marked.clear);
-      return;
-    }
-    if (_selected != null) {
-      setState(() => _selected = null);
-      _syncFocus();
+    final step = _c.escape();
+    switch (step) {
+      case ErdEscape.closedSearch:
+        _searchController.clear();
+        setState(() {});
+        _canvasFocus.requestFocus();
+      case ErdEscape.droppedRelation:
+        setState(() {});
+        _edgeTipNotifier.value = null;
+        _syncFocus();
+      case ErdEscape.clearedMarks:
+        setState(() {});
+      case ErdEscape.clearedPick:
+        setState(() {});
+        _syncFocus();
+      case ErdEscape.nothing:
+        break;
     }
   }
 
   List<ErdTable> _matches(ErdSchema schema) =>
-      ErdLayoutEngine.matches(schema, _query);
+      ErdLayoutEngine.matches(schema, _c.query);
 
   /// Keyboard shortcuts for both Ctrl (Linux, Windows) and Cmd (macOS).
   Map<material.ShortcutActivator, material.VoidCallback> _bindings() {
@@ -1068,39 +833,23 @@ class _ErdViewState extends material.State<ErdView>
       out[material.SingleActivator(key, meta: true, shift: shift)] = action;
     }
 
-    both(LogicalKeyboardKey.equal, () => _zoomBy(_zoomStep));
+    both(LogicalKeyboardKey.equal, () => _zoomBy(ErdViewport.zoomStep));
     // "+" is Shift+= on most layouts.
-    both(LogicalKeyboardKey.equal, () => _zoomBy(_zoomStep), shift: true);
-    both(LogicalKeyboardKey.add, () => _zoomBy(_zoomStep));
-    both(LogicalKeyboardKey.numpadAdd, () => _zoomBy(_zoomStep));
-    both(LogicalKeyboardKey.minus, () => _zoomBy(1 / _zoomStep));
-    both(LogicalKeyboardKey.numpadSubtract, () => _zoomBy(1 / _zoomStep));
+    both(LogicalKeyboardKey.equal, () => _zoomBy(ErdViewport.zoomStep), shift: true);
+    both(LogicalKeyboardKey.add, () => _zoomBy(ErdViewport.zoomStep));
+    both(LogicalKeyboardKey.numpadAdd, () => _zoomBy(ErdViewport.zoomStep));
+    both(LogicalKeyboardKey.minus, () => _zoomBy(1 / ErdViewport.zoomStep));
+    both(LogicalKeyboardKey.numpadSubtract, () => _zoomBy(1 / ErdViewport.zoomStep));
     both(LogicalKeyboardKey.digit0, _fit);
     both(LogicalKeyboardKey.keyF, _openSearch);
     out[const material.SingleActivator(LogicalKeyboardKey.escape)] = _escape;
     return out;
   }
 
-  /// The table the diagram focuses: the dragged one, then the picked one, then
-  /// the one under the mouse.
-  String? _currentFocus() => _dragging ?? _selected ?? _hovered.value;
+  String? _currentFocus() => _c.currentFocus(_hovered.value);
 
-  ErdCardFocus _cardFocusFor(String table, String? focus) {
-    final p = _pickedRelation;
-    if (p != null) {
-      final on = table == p.fromTable || table == p.toTable;
-      final column = table == p.fromTable
-          ? p.fromColumn
-          : (table == p.toTable ? p.toColumn : null);
-      return (highlighted: on, faded: !on, column: column);
-    }
-    final highlighted = ErdLayoutEngine.isFocusedIn(_neighbours, focus, table);
-    return (
-      highlighted: highlighted,
-      faded: _selected != null && !highlighted,
-      column: null,
-    );
-  }
+  ErdCardFocus _cardFocusFor(String table, String? focus) =>
+      _c.cardFocusFor(table, focus);
 
   /// The notifier of card [table], made on first use with its current focus.
   material.ValueNotifier<ErdCardFocus> _cardState(String table) =>
@@ -1111,7 +860,7 @@ class _ErdViewState extends material.State<ErdView>
 
   /// Pushes the focus to the edges and to each card. A notifier only fires
   /// when its own highlight or fade changed, so the rest are not rebuilt.
-  /// Call after any change to [_selected], [_dragging] or [_hovered].
+  /// Call after any change to [_c.selected], [_c.dragging] or [_hovered].
   void _syncFocus() {
     final focus = _currentFocus();
     _focus.value = focus;
@@ -1127,7 +876,7 @@ class _ErdViewState extends material.State<ErdView>
   /// Header colour of [table] on screen: the picked slot, the schema's slot,
   /// or the accent for a table of the current schema.
   material.Color _headerColor(String table) {
-    final slot = erdHeaderSlot(table, _headerColors);
+    final slot = erdHeaderSlot(table, _c.headerColors);
     if (slot == null) return context.workbench.accent;
     return _slotColor(slot);
   }
@@ -1144,13 +893,7 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   void _setHeaderColor(String table, String? slot) {
-    setState(() {
-      if (slot == null) {
-        _headerColors.remove(table);
-      } else {
-        _headerColors[table] = slot;
-      }
-    });
+    setState(() => _c.setHeaderColor(table, slot));
     _scheduleSave();
   }
 
@@ -1159,15 +902,15 @@ class _ErdViewState extends material.State<ErdView>
       ErdExportData.headerFills(
         schema,
         cardHex,
-        headerColors: _headerColors,
+        headerColors: _c.headerColors,
         headerColor: _headerColor,
       );
 
   /// The toolbar's view switcher: All tables, the saved views, and the
   /// commands to save, rename and delete one.
   material.Widget _viewsMenu() => ErdViewsMenu(
-        views: _views,
-        active: _viewById(_activeView),
+        views: _c.views,
+        active: _c.viewById(_c.activeView),
         onShowAll: () => _switchView(null),
         onSwitch: _switchView,
         onNew: () => unawaited(_newView()),
@@ -1175,49 +918,9 @@ class _ErdViewState extends material.State<ErdView>
         onDelete: _deleteView,
       );
 
-  /// Group entries of a card's menu: group it (with the marked tables), add
-  /// it to a group, take it out of its group.
-  List<MenuItem> _groupMenu(String table) {
-    final tables = {..._marked, table};
-    final current = _groupOf(table);
-    return [
-      MenuButton(
-        key: material.ValueKey('erd_menu_group_$table'),
-        onPressed: (_) => unawaited(_newGroup(tables)),
-        // The way to put more tables in is not obvious: say it here.
-        trailing: tables.length == 1
-            ? Text('Shift+click marks more',
-                style: material.TextStyle(
-                    fontSize: 11, color: context.workbench.mutedForeground))
-            : null,
-        child: Text(tables.length == 1
-            ? 'New group…'
-            : 'Group ${tables.length} tables…'),
-      ),
-      if (_groups.any((g) => g.id != current?.id))
-        MenuButton(
-          subMenu: [
-            for (final g in _groups)
-              if (g.id != current?.id)
-                MenuButton(
-                  onPressed: (_) => _addToGroup(g.id, tables),
-                  child: Text(g.name),
-                ),
-          ],
-          child: const Text('Add to group'),
-        ),
-      if (current != null)
-        MenuButton(
-          key: material.ValueKey('erd_menu_ungroup_$table'),
-          onPressed: (_) => _removeFromGroup(table),
-          child: Text('Remove from ${current.name}'),
-        ),
-    ];
-  }
-
   /// Notes for the SVG, tinted as on screen over the export background.
   List<ErdSvgNote> _svgNotes(ErdSvgColors colors) => ErdExportData.notes(
-        _notes,
+        _c.notes,
         colors,
         slotColor: _slotColor,
         noteTint: _noteTint,
@@ -1226,7 +929,7 @@ class _ErdViewState extends material.State<ErdView>
   /// Group frames for the SVG: the screen's tint over the export background.
   List<ErdSvgGroup> _svgGroups(ErdLayout layout, String backgroundHex) =>
       ErdExportData.groups(
-        _allGroups(),
+        _c.allGroups(_schema),
         layout,
         backgroundHex,
         slotColor: _slotColor,
@@ -1239,7 +942,7 @@ class _ErdViewState extends material.State<ErdView>
         group: g,
         layout: layout,
         slotColor: _slotColor,
-        dragging: _draggingGroup == g.id,
+        dragging: _c.draggingGroup == g.id,
         onFocusCanvas: _canvasFocus.requestFocus,
         onDragStart: () => _groupDragStart(g.id),
         onDragMove: (delta) => _groupDragMove(g, delta),
@@ -1273,19 +976,19 @@ class _ErdViewState extends material.State<ErdView>
   List<ErdRoute> get routes => _routes;
 
   @override
-  List<ErdGroup> get groups => _groups;
+  List<ErdGroup> get groups => _c.groups;
 
   @override
-  List<ErdNote> get notes => _notes;
+  List<ErdNote> get notes => _c.notes;
 
   @override
-  Map<String, String> get headerColorSlots => _headerColors;
+  Map<String, String> get headerColorSlots => _c.headerColors;
 
   @override
   material.Color slotColor(String slot) => _slotColor(slot);
 
   @override
-  material.Size canvasSize(ErdLayout layout) => _canvasSize(layout);
+  material.Size canvasSize(ErdLayout layout) => _c.canvasSize(layout);
 
   @override
   ErdSvgColors currentThemeColors() => _svgColors();
@@ -1309,9 +1012,9 @@ class _ErdViewState extends material.State<ErdView>
   Future<void> withCleanCanvas(Future<void> Function() capture) async {
     // The pick, a picked relation and the marks for a group are screen
     // state: none of them belongs in the image, and all come back after it.
-    final picked = _selected;
-    final pickedRelation = _pickedRelation;
-    final marked = Set.of(_marked);
+    final picked = _c.selected;
+    final pickedRelation = _c.pickedRelation;
+    final marked = Set.of(_c.marked);
     final hadScreenState = picked != null ||
         pickedRelation != null ||
         marked.isNotEmpty;
@@ -1322,9 +1025,9 @@ class _ErdViewState extends material.State<ErdView>
     _edgeTipNotifier.value = null;
     if (hadScreenState) {
       setState(() {
-        _selected = null;
-        _pickedRelation = null;
-        _marked.clear();
+        _c.selected = null;
+        _c.pickedRelation = null;
+        _c.marked.clear();
       });
       _syncFocus();
     }
@@ -1336,11 +1039,11 @@ class _ErdViewState extends material.State<ErdView>
       if (mounted && hadScreenState) {
         setState(() {
           // What the user did during the capture wins.
-          if (_selected == null && _pickedRelation == null) {
-            _selected = picked;
-            _pickedRelation = pickedRelation;
+          if (_c.selected == null && _c.pickedRelation == null) {
+            _c.selected = picked;
+            _c.pickedRelation = pickedRelation;
           }
-          if (_marked.isEmpty) _marked.addAll(marked);
+          if (_c.marked.isEmpty) _c.marked.addAll(marked);
         });
         _syncFocus();
       }
@@ -1354,7 +1057,7 @@ class _ErdViewState extends material.State<ErdView>
   /// 6 screen px of it, if any, whatever the zoom.
   void _hoverCanvas(material.Offset p) {
     // A picked relation keeps its label until Esc or another click.
-    if (_pickedRelation != null) return;
+    if (_c.pickedRelation != null) return;
     final hit = _relationAt(p);
     // Only the tip layer listens: no rebuild of the view for a hover move.
     _edgeTipNotifier.value = hit == null ? null : (hit, p);
@@ -1363,7 +1066,7 @@ class _ErdViewState extends material.State<ErdView>
   /// The relation within 6 screen px of [p] (canvas space), whatever the zoom.
   ErdRelation? _relationAt(material.Offset p) {
     ErdRelation? hit;
-    final scale = _scale;
+    final scale = _viewport.scale;
     var best = 6.0 / (scale <= 0 ? 1 : scale);
     for (final r in _routes) {
       final d = ErdGeometry.distanceToRoute(r.points, p);
@@ -1376,30 +1079,127 @@ class _ErdViewState extends material.State<ErdView>
   }
 
   void _leaveCanvas() {
-    if (_pickedRelation != null) return;
+    if (_c.pickedRelation != null) return;
     _edgeTipNotifier.value = null;
   }
 
-  /// "orders.customer_id → customers.id" next to the pointer.
-  material.Widget _edgeTipLabel(material.BuildContext context, ErdRelation r) =>
-      ErdEdgeTipLabel(relation: r);
-
   /// Find-a-table field and the tables it matches. Enter picks the first.
   material.Widget _searchPanel(ErdSchema schema) {
-    if (!_searchOpen) return const material.SizedBox.shrink();
+    if (!_c.searchOpen) return const material.SizedBox.shrink();
     return ErdSearchPanel(
       controller: _searchController,
       focusNode: _searchFocus,
-      query: _query,
+      query: _c.query,
       matches: _matches(schema),
-      onChanged: (v) => setState(() => _query = v.trim()),
+      onChanged: (v) => setState(() => _c.query = v.trim()),
       onPick: (name) => _pickFromSearch(schema, name),
     );
   }
 
+  late final _cardCache = ErdCardCache(
+    isMounted: () => mounted,
+    rebuild: () => setState(() {}),
+  );
+
+  List<material.Widget> _cards(ErdSchema schema, ErdLayout layout) {
+    final menuKey = Object.hash(
+      Object.hashAll(_c.marked),
+      Object.hashAll([
+        for (final g in _c.groups)
+          Object.hash(g.id, g.name, Object.hashAll(g.tables)),
+      ]),
+    );
+    // The palette is built anew on each read; its slot colours are what the
+    // cards and the menu use.
+    final p = context.semanticPalette;
+    final palette = (p.type1, p.type2, p.type3, p.type4, p.type5);
+    return _cardCache.cards(
+      tables: schema.tables,
+      inputsFor: (t) => ErdCardInputs(
+        columns: t.columns,
+        comment: t.comment,
+        position: layout.positions[t.name]!,
+        width: layout.widthFor(t.name),
+        headerColor: _headerColor(t.name),
+        collapsed: _c.collapsed.contains(t.name),
+        marked: _c.marked.contains(t.name),
+        dragging: _c.dragging == t.name,
+        junctionOf: _c.junctions[t.name],
+        menuKey: menuKey,
+        palette: palette,
+        onOpenTable: widget.onOpenTable,
+        onOpenInSql: widget.onOpenInSql,
+        onShowRelations: widget.onShowRelations,
+      ),
+      build: (t) => _card(t, layout),
+    );
+  }
+
+  material.Widget _card(ErdTable t, ErdLayout layout) {
+    return material.Positioned(
+    left: layout.positions[t.name]!.dx,
+    top: layout.positions[t.name]!.dy,
+    // Each card listens to its own focus, so a hover
+    // rebuilds only the cards it changes.
+    child: material.ValueListenableBuilder<ErdCardFocus>(
+      valueListenable: _cardState(t.name),
+      builder: (context, focus, _) => material.Opacity(
+        // Unrelated cards fade while a table is picked.
+        opacity: focus.faded ? 0.35 : 1,
+        child: QueryaContextMenu(
+        items: ErdTableMenu.items(
+          table: t.name,
+          onOpenData: widget.onOpenTable,
+          onOpenInSql: widget.onOpenInSql,
+          onShowRelations: widget.onShowRelations,
+          collapsed: _c.collapsed.contains(t.name),
+          onToggleCollapsed: () =>
+              _toggleCollapsed(t.name),
+          onHide: () => _hide(t.name),
+          groupItems: erdGroupMenu(
+            table: t.name,
+            marked: _c.marked,
+            groups: _c.groups,
+            current: _c.groupOf(t.name),
+            mutedColor: context.workbench.mutedForeground,
+            onNewGroup: (tables) => unawaited(_newGroup(tables)),
+            onAddToGroup: _addToGroup,
+            onRemoveFromGroup: _removeFromGroup,
+          ),
+          slotColor: _slotColor,
+          onHeaderColor: (slot) =>
+              _setHeaderColor(t.name, slot),
+        ),
+        child: ErdTableCard(
+        table: t,
+        width: layout.widthFor(t.name),
+        headerColor: _headerColor(t.name),
+        highlighted: focus.highlighted,
+        focusColumn: focus.column,
+        junctionOf: _c.junctions[t.name],
+        dragging: _c.dragging == t.name,
+        onOpen: widget.onOpenTable == null
+            ? null
+            : () => widget.onOpenTable!(t.name),
+        marked: _c.marked.contains(t.name),
+        onSelect: () => _tapCard(t.name),
+        onHover: (inside) => _hovered.value = inside
+            ? t.name
+            : (_hovered.value == t.name
+                ? null
+                : _hovered.value),
+        onDragStart: () => _dragStart(t.name),
+        onDragMove: (d) => _dragMove(t.name, d),
+        onDragEnd: _dragEnd,
+      ),
+      ),
+      ),
+    ),
+  );
+  }
+
   @override
   material.Widget build(material.BuildContext context) {
-    final wb = context.workbench;
     final full = _schema;
     final schema = full == null ? null : _visibleOf(full);
     final layout = _layout;
@@ -1413,7 +1213,7 @@ class _ErdViewState extends material.State<ErdView>
       // Every table was hidden from the diagram: they exist, so say so and
       // offer them back instead of "No tables found".
       body = ErdStatusBody.allHidden(context,
-          hiddenCount: _hidden.length, onShowAll: _showAllTables);
+          hiddenCount: _c.hidden.length, onShowAll: _showAllTables);
     } else if (schema == null || layout == null || schema.isEmpty) {
       body = ErdStatusBody.noTables(context,
           databaseName: widget.databaseName);
@@ -1424,279 +1224,61 @@ class _ErdViewState extends material.State<ErdView>
           focusTable: widget.focusTable,
           onOpenFullDiagram: widget.onOpenFullDiagram);
     } else {
-      body = material.CallbackShortcuts(
+      body = ErdCanvas(
+        viewport: _viewport,
+        boundaryKey: _boundaryKey,
+        canvasFocus: _canvasFocus,
         bindings: _bindings(),
-        child: material.Focus(
-          focusNode: _canvasFocus,
-          autofocus: true,
-          child: material.Stack(
-            key: _viewportKey,
-            children: [
-              material.InteractiveViewer(
-                constrained: false,
-                transformationController: _transform,
-                // A card or group drag must not pan the canvas.
-                panEnabled: _dragging == null && _draggingGroup == null,
-                minScale: _zoomFloor,
-                maxScale: _maxScale,
-                boundaryMargin: const material.EdgeInsets.all(400),
-                child: material.RepaintBoundary(
-                  key: _boundaryKey,
-                  child: material.Container(
-                    color: wb.surface,
-                    width: _canvasSize(layout).width,
-                    height: _canvasSize(layout).height,
-                    child: material.GestureDetector(
-                      // A tap on an edge picks its relation, elsewhere it clears
-                      // the selection (#1281).
-                      behavior: material.HitTestBehavior.translucent,
-                      onTapUp: (d) => _tapCanvas(d.localPosition),
-                      child: material.Stack(
-                        children: [
-                          // Lowest layer: sees the pointer wherever no card is,
-                          // so edges can name themselves on hover.
-                          material.Positioned.fill(
-                            child: material.MouseRegion(
-                              opaque: false,
-                              onHover: (e) => _hoverCanvas(e.localPosition),
-                              onExit: (_) => _leaveCanvas(),
-                              child: const material.SizedBox.expand(),
-                            ),
-                          ),
-                          // Group frames under the edges and cards (#1282).
-                          for (final g in _allGroups())
-                            ..._groupFrame(g, layout),
-                          material.Positioned.fill(
-                            child: material.ValueListenableBuilder<String?>(
-                              valueListenable: _focus,
-                              builder: (context, focus, _) =>
-                                  material.CustomPaint(
-                                painter: ErdRelationPainter(
-                                  routes: _routes,
-                                  color: wb.mutedForeground,
-                                  highlight: wb.accent,
-                                  focus: focus,
-                                  picked: _pickedRelation,
-                                ),
-                              ),
-                            ),
-                          ),
-                          for (final t in schema.tables)
-                            material.Positioned(
-                              left: layout.positions[t.name]!.dx,
-                              top: layout.positions[t.name]!.dy,
-                              // Each card listens to its own focus, so a hover
-                              // rebuilds only the cards it changes.
-                              child: material.ValueListenableBuilder<ErdCardFocus>(
-                                valueListenable: _cardState(t.name),
-                                builder: (context, focus, _) => material.Opacity(
-                                  // Unrelated cards fade while a table is picked.
-                                  opacity: focus.faded ? 0.35 : 1,
-                                  child: ContextMenu(
-                                  items: ErdTableMenu.items(
-                                    table: t.name,
-                                    onOpenData: widget.onOpenTable,
-                                    onOpenInSql: widget.onOpenInSql,
-                                    onShowRelations: widget.onShowRelations,
-                                    collapsed: _collapsed.contains(t.name),
-                                    onToggleCollapsed: () =>
-                                        _toggleCollapsed(t.name),
-                                    onHide: () => _hide(t.name),
-                                    groupItems: _groupMenu(t.name),
-                                    slotColor: _slotColor,
-                                    onHeaderColor: (slot) =>
-                                        _setHeaderColor(t.name, slot),
-                                  ),
-                                  child: ErdTableCard(
-                                  table: t,
-                                  width: layout.widthFor(t.name),
-                                  headerColor: _headerColor(t.name),
-                                  highlighted: focus.highlighted,
-                                  focusColumn: focus.column,
-                                  junctionOf: _junctions[t.name],
-                                  dragging: _dragging == t.name,
-                                  onOpen: widget.onOpenTable == null
-                                      ? null
-                                      : () => widget.onOpenTable!(t.name),
-                                  marked: _marked.contains(t.name),
-                                  onSelect: () => _tapCard(t.name),
-                                  onHover: (inside) => _hovered.value = inside
-                                      ? t.name
-                                      : (_hovered.value == t.name
-                                          ? null
-                                          : _hovered.value),
-                                  onDragStart: () => _dragStart(t.name),
-                                  onDragMove: (d) => _dragMove(t.name, d),
-                                  onDragEnd: _dragEnd,
-                                ),
-                                ),
-                                ),
-                              ),
-                            ),
-                          // Sticky notes above the cards (#1283).
-                          for (final n in _notes) _noteWidget(n),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              // The edge label sits above the zoomed canvas, in screen space,
-              // so it stays readable at any zoom and is never in a PNG.
-              material.Positioned.fill(
-                child: material.IgnorePointer(
-                  child: material.ListenableBuilder(
-                    listenable: material.Listenable.merge(
-                        [_edgeTipNotifier, _transform]),
-                    builder: (context, _) {
-                      final tip = _edgeTipNotifier.value;
-                      if (tip == null) return const material.SizedBox.shrink();
-                      final at = material.MatrixUtils.transformPoint(
-                          _transform.value, tip.$2);
-                      return material.Stack(
-                        children: [
-                          material.Positioned(
-                            key: const material.ValueKey('erd_edge_tip'),
-                            left: at.dx + 12,
-                            top: at.dy + 12,
-                            child: _edgeTipLabel(context, tip.$1),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-              material.Positioned(
-                left: 8,
-                top: 8,
-                width: 260,
-                child: _searchPanel(schema),
-              ),
-              material.Positioned(
-                right: 8,
-                bottom: 8,
-                child: material.ValueListenableBuilder<Matrix4>(
-                  valueListenable: _transform,
-                  builder: (context, m, _) => ErdZoomControls(
-                    scale: m.getMaxScaleOnAxis(),
-                    onZoomIn: () => _zoomBy(_zoomStep),
-                    onZoomOut: () => _zoomBy(1 / _zoomStep),
-                    onFit: _fit,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        canvasSize: _c.canvasSize(layout),
+        panEnabled: _c.dragging == null && _c.draggingGroup == null,
+        routes: _routes,
+        focus: _focus,
+        pickedRelation: _c.pickedRelation,
+        edgeTip: _edgeTipNotifier,
+        edgeTipLabel: (relation) => ErdEdgeTipLabel(relation: relation),
+        onTapUp: _tapCanvas,
+        onHover: _hoverCanvas,
+        onLeave: _leaveCanvas,
+        groupFrames: [
+          for (final g in _c.allGroups(_schema)) ..._groupFrame(g, layout),
+        ],
+        cards: _cards(schema, layout),
+        notes: [for (final n in _c.notes) _noteWidget(n)],
+        searchPanel: _searchPanel(schema),
+        onZoomIn: () => _zoomBy(ErdViewport.zoomStep),
+        onZoomOut: () => _zoomBy(1 / ErdViewport.zoomStep),
+        onFit: _fit,
       );
     }
     final ready = schema != null && layout != null && !schema.isEmpty;
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.stretch,
       children: [
-        material.Container(
-          decoration: SqlEditorChrome.sqlToolbarDecoration(context),
-          padding: const material.EdgeInsets.all(8),
-          child: material.LayoutBuilder(
-            builder: (context, constraints) {
-              // Below ~1100 px the labels of Note, Auto layout and the hidden
-              // tables button give way to icons (the tooltips keep the names)
-              // so the toolbar stays on one row.
-              final compact = constraints.maxWidth < 1100;
-              return QueryaControlScope(
-            size: QueryaControlSize.md,
-            child: material.Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: material.WrapCrossAlignment.center,
-            children: [
-              QueryaButton.secondary(
-                key: const material.ValueKey('erd_refresh'),
-                label: 'Refresh',
-                icon: material.Icons.refresh_rounded,
-                onPressed: _loading ? null : _load,
-              ),
-              // Detail level for every card; a card collapsed by hand stays
-              // collapsed (#1278).
-              material.IgnorePointer(
-                ignoring: !ready,
-                child: material.Opacity(
-                  opacity: ready ? 1 : 0.5,
-                  child: material.Tooltip(
-                    message: 'Table names only, key columns, or every column',
-                    child: QueryaTabStrip(
-                      key: const material.ValueKey('erd_detail'),
-                      labels: const ['Names', 'Keys', 'All'],
-                      selectedIndex: ErdDetail.values.indexOf(_detail),
-                      onSelected: (i) {
-                        if (ErdDetail.values[i] == _detail) return;
-                        setState(() => _detail = ErdDetail.values[i]);
-                        _reflow();
-                      },
-                    ),
-                  ),
-                ),
-              ),
-              // Also with every table hidden: a view may be that empty, and
-              // the way out is another view.
-              if (_persists &&
+        ErdToolbar(
+          ready: ready,
+          loading: _loading,
+          detail: _c.detail,
+          markedCount: _c.marked.length,
+          hiddenCount: _c.hidden.length,
+          viewsMenu: _persists &&
                   !_loading &&
                   _error == null &&
-                  (_schema?.tables.isNotEmpty ?? false))
-                _viewsMenu(),
-              QueryaButton.secondary(
-                key: const material.ValueKey('erd_add_note'),
-                compact: compact,
-                label: 'Note',
-                icon: material.Icons.sticky_note_2_outlined,
-                tooltip: 'Add a sticky note to the diagram',
-                onPressed: ready ? () => unawaited(_addNote()) : null,
-              ),
-              if (_marked.isNotEmpty)
-                QueryaButton.secondary(
-                  key: const material.ValueKey('erd_group_marked'),
-                compact: compact,
-                  label: 'Group ${_marked.length} '
-                      '${_marked.length == 1 ? 'table' : 'tables'}',
-                  icon: material.Icons.folder_open_rounded,
-                  tooltip: 'Shift / Ctrl + click marks more tables',
-                  onPressed: () => unawaited(_newGroup({..._marked})),
-                ),
-              if (_hidden.isNotEmpty)
-                QueryaButton.secondary(
-                  key: const material.ValueKey('erd_show_all'),
-                compact: compact,
-                  label: 'Show ${_hidden.length} hidden',
-                  icon: material.Icons.visibility_outlined,
-                  onPressed: _showAllTables,
-                ),
-              QueryaButton.secondary(
-                key: const material.ValueKey('erd_auto_layout'),
-                compact: compact,
-                label: 'Auto layout',
-                icon: material.Icons.auto_fix_high_rounded,
-                tooltip: 'Arrange the tables again (undoes manual moves)',
-                onPressed: ready ? _autoLayout : null,
-              ),
-              material.IgnorePointer(
-                ignoring: !ready,
-                child: material.Opacity(
-                  opacity: ready ? 1 : 0.5,
-                  child: ErdExportMenu(
-                    onSelected: (action) {
-                      if (schema != null && layout != null) {
-                        _export(action, schema, layout);
-                      }
-                    },
-                  ),
-                ),
-              ),
-            ],
-            ),
-              );
-            },
-          ),
+                  (_schema?.tables.isNotEmpty ?? false)
+              ? _viewsMenu()
+              : null,
+          onRefresh: _load,
+          onDetail: (d) {
+            if (d == _c.detail) return;
+            setState(() => _c.detail = d);
+            _reflow();
+          },
+          onAddNote: () => unawaited(_addNote()),
+          onGroupMarked: () => unawaited(_newGroup({..._c.marked})),
+          onShowHidden: _showAllTables,
+          onAutoLayout: _autoLayout,
+          onExport: (action) {
+            if (schema != null && layout != null) _export(action, schema, layout);
+          },
         ),
         material.Expanded(child: material.ClipRect(child: body)),
       ],

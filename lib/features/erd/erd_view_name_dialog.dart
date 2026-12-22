@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -77,11 +78,11 @@ class _ErdViewNameDialogState extends material.State<_ErdViewNameDialog> {
                     .muted()
                     .small(),
                 const material.SizedBox(height: 16),
-                TextField(
+                QueryaTextField(
                   key: const material.ValueKey('erd_view_name'),
                   controller: _name,
                   autofocus: true,
-                  placeholder: const Text('View name'),
+                  placeholder: 'View name',
                   onSubmitted: (_) => _submit(),
                 ),
               ],

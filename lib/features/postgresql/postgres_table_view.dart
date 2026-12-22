@@ -1,3 +1,5 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
@@ -7,6 +9,7 @@ import 'package:querya_desktop/core/database/postgres_service.dart';
 import 'package:querya_desktop/core/database/postgres_sql.dart';
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/database/table_schema_meta.dart';
 import 'package:querya_desktop/features/postgresql/postgres_result_utils.dart';
 import 'package:querya_desktop/features/postgresql/postgres_sql_editor_dialog.dart';
 import 'package:querya_desktop/features/postgresql/postgres_table_privileges_dialog.dart';
@@ -345,11 +348,11 @@ class _PostgresTableViewState extends material.State<PostgresTableView> {
     try {
       await _delegate.refreshMaterializedView();
       await state.refresh();
-    } catch (e) {
+    } catch (e, st) {
       if (!context.mounted) return;
       showAppToast(
         context: context,
-        message: 'Refresh materialized view failed: $e',
+        message: failureMessage('Refresh materialized view failed', e, where: 'PostgresTableView', stack: st, driver: DatabaseDriver.postgres),
         variant: AppToastVariant.error,
       );
     }

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
@@ -85,13 +86,7 @@ class _SqlQueryHistoryDialogContentState
     });
   }
 
-  static final _whitespacePattern = RegExp(r'\s+');
-
-  static String _previewOneLine(String sql) {
-    final collapsed = sql.replaceAll(_whitespacePattern, ' ').trim();
-    if (collapsed.length <= 96) return collapsed;
-    return '${collapsed.substring(0, 93)}…';
-  }
+  static String _previewOneLine(String sql) => previewSqlOneLine(sql);
 
   static String? _formatWhen(String iso) {
     final t = DateTime.tryParse(iso)?.toLocal();
@@ -105,36 +100,35 @@ class _SqlQueryHistoryDialogContentState
       context: context,
       builder: (ctx) => QueryaDialogCard(
         constraints: const material.BoxConstraints(maxWidth: 400),
-        child: material.Padding(
-          padding: const material.EdgeInsets.all(20),
-          child: material.Column(
-            mainAxisSize: material.MainAxisSize.min,
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            children: [
-              const Text('Clear query history?').semiBold().large(),
-              const Gap(8),
-              const Text(
-                'Removes saved SQL for this connection and database. This cannot be undone.',
-              ).muted().small(),
-              const Gap(20),
-              material.Row(
-                mainAxisAlignment: material.MainAxisAlignment.end,
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
                 children: [
-                  QueryaButton.ghost(
-                    label: 'Cancel',
-                    onPressed: () => material.Navigator.of(ctx).pop(false),
-                    size: QueryaControlSize.lg,
-                  ),
+                  const Text('Clear query history?').semiBold().large(),
                   const Gap(8),
-                  QueryaButton.destructive(
-                    label: 'Clear',
-                    onPressed: () => material.Navigator.of(ctx).pop(true),
-                    size: QueryaControlSize.lg,
-                  ),
+                  const Text(
+                    'Removes saved SQL for this connection and database. This cannot be undone.',
+                  ).muted().small(),
                 ],
               ),
-            ],
-          ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(false),
+              ),
+              destructive: QueryaButton.destructive(
+                label: 'Clear',
+                onPressed: () => material.Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -201,54 +195,49 @@ class _SqlQueryHistoryDialogContentState
       context: context,
       builder: (ctx) => QueryaDialogCard(
         constraints: const material.BoxConstraints(maxWidth: 440),
-        child: material.Padding(
-          padding: const material.EdgeInsets.all(20),
-          child: material.Column(
-            mainAxisSize: material.MainAxisSize.min,
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            children: [
-              const Text('Replace editor content?').semiBold().large(),
-              const Gap(8),
-              const Text(
-                'The active tab already contains query text. Overwriting it will discard unsaved text.',
-              ).muted().small(),
-              const Gap(20),
-              material.Align(
-                alignment: material.Alignment.centerRight,
-                child: material.Wrap(
-                  alignment: material.WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Cancel',
-                      onPressed: () => material.Navigator.of(ctx).pop(null),
-                      size: QueryaControlSize.lg,
-                    ),
-                    QueryaButton.secondary(
-                      label: 'Copy to Clipboard',
-                      onPressed: () => material.Navigator.of(ctx)
-                          .pop(_HistoryApplyAction.copy),
-                      size: QueryaControlSize.lg,
-                    ),
-                    if (widget.onOpenInNewTab != null)
-                      QueryaButton.secondary(
-                        label: 'Open in New Tab',
-                        onPressed: () => material.Navigator.of(ctx)
-                            .pop(_HistoryApplyAction.openInNewTab),
-                        size: QueryaControlSize.lg,
-                      ),
-                    QueryaButton.destructive(
-                      label: 'Replace',
-                      onPressed: () => material.Navigator.of(ctx)
-                          .pop(_HistoryApplyAction.replace),
-                      size: QueryaControlSize.lg,
-                    ),
-                  ],
-                ),
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
+                children: [
+                  const Text('Replace editor content?').semiBold().large(),
+                  const Gap(8),
+                  const Text(
+                    'The active tab already contains query text. Overwriting it will discard unsaved text.',
+                  ).muted().small(),
+                ],
               ),
-            ],
-          ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(null),
+              ),
+              secondary: [
+                QueryaButton.secondary(
+                  label: 'Copy to Clipboard',
+                  onPressed: () =>
+                      material.Navigator.of(ctx).pop(_HistoryApplyAction.copy),
+                ),
+                if (widget.onOpenInNewTab != null)
+                  QueryaButton.secondary(
+                    label: 'Open in New Tab',
+                    onPressed: () => material.Navigator.of(ctx)
+                        .pop(_HistoryApplyAction.openInNewTab),
+                  ),
+              ],
+              destructive: QueryaButton.destructive(
+                label: 'Replace',
+                onPressed: () =>
+                    material.Navigator.of(ctx).pop(_HistoryApplyAction.replace),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -256,7 +245,7 @@ class _SqlQueryHistoryDialogContentState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
     return QueryaDialogCard(
       constraints: WindowLayout.dialogConstraints(
         context,
@@ -266,142 +255,184 @@ class _SqlQueryHistoryDialogContentState
       ),
       child: material.Column(
         crossAxisAlignment: material.CrossAxisAlignment.stretch,
-          children: [
-            material.Padding(
-              padding: const material.EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: material.Column(
-                crossAxisAlignment: material.CrossAxisAlignment.start,
-                children: [
-                  const Text('Query history').large().semiBold(),
-                  const material.SizedBox(height: 4),
-                  const Text(
-                    'Successful runs from this workspace (newest first).',
-                  ).muted().small(),
-                ],
-              ),
+        children: [
+          material.Padding(
+            padding: const material.EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: material.Column(
+              crossAxisAlignment: material.CrossAxisAlignment.start,
+              children: [
+                const Text('Query history').large().semiBold(),
+                const material.SizedBox(height: 4),
+                const Text(
+                  'Successful runs from this workspace (newest first).',
+                ).muted().small(),
+              ],
             ),
-            material.Expanded(
-              child: material.FutureBuilder<List<SqlQueryHistoryEntry>>(
-                future: _future,
-                builder: (context, snap) {
-                  if (snap.connectionState != material.ConnectionState.done) {
-                    return const material.Center(
-                      child: material.Padding(
-                        padding: material.EdgeInsets.all(24),
-                        child: QueryaSpinner(size: QueryaSpinnerSize.lg),
-                      ),
-                    );
-                  }
-                  if (snap.hasError) {
-                    return material.Padding(
-                      padding: const material.EdgeInsets.all(20),
-                      child: Text(
-                        'Could not load history: ${snap.error}',
-                        style: material.TextStyle(color: scheme.destructive),
-                      ).small(),
-                    );
-                  }
-                  final items = snap.data ?? [];
-                  if (items.isEmpty) {
-                    return material.Center(
-                      child: const Text(
-                        'No queries yet. Run SQL to build history.',
-                      ).muted().small(),
-                    );
-                  }
-                  return material.Scrollbar(
-                    child: material.ListView.separated(
-                      padding: const material.EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      itemCount: items.length,
-                      separatorBuilder: (_, __) =>
-                          QueryaDivider(height: 1, color: scheme.border),
-                      itemBuilder: (context, i) {
-                        final e = items[i];
-                        final when = _formatWhen(e.recordedAt);
-                        return material.Material(
-                          color: material.Colors.transparent,
-                          child: material.InkWell(
-                            onTap: () => unawaited(_onEntryTapped(e)),
-                            child: material.Padding(
-                              padding: const material.EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              child: material.Row(
-                                children: [
-                                  material.Expanded(
-                                    child: material.Column(
-                                      crossAxisAlignment:
-                                          material.CrossAxisAlignment.start,
-                                      children: [
-                                        material.Text(
-                                          _previewOneLine(e.sqlText),
-                                          maxLines: 2,
-                                          overflow:
-                                              material.TextOverflow.ellipsis,
-                                          style: material.TextStyle(
-                                            fontFamily: QueryaTypography.mono,
-                                            fontSize: 12,
-                                            color: scheme.foreground,
-                                          ),
-                                        ),
-                                        if (when != null) ...[
-                                          const material.SizedBox(height: 4),
-                                          Text(when).muted().xSmall(),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  const Gap(8),
-                                  QueryaButton.icon(
-                                    icon: material.Icons.copy_rounded,
-                                    tooltip: 'Copy to clipboard',
-                                    size: QueryaControlSize.sm,
-                                    onPressed: () => unawaited(_copyToClipboard(e.sqlText)),
-                                  ),
-                                  if (widget.onOpenInNewTab != null) ...[
-                                    const Gap(4),
-                                    QueryaButton.icon(
-                                      icon: material.Icons.open_in_new_rounded,
-                                      tooltip: 'Open in new tab',
-                                      size: QueryaControlSize.sm,
-                                      onPressed: () => _openInNewTab(e.sqlText),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+          ),
+          material.Expanded(
+            child: material.FutureBuilder<List<SqlQueryHistoryEntry>>(
+              future: _future,
+              builder: (context, snap) {
+                if (snap.connectionState != material.ConnectionState.done) {
+                  return const material.Center(
+                    child: material.Padding(
+                      padding: material.EdgeInsets.all(24),
+                      child: QueryaSpinner(size: QueryaSpinnerSize.lg),
                     ),
                   );
-                },
-              ),
-            ),
-            material.Padding(
-              padding: const material.EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: material.Row(
-                children: [
-                  QueryaButton.ghost(
-                    label: 'Clear history',
-                    onPressed: () => unawaited(_confirmClear()),
-                    size: QueryaControlSize.lg,
+                }
+                if (snap.hasError) {
+                  return material.Padding(
+                    padding: const material.EdgeInsets.all(20),
+                    child: Text(
+                      'Could not load history: ${snap.error}',
+                      style: material.TextStyle(color: scheme.destructive),
+                    ).small(),
+                  );
+                }
+                final items = snap.data ?? [];
+                if (items.isEmpty) {
+                  return material.Center(
+                    child: const Text(
+                      'No queries yet. Run SQL to build history.',
+                    ).muted().small(),
+                  );
+                }
+                return material.Scrollbar(
+                  child: material.ListView.separated(
+                    padding: const material.EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) =>
+                        QueryaDivider(height: 1, color: scheme.border),
+                    itemBuilder: (context, i) {
+                      final e = items[i];
+                      final when = _formatWhen(e.recordedAt);
+                      return material.Material(
+                        color: material.Colors.transparent,
+                        child: material.InkWell(
+                          onTap: () => unawaited(_onEntryTapped(e)),
+                          child: material.Padding(
+                            padding: const material.EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: material.Row(
+                              children: [
+                                material.Expanded(
+                                  child: material.Column(
+                                    crossAxisAlignment:
+                                        material.CrossAxisAlignment.start,
+                                    children: [
+                                      material.Text(
+                                        _previewOneLine(e.sqlText),
+                                        maxLines: 2,
+                                        overflow:
+                                            material.TextOverflow.ellipsis,
+                                        style: material.TextStyle(
+                                          fontFamily: QueryaTypography.mono,
+                                          fontSize: 12,
+                                          color: scheme.foreground,
+                                        ),
+                                      ),
+                                      if (when != null) ...[
+                                        const material.SizedBox(height: 4),
+                                        Text(when).muted().xSmall(),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const Gap(8),
+                                QueryaButton.icon(
+                                  icon: material.Icons.copy_rounded,
+                                  tooltip: 'Copy to clipboard',
+                                  size: QueryaControlSize.sm,
+                                  onPressed: () =>
+                                      unawaited(_copyToClipboard(e.sqlText)),
+                                ),
+                                if (widget.onOpenInNewTab != null) ...[
+                                  const Gap(4),
+                                  QueryaButton.icon(
+                                    icon: material.Icons.open_in_new_rounded,
+                                    tooltip: 'Open in new tab',
+                                    size: QueryaControlSize.sm,
+                                    onPressed: () => _openInNewTab(e.sqlText),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                  const Spacer(),
-                  QueryaButton.ghost(
-                    label: 'Close',
-                    onPressed: () => material.Navigator.of(context).pop(),
-                    size: QueryaControlSize.lg,
-                  ),
-                ],
-              ),
+                );
+              },
             ),
-          ],
-        ),
+          ),
+          QueryaDialogActions(
+            leading: QueryaButton.ghost(
+              label: 'Clear history',
+              onPressed: () => unawaited(_confirmClear()),
+            ),
+            cancel: QueryaButton.ghost(
+              label: 'Close',
+              onPressed: () => material.Navigator.of(context).pop(),
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+/// Longest one-line preview kept whole; longer text is cut to
+/// [_previewKeep] characters plus an ellipsis.
+const int _previewMax = 96;
+const int _previewKeep = 93;
+
+/// Same set as the regex `\s` (what the old `replaceAll(RegExp(r'\s+'), ' ')`
+/// collapsed).
+bool _isPreviewWhitespace(int c) =>
+    (c >= 0x09 && c <= 0x0D) ||
+    c == 0x20 ||
+    c == 0xA0 ||
+    c == 0x1680 ||
+    (c >= 0x2000 && c <= 0x200A) ||
+    c == 0x2028 ||
+    c == 0x2029 ||
+    c == 0x202F ||
+    c == 0x205F ||
+    c == 0x3000 ||
+    c == 0xFEFF;
+
+/// One-line, whitespace-collapsed, trimmed preview of [sql] for a list row.
+///
+/// Reads only as far as it needs: a 100 KB migration is cut after about a
+/// hundred characters instead of being copied whole by a regex replace (#1545).
+@visibleForTesting
+String previewSqlOneLine(String sql) {
+  final out = StringBuffer();
+  var length = 0;
+  var pendingSpace = false;
+  for (var i = 0; i < sql.length; i++) {
+    if (_isPreviewWhitespace(sql.codeUnitAt(i))) {
+      pendingSpace = length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      out.writeCharCode(0x20);
+      length++;
+      pendingSpace = false;
+      if (length > _previewMax) break;
+    }
+    out.writeCharCode(sql.codeUnitAt(i));
+    length++;
+    if (length > _previewMax) break;
+  }
+  final text = out.toString();
+  if (length <= _previewMax) return text;
+  return '${text.substring(0, _previewKeep)}…';
 }

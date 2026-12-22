@@ -1,9 +1,12 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
 import 'package:querya_desktop/core/motion/querya_motion.dart';
 import 'package:querya_desktop/core/motion/querya_motion_context.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/workspace/grid_data_type_validator.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 /// Active inline editor widget for a data grid cell.
 class GridCellEditor extends material.StatefulWidget {
@@ -157,7 +160,7 @@ class _GridCellEditorState extends material.State<GridCellEditor> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final hasError = _validationError != null;
 
     return material.AnimatedContainer(
@@ -168,7 +171,7 @@ class _GridCellEditorState extends material.State<GridCellEditor> {
       decoration: material.BoxDecoration(
         color: cs.card,
         border: material.Border.all(
-          color: hasError ? material.Colors.red.shade500 : cs.primary,
+          color: hasError ? cs.destructive : cs.primary,
           width: 1.5,
         ),
       ),
@@ -181,18 +184,15 @@ class _GridCellEditorState extends material.State<GridCellEditor> {
               focusNode: _focusNode,
               onKeyEvent: _handleKeyEvent,
               autofocus: true,
-              child: material.TextField(
+              child: QueryaTextField(
+                framed: false,
                 controller: _controller,
                 autofocus: true,
                 maxLines: 1,
                 style: const material.TextStyle(
                   fontSize: 12,
                   fontFamily: 'monospace',
-                ),
-                decoration: const material.InputDecoration(
-                  border: material.InputBorder.none,
-                  isDense: true,
-                  contentPadding: material.EdgeInsets.zero,
+                  fontFamilyFallback: QueryaTypography.cjkFontFamilyFallback,
                 ),
                 onSubmitted: (value) {
                   _commit(value, moveNextRow: true);
@@ -208,7 +208,7 @@ class _GridCellEditorState extends material.State<GridCellEditor> {
                 child: material.Icon(
                   material.Icons.error_outline_rounded,
                   size: 14,
-                  color: material.Colors.red.shade500,
+                  color: cs.destructive,
                 ),
               ),
             ),

@@ -6,6 +6,7 @@
 //       | select (mouse-drag selection through ResultsTab, incl. stats)
 //       | dialog (open / close showAppDialog repeatedly over a busy grid)
 //       | rerun (a new result set every 400 ms, like re-running a query)
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
@@ -16,12 +17,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show SemanticsBinding;
+import 'package:querya_desktop/core/theme/querya_material_theme.dart';
 import 'package:querya_desktop/core/theme/querya_theme.dart';
 import 'package:querya_desktop/features/workspace/data_grid_staging_buffer.dart';
 import 'package:querya_desktop/features/workspace/result_grid_view.dart';
 import 'package:querya_desktop/features/workspace/results_tab.dart';
 import 'package:querya_desktop/shared/widgets/app_dialog.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart';
 import 'package:vm_service/vm_service.dart' as vms;
 import 'package:vm_service/vm_service_io.dart' as vms_io;
 
@@ -57,10 +58,9 @@ void main() {
       [for (var c = 0; c < colCount; c++) c == 0 ? '${(r * 7919) % rowCount}' : 'v${r}_$c'],
   ];
   final buffer = DataGridStagingBuffer(columns: columns, rows: rows);
-  final td = QueryaTheme.darkDefault
-      .toShadcnThemeData()
-      .copyWith(platform: () => TargetPlatform.linux);
-  runApp(ShadcnApp(
+  final td = materialThemeFromQuerya(QueryaTheme.darkDefault.colors)
+      .copyWith(platform: TargetPlatform.linux);
+  runApp(material.MaterialApp(
     theme: td,
     home: material.Scaffold(
       body: mode == 'rerun'
@@ -171,7 +171,7 @@ Future<void> _run(DataGridStagingBuffer buffer) async {
           child: SizedBox(
             width: 420,
             height: 260,
-            child: Card(child: Center(child: Text('bench dialog'))),
+            child: material.Card(child: Center(child: Text('bench dialog'))),
           ),
         ),
       ));

@@ -1,8 +1,9 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/redis_bulk.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Editor for a Redis hash: HSET add bar plus a field/value list.
@@ -14,7 +15,7 @@ class RedisHashEditor extends material.StatefulWidget {
     required this.isReadOnly,
     required this.onSet,
     required this.onDelete,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
     this.footer,
   });
@@ -24,8 +25,8 @@ class RedisHashEditor extends material.StatefulWidget {
   final bool isReadOnly;
   final void Function(String field, String value) onSet;
   final void Function(RedisBulkValue field) onDelete;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
   final material.Widget? footer;
 
   @override
@@ -55,16 +56,16 @@ class _RedisHashEditorState extends material.State<RedisHashEditor> {
           material.Row(
             children: [
               material.Expanded(
-                child: TextField(
+                child: QueryaTextField(
                   controller: _fieldController,
-                  placeholder: const Text('Field'),
+                  placeholder: 'Field',
                 ),
               ),
               const Gap(8),
               material.Expanded(
-                child: TextField(
+                child: QueryaTextField(
                   controller: _valueController,
-                  placeholder: const Text('Value'),
+                  placeholder: 'Value',
                 ),
               ),
               const Gap(8),
@@ -98,7 +99,7 @@ class _RedisHashEditorState extends material.State<RedisHashEditor> {
                       onDelete: widget.isReadOnly
                           ? null
                           : () => widget.onDelete(entry.key),
-                      colorScheme: widget.colorScheme,
+                      colors: widget.colors,
                       shadcnCs: widget.shadcnCs,
                     );
                   },
@@ -116,25 +117,25 @@ class RedisFieldRow extends StatelessWidget {
     required this.field,
     required this.value,
     this.onDelete,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
   });
 
   final String field;
   final String value;
   final VoidCallback? onDelete;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
 
   @override
   material.Widget build(material.BuildContext context) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: material.BoxDecoration(
-        color: colorScheme.card,
+        color: colors.card,
         borderRadius: material.BorderRadius.circular(6),
         border: material.Border.all(
-            color: colorScheme.border.withValues(alpha: 0.3)),
+            color: colors.border.withValues(alpha: 0.3)),
       ),
       child: material.Row(
         children: [
@@ -145,7 +146,8 @@ class RedisFieldRow extends StatelessWidget {
               overflow: material.TextOverflow.ellipsis,
               style: material.TextStyle(
                 fontSize: 12,
-                fontFamily: 'monospace',
+                fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                 fontWeight: material.FontWeight.w600,
                 color: shadcnCs.primary,
               ),
@@ -157,8 +159,9 @@ class RedisFieldRow extends StatelessWidget {
               value,
               style: material.TextStyle(
                 fontSize: 12,
-                fontFamily: 'monospace',
-                color: colorScheme.foreground,
+                fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
+                color: colors.foreground,
               ),
             ),
           ),

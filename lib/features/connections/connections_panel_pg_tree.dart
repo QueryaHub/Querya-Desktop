@@ -1,52 +1,9 @@
 part of 'package:querya_desktop/features/connections/connections_panel.dart';
 
-class _PgDatabasesNode extends StatelessWidget {
-  const _PgDatabasesNode({
-    required this.connection,
-    required this.databases,
-    this.onPostgresObjectSelected,
-    this.onPostgresOpenSqlWorkspace,
-    required this.onRefreshDatabases,
-  });
-
-  final ConnectionRow connection;
-  final List<String> databases;
-  final void Function(
-    ConnectionRow connection,
-    String database,
-    String schema,
-    String name,
-    PostgresObjectKind kind,
-  )? onPostgresObjectSelected;
-  final OnPostgresOpenSqlWorkspace? onPostgresOpenSqlWorkspace;
-  final VoidCallback onRefreshDatabases;
-
-  @override
-  Widget build(BuildContext context) {
-    return ConnectionDatabasesFolder(
-      connection: connection,
-      databaseCount: databases.length,
-      onRefresh: onRefreshDatabases,
-      onOpenSql: onPostgresOpenSqlWorkspace == null
-          ? null
-          : () => onPostgresOpenSqlWorkspace!(connection),
-      child: lazyConnectionTreeList(
-        context: context,
-        itemCount: databases.length,
-        itemBuilder: (context, index) {
-          final db = databases[index];
-          return _PgDatabaseNode(
-            key: material.ValueKey('pg-db-${connection.id ?? 0}-$db'),
-            connection: connection,
-            databaseName: db,
-            onPostgresObjectSelected: onPostgresObjectSelected,
-            onPostgresOpenSqlWorkspace: onPostgresOpenSqlWorkspace,
-          );
-        },
-      ),
-    );
-  }
-}
+// ─── PostgreSQL schema tree (#1505) ──────────────────────────────────────────
+//
+// Metadata definitions only; loading, expansion, filter/pin, context menus and
+// indentation come from connections_panel_schema_tree.dart.
 
 class _PgDatabaseNode extends StatefulWidget {
   const _PgDatabaseNode({
@@ -72,54 +29,36 @@ class _PgDatabaseNode extends StatefulWidget {
   State<_PgDatabaseNode> createState() => _PgDatabaseNodeState();
 }
 
-class _PgDatabaseNodeState extends State<_PgDatabaseNode> {
+class _PgDatabaseNodeState extends State<_PgDatabaseNode>
+    with TreeLazyLoader<_PgDatabaseNode> {
   bool _expanded = false;
-  bool _loading = false;
-  String? _error;
   List<String> _schemas = [];
 
   void _toggle() {
     setState(() => _expanded = !_expanded);
-    if (_expanded && _schemas.isEmpty && !_loading) {
+    if (_expanded && _schemas.isEmpty && !treeLoading) {
       _loadSchemas();
     }
   }
 
-  Future<void> _loadSchemas() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    PgLease? lease;
-    try {
-      final c = widget.connection;
-      lease = await PostgresService.instance.acquire(
-        c,
-        database: widget.databaseName,
-        mode: PgSessionMode.readOnly,
-      );
-      final schemas = await lease.connection.listSchemas();
-      if (!mounted) return;
-      setState(() {
-        _schemas = schemas;
-        _loading = false;
-        _error = null;
+  Future<void> _loadSchemas() => runLazyLoad((apply) async {
+        PgLease? lease;
+        try {
+          lease = await PostgresService.instance.acquire(
+            widget.connection,
+            database: widget.databaseName,
+            mode: PgSessionMode.readOnly,
+          );
+          final schemas = await lease.connection.listSchemas();
+          apply(() => _schemas = schemas);
+        } finally {
+          lease?.release();
+        }
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    } finally {
-      lease?.release();
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     return QueryaTreeIndentGuide(
       depth: 1,
       child: material.Column(
@@ -128,22 +67,13 @@ class _PgDatabaseNodeState extends State<_PgDatabaseNode> {
         children: [
           QueryaConnectionTreeRow(
             label: widget.databaseName,
-            leading: material.AnimatedRotation(
-              turns: _expanded ? 0.25 : 0,
-              duration: context.motionDuration(QueryaMotion.treeExpand),
-              curve: context.motionCurve(QueryaMotion.treeExpandCurve),
-              child: material.Icon(
-                QueryaIcons.expandClosed,
-                size: QueryaIconSizes.treeExpand,
-                color: theme.colorScheme.mutedForeground,
-              ),
-            ),
+            leading: TreeExpandChevron(expanded: _expanded),
             icon: QueryaIcons.database,
             iconSize: QueryaIconSizes.treeConnection,
-            iconColor: theme.colorScheme.primary.withValues(alpha: 0.7),
+            iconColor: colors.primary.withValues(alpha: 0.7),
             textStyle: material.TextStyle(
               fontSize: 12,
-              color: theme.colorScheme.foreground,
+              color: colors.foreground,
             ),
             verticalPadding: 4,
             expanded: _expanded,
@@ -158,32 +88,40 @@ class _PgDatabaseNodeState extends State<_PgDatabaseNode> {
               mainAxisSize: material.MainAxisSize.min,
               crossAxisAlignment: material.CrossAxisAlignment.stretch,
               children: [
-                _PgDbToolRow(
-                  connection: widget.connection,
-                  databaseName: widget.databaseName,
-                  label: 'Extensions',
-                  icon: QueryaIcons.extension,
-                  kind: PostgresObjectKind.databaseExtensions,
-                  onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                  onPostgresOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
-                  onContextRefresh: _loadSchemas,
-                ),
-                _PgDbToolRow(
-                  connection: widget.connection,
-                  databaseName: widget.databaseName,
-                  label: 'Foreign data',
-                  icon: QueryaIcons.foreignData,
-                  kind: PostgresObjectKind.databaseForeignData,
-                  onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                  onPostgresOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
-                  onContextRefresh: _loadSchemas,
-                ),
-                if (_loading)
+                for (final spec in [
+                  (
+                    'Extensions',
+                    QueryaIcons.extension,
+                    PostgresObjectKind.databaseExtensions
+                  ),
+                  (
+                    'Foreign data',
+                    QueryaIcons.foreignData,
+                    PostgresObjectKind.databaseForeignData
+                  ),
+                ])
+                  TreeToolRow(
+                    connection: widget.connection,
+                    label: spec.$1,
+                    icon: spec.$2,
+                    onTap: widget.onPostgresObjectSelected == null
+                        ? null
+                        : () => widget.onPostgresObjectSelected!(
+                              widget.connection,
+                              widget.databaseName,
+                              '',
+                              '',
+                              spec.$3,
+                            ),
+                    onContextRefresh: _loadSchemas,
+                    onOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
+                  ),
+                if (treeLoading)
                   const ConnectionTreeLoadingRow.nested()
-                else if (_error != null)
+                else if (treeError != null)
                   TreeLoadError(
                     title: 'Could not load schemas',
-                    message: _error!,
+                    message: treeError!,
                     onRetry: _loadSchemas,
                   ),
                 if (_schemas.isNotEmpty)
@@ -200,71 +138,6 @@ class _PgDatabaseNodeState extends State<_PgDatabaseNode> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PgDbToolRow extends material.StatelessWidget {
-  const _PgDbToolRow({
-    required this.connection,
-    required this.databaseName,
-    required this.label,
-    required this.icon,
-    required this.kind,
-    this.onPostgresObjectSelected,
-    this.onPostgresOpenSqlWorkspace,
-    this.onContextRefresh,
-  });
-
-  final ConnectionRow connection;
-  final String databaseName;
-  final String label;
-  final material.IconData icon;
-  final PostgresObjectKind kind;
-  final void Function(
-    ConnectionRow connection,
-    String database,
-    String schema,
-    String name,
-    PostgresObjectKind kind,
-  )? onPostgresObjectSelected;
-  final OnPostgresOpenSqlWorkspace? onPostgresOpenSqlWorkspace;
-  final VoidCallback? onContextRefresh;
-
-  @override
-  material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.mutedForeground;
-    return QueryaTreeIndentGuide(
-      depth: 1,
-      padding: const material.EdgeInsets.only(top: 2, bottom: 2),
-      child: QueryaConnectionTreeRow(
-        label: label,
-        icon: icon,
-        iconSize: QueryaIconSizes.treeGroup,
-        iconColor: muted,
-        trailing: material.Icon(
-          QueryaIcons.expandClosed,
-          size: QueryaIconSizes.treeExpand,
-          color: muted,
-        ),
-        onTap: onPostgresObjectSelected == null
-            ? null
-            : () => onPostgresObjectSelected!(
-                  connection,
-                  databaseName,
-                  '',
-                  '',
-                  kind,
-                ),
-        textStyle: material.TextStyle(
-          fontSize: 11,
-          color: muted,
-        ),
-        connection: connection,
-        onContextRefresh: onContextRefresh,
-        onOpenSqlWorkspace: onPostgresOpenSqlWorkspace,
       ),
     );
   }
@@ -302,7 +175,7 @@ class _PgSchemasNodeState extends State<_PgSchemasNode> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     return QueryaTreeIndentGuide(
       depth: 1,
       child: material.Column(
@@ -311,22 +184,13 @@ class _PgSchemasNodeState extends State<_PgSchemasNode> {
         children: [
           QueryaConnectionTreeRow(
             label: 'Schemas (${widget.schemas.length})',
-            leading: material.AnimatedRotation(
-              turns: _expanded ? 0.25 : 0,
-              duration: context.motionDuration(QueryaMotion.treeExpand),
-              curve: context.motionCurve(QueryaMotion.treeExpandCurve),
-              child: material.Icon(
-                QueryaIcons.expandClosed,
-                size: QueryaIconSizes.treeExpand,
-                color: theme.colorScheme.mutedForeground,
-              ),
-            ),
+            leading: TreeExpandChevron(expanded: _expanded),
             icon: QueryaIcons.schemasFolder,
             iconSize: QueryaIconSizes.treeGroup,
-            iconColor: theme.colorScheme.mutedForeground,
+            iconColor: colors.mutedForeground,
             textStyle: material.TextStyle(
               fontSize: 11,
-              color: theme.colorScheme.mutedForeground,
+              color: colors.mutedForeground,
             ),
             expanded: _expanded,
             onTap: () => setState(() => _expanded = !_expanded),
@@ -387,10 +251,9 @@ class _PgSchemaNode extends StatefulWidget {
   State<_PgSchemaNode> createState() => _PgSchemaNodeState();
 }
 
-class _PgSchemaNodeState extends State<_PgSchemaNode> {
+class _PgSchemaNodeState extends State<_PgSchemaNode>
+    with TreeLazyLoader<_PgSchemaNode> {
   bool _expanded = false;
-  bool _loading = false;
-  String? _error;
   List<String> _tables = [];
   List<String> _views = [];
   List<String> _matviews = [];
@@ -400,97 +263,173 @@ class _PgSchemaNodeState extends State<_PgSchemaNode> {
 
   void _toggle() {
     setState(() => _expanded = !_expanded);
-    if (_expanded && !_loaded && !_loading) {
+    if (_expanded && !_loaded && !treeLoading) {
       _loadObjects();
     }
   }
 
-  Future<void> _loadObjects() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    PgLease? lease;
-    try {
-      final c = widget.connection;
-      lease = await PostgresService.instance.acquire(
-        c,
-        database: widget.databaseName,
-        mode: PgSessionMode.readOnly,
-      );
-      final conn = lease.connection;
-      final tables = await conn.listTables(schema: widget.schemaName);
-      final views = await conn.listViews(schema: widget.schemaName);
-      List<String> matviews = [];
-      try {
-        matviews = await conn.listMaterializedViews(schema: widget.schemaName);
-      } catch (_) {
-        // pg_matviews / permissions may fail on some servers; keep tree usable.
-      }
-      final functions = await conn.listFunctions(schema: widget.schemaName);
-      final sequences = await conn.listSequences(schema: widget.schemaName);
-      if (!mounted) return;
-      setState(() {
-        _tables = tables;
-        _views = views;
-        _matviews = matviews;
-        _functions = functions;
-        _sequences = sequences;
-        _loading = false;
-        _loaded = true;
-        _error = null;
+  Future<void> _loadObjects() => runLazyLoad((apply) async {
+        PgLease? lease;
+        try {
+          lease = await PostgresService.instance.acquire(
+            widget.connection,
+            database: widget.databaseName,
+            mode: PgSessionMode.readOnly,
+          );
+          final conn = lease.connection;
+          final tables = await conn.listTables(schema: widget.schemaName);
+          final views = await conn.listViews(schema: widget.schemaName);
+          List<String> matviews = [];
+          try {
+            matviews =
+                await conn.listMaterializedViews(schema: widget.schemaName);
+          } catch (e, st) {
+            logIgnored('PgTree.materializedViews', e, st);
+            // pg_matviews / permissions may fail on some servers; keep tree usable.
+          }
+          final functions = await conn.listFunctions(schema: widget.schemaName);
+          final sequences = await conn.listSequences(schema: widget.schemaName);
+          apply(() {
+            _tables = tables;
+            _views = views;
+            _matviews = matviews;
+            _functions = functions;
+            _sequences = sequences;
+            _loaded = true;
+          });
+          final cacheId = widget.connection.id;
+          if (cacheId != null) {
+            QueryaSchemaObjectCache.instance.merge(
+              cacheId,
+              QueryaSchemaObjectCache.scopePostgres(widget.databaseName),
+              [
+                for (final (kind, names) in [
+                  (QueryaSchemaObjectKind.table, tables),
+                  (QueryaSchemaObjectKind.view, views),
+                  (QueryaSchemaObjectKind.materializedView, matviews),
+                ])
+                  for (final name in names)
+                    QueryaSchemaObject.postgres(
+                      database: widget.databaseName,
+                      schema: widget.schemaName,
+                      name: name,
+                      kind: kind,
+                    ),
+              ],
+            );
+          }
+        } catch (e) {
+          apply(() {
+            _tables = _views = _matviews = _functions = _sequences = [];
+            _loaded = false;
+          });
+          rethrow;
+        } finally {
+          lease?.release();
+        }
       });
-      final cacheId = widget.connection.id;
-      if (cacheId != null) {
-        QueryaSchemaObjectCache.instance.merge(
-          cacheId,
-          QueryaSchemaObjectCache.scopePostgres(widget.databaseName),
-          [
-            for (final name in tables)
-              QueryaSchemaObject.postgres(
-                database: widget.databaseName,
-                schema: widget.schemaName,
-                name: name,
-                kind: QueryaSchemaObjectKind.table,
-              ),
-            for (final name in views)
-              QueryaSchemaObject.postgres(
-                database: widget.databaseName,
-                schema: widget.schemaName,
-                name: name,
-                kind: QueryaSchemaObjectKind.view,
-              ),
-            for (final name in matviews)
-              QueryaSchemaObject.postgres(
-                database: widget.databaseName,
-                schema: widget.schemaName,
-                name: name,
-                kind: QueryaSchemaObjectKind.materializedView,
-              ),
-          ],
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-        _loaded = false;
-        _tables = [];
-        _views = [];
-        _matviews = [];
-        _functions = [];
-        _sequences = [];
-      });
-    } finally {
-      lease?.release();
-    }
-  }
+
+  /// Metadata definitions for the schema node's collapsible object groups
+  /// (#1505): labels, icons, kinds and items feed the shared group widget.
+  List<Widget> _objectGroups() => [
+        for (final (label, icon, itemIcon, kind, items) in [
+          (
+            'Tables',
+            QueryaIcons.tableGroup,
+            QueryaIcons.tableLeaf,
+            PostgresObjectKind.table,
+            _tables
+          ),
+          (
+            'Views',
+            QueryaIcons.viewGroup,
+            QueryaIcons.viewLeaf,
+            PostgresObjectKind.view,
+            _views
+          ),
+          (
+            'Materialized views',
+            QueryaIcons.materializedViewGroup,
+            QueryaIcons.materializedViewLeaf,
+            PostgresObjectKind.materializedView,
+            _matviews
+          ),
+          (
+            'Functions',
+            QueryaIcons.functionGroup,
+            QueryaIcons.functionLeaf,
+            PostgresObjectKind.function,
+            _functions
+          ),
+          (
+            'Sequences',
+            QueryaIcons.sequenceGroup,
+            QueryaIcons.sequenceLeaf,
+            PostgresObjectKind.sequence,
+            _sequences
+          ),
+        ])
+          _TreeObjectGroupNode(
+            connection: widget.connection,
+            label: label,
+            icon: icon,
+            itemIcon: itemIcon,
+            items: items,
+            leafKeySegments: [
+              'pg',
+              kind.name,
+              widget.databaseName,
+              widget.schemaName,
+            ],
+            databaseName: widget.databaseName,
+            schemaName: widget.schemaName,
+            openSqlKind: kind,
+            onRefresh: _loadObjects,
+            onOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
+            selects: (sel, item) =>
+                sel.selectedPostgresObject?.database == widget.databaseName &&
+                sel.selectedPostgresObject?.schema == widget.schemaName &&
+                sel.selectedPostgresObject?.name == item &&
+                sel.selectedPostgresObject?.kind == kind,
+            onItemTap: widget.onPostgresObjectSelected == null
+                ? null
+                : (name) => widget.onPostgresObjectSelected!(
+                      widget.connection,
+                      widget.databaseName,
+                      widget.schemaName,
+                      name,
+                      kind,
+                    ),
+          ),
+      ];
+
+  List<Widget> _schemaToolRows() => [
+        for (final (label, icon, kind) in [
+          ('Indexes', QueryaIcons.indexes, PostgresObjectKind.schemaIndexes),
+          ('Triggers', QueryaIcons.triggers, PostgresObjectKind.schemaTriggers),
+          ('Types', QueryaIcons.types, PostgresObjectKind.schemaTypes),
+        ])
+          TreeToolRow(
+            connection: widget.connection,
+            label: label,
+            icon: icon,
+            onTap: widget.onPostgresObjectSelected == null
+                ? null
+                : () => widget.onPostgresObjectSelected!(
+                      widget.connection,
+                      widget.databaseName,
+                      widget.schemaName,
+                      '',
+                      kind,
+                    ),
+            onContextRefresh: _loadObjects,
+            onOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
+          ),
+      ];
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     return QueryaTreeIndentGuide(
       depth: 1,
       child: material.Column(
@@ -499,22 +438,13 @@ class _PgSchemaNodeState extends State<_PgSchemaNode> {
         children: [
           QueryaConnectionTreeRow(
             label: widget.schemaName,
-            leading: material.AnimatedRotation(
-              turns: _expanded ? 0.25 : 0,
-              duration: context.motionDuration(QueryaMotion.treeExpand),
-              curve: context.motionCurve(QueryaMotion.treeExpandCurve),
-              child: material.Icon(
-                QueryaIcons.expandClosed,
-                size: QueryaIconSizes.treeExpand,
-                color: theme.colorScheme.mutedForeground,
-              ),
-            ),
+            leading: TreeExpandChevron(expanded: _expanded),
             icon: QueryaIcons.schema,
             iconSize: QueryaIconSizes.treeGroup,
-            iconColor: theme.colorScheme.primary.withValues(alpha: 0.6),
+            iconColor: colors.primary.withValues(alpha: 0.6),
             textStyle: material.TextStyle(
               fontSize: 12,
-              color: theme.colorScheme.foreground,
+              color: colors.foreground,
             ),
             expanded: _expanded,
             onTap: _toggle,
@@ -528,427 +458,18 @@ class _PgSchemaNodeState extends State<_PgSchemaNode> {
               mainAxisSize: material.MainAxisSize.min,
               crossAxisAlignment: material.CrossAxisAlignment.stretch,
               children: [
-                if (_loading)
+                if (treeLoading)
                   const ConnectionTreeLoadingRow.nested()
-                else if (_error != null)
+                else if (treeError != null)
                   TreeLoadError(
                     title: 'Could not load objects',
-                    message: _error!,
+                    message: treeError!,
                     onRetry: _loadObjects,
                   ),
-                if (_loaded && _error == null) ...[
-                  _PgObjectGroup(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    objectKind: PostgresObjectKind.table,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onRefresh: _loadObjects,
-                    label: 'Tables',
-                    icon: QueryaIcons.tableGroup,
-                    itemIcon: QueryaIcons.tableLeaf,
-                    items: _tables,
-                    onItemTap: widget.onPostgresObjectSelected != null
-                        ? (name) => widget.onPostgresObjectSelected!(
-                              widget.connection,
-                              widget.databaseName,
-                              widget.schemaName,
-                              name,
-                              PostgresObjectKind.table,
-                            )
-                        : null,
-                  ),
-                  _PgObjectGroup(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    objectKind: PostgresObjectKind.view,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onRefresh: _loadObjects,
-                    label: 'Views',
-                    icon: QueryaIcons.viewGroup,
-                    itemIcon: QueryaIcons.viewLeaf,
-                    items: _views,
-                    onItemTap: widget.onPostgresObjectSelected != null
-                        ? (name) => widget.onPostgresObjectSelected!(
-                              widget.connection,
-                              widget.databaseName,
-                              widget.schemaName,
-                              name,
-                              PostgresObjectKind.view,
-                            )
-                        : null,
-                  ),
-                  _PgObjectGroup(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    objectKind: PostgresObjectKind.materializedView,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onRefresh: _loadObjects,
-                    label: 'Materialized views',
-                    icon: QueryaIcons.materializedViewGroup,
-                    itemIcon: QueryaIcons.materializedViewLeaf,
-                    items: _matviews,
-                    onItemTap: widget.onPostgresObjectSelected != null
-                        ? (name) => widget.onPostgresObjectSelected!(
-                              widget.connection,
-                              widget.databaseName,
-                              widget.schemaName,
-                              name,
-                              PostgresObjectKind.materializedView,
-                            )
-                        : null,
-                  ),
-                  _PgObjectGroup(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    objectKind: PostgresObjectKind.function,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onRefresh: _loadObjects,
-                    label: 'Functions',
-                    icon: QueryaIcons.functionGroup,
-                    itemIcon: QueryaIcons.functionLeaf,
-                    items: _functions,
-                    onItemTap: widget.onPostgresObjectSelected != null
-                        ? (name) => widget.onPostgresObjectSelected!(
-                              widget.connection,
-                              widget.databaseName,
-                              widget.schemaName,
-                              name,
-                              PostgresObjectKind.function,
-                            )
-                        : null,
-                  ),
-                  _PgObjectGroup(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    objectKind: PostgresObjectKind.sequence,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onRefresh: _loadObjects,
-                    label: 'Sequences',
-                    icon: QueryaIcons.sequenceGroup,
-                    itemIcon: QueryaIcons.sequenceLeaf,
-                    items: _sequences,
-                    onItemTap: widget.onPostgresObjectSelected != null
-                        ? (name) => widget.onPostgresObjectSelected!(
-                              widget.connection,
-                              widget.databaseName,
-                              widget.schemaName,
-                              name,
-                              PostgresObjectKind.sequence,
-                            )
-                        : null,
-                  ),
-                  _PgSchemaToolRow(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    label: 'Indexes',
-                    icon: QueryaIcons.indexes,
-                    kind: PostgresObjectKind.schemaIndexes,
-                    onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onContextRefresh: _loadObjects,
-                  ),
-                  _PgSchemaToolRow(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    label: 'Triggers',
-                    icon: QueryaIcons.triggers,
-                    kind: PostgresObjectKind.schemaTriggers,
-                    onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onContextRefresh: _loadObjects,
-                  ),
-                  _PgSchemaToolRow(
-                    connection: widget.connection,
-                    databaseName: widget.databaseName,
-                    schemaName: widget.schemaName,
-                    label: 'Types',
-                    icon: QueryaIcons.types,
-                    kind: PostgresObjectKind.schemaTypes,
-                    onPostgresObjectSelected: widget.onPostgresObjectSelected,
-                    onPostgresOpenSqlWorkspace:
-                        widget.onPostgresOpenSqlWorkspace,
-                    onContextRefresh: _loadObjects,
-                  ),
+                if (_loaded && treeError == null) ...[
+                  ..._objectGroups(),
+                  ..._schemaToolRows(),
                 ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PgSchemaToolRow extends material.StatelessWidget {
-  const _PgSchemaToolRow({
-    required this.connection,
-    required this.databaseName,
-    required this.schemaName,
-    required this.label,
-    required this.icon,
-    required this.kind,
-    this.onPostgresObjectSelected,
-    this.onPostgresOpenSqlWorkspace,
-    this.onContextRefresh,
-  });
-
-  final ConnectionRow connection;
-  final String databaseName;
-  final String schemaName;
-  final String label;
-  final material.IconData icon;
-  final PostgresObjectKind kind;
-  final void Function(
-    ConnectionRow connection,
-    String database,
-    String schema,
-    String name,
-    PostgresObjectKind kind,
-  )? onPostgresObjectSelected;
-  final OnPostgresOpenSqlWorkspace? onPostgresOpenSqlWorkspace;
-  final VoidCallback? onContextRefresh;
-
-  @override
-  material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.mutedForeground;
-    return QueryaTreeIndentGuide(
-      depth: 1,
-      padding: const material.EdgeInsets.only(top: 2, bottom: 2),
-      child: QueryaConnectionTreeRow(
-        label: label,
-        icon: icon,
-        iconSize: QueryaIconSizes.treeGroup,
-        iconColor: muted,
-        trailing: material.Icon(
-          QueryaIcons.expandClosed,
-          size: QueryaIconSizes.treeExpand,
-          color: muted,
-        ),
-        onTap: onPostgresObjectSelected == null
-            ? null
-            : () => onPostgresObjectSelected!(
-                  connection,
-                  databaseName,
-                  schemaName,
-                  '',
-                  kind,
-                ),
-        textStyle: material.TextStyle(
-          fontSize: 11,
-          color: muted,
-        ),
-        connection: connection,
-        onContextRefresh: onContextRefresh,
-        onOpenSqlWorkspace: onPostgresOpenSqlWorkspace,
-      ),
-    );
-  }
-}
-
-class _PgObjectGroup extends StatefulWidget {
-  const _PgObjectGroup({
-    required this.connection,
-    required this.databaseName,
-    required this.schemaName,
-    required this.objectKind,
-    required this.onRefresh,
-    required this.label,
-    required this.icon,
-    required this.itemIcon,
-    required this.items,
-    this.onPostgresOpenSqlWorkspace,
-    this.onItemTap,
-  });
-
-  final ConnectionRow connection;
-  final String databaseName;
-  final String schemaName;
-  final PostgresObjectKind objectKind;
-  final VoidCallback onRefresh;
-  final String label;
-  final material.IconData icon;
-  final material.IconData itemIcon;
-  final List<String> items;
-  final OnPostgresOpenSqlWorkspace? onPostgresOpenSqlWorkspace;
-  final void Function(String itemName)? onItemTap;
-
-  @override
-  State<_PgObjectGroup> createState() => _PgObjectGroupState();
-}
-
-class _PgObjectGroupState extends State<_PgObjectGroup> {
-  bool _expanded = false;
-  final _filterController = material.TextEditingController();
-  final _filterDebouncer = FilterDebouncer();
-  String _filter = '';
-  final Set<String> _pinnedItems = {};
-
-  @override
-  void dispose() {
-    _filterDebouncer.cancel();
-    _filterController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final query = _filter.trim().toLowerCase();
-    final matching = query.isEmpty
-        ? widget.items
-        : widget.items.where((it) => it.toLowerCase().contains(query)).toList();
-    final sorted = [
-      ...matching.where((it) => _pinnedItems.contains(it)),
-      ...matching.where((it) => !_pinnedItems.contains(it)),
-    ];
-
-    final showFilter = widget.items.length >= 8 || _filter.isNotEmpty;
-
-    return QueryaTreeIndentGuide(
-      depth: 1,
-      child: material.Column(
-        crossAxisAlignment: material.CrossAxisAlignment.start,
-        mainAxisSize: material.MainAxisSize.min,
-        children: [
-          QueryaConnectionTreeRow(
-            label: _filter.isEmpty
-                ? '${widget.label} (${widget.items.length})'
-                : '${widget.label} (${sorted.length}/${widget.items.length})',
-            leading: material.AnimatedRotation(
-              turns: _expanded ? 0.25 : 0,
-              duration: context.motionDuration(QueryaMotion.treeExpand),
-              curve: context.motionCurve(QueryaMotion.treeExpandCurve),
-              child: material.Icon(
-                QueryaIcons.expandClosed,
-                size: QueryaIconSizes.treeExpand,
-                color: theme.colorScheme.mutedForeground,
-              ),
-            ),
-            icon: widget.icon,
-            iconSize: QueryaIconSizes.treeGroup,
-            iconColor: theme.colorScheme.mutedForeground,
-            textStyle: material.TextStyle(
-              fontSize: 11,
-              color: theme.colorScheme.mutedForeground,
-            ),
-            expanded: _expanded,
-            onTap: () => setState(() => _expanded = !_expanded),
-            connection: widget.connection,
-            onContextRefresh: widget.onRefresh,
-            onOpenSqlWorkspace: widget.onPostgresOpenSqlWorkspace,
-          ),
-          QueryaAnimatedExpand(
-            expanded: _expanded,
-            estimatedChildCount: widget.items.length,
-            child: material.Column(
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              mainAxisSize: material.MainAxisSize.min,
-              children: [
-                if (showFilter)
-                  TreeObjectFilterBar(
-                    controller: _filterController,
-                    hintText: 'Filter ${widget.label.toLowerCase()}...',
-                    onChanged: (val) => _filterDebouncer.run(() {
-                      if (mounted) setState(() => _filter = val);
-                    }),
-                    onClear: () {
-                      _filterDebouncer.cancel();
-                      setState(() {
-                        _filter = '';
-                        _filterController.clear();
-                      });
-                    },
-                    filteredCount: sorted.length,
-                    totalCount: widget.items.length,
-                  ),
-                if (sorted.isEmpty && widget.items.isNotEmpty)
-                  material.Padding(
-                    padding: QueryaTreeTokens.emptyFilterPadding,
-                    child: Text('No matching ${widget.label.toLowerCase()}')
-                        .muted()
-                        .xSmall(),
-                  )
-                else
-                  QueryaTreeIndentGuide(
-                    depth: 1,
-                    leading: QueryaTreeTokens.leafList - QueryaTreeTokens.indent,
-                    child: lazyConnectionTreeList(
-                    context: context,
-                    itemCount: sorted.length,
-                    itemExtent: kConnectionTreeRowExtent,
-                    itemBuilder: (context, index) {
-                      final item = sorted[index];
-                      final isPinned = _pinnedItems.contains(item);
-                      return _ConnectionsTreeSelectionBuilder<bool>(
-                        select: (sel) =>
-                            sel.selectedConnectionId == widget.connection.id &&
-                            sel.selectedPostgresObject != null &&
-                            sel.selectedPostgresObject!.database ==
-                                widget.databaseName &&
-                            sel.selectedPostgresObject!.schema ==
-                                widget.schemaName &&
-                            sel.selectedPostgresObject!.name == item &&
-                            sel.selectedPostgresObject!.kind ==
-                                widget.objectKind,
-                        builder: (context, isSelected) {
-                          return QueryaConnectionTreeRow(
-                            key: material.ValueKey(
-                              'pg-${widget.objectKind.name}-${widget.databaseName}-${widget.schemaName}-$item',
-                            ),
-                            label: item,
-                            isSelected: isSelected,
-                            isPinned: isPinned,
-                            onTogglePin: () {
-                              setState(() {
-                                if (isPinned) {
-                                  _pinnedItems.remove(item);
-                                } else {
-                                  _pinnedItems.add(item);
-                                }
-                              });
-                            },
-                            icon: widget.itemIcon,
-                            iconSize: QueryaIconSizes.treeLeaf,
-                            iconColor: QueryaTreeTokens.leafIconColor(
-                              theme.colorScheme.primary,
-                            ),
-                            textStyle: material.TextStyle(
-                              fontSize: 11,
-                              color: theme.colorScheme.foreground,
-                            ),
-                            verticalPadding: 2,
-                            onTap: widget.onItemTap != null
-                                ? () => widget.onItemTap!(item)
-                                : null,
-                            connection: widget.connection,
-                            onContextRefresh: widget.onRefresh,
-                            onOpenSqlWorkspace:
-                                widget.onPostgresOpenSqlWorkspace,
-                            openSqlDatabase: widget.databaseName,
-                            openSqlSchema: widget.schemaName,
-                            openSqlName: item,
-                            openSqlKind: widget.objectKind,
-                          );
-                        },
-                      );
-                    },
-                  ),
-                  ),
               ],
             ),
           ),

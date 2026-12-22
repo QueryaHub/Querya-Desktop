@@ -1,12 +1,14 @@
+import 'package:flutter/widgets.dart';
 import 'dart:ui';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
 import 'package:querya_desktop/core/actions/querya_command.dart';
 import 'package:querya_desktop/core/actions/querya_command_registry.dart';
 import 'package:querya_desktop/core/motion/querya_motion.dart';
 import 'package:querya_desktop/core/motion/querya_motion_scope.dart';
 import 'package:querya_desktop/features/command_palette/command_palette_dialog.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -24,7 +26,7 @@ void main() {
           child: Builder(
             builder: (context) {
               return Center(
-                child: Button.primary(
+                child: material.ElevatedButton(
                   onPressed: () => showCommandPalette(context),
                   child: const Text('Open palette'),
                 ),
@@ -46,7 +48,7 @@ void main() {
     expect(find.text('Type a command…'), findsOneWidget);
     expect(find.text('Toggle Dark/Light Theme'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'dark');
+    await tester.enterText(find.byType(QueryaTextField), 'dark');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
@@ -92,7 +94,7 @@ void main() {
       find.descendant(of: inkWellFinder, matching: find.byType(DecoratedBox)),
     );
     final boxDecoration = decoratedBox.decoration as BoxDecoration;
-    expect(boxDecoration.color, isNot(equals(Colors.transparent)));
+    expect(boxDecoration.color, isNot(equals(material.Colors.transparent)));
 
     await gesture.removePointer();
   });

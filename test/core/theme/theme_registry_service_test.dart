@@ -199,6 +199,156 @@ void main() {
     });
   });
 
+  group('Canonical hc brightness rule (#2388)', () {
+    // type != 'light' => dark: the registry scan and the builder must agree
+    // on every fixture type, including the high-contrast variants. Only the
+    // literal `light` type renders light; `dark`, `hc` and `hcLight` render
+    // dark, and a VS Code theme without `type` is dark as well.
+    String customThemeJson({
+      required String id,
+      required String name,
+      required String type,
+    }) =>
+        '''
+{
+  "schema": "querya.theme.v1",
+  "id": "$id",
+  "name": "$name",
+  "type": "$type",
+  "shadcn_colors": {},
+  "editor_colors": {}
+}
+''';
+
+    String vsCodeThemeJson({required String name, String? type}) => '''
+{
+  "name": "$name",
+  ${type == null ? '' : '"type": "$type",'}
+  "colors": {
+    "editor.background": "#101014",
+    "editor.foreground": "#E2E8F0"
+  }
+}
+''';
+
+    const customRuleCases = <String, bool>{
+      'dark': true,
+      'hc': true,
+      'hcLight': true,
+      'light': false,
+    };
+
+    test('custom scan marks every type except literal light as dark', () async {
+      for (final type in customRuleCases.keys) {
+        await File(p.join(themesDir.path, 'rule-custom-$type.json'))
+            .writeAsString(
+          customThemeJson(
+              id: 'rule-custom-$type', name: 'Rule $type', type: type),
+        );
+      }
+
+      final definitions = await registry.loadThemeDefinitions();
+
+      for (final entry in customRuleCases.entries) {
+        final definition = definitions.singleWhere(
+          (d) => d.id == 'rule-custom-${entry.key}',
+        );
+        expect(definition.isDark, entry.value,
+            reason: 'custom type ${entry.key}');
+      }
+    });
+
+    test('custom builder brightness agrees with the scan on every type',
+        () async {
+      for (final type in customRuleCases.keys) {
+        await File(p.join(themesDir.path, 'rule-custom-$type.json'))
+            .writeAsString(
+          customThemeJson(
+              id: 'rule-custom-$type', name: 'Rule $type', type: type),
+        );
+      }
+
+      final definitions = await registry.loadThemeDefinitions();
+
+      for (final entry in customRuleCases.entries) {
+        final definition = definitions.singleWhere(
+          (d) => d.id == 'rule-custom-${entry.key}',
+        );
+        final result = await registry.loadTheme(definition);
+        expect(result, isA<ThemeLoadSuccess>(),
+            reason: 'custom type ${entry.key} must load');
+        final brightness = (result as ThemeLoadSuccess).theme.brightness;
+        expect(
+            brightness, definition.isDark ? Brightness.dark : Brightness.light,
+            reason: 'registry and builder disagree on custom '
+                'type ${entry.key}');
+      }
+    });
+
+    // (type written to the file, file-name suffix, expected isDark). A VS
+    // Code theme without `type` follows the same rule: dark.
+    const vsCodeRuleCases = <(String?, String, bool)>[
+      ('dark', 'dark', true),
+      ('hc', 'hc', true),
+      ('hcLight', 'hcLight', true),
+      ('light', 'light', false),
+      (null, 'missing', true),
+    ];
+
+    test('vscode scan marks every type except literal light as dark', () async {
+      for (final (type, suffix, _) in vsCodeRuleCases) {
+        await File(p.join(themesDir.path, 'rule-vscode-$suffix.json'))
+            .writeAsString(
+          vsCodeThemeJson(name: 'Rule vscode $suffix', type: type),
+        );
+      }
+
+      final definitions = await registry.loadThemeDefinitions();
+
+      for (final (_, suffix, isDark) in vsCodeRuleCases) {
+        final definition = definitions.singleWhere(
+          (d) => d.id == 'rule-vscode-$suffix',
+        );
+        expect(definition.isDark, isDark, reason: 'vscode type $suffix');
+      }
+    });
+
+    test('vscode builder brightness agrees with the scan on every type',
+        () async {
+      for (final (type, suffix, _) in vsCodeRuleCases) {
+        await File(p.join(themesDir.path, 'rule-vscode-$suffix.json'))
+            .writeAsString(
+          vsCodeThemeJson(name: 'Rule vscode $suffix', type: type),
+        );
+      }
+
+      final definitions = await registry.loadThemeDefinitions();
+
+      for (final definition in definitions.where(
+        (d) => d.id.startsWith('rule-vscode-'),
+      )) {
+        final result = await registry.loadTheme(definition);
+        expect(result, isA<ThemeLoadSuccess>(),
+            reason: 'vscode ${definition.id} must load');
+        final brightness = (result as ThemeLoadSuccess).theme.brightness;
+        expect(
+            brightness, definition.isDark ? Brightness.dark : Brightness.light,
+            reason: 'registry and builder disagree on ${definition.id}');
+      }
+    });
+
+    test('custom scan still skips an unknown type', () async {
+      await File(p.join(themesDir.path, 'rule-custom-neon.json')).writeAsString(
+        customThemeJson(
+            id: 'rule-custom-neon', name: 'Rule neon', type: 'neon'),
+      );
+
+      final definitions = await registry.loadThemeDefinitions();
+
+      expect(definitions, isEmpty);
+    });
+  });
+
   group('ThemeRegistryService.loadTheme', () {
     test('loads custom theme successfully', () async {
       await _copyFixture(
@@ -213,8 +363,7 @@ void main() {
       final success = result as ThemeLoadSuccess;
       expect(success.definition, definition);
       expect(success.theme.brightness, Brightness.dark);
-      expect(
-          success.theme.colorScheme.primary, parseQueryaThemeColor('#38BDF8'));
+      expect(success.theme.colors.primary, parseQueryaThemeColor('#38BDF8'));
     });
 
     test('loads VS Code theme successfully', () async {
@@ -278,7 +427,9 @@ void main() {
       expect(success.definition.id, 'fixture-custom-dark');
       expect(success.definition.source, ThemeSource.filesystem);
       expect(
-        await File(p.join(tempDir.path, 'extensions', 'fixture-custom-dark', 'theme.json')).exists(),
+        await File(p.join(tempDir.path, 'extensions', 'fixture-custom-dark',
+                'theme.json'))
+            .exists(),
         isTrue,
       );
 

@@ -1,15 +1,14 @@
-import 'dart:async';
+import 'package:flutter/widgets.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' as material;
-import 'package:querya_desktop/core/motion/ticker_gated_polling.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
+import 'package:querya_desktop/core/motion/polling_controller.dart';
 import 'package:querya_desktop/core/util/deep_collection_equals.dart';
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 const _defaultAutoRefresh = Duration(seconds: 3);
@@ -47,12 +46,12 @@ class MongoStatsView extends material.StatefulWidget {
   material.State<MongoStatsView> createState() => _MongoStatsViewState();
 }
 
-class _MongoStatsViewState extends material.State<MongoStatsView> {
+class _MongoStatsViewState extends material.State<MongoStatsView>
+    with PollingState<MongoStatsView> {
   MongoConnection? _connection;
   Map<String, dynamic>? _serverStatus;
   bool _loading = true;
   String? _error;
-  Timer? _timer;
 
   /// `null` = auto-refresh off. Default matches previous 3s polling.
   Duration? _autoRefreshInterval = _defaultAutoRefresh;
@@ -70,7 +69,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
   void didUpdateWidget(covariant MongoStatsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.connectionRow.id != widget.connectionRow.id) {
-      _timer?.cancel();
+      stopPolling();
       _disconnectCurrent();
       _load();
     }
@@ -78,7 +77,6 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
 
   @override
   void dispose() {
-    _timer?.cancel();
     _disconnectCurrent();
     super.dispose();
   }
@@ -89,7 +87,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
   }
 
   Future<void> _load() async {
-    _timer?.cancel();
+    stopPolling();
     _disconnectCurrent();
     if (!mounted) return;
     setState(() {
@@ -112,13 +110,14 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
       }
       _connection = conn;
       await _fetch();
-      if (mounted) _startTimer();
+      if (mounted) syncPolling();
     } catch (e) {
       if (mounted) {
         setState(() {
           _error = e.toString();
           _loading = false;
         });
+        syncPolling();
       }
     }
   }
@@ -146,6 +145,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
           _error = e.toString();
           _loading = false;
         });
+        syncPolling();
       }
     }
   }
@@ -165,30 +165,28 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
     }
   }
 
-  Future<void> _pollTick() async {
+  @override
+  Duration? get pollInterval => _autoRefreshInterval;
+
+  @override
+  bool get pollShouldRun => !_loading && _error == null && _connection != null;
+
+  /// A failed auto-refresh keeps the last good snapshot; the polling status
+  /// reports it.
+  @override
+  Future<void> pollTick() async {
     final c = _connection;
     if (c == null || !c.isConnected) return;
-    try {
-      final status = await MongoService.instance.executeCommand(
-        c,
-        'admin',
-        {'serverStatus': 1},
-      );
-      if (!mounted) return;
-      if (!replaceIfChanged(_serverStatus, status, (v) => _serverStatus = v)) {
-        return;
-      }
-      setState(() => _lastFetchedAt = DateTime.now());
-    } catch (_) {
-      // Keep last good snapshot on transient errors during auto-refresh.
+    final status = await MongoService.instance.executeCommand(
+      c,
+      'admin',
+      {'serverStatus': 1},
+    );
+    if (!mounted) return;
+    if (!replaceIfChanged(_serverStatus, status, (v) => _serverStatus = v)) {
+      return;
     }
-  }
-
-  void _startTimer() {
-    _timer?.cancel();
-    final interval = _autoRefreshInterval;
-    if (interval == null) return;
-    _timer = Timer.periodic(interval, (_) => unawaited(_pollTick()));
+    setState(() => _lastFetchedAt = DateTime.now());
   }
 
   String _formatClock(DateTime t) {
@@ -198,42 +196,31 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final interval = _autoRefreshInterval;
-    if (interval != null) {
-      _timer = syncTickerGatedPeriodicTimer(
-        context: context,
-        timer: _timer,
-        shouldRun: !_loading && _connection != null,
-        interval: interval,
-        onTick: () => unawaited(_pollTick()),
-      );
-    } else {
-      _timer?.cancel();
-      _timer = null;
-    }
+    final cs = context.colors;
 
-    final cs = Theme.of(context).colorScheme;
-
-    return material.Container(
-      color: cs.background,
-      child: material.Column(
-        crossAxisAlignment: material.CrossAxisAlignment.stretch,
-        children: [
-          material.Padding(
-            padding: const material.EdgeInsets.fromLTRB(24, 20, 24, 16),
-            child: _header(context),
-          ),
-          const QueryaDivider(height: 1),
-          material.Expanded(
-            child: _buildBody(context, cs),
-          ),
-        ],
-      ),
+    return PollStaleOverlay(
+      status: polling.status,
+      child: material.Container(
+        color: cs.background,
+        child: material.Column(
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.fromLTRB(24, 20, 24, 16),
+              child: _header(context),
+            ),
+            const QueryaDivider(height: 1),
+            material.Expanded(
+              child: _buildBody(context, cs),
+            ),
+          ],
+        ),
+    ),
     );
   }
 
   material.Widget _buildBody(
-      material.BuildContext context, shadcn.ColorScheme cs) {
+      material.BuildContext context, QueryaUiColors cs) {
     if (_loading) {
       return const material.Center(
         child: QueryaSpinner(
@@ -371,7 +358,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
   }
 
   material.Widget _header(material.BuildContext context) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     final last = _lastFetchedAt;
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.stretch,
@@ -464,7 +451,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
                 ],
                 onSelected: (value) {
                   setState(() => _autoRefreshInterval = value);
-                  _startTimer();
+                  syncPolling();
                 },
               ),
             ),
@@ -499,7 +486,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
 
   material.Widget _summaryChips(
       material.BuildContext context, Map<String, dynamic> status) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     final version = _getString(status, 'version') ?? '—';
     final uptime = _formatUptime(_getInt(status, 'uptime') ?? 0);
     final connections = _getNestedInt(status, 'connections', 'current') ?? 0;
@@ -578,7 +565,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
     double? minHeight,
     bool stretchBody = false,
   }) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     return material.Container(
       width: double.infinity,
       constraints: minHeight != null
@@ -623,10 +610,12 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
   material.Widget _memoryCard(
       material.BuildContext context, Map<String, dynamic> status) {
     final mem = status['mem'] as Map<String, dynamic>?;
-    final resident = _getInt(mem, 'resident') ?? 0;
-    final virtual = _getInt(mem, 'virtual') ?? 0;
-    final mapped = _getInt(mem, 'mapped') ?? 0;
-    final mappedWithJournal = _getInt(mem, 'mappedWithJournal') ?? 0;
+    // serverStatus reports `mem` in MiB, not bytes.
+    const mib = 1024 * 1024;
+    final resident = (_getInt(mem, 'resident') ?? 0) * mib;
+    final virtual = (_getInt(mem, 'virtual') ?? 0) * mib;
+    final mapped = (_getInt(mem, 'mapped') ?? 0) * mib;
+    final mappedWithJournal = (_getInt(mem, 'mappedWithJournal') ?? 0) * mib;
     return _card(
       context,
       'Memory',
@@ -772,7 +761,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
 
   material.Widget _metricRow(
       material.BuildContext context, String label, String value) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     return material.Padding(
       padding: const material.EdgeInsets.symmetric(vertical: 6),
       child: material.Row(
@@ -812,12 +801,7 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
     return v?.toString();
   }
 
-  int? _getInt(Map<String, dynamic>? map, String key) {
-    final v = map?[key];
-    if (v is int) return v;
-    if (v is num) return v.toInt();
-    return null;
-  }
+  int? _getInt(Map<String, dynamic>? map, String key) => mongoStatInt(map?[key]);
 
   int? _getNestedInt(Map<String, dynamic>? map, String key1, String key2,
       [String? key3]) {
@@ -826,15 +810,9 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
     if (key3 != null) {
       final m2 = m1[key2] as Map<String, dynamic>?;
       if (m2 == null) return null;
-      final v = m2[key3];
-      if (v is int) return v;
-      if (v is num) return v.toInt();
-      return null;
+      return mongoStatInt(m2[key3]);
     }
-    final v = m1[key2];
-    if (v is int) return v;
-    if (v is num) return v.toInt();
-    return null;
+    return mongoStatInt(m1[key2]);
   }
 
   Map<String, String> _extractServerInfo(Map<String, dynamic> status) {
@@ -904,4 +882,15 @@ class _MongoStatsViewState extends material.State<MongoStatsView> {
     }
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
+}
+
+/// A `serverStatus` number as an [int]: [int], [num], or bson `Int64`, which is
+/// not a Dart [num] (counters such as `opcounters` and `network.bytesIn` come
+/// as Int64 and used to read as 0).
+@visibleForTesting
+int? mongoStatInt(Object? v) {
+  if (v == null) return null;
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  return int.tryParse(v.toString());
 }

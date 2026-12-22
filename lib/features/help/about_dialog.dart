@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:querya_desktop/core/app/external_link.dart';
@@ -31,7 +32,7 @@ class _AboutDialogContentState extends material.State<_AboutDialogContent> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final colors = context.colors;
     final wb = context.workbench;
 
     return QueryaDialogCard(
@@ -40,7 +41,7 @@ class _AboutDialogContentState extends material.State<_AboutDialogContent> {
         maxWidth: 420,
         minWidth: 320,
       ),
-      borderColor: theme.muted,
+      borderColor: colors.muted,
       child: material.Column(
         mainAxisSize: material.MainAxisSize.min,
         children: [
@@ -48,10 +49,16 @@ class _AboutDialogContentState extends material.State<_AboutDialogContent> {
             padding: const material.EdgeInsets.fromLTRB(24, 28, 24, 8),
             child: material.Column(
               children: [
-                material.Icon(
-                  QueryaIcons.database,
-                  size: 48,
-                  color: wb.accent,
+                material.Image.asset(
+                  'assets/images/querya_logo.png',
+                  width: 56,
+                  height: 56,
+                  filterQuality: material.FilterQuality.medium,
+                  errorBuilder: (_, __, ___) => material.Icon(
+                    QueryaIcons.database,
+                    size: 48,
+                    color: wb.accent,
+                  ),
                 ),
                 const material.SizedBox(height: 16),
                 const Text('Querya').large().semiBold(),

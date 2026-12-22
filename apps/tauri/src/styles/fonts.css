@@ -1,0 +1,38 @@
+/* GeistSans — the same text face the Flutter client bundles (SIL OFL;
+   license: public/fonts/Geist-LICENSE.txt). #2289: woff2 (−63% over the
+   uncompressed CFF OTFs — 194 KB vs 524 KB for the four used weights),
+   Light (300) dropped: font-weight:300 is used nowhere. index.html
+   preloads Regular/SemiBold so the first frame does not render the
+   fallback face (the FOUT). */
+
+@font-face {
+  font-family: "GeistSans";
+  src: url("/fonts/Geist-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "GeistSans";
+  src: url("/fonts/Geist-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "GeistSans";
+  src: url("/fonts/Geist-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "GeistSans";
+  src: url("/fonts/Geist-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/ui/querya_icon_sizes.dart';
 import 'package:querya_desktop/core/ui/querya_icons.dart';
@@ -31,9 +32,9 @@ class TreeLoadError extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final destructive = theme.colorScheme.destructive;
-    final muted = theme.colorScheme.mutedForeground;
+    final colors = context.colors;
+    final destructive = colors.destructive;
+    final muted = colors.mutedForeground;
 
     return material.Padding(
       padding: padding,

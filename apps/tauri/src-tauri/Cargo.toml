@@ -1,17 +1,183 @@
-# Minimal cargo package for main — ci.yml's test-extension-action builds
-# the hello-panel sidecar from here (`cargo build --release --bin
-# querya-ext-hello-panel`). On epic/tauri-migration this directory is the
-# full Tauri crate; on main only this one bin is needed.
 [package]
-name = "querya_ext_hello_panel_pkg"
-version = "0.1.0"
-description = "Hello-panel extension sidecar (CI dogfood build on main)"
+name = "querya_desktop_tauri"
+version = "0.5.0"
+description = "Querya Desktop (Tauri 2)"
+authors = ["QueryaHub"]
 edition = "2021"
+# Toolchain floor (#2059): CI tracks `dtolnay/rust-toolchain@stable`; the
+# pin catches a too-old local toolchain before it becomes a CI surprise.
+# Wave 2 (#2451) raises the floor to 1.94 — the highest MINOR in the dep
+# tree (mongodb 3.11 wants 1.94.1, sqlx 0.9 wants 1.94, tauri/wry/tao want
+# 1.92; cargo enforces each crate's own patch floor regardless).
+rust-version = "1.94"
+default-run = "querya_desktop_tauri"
+
+[lib]
+name = "querya_desktop_tauri_lib"
+# Desktop-only: the staticlib/cdylib pair was mobile-template inheritance
+# (#2290 B8) — the bin links the rlib; nothing consumes a cdylib here.
+crate-type = ["rlib"]
+
+[[bin]]
+name = "querya_desktop_tauri"
+path = "src/main.rs"
+
+[[bin]]
+name = "querya-mcp"
+path = "src/bin/querya_mcp.rs"
+
+[[bin]]
+name = "querya-ext-echo"
+path = "src/bin/querya_ext_echo.rs"
 
 [[bin]]
 name = "querya-ext-hello-panel"
 path = "src/bin/querya_ext_hello_panel.rs"
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+embed-resource = "3"
+
 [dependencies]
-# #2092 (epic parity): preserve_order keeps compound index key order.
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+url = "2"
+# The updater plugin's Update.date is a `time` crate OffsetDateTime.
+time = "0.3"
+# #2691: the persistent log rides the `log` facade — querya_log.rs installs
+# itself as the process-wide logger (Flutter `QueryaLog` parity).
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+# #2092: compound index keys keep their field order through the wire —
+# serde_json's default BTreeMap would sort them alphabetically.
 serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+semver = "1"
+# Wave 3 (#2451): 0.32 → 0.43, NOT 0.44 — 0.44 requires libsqlite3-sys
+# ^0.41 while sqlx-sqlite 0.9.1 (sqlx's optional sqlite driver, present in
+# the lock graph) caps it at <0.41, and libsqlite3-sys is `links = "sqlite3"`
+# (one copy per graph) — 0.44 is unresolvable next to sqlx 0.9. 0.43 +
+# libsqlite3-sys 0.40.0 keeps ONE native library shared with sqlx-sqlite and
+# bundles SQLite 3.54.1 (was 3.46.0). API deltas that landed here:
+# progress_handler(&mut self) (rusqlite 0.33+) — the stream guard plumbing
+# in connection/sqlite.rs; Connection::prepare grew the multi-statement
+# tail check (0.32 only checked under `extra_check`) — execute_streaming
+# slices the first statement to keep the #2077 tolerance; the ToSql→Assign
+# rewrite is 0.44-only, so connection/id.rs keeps ToSqlOutput until sqlx
+# relaxes.
+# #2823 wave B1 re-verified 2026-12-21: the cap still stands. libsqlite3-sys
+# 0.41.0 and rusqlite 0.44.0 both published 2026-12-10, but sqlx-sqlite 0.9.1
+# (latest release 2026-11-18; sqlx main still caps <0.41.0, no cap-bump PR
+# open upstream) keeps the ranges disjoint — `rusqlite = "0.44"` fails the
+# resolver with the links conflict. 0.43 + libsqlite3-sys 0.40.0 stays; the
+# wave-B1 targets sqlx 0.9.1 / redis 1.8.5 and the pin rows (ipnetwork 0.21,
+# mac_address 1.1, bit-vec 0.8 — sqlx-core 0.9 requires ^0.21.1 / ^1.1.5 /
+# ^0.8) are already met on dev by waves 3/D. Tracker for 0.44: #2607.
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
+# Wave 3 (#2451): 5 → 7. Only `dirs::data_dir` is used (portable.rs — the
+# profile/config root); the signature and the per-platform semantics are
+# unchanged, and the tauri stack already resolves dirs 7 — 5.0.1 dedupes.
+dirs = "7"
+# The marketplace pipeline (#2318): download with retries, checksums,
+# extraction. reqwest dedupes with the updater plugin's (rustls).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+# Wave 4 (#2758): 0.10 → 0.11 — dedupes with the 20 other crates already
+# on sha2 0.11.3 (one sha2 in the graph). Breaking: digest 0.11 type
+# aliases → newtypes, edition 2024, MSRV 1.85 (the 1.94 floor holds).
+sha2 = "0.11"
+# Wave 3 (#2451): 2 → 9 — dedupes with tauri-plugin-updater's transitive
+# zip 9.9.0 (one zip in the graph). The reader API the marketplace pipeline
+# uses (ZipArchive::new / by_index / len / enclosed_name / size) is unchanged;
+# the `deflate` feature keeps the same name (zopfli + flate2-zlib-rs backends).
+zip = { version = "9", default-features = false, features = ["deflate"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "io-std", "process"] }
+# 0.9 split the runtime+TLS combo features: runtime-tokio + tls-rustls-ring
+# (plain `tls-rustls` is a back-compat alias for the ring variant — pinning
+# the explicit ring name; aws-lc is the alternative backend).
+# `mysql-rsa` (#2269): 0.9 requires it for the sha256/caching_sha2 RSA
+# password-encryption path on non-TLS MySQL connections.
+sqlx = { version = "0.9", default-features = false, features = [
+  "runtime-tokio",
+  "tls-rustls-ring",
+  "mysql-rsa",
+  "postgres",
+  "mysql",
+  "json",
+  "chrono",
+  "rust_decimal",
+  "uuid",
+  "ipnetwork",
+  "mac_address",
+  "bit-vec",
+] }
+futures-util = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Wave 3 (#2451): 3 → 4. The facade restructured: the old per-platform
+# features are gone — `v1` (the default) keeps the 3.x-shaped API
+# (Entry::new / set_password / get_password / delete_credential, Error::NoEntry)
+# and picks the store per platform (Keychain / Credential Manager / Secret
+# Service via zbus). secrets/store.rs is the only keyring call site.
+keyring = { version = "4", features = ["v1"] }
+sqlparser = { version = "0.64", features = ["visitor"] }
+regex = "1"
+rust_decimal = { version = "1", features = ["serde"] }
+# Pin to sqlx 0.9's dependency versions so Decode impls match (sqlx-core
+# 0.9 requires ipnetwork ^0.21.1, mac_address ^1.1.5, bit-vec ^0.8).
+ipnetwork = "0.21"
+mac_address = "1.1"
+bit-vec = "0.8"
+# Wave 3 (#2451): 0.27 → 1.8. Feature names are unchanged in 1.x; the
+# driver itself is sync-only (`Client::open` + `get_connection`), and the
+# `rediss://` session-layer TLS (#2415) rides the `tls-rustls` that
+# tokio-rustls-comp enables — the same rustls 0.23 already in the tree
+# (sqlx tls-rustls-ring / mongodb), so no second crypto backend.
+redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"] }
+# Wave D (#2775): "3.10.1" → "3.11" is an intentional tightening — the lock
+# already resolved 3.11.0, and 3.11 is what the sqlx-0.9/rustls closure is
+# tested against; the floor now reads as a real requirement, not a typo'd pin.
+mongodb = "3.11"
+russh = { version = "0.66", features = ["default"] }
+rand = "0.10.4"
+rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
+# #2622 native macOS 26 chrome. PINNED to 0.1.x on purpose: the plugin's
+# macOS 26 path is `NSGlassEffectView` — PRIVATE API. A macOS minor release
+# can rename/remove the private selector at any time; the price of that
+# breakage is the glass (the plugin falls back to NSVisualEffectView, and
+# Win/Linux never touches it). A 0.2 bump re-opens the pin decision.
+tauri-plugin-liquid-glass = "0.1.6"
+
+[target.'cfg(unix)'.dependencies]
+# The setsid/PDEATHSIG/kill(-pgid) group machinery (#2299) — the unix-only
+# half of the group-kill story; #2380's windows half rides the `windows`
+# target section below.
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# #2380: the Job Object group kill — a windows-only surface, kept out of
+# the unix builds entirely. 0.62 matches the version already in the lock
+# (tauri/tao pull it transitively).
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp",
+] }
+
+[features]
+# Tauri v2 template feature: embeds the frontend (frontendDist) and switches
+# the webview off the dev server. The tauri CLI enables it for bundle builds;
+# a bare `cargo build --release` (scripts/dev/tauri_headless_app.sh and
+# tauri-headless-smoke.yml run the raw binary) has to ask for it explicitly,
+# or the binary keeps the `dev` cfg and opens the devUrl — "Connection
+# refused" with no vite server — instead of the embedded assets.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
@@ -7,8 +8,6 @@ import 'package:querya_desktop/core/database/redis_service.dart';
 import 'package:querya_desktop/core/motion/querya_switching_body.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 
 import 'redis_keys_view.dart';
 import 'redis_key_editor.dart';
@@ -51,6 +50,11 @@ class RedisExplorerView extends material.StatefulWidget {
 
 class _RedisExplorerViewState extends material.State<RedisExplorerView> {
   RedisConnection? _connection;
+
+  /// The CLI's own socket for [RedisExplorerView.database], connected on the
+  /// first command: a `SELECT` typed there must not move the keys view and
+  /// key editor, which share [_connection] (#1569).
+  RedisConnection? _cliConnection;
   bool _connecting = true;
   String? _error;
 
@@ -91,6 +95,7 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
     } else {
       if (oldWidget.isReadOnly != widget.isReadOnly) {
         unawaited(_connection?.applyClientReadOnly(widget.isReadOnly));
+        unawaited(_cliConnection?.applyClientReadOnly(widget.isReadOnly));
       }
       if (widget.initialKey != null &&
           widget.initialKey != _selectedKey?.label) {
@@ -112,6 +117,11 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
     if (conn != null) {
       unawaited(RedisService.instance.disconnect(conn));
     }
+    final cli = _cliConnection;
+    _cliConnection = null;
+    if (cli != null) {
+      unawaited(RedisService.instance.disconnect(cli));
+    }
   }
 
   Future<void> _connect() async {
@@ -119,6 +129,11 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
     _connection = null;
     if (old != null) {
       await RedisService.instance.disconnect(old);
+    }
+    final oldCli = _cliConnection;
+    _cliConnection = null;
+    if (oldCli != null) {
+      await RedisService.instance.disconnect(oldCli);
     }
     if (!mounted) return;
     setState(() {
@@ -134,17 +149,26 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
       final conn = RedisService.instance.acquire(
         widget.connectionRow,
         role: RedisSessionRole.explorer,
+        database: widget.database,
+      );
+      final cli = RedisService.instance.acquire(
+        widget.connectionRow,
+        role: RedisSessionRole.cli,
+        database: widget.database,
       );
       await conn.applyClientReadOnly(widget.isReadOnly);
+      await cli.applyClientReadOnly(widget.isReadOnly);
       if (!conn.isConnected) {
         await conn.connect();
       }
       if (!mounted) {
         unawaited(RedisService.instance.disconnect(conn));
+        unawaited(RedisService.instance.disconnect(cli));
         return;
       }
       setState(() {
         _connection = conn;
+        _cliConnection = cli;
         _connecting = false;
       });
     } catch (e) {
@@ -234,7 +258,7 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     // Loading state
     if (_connecting) {
@@ -277,7 +301,8 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
     }
 
     final conn = _connection;
-    if (conn == null) return const material.SizedBox.shrink();
+    final cli = _cliConnection;
+    if (conn == null || cli == null) return const material.SizedBox.shrink();
 
     final int bodyIndex;
     if (_showCli) {
@@ -350,7 +375,7 @@ class _RedisExplorerViewState extends material.State<RedisExplorerView> {
                   key: ValueKey(
                       'cli_${widget.connectionRow.id}_${widget.database}'),
                   connectionRow: widget.connectionRow,
-                  connection: conn,
+                  connection: cli,
                   database: widget.database,
                   onBack: () => setState(() => _showCli = false),
                 ),
@@ -418,7 +443,7 @@ class _BreadcrumbBar extends StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     return material.Container(
       constraints: const material.BoxConstraints(minHeight: 44),
       padding: const material.EdgeInsets.symmetric(horizontal: 16),
@@ -539,7 +564,7 @@ class _CrumbChip extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
     final child = isLast
         ? Text(label).semiBold().small()
         : Text(label,

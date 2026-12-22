@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 
 import 'querya_editor_theme.dart';
 import 'querya_semantic_palette.dart';
 import 'querya_theme.dart';
+import 'querya_ui_colors.dart';
 import 'querya_workbench_theme.dart';
 
-/// Provides [QueryaTheme] (workbench + editor tokens) below [ShadcnApp].
+/// Provides [QueryaTheme] (workbench, editor and colour tokens) below the app.
 class QueryaThemeScope extends InheritedWidget {
   const QueryaThemeScope({
     super.key,
@@ -54,12 +53,23 @@ extension QueryaThemeContext on BuildContext {
   /// Shortcut for Material [material.Theme.of].
   material.ThemeData get theme => material.Theme.of(this);
 
-  /// Shortcut for [shadcn.ColorScheme] from [shadcn.Theme.of].
-  shadcn.ColorScheme get colors => shadcn.Theme.of(this).colorScheme;
+  /// The colours widgets read (#1730): the nearest [QueryaThemeScope]'s, which
+  /// follows a theme animation frame by frame. Without a scope (a bare app in a
+  /// test) the default theme of the ambient brightness.
+  QueryaUiColors get colors =>
+      (QueryaThemeScope.maybeOf(this) ?? _defaultTheme).colors;
+
+  QueryaTheme get _defaultTheme => _ambientBrightness == Brightness.light
+      ? QueryaTheme.lightDefault
+      : QueryaTheme.darkDefault;
 
   QueryaTheme get queryaTheme => QueryaThemeScope.of(this);
 
-  QueryaWorkbenchTheme get workbench => queryaTheme.workbench;
+  /// The brightness the defaults below follow when there is no
+  /// [QueryaThemeScope]: Material's (a widget under a bare app, as in tests).
+  Brightness get _ambientBrightness => material.Theme.of(this).brightness;
+
+  QueryaWorkbenchTheme get workbench => workbenchOrDefault;
 
   /// The workbench tokens of the nearest [QueryaThemeScope], or the defaults
   /// for the ambient brightness when there is none (a widget under a bare app,
@@ -67,12 +77,21 @@ extension QueryaThemeContext on BuildContext {
   /// scope.
   QueryaWorkbenchTheme get workbenchOrDefault =>
       QueryaThemeScope.maybeOf(this)?.workbench ??
-      (colors.brightness == Brightness.light
+      (_ambientBrightness == Brightness.light
           ? QueryaWorkbenchTheme.lightDefault
           : QueryaWorkbenchTheme.darkDefault);
 
-  QueryaEditorTheme get editorTheme => queryaTheme.editor;
+  QueryaEditorTheme get editorTheme =>
+      QueryaThemeScope.maybeOf(this)?.editor ??
+      (_ambientBrightness == Brightness.light
+          ? QueryaEditorTheme.lightDefault
+          : QueryaEditorTheme.darkDefault);
 
   QueryaSemanticPalette get semanticPalette =>
-      QueryaSemanticPalette.fromTheme(queryaTheme);
+      QueryaSemanticPalette.fromTheme(
+        QueryaThemeScope.maybeOf(this) ??
+            (_ambientBrightness == Brightness.light
+                ? QueryaTheme.lightDefault
+                : QueryaTheme.darkDefault),
+      );
 }

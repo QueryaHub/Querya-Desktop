@@ -1,15 +1,21 @@
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/editor/querya_code_editor.dart';
 import 'package:querya_desktop/core/editor/querya_code_language.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/mongodb/mongo_documents_json_view.dart';
 import 'package:querya_desktop/features/mongodb/mongo_documents_table_view.dart';
 import 'package:querya_desktop/features/mongodb/mongo_query_executor.dart';
 import 'package:querya_desktop/features/mongodb/mql_parser.dart';
+import 'package:querya_desktop/core/database/query_error_text.dart';
+import 'package:querya_desktop/shared/widgets/query_error_view.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
@@ -198,7 +204,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
         databaseName: widget.database,
         sqlText: query,
       );
-    } catch (_) {
+    } catch (e, st) {
+      logIgnored('MongoQueryWorkspace.history', e, st);
       // Best-effort history logging
     }
   }
@@ -217,11 +224,12 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
     await showAppDialog<void>(
       context: context,
       builder: (ctx) {
-        final cs = Theme.of(ctx).colorScheme;
+        final cs = ctx.colors;
         return QueryaModalDialog(
           title: const Text('MQL Query History'),
           description: Text('${widget.database} — recent queries'),
-          constraints: const material.BoxConstraints(maxWidth: 600, maxHeight: 500),
+          constraints:
+              const material.BoxConstraints(maxWidth: 600, maxHeight: 500),
           content: history.isEmpty
               ? const material.Padding(
                   padding: material.EdgeInsets.all(24),
@@ -242,7 +250,9 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
                         maxLines: 2,
                         overflow: material.TextOverflow.ellipsis,
                         style: const material.TextStyle(
-                          fontFamily: 'monospace',
+                          fontFamily: QueryaTypography.mono,
+                          fontFamilyFallback:
+                              QueryaTypography.monoFontFamilyFallback,
                           fontSize: 12,
                         ),
                       ),
@@ -266,13 +276,13 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
                     );
                   },
                 ),
-          actions: [
-            QueryaButton.ghost(
+          footer: QueryaDialogActions(
+            cancel: QueryaButton.ghost(
               label: 'Close',
               onPressed: () => material.Navigator.of(ctx).pop(),
-              size: QueryaControlSize.md,
+              size: QueryaControlSize.lg,
             ),
-          ],
+          ),
         );
       },
     );
@@ -282,8 +292,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = context.colors;
     final tab = _activeTab;
 
     return material.CallbackShortcuts(
@@ -344,7 +353,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
     );
   }
 
-  material.Widget _buildTopBar(ColorScheme cs) {
+  material.Widget _buildTopBar(QueryaUiColors cs) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: cs.card,
@@ -368,9 +377,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
               color: cs.primary,
             ),
             const Gap(8),
-            Text('MQL Console — ${widget.database}')
-                .semiBold()
-                .medium(),
+            Text('MQL Console — ${widget.database}').semiBold().medium(),
             const Gap(16),
             // History button
             QueryaIconButton(
@@ -394,7 +401,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
     );
   }
 
-  material.Widget _buildTabStrip(ColorScheme cs) {
+  material.Widget _buildTabStrip(QueryaUiColors cs) {
     return material.Container(
       height: 38,
       padding: const material.EdgeInsets.symmetric(horizontal: 8),
@@ -410,7 +417,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
     );
   }
 
-  material.Widget _buildResultBar(ColorScheme cs, _QueryTabSession tab) {
+  material.Widget _buildResultBar(QueryaUiColors cs, _QueryTabSession tab) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       color: cs.card,
@@ -461,7 +468,7 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
     );
   }
 
-  material.Widget _buildResultsView(ColorScheme cs, _QueryTabSession tab) {
+  material.Widget _buildResultsView(QueryaUiColors cs, _QueryTabSession tab) {
     if (tab.isLoading) {
       return const material.Center(
         child: QueryaSpinner(
@@ -478,7 +485,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
         decoration: material.BoxDecoration(
           color: cs.destructive.withValues(alpha: 0.08),
           borderRadius: material.BorderRadius.circular(8),
-          border: material.Border.all(color: cs.destructive.withValues(alpha: 0.3)),
+          border:
+              material.Border.all(color: cs.destructive.withValues(alpha: 0.3)),
         ),
         child: material.Column(
           crossAxisAlignment: material.CrossAxisAlignment.start,
@@ -496,14 +504,8 @@ class _MongoQueryWorkspaceState extends material.State<MongoQueryWorkspace> {
               ],
             ),
             const Gap(8),
-            material.SelectableText(
-              tab.error!,
-              style: material.TextStyle(
-                color: cs.destructive,
-                fontFamily: 'monospace',
-                fontSize: 12.5,
-              ),
-            ),
+            QueryErrorView(
+                error: QueryErrorText.parse(tab.error!), inline: true),
           ],
         ),
       );

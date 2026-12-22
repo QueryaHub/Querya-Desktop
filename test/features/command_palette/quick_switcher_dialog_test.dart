@@ -1,10 +1,12 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
 import 'package:querya_desktop/core/actions/querya_command_host.dart';
 import 'package:querya_desktop/core/actions/querya_schema_object.dart';
 import 'package:querya_desktop/core/motion/querya_motion_scope.dart';
 import 'package:querya_desktop/features/command_palette/quick_switcher_dialog.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -38,7 +40,7 @@ void main() {
             child: Builder(
               builder: (context) {
                 return Center(
-                  child: Button.primary(
+                  child: material.ElevatedButton(
                     onPressed: () => showQuickSwitcher(
                       context,
                       initialQuery: initialQuery,
@@ -65,7 +67,7 @@ void main() {
     expect(find.text('Go to table, view, collection…'), findsOneWidget);
     expect(find.byKey(const ValueKey('pg:app:public:table:users')), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'users');
+    await tester.enterText(find.byType(QueryaTextField), 'users');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
@@ -99,7 +101,7 @@ void main() {
           child: Builder(
             builder: (context) {
               return Center(
-                child: Button.primary(
+                child: material.ElevatedButton(
                   onPressed: () => showQuickSwitcher(
                     context,
                     seed: const [],

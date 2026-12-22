@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 
 /// Synthetic [SqlExecutionDelegate] for `GenericSqlWorkspace` tests: records
 /// every call and answers with scripted results.

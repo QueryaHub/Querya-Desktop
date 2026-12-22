@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -6,7 +7,8 @@ import '../../support/querya_theme_test_shell.dart';
 
 void main() {
   group('QueryaModalDialog', () {
-    testWidgets('renders title, description, content, and actions', (tester) async {
+    testWidgets('renders title, description, content, and actions',
+        (tester) async {
       var actionClicked = false;
 
       await tester.pumpWidget(
@@ -16,12 +18,13 @@ void main() {
             description: const Text('Dialog Subtitle'),
             icon: const material.Icon(material.Icons.info_outline),
             content: const Text('Dialog Content Body'),
-            actions: [
-              OutlineButton(
+            footer: QueryaDialogActions(
+              cancel: QueryaButton.ghost(label: 'Cancel', onPressed: () {}),
+              primary: QueryaButton.primary(
+                label: 'Action Button',
                 onPressed: () => actionClicked = true,
-                child: const Text('Action Button'),
               ),
-            ],
+            ),
           ),
         ),
       );
@@ -35,7 +38,8 @@ void main() {
       expect(actionClicked, isTrue);
     });
 
-    testWidgets('renders close button when showCloseButton is true', (tester) async {
+    testWidgets('renders close button when showCloseButton is true',
+        (tester) async {
       var closed = false;
 
       await tester.pumpWidget(
@@ -57,7 +61,8 @@ void main() {
   });
 
   group('QueryaConfirmDialog', () {
-    testWidgets('renders confirmation UI with standard buttons', (tester) async {
+    testWidgets('renders confirmation UI with standard buttons',
+        (tester) async {
       var confirmed = false;
       var cancelled = false;
 

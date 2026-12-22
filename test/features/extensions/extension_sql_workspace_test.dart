@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart' as material;
@@ -9,7 +10,6 @@ import 'package:querya_desktop/core/extensions/extension_driver_session.dart';
 import 'package:querya_desktop/core/storage/app_settings.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/extensions/extension_sql_workspace.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 import 'package:querya_desktop/shared/widgets/querya_button.dart';
 
 import '../../support/querya_theme_test_shell.dart';
@@ -115,9 +115,19 @@ void main() {
       expect(executeBtn, findsOneWidget);
 
       await tester.tap(executeBtn);
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
+
+      // The dialog opens only after the real async settings read
+      // (AppSettings -> LocalDb.getAppSetting), so pump until it shows
+      // instead of a fixed delay: a slow runner missed the 50 ms window.
+      final dialogTitle = find.text('Destructive Operation Detected');
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (dialogTitle.evaluate().isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       // Confirmation dialog must appear

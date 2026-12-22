@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -70,13 +71,13 @@ class _ErdNoteDialogState extends material.State<_ErdNoteDialog> {
                     .muted()
                     .small(),
                 const material.SizedBox(height: 16),
-                TextField(
+                QueryaTextField(
                   key: const material.ValueKey('erd_note_text'),
                   controller: _text,
                   autofocus: true,
                   minLines: 4,
                   maxLines: 8,
-                  placeholder: const Text('Note'),
+                  placeholder: 'Note',
                 ),
               ],
             ),

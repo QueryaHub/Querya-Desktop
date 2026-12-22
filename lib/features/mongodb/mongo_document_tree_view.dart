@@ -1,12 +1,19 @@
+import 'package:flutter/widgets.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/features/mongodb/mongo_value_display.dart';
 import 'package:mongo_dart/mongo_dart.dart' show ObjectId;
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
+import 'package:querya_desktop/core/theme/querya_semantic_palette.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/mongodb/mongo_ejson.dart';
 import 'package:querya_desktop/features/mongodb/mongo_field_codec.dart';
 import 'package:querya_desktop/shared/widgets/app_toast.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:gap/gap.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 import 'package:querya_desktop/shared/widgets/querya_button.dart';
 import 'package:querya_desktop/shared/widgets/querya_divider.dart';
@@ -20,6 +27,20 @@ import 'package:querya_desktop/shared/widgets/querya_text.dart';
 /// - parent = 'address', key = 'geo' => 'address.geo'
 /// - parent = 'address.geo', index = 0 => 'address.geo[0]'
 /// - parent = 'address.geo[0]', key = 'lat' => 'address.geo[0].lat'
+/// `[a-zA-Z_$][a-zA-Z0-9_$]*`, read from the code units: this runs for every
+/// node of every document in the tree, so no RegExp is built per call (#1525).
+bool _isPlainJsIdentifier(String s) {
+  if (s.isEmpty) return false;
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    final letter = (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+    final extra = c == 0x5F || c == 0x24; // _ $
+    final digit = c >= 0x30 && c <= 0x39;
+    if (!(letter || extra || (i > 0 && digit))) return false;
+  }
+  return true;
+}
+
 String appendJsonPath(String parentPath, Object keyOrIndex) {
   if (keyOrIndex is int) {
     return '$parentPath[$keyOrIndex]';
@@ -28,7 +49,7 @@ String appendJsonPath(String parentPath, Object keyOrIndex) {
   if (parentPath.isEmpty) {
     return keyStr;
   }
-  if (RegExp(r'^[a-zA-Z_$][a-zA-Z0-9_$]*$').hasMatch(keyStr)) {
+  if (_isPlainJsIdentifier(keyStr)) {
     return '$parentPath.$keyStr';
   }
   final escaped = keyStr.replaceAll('"', r'\"');
@@ -152,7 +173,7 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     if (widget.documents.isEmpty) {
       return material.Center(
@@ -181,9 +202,9 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
               material.SizedBox(
                 width: 200,
                 height: 28,
-                child: TextField(
+                child: QueryaTextField(
                   controller: _searchController,
-                  placeholder: const Text('Filter keys / values...'),
+                  placeholder: 'Filter keys / values...',
                   onChanged: (val) {
                     setState(() {
                       _searchQuery = val.trim().toLowerCase();
@@ -238,7 +259,7 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
   Widget _buildDocumentNode(
     int docIndex,
     Map<String, dynamic> doc,
-    ColorScheme cs,
+    QueryaUiColors cs,
   ) {
     final docNodeId = 'doc_$docIndex';
     final isExpanded = _expandedNodeIds.contains(docNodeId);
@@ -304,7 +325,9 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
                       '_id: $idString',
                       style: material.TextStyle(
                         fontSize: 11,
-                        fontFamily: 'monospace',
+                        fontFamily: QueryaTypography.mono,
+                        fontFamilyFallback:
+                            QueryaTypography.monoFontFamilyFallback,
                         color: cs.mutedForeground,
                       ),
                     ),
@@ -384,7 +407,7 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
     required Object keyOrIndex,
     required Object? value,
     required int depth,
-    required ColorScheme cs,
+    required QueryaUiColors cs,
   }) {
     final currentPath = appendJsonPath(parentPath, keyOrIndex);
     final nodeId = 'doc_${docIndex}_$currentPath';
@@ -499,7 +522,7 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
     required bool isExpanded,
     required String jsonPath,
     required Object rawSubtree,
-    required ColorScheme cs,
+    required QueryaUiColors cs,
     required VoidCallback onToggle,
     required bool matchesSearch,
   }) {
@@ -526,7 +549,8 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
           Text(
             keyLabel,
             style: material.TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 12,
               fontWeight: material.FontWeight.w600,
               color: matchesSearch && _searchQuery.isNotEmpty
@@ -538,7 +562,8 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
           Text(
             badgeLabel,
             style: material.TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 11,
               color: cs.mutedForeground,
             ),
@@ -576,11 +601,12 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
     required Object? value,
     required String jsonPath,
     required Map<String, dynamic> rootDoc,
-    required ColorScheme cs,
+    required QueryaUiColors cs,
   }) {
     final keyLabel = keyOrIndex is int ? '[$keyOrIndex]' : keyOrIndex.toString();
     final valueDisplay = _formatLeafDisplay(value);
-    final valueColor = _leafValueColor(value, cs);
+    final palette = context.semanticPalette;
+    final valueColor = _leafValueColor(value, cs, palette);
     final typeName = _leafTypeName(value);
 
     final isMatch = _searchQuery.isNotEmpty &&
@@ -601,7 +627,8 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
           Text(
             keyLabel,
             style: material.TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 12,
               fontWeight: material.FontWeight.w500,
               color: isMatch ? cs.primary : cs.foreground,
@@ -610,7 +637,8 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
           Text(
             ': ',
             style: material.TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 12,
               color: cs.mutedForeground,
             ),
@@ -620,7 +648,8 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
               valueDisplay,
               overflow: TextOverflow.ellipsis,
               style: material.TextStyle(
-                fontFamily: 'monospace',
+                fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                 fontSize: 12,
                 fontStyle:
                     value == null ? material.FontStyle.italic : material.FontStyle.normal,
@@ -680,28 +709,22 @@ class _MongoDocumentTreeViewState extends State<MongoDocumentTreeView> {
     if (value is String) return '"$value"';
     if (value is ObjectId) return 'ObjectId("${value.oid}")';
     if (value is DateTime) return 'ISODate("${value.toUtc().toIso8601String()}")';
-    return value.toString();
+    return mongoValueText(value);
   }
 
-  Color _leafValueColor(Object? value, ColorScheme cs) {
-    if (value == null) return cs.mutedForeground;
-    if (value is String) return const Color(0xFF22C55E); // Green
-    if (value is num) return const Color(0xFF3B82F6); // Blue
-    if (value is bool) return const Color(0xFFF97316); // Orange
-    if (value is ObjectId) return cs.primary; // Primary / Purple
-    if (value is DateTime) return const Color(0xFF06B6D4); // Cyan
+  Color _leafValueColor(
+    Object? value,
+    QueryaUiColors cs,
+    QueryaSemanticPalette palette,
+  ) {
+    if (value == null) return palette.muted;
+    if (value is String) return palette.type1;
+    if (mongoValueIsNumber(value)) return palette.type2;
+    if (value is bool) return palette.type3;
+    if (value is ObjectId) return cs.primary;
+    if (value is DateTime) return palette.type4;
     return cs.foreground;
   }
 
-  String _leafTypeName(Object? value) {
-    if (value == null) return 'null';
-    if (value is String) return 'str';
-    if (value is int) return 'int';
-    if (value is double) return 'dbl';
-    if (value is bool) return 'bool';
-    if (value is ObjectId) return 'oid';
-    if (value is DateTime) return 'date';
-    return value.runtimeType.toString();
-  }
+  String _leafTypeName(Object? value) => mongoValueTypeChip(value);
 }
-

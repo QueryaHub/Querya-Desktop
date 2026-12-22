@@ -1,10 +1,14 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async' show Timer;
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 import 'package:querya_desktop/shared/widgets/querya_icon_button.dart';
 import 'package:querya_desktop/shared/widgets/querya_text.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:gap/gap.dart';
 
 /// Kind of filter autocomplete suggestion.
 enum FilterSuggestionKind {
@@ -215,7 +219,7 @@ class _DataGridFilterBarState extends material.State<DataGridFilterBar> {
 
     _overlayEntry = material.OverlayEntry(
       builder: (context) {
-        final cs = Theme.of(context).colorScheme;
+        final cs = context.colors;
 
         return material.Positioned(
           width: 320,
@@ -279,7 +283,7 @@ class _DataGridFilterBarState extends material.State<DataGridFilterBar> {
     overlay.insert(_overlayEntry!);
   }
 
-  material.Widget _buildSuggestionIcon(FilterSuggestionKind kind, ColorScheme cs) {
+  material.Widget _buildSuggestionIcon(FilterSuggestionKind kind, QueryaUiColors cs) {
     switch (kind) {
       case FilterSuggestionKind.column:
         return material.Icon(
@@ -333,7 +337,7 @@ class _DataGridFilterBarState extends material.State<DataGridFilterBar> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final isFiltered = widget.filterText.trim().isNotEmpty;
 
     return material.CompositedTransformTarget(
@@ -382,26 +386,16 @@ class _DataGridFilterBarState extends material.State<DataGridFilterBar> {
                   }
                   return material.KeyEventResult.ignored;
                 },
-                child: material.TextField(
+                child: QueryaTextField(
+                  framed: false,
                   controller: _controller,
                   focusNode: _focusNode,
                   autofocus: true,
                   onChanged: _onChanged,
                   onSubmitted: _onSubmitted,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: cs.foreground,
-                  ),
-                  decoration: material.InputDecoration(
-                    hintText: 'Filter results... (e.g. "active", "status = ACTIVE", "amount > 100")',
-                    hintStyle: TextStyle(
-                      fontSize: 12,
-                      color: cs.mutedForeground.withValues(alpha: 0.7),
-                    ),
-                    border: material.InputBorder.none,
-                    isDense: true,
-                    contentPadding: material.EdgeInsets.zero,
-                  ),
+                  style: const TextStyle(fontSize: 12),
+                  placeholder:
+                      'Filter results… (e.g. "active", "status = ACTIVE", "amount > 100")',
                 ),
               ),
             ),

@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +16,6 @@ import 'package:querya_desktop/features/connections/connections_panel.dart';
 import 'package:querya_desktop/features/main_screen/main_screen.dart';
 import 'package:querya_desktop/features/main_screen/querya_window_title_bar.dart';
 import 'package:querya_desktop/features/main_screen/workspace_panel.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -47,8 +50,7 @@ void main() {
   });
 
   group('Fluid Collapsible Sidebar (#557)', () {
-    test('AppSettings preserves sidebarVisible across sets and gets',
-        () async {
+    test('AppSettings preserves sidebarVisible across sets and gets', () async {
       expect(await AppSettings.instance.getSidebarVisible(), isTrue);
 
       await AppSettings.instance.setSidebarVisible(false);
@@ -252,6 +254,53 @@ void main() {
       );
     });
 
+    testWidgets('Ctrl+B does not reach through an open dialog (#1820)',
+        (tester) async {
+      await tester.pumpWidget(
+        queryaThemeTestShell(
+          child: const material.SizedBox(
+            width: 1200,
+            height: 800,
+            child: MainScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      bool sidebarHidden() => find
+          .ancestor(
+            of: find.byType(ConnectionsPanel, skipOffstage: false),
+            matching: find.byWidgetPredicate(
+              (w) => w is material.Offstage && w.offstage,
+              skipOffstage: false,
+            ),
+          )
+          .evaluate()
+          .isNotEmpty;
+
+      final context = tester.element(find.byType(MainScreen));
+      unawaited(material.showDialog<void>(
+        context: context,
+        builder: (_) => const material.AlertDialog(content: Text('modal')),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(sidebarHidden(), isFalse);
+
+      material.Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(sidebarHidden(), isTrue);
+    });
+
     testWidgets(
         'isolates workspace layout constraints during sidebar spring animation (#984)',
         (tester) async {
@@ -308,12 +357,17 @@ void main() {
       await tester.pump();
 
       // Intermediate animation frames while expanding: workspace constraints
-      // must remain held stable at constraints.maxWidth instead of shrinking every frame.
+      // stay held at the width the layout ends with (not shrinking every
+      // frame, and not the full window width, which ran the content past the
+      // window edge until the animation finished).
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         final intermediateBox =
             tester.renderObject<RenderBox>(find.byType(WorkspacePanel));
-        expect(intermediateBox.constraints.maxWidth, totalWidth);
+        expect(
+          intermediateBox.constraints.maxWidth,
+          closeTo(expectedExpandedWidth, 0.5),
+        );
       }
 
       await tester.pumpAndSettle();

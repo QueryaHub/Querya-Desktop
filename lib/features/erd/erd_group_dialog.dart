@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -88,18 +89,18 @@ class _ErdGroupDialogState extends material.State<_ErdGroupDialog> {
                     .muted()
                     .small(),
                 const material.SizedBox(height: 16),
-                TextField(
+                QueryaTextField(
                   key: const material.ValueKey('erd_group_name'),
                   controller: _name,
                   autofocus: true,
-                  placeholder: const Text('Group name'),
+                  placeholder: 'Group name',
                   onSubmitted: (_) => _submit(),
                 ),
                 const material.SizedBox(height: 8),
-                TextField(
+                QueryaTextField(
                   key: const material.ValueKey('erd_group_note'),
                   controller: _note,
-                  placeholder: const Text('Note (optional)'),
+                  placeholder: 'Note (optional)',
                   onSubmitted: (_) => _submit(),
                 ),
               ],

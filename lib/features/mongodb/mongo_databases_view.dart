@@ -1,12 +1,15 @@
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/destructive_sql_detector.dart';
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/workspace/destructive_query_dialog.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// View that displays MongoDB databases list and server status.
@@ -114,7 +117,9 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
           'admin',
           {'listDatabases': 1},
         );
-      } catch (_) {}
+      } catch (e, st) {
+        logIgnored('MongoDatabasesView.listDatabases sizes', e, st);
+      }
 
       final dbList =
           dbListResult?['databases'] as List<dynamic>? ?? <dynamic>[];
@@ -136,7 +141,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (e, st) {
       final fallback = _connection?.effectiveDatabase;
       if (fallback != null &&
           fallback.isNotEmpty &&
@@ -152,7 +157,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
       }
       if (mounted) {
         setState(() {
-          _error = 'Failed to list databases: $e';
+          _error = failureMessage('Failed to list databases', e, where: 'MongoDatabasesView', stack: st, driver: DatabaseDriver.mongodb);
           _isLoading = false;
         });
       }
@@ -181,10 +186,10 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
       );
       _newDbController.clear();
       await _loadDatabases();
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
         setState(() {
-          _error = 'Failed to create database: $e';
+          _error = failureMessage('Failed to create database', e, where: 'MongoDatabasesView', stack: st, driver: DatabaseDriver.mongodb);
         });
       }
     }
@@ -209,10 +214,10 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
         {'dropDatabase': 1},
       );
       await _loadDatabases();
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
         setState(() {
-          _error = 'Failed to drop database: $e';
+          _error = failureMessage('Failed to drop database', e, where: 'MongoDatabasesView', stack: st, driver: DatabaseDriver.mongodb);
         });
       }
     }
@@ -220,7 +225,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     if (_isLoading) {
       return const material.Center(
@@ -272,8 +277,8 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
     );
   }
 
-  Widget _buildDatabasesCard(ColorScheme cs) {
-    final shadcnCs = shadcn.Theme.of(context).colorScheme;
+  Widget _buildDatabasesCard(QueryaUiColors cs) {
+    final shadcnCs = context.colors;
     return material.Container(
       decoration: material.BoxDecoration(
         color: cs.card,
@@ -305,9 +310,9 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
                 const Spacer(),
                 material.SizedBox(
                   width: 180,
-                  child: TextField(
+                  child: QueryaTextField(
                     controller: _newDbController,
-                    placeholder: const Text('New database...'),
+                    placeholder: 'New database...',
                   ),
                 ),
                 const Gap(8),
@@ -344,7 +349,7 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
               QueryaDivider(height: 1, color: cs.border.withValues(alpha: 0.15)),
             _DatabaseRow(
               database: _databases[i],
-              colorScheme: cs,
+              colors: cs,
               onView: () => widget.onDatabaseTap?.call(_databases[i].name),
               onDrop: () => _dropDatabase(_databases[i].name),
             ),
@@ -367,21 +372,21 @@ class _MongoDatabasesViewState extends State<MongoDatabasesView> {
 class _DatabaseRow extends StatelessWidget {
   const _DatabaseRow({
     required this.database,
-    required this.colorScheme,
+    required this.colors,
     required this.onView,
     required this.onDrop,
   });
 
   final _DatabaseInfo database;
-  final ColorScheme colorScheme;
+  final QueryaUiColors colors;
   final VoidCallback onView;
   final VoidCallback onDrop;
 
   @override
   Widget build(BuildContext context) {
-    final cs = colorScheme;
+    final cs = colors;
     return material.Material(
-      color: Colors.transparent,
+      color: material.Colors.transparent,
       child: material.InkWell(
         onTap: onView,
         hoverColor: cs.muted.withValues(alpha: 0.15),

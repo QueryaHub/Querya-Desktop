@@ -229,9 +229,9 @@ class SduiTreeBuilderState extends material.State<SduiTreeBuilder> {
   }
 
   material.Widget _buildNodeRow(SduiTreeNode node, {required int depth}) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final muted = theme.colorScheme.mutedForeground;
+    final colors = context.colors;
+    final primary = colors.primary;
+    final muted = colors.mutedForeground;
     final canExpand = node.expandable || node.hasChildren;
     final isExpanded = _expanded.contains(node.id);
     final isLoading = _loading.contains(node.id);
@@ -263,7 +263,10 @@ class SduiTreeBuilderState extends material.State<SduiTreeBuilder> {
 
     return QueryaTreeIndentGuide(
       depth: depth,
-      leading: 8.0 + (canExpand ? 0 : 4.0),
+      // The connection already indents the tree by underConnection, like the
+      // built-in drivers' trees; an extra 8 here put the first level further
+      // right than a Postgres or MySQL database list.
+      leading: canExpand ? 0 : 4.0,
       child: QueryaConnectionTreeRow(
         label: node.label,
         isSelected: isSelected,
@@ -284,7 +287,7 @@ class SduiTreeBuilderState extends material.State<SduiTreeBuilder> {
         iconColor: iconColor,
         textStyle: material.TextStyle(
           fontSize: 11,
-          color: isBrowsable ? theme.colorScheme.foreground : muted,
+          color: isBrowsable ? colors.foreground : muted,
         ),
         verticalPadding: 3,
         expanded: canExpand ? isExpanded : null,

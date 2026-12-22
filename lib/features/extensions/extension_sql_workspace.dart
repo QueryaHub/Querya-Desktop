@@ -1,3 +1,5 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
@@ -5,6 +7,8 @@ import 'package:querya_desktop/core/database/table_mutation_engine.dart';
 import 'package:querya_desktop/core/extensions/extension_driver_session.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/extensions/extension_driver_recovery_banner.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_result_grid_schema.dart';
 import 'package:querya_desktop/features/workspace/workspace.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
@@ -153,18 +157,25 @@ class _ExtensionSqlWorkspaceState extends material.State<ExtensionSqlWorkspace> 
       if (ws != null) {
         await ws.execute(ws.activeSession);
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = failureMessage(
+        'Driver restart failed',
+        e,
+        where: 'ExtensionSqlWorkspace',
+        stack: st,
+        driver: DatabaseDriver.extension,
+      );
       if (!mounted) return;
       setState(() {
         final ws = _workspaceKey.currentState;
         if (ws != null) {
-          ws.activeSession.error = 'Driver restart failed: $e';
+          ws.activeSession.error = message;
         }
         _restartingDriver = false;
       });
       showAppToast(
         context: context,
-        message: 'Driver restart failed: $e',
+        message: message,
         variant: AppToastVariant.error,
       );
     }

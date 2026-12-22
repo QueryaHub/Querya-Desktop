@@ -1,3 +1,6 @@
+import 'package:querya_desktop/core/motion/querya_hover_surface.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -10,14 +13,38 @@ import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 const _summaryChipHeight = 88.0;
 
+String _formatBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var size = bytes.toDouble();
+  var idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx++;
+  }
+  return '${size.toStringAsFixed(idx == 0 ? 0 : 2)} ${units[idx]}';
+}
+
+/// «N pages · X page size» — each value carries its own unit so the card
+/// never reads as a broken fraction (#2769).
+String formatPagesValue(int pageCount, int pageSize) {
+  final pages = '$pageCount ${pageCount == 1 ? 'page' : 'pages'}';
+  return '$pages · ${_formatBytes(pageSize)} page size';
+}
+
 /// Overview tab (`Overview / Database Info`) for SQLite workspace home.
 class SqliteOverviewTab extends material.StatefulWidget {
   const SqliteOverviewTab({
     super.key,
     required this.connectionRow,
+    this.onOpenTable,
   });
 
   final ConnectionRow connectionRow;
+
+  /// Opens a table in the table browser, as choosing it in the tree does
+  /// (#1816). Without it the chips are a plain list.
+  final void Function(String name)? onOpenTable;
 
   @override
   material.State<SqliteOverviewTab> createState() => _SqliteOverviewTabState();
@@ -107,18 +134,6 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
     }
   }
 
-  static String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var size = bytes.toDouble();
-    var idx = 0;
-    while (size >= 1024 && idx < units.length - 1) {
-      size /= 1024;
-      idx++;
-    }
-    return '${size.toStringAsFixed(idx == 0 ? 0 : 2)} ${units[idx]}';
-  }
-
   int _getFileSizeOnDisk() {
     try {
       final path = widget.connectionRow.host ?? '';
@@ -128,13 +143,15 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
           return f.lengthSync();
         }
       }
-    } catch (_) {}
+    } catch (e, st) {
+      logIgnored('SqliteOverviewTab.fileSize', e, st);
+    }
     return 0;
   }
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     if (_loading && _overview == null) {
       return const material.Center(
@@ -217,7 +234,7 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
   }
 
   material.Widget _header(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final name = widget.connectionRow.name;
     final path = widget.connectionRow.host ?? 'in-memory';
     return material.Row(
@@ -280,7 +297,7 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
     int pageCount,
     int pageSize,
   ) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     material.Widget chip(String label, String value, material.IconData icon) {
       return material.Expanded(
@@ -337,7 +354,8 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
         const Gap(12),
         chip('Database Size', size, material.Icons.data_usage_rounded),
         const Gap(12),
-        chip('Pages / Page Size', '$pageCount / $pageSize B', material.Icons.find_in_page_rounded),
+        chip('Pages / Page Size', formatPagesValue(pageCount, pageSize),
+            material.Icons.find_in_page_rounded),
         const Gap(12),
         chip('Journal Mode', journal, material.Icons.history_rounded),
       ],
@@ -345,7 +363,7 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
   }
 
   material.Widget _tablesCard(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     return material.Container(
       decoration: material.BoxDecoration(
         color: cs.card,
@@ -387,15 +405,16 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
               spacing: 8,
               runSpacing: 8,
               children: _tables.map((t) {
-                return material.Container(
+                final open = widget.onOpenTable;
+                final chip = QueryaHoverSurface(
+                  borderRadius: material.BorderRadius.circular(6),
                   padding: const material.EdgeInsets.symmetric(
                       horizontal: 10, vertical: 6),
-                  decoration: material.BoxDecoration(
-                    color: cs.muted.withValues(alpha: 0.4),
-                    borderRadius: material.BorderRadius.circular(6),
-                    border: material.Border.all(
-                        color: cs.border.withValues(alpha: 0.3)),
-                  ),
+                  idleColor: cs.muted.withValues(alpha: 0.4),
+                  hoveredColor: cs.muted.withValues(alpha: 0.7),
+                  border: material.Border.all(
+                      color: cs.border.withValues(alpha: 0.3)),
+                  onTap: open == null ? null : () => open(t),
                   child: material.Row(
                     mainAxisSize: material.MainAxisSize.min,
                     children: [
@@ -404,6 +423,18 @@ class _SqliteOverviewTabState extends material.State<SqliteOverviewTab> {
                       const Gap(6),
                       Text(t).small(),
                     ],
+                  ),
+                );
+                if (open == null) return chip;
+                return material.Tooltip(
+                  message: 'Open $t',
+                  excludeFromSemantics: true,
+                  child: material.Semantics(
+                    button: true,
+                    label: t,
+                    onTap: () => open(t),
+                    excludeSemantics: true,
+                    child: chip,
                   ),
                 );
               }).toList(),

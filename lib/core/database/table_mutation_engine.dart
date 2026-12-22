@@ -7,6 +7,13 @@ enum SqlDialect {
   sqlite,
 }
 
+extension SqlDialectLexing on SqlDialect {
+  /// Whether `\'` inside `'...'` is an escaped quote. It is in MySQL; in
+  /// PostgreSQL and SQLite a backslash is an ordinary character and `'C:\'`
+  /// is a whole literal (PostgreSQL's `E'...'` strings are the exception).
+  bool get backslashEscapesQuotes => this == SqlDialect.mysql;
+}
+
 /// Type of DML mutation.
 enum MutationType {
   insert,
@@ -120,15 +127,36 @@ abstract final class TableMutationEngine {
   }
 
   static bool _isNumericType(String dataTypeName) {
+    // Whole-word family match, not loose `contains`: `point`/`interval`
+    // contain "int" yet are not numeric — their values must not inline
+    // bare (#2025, mirroring the Rust `is_numeric_type`).
     final lower = dataTypeName.toLowerCase().trim();
-    return lower.contains('int') ||
-        lower.contains('float') ||
-        lower.contains('double') ||
-        lower.contains('decimal') ||
-        lower.contains('numeric') ||
-        lower.contains('real') ||
-        lower.contains('serial') ||
-        lower.contains('number');
+    // Base name without params / array suffixes: `numeric(10,2)` → `numeric`.
+    final base = lower.split(RegExp(r'[\(\[]')).first.trim();
+    const exactNumeric = {
+      'integer',
+      'double',
+      'double precision',
+      'decimal',
+      'numeric',
+      'real',
+      'number',
+      'tinyint',
+      'smallint',
+      'bigint',
+      'mediumint',
+      'money',
+    };
+    if (exactNumeric.contains(base)) return true;
+    // Digit-suffixed families: int, int2/4/8, float4/8, serial2/4/8.
+    for (final prefix in const ['int', 'float', 'serial']) {
+      if (base.startsWith(prefix)) {
+        final rest = base.substring(prefix.length);
+        if (rest.isEmpty || RegExp(r'^\d*$').hasMatch(rest)) return true;
+      }
+    }
+    // Prefixed serials: bigserial, smallserial.
+    return base.endsWith('serial');
   }
 
   static bool _isBinaryType(String dataTypeName) {
@@ -228,6 +256,13 @@ abstract final class TableMutationEngine {
           return trimmed;
         }
       }
+
+      // Known non-numeric type (point, interval, a stray "1.5" in a bool
+      // column): the column decides — plain numbers get quoted here instead
+      // of falling through to the untyped bare inlining (#2025).
+      if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(trimmed)) {
+        return _formatStringLiteral(value, dialect);
+      }
     }
 
     if (value == 'NULL' || value == 'null') {
@@ -312,9 +347,11 @@ abstract final class TableMutationEngine {
         final stagedVal = mod.value;
         if (colIndex < columns.length) {
           final colName = columns[colIndex];
-          final quotedCol = quoteIdentifier(unquoteIdentifier(colName), dialect);
+          final quotedCol =
+              quoteIdentifier(unquoteIdentifier(colName), dialect);
           final colType = _lookupDataType(columnDataTypes, colName);
-          final literal = formatLiteral(stagedVal, dialect, dataTypeName: colType);
+          final literal =
+              formatLiteral(stagedVal, dialect, dataTypeName: colType);
           setClauses.add('$quotedCol = $literal');
         }
       }
@@ -328,7 +365,8 @@ abstract final class TableMutationEngine {
           columnDataTypes: whereColumnTypes,
         );
 
-        final sql = 'UPDATE $tableRef SET ${setClauses.join(', ')} WHERE $whereClause';
+        final sql =
+            'UPDATE $tableRef SET ${setClauses.join(', ')} WHERE $whereClause';
         statements.add(
           TableMutationStatement(
             type: MutationType.update,
@@ -358,7 +396,8 @@ abstract final class TableMutationEngine {
         }
 
         final quotedCol = quoteIdentifier(unquoteIdentifier(colName), dialect);
-        final colType = _lookupDataType(columnDataTypes, colName) ?? meta?.dataType;
+        final colType =
+            _lookupDataType(columnDataTypes, colName) ?? meta?.dataType;
         colNames.add(quotedCol);
         values.add(formatLiteral(cellVal, dialect, dataTypeName: colType));
       }
@@ -409,7 +448,8 @@ abstract final class TableMutationEngine {
       tableName: tableName,
       schema: schema,
       statements: statements,
-      hasPrimaryKey: _hasMatchingPrimaryKey(columns: columns, primaryKeys: primaryKeys),
+      hasPrimaryKey:
+          _hasMatchingPrimaryKey(columns: columns, primaryKeys: primaryKeys),
     );
   }
 
@@ -429,7 +469,8 @@ abstract final class TableMutationEngine {
     return unquoteIdentifier(identifier).toLowerCase();
   }
 
-  static String? _lookupDataType(Map<String, String>? columnDataTypes, String colName) {
+  static String? _lookupDataType(
+      Map<String, String>? columnDataTypes, String colName) {
     if (columnDataTypes == null || columnDataTypes.isEmpty) return null;
     if (columnDataTypes.containsKey(colName)) return columnDataTypes[colName];
     final unquoted = unquoteIdentifier(colName);
@@ -441,6 +482,52 @@ abstract final class TableMutationEngine {
       }
     }
     return null;
+  }
+
+  /// Column names the plan's literals depend on but whose declared type is
+  /// missing or empty — the Dart mirror of Rust `untyped_plan_columns`
+  /// (#2187 review): modified cells (UPDATE SET), every column when rows
+  /// are inserted, and the WHERE columns (primary keys, or all of them
+  /// when no PK matches, mirroring the where-clause fallback).
+  static List<String> untypedPlanColumns({
+    required List<String> columns,
+    required List<String> primaryKeys,
+    required Map<int, Map<int, String>> modifiedCells,
+    required List<List<String>> insertedRows,
+    Map<String, String>? columnDataTypes,
+  }) {
+    final needed = <int>{};
+    for (final mods in modifiedCells.values) {
+      needed.addAll(mods.keys);
+    }
+    if (insertedRows.isNotEmpty) {
+      for (var i = 0; i < columns.length; i++) {
+        needed.add(i);
+      }
+    }
+    final pkPositions = <int>[];
+    for (final pk in primaryKeys) {
+      var idx = columns.indexOf(pk);
+      if (idx < 0) {
+        final norm = normalizeIdentifier(pk);
+        idx = columns.indexWhere((c) => normalizeIdentifier(c) == norm);
+      }
+      if (idx >= 0) pkPositions.add(idx);
+    }
+    if (pkPositions.isEmpty) {
+      for (var i = 0; i < columns.length; i++) {
+        needed.add(i);
+      }
+    } else {
+      needed.addAll(pkPositions);
+    }
+    final untyped = <String>[];
+    for (var i = 0; i < columns.length; i++) {
+      if (!needed.contains(i)) continue;
+      final dt = _lookupDataType(columnDataTypes, columns[i]);
+      if (dt == null || dt.trim().isEmpty) untyped.add(columns[i]);
+    }
+    return untyped;
   }
 
   static TableColumnMeta? _lookupColumnMeta(
@@ -465,7 +552,9 @@ abstract final class TableMutationEngine {
     required List<String> primaryKeys,
   }) {
     if (primaryKeys.isEmpty) return false;
-    return primaryKeys.any((pk) {
+    // Every key column: a composite key with one column missing cannot
+    // address a single row.
+    return primaryKeys.every((pk) {
       if (columns.contains(pk)) return true;
       final normPk = normalizeIdentifier(pk);
       return columns.any((c) => normalizeIdentifier(c) == normPk);
@@ -490,16 +579,19 @@ abstract final class TableMutationEngine {
         }
         if (colIdx != -1 && colIdx < row.length) {
           final matchedCol = columns[colIdx];
-          final colName = quoteIdentifier(unquoteIdentifier(matchedCol), dialect);
+          final colName =
+              quoteIdentifier(unquoteIdentifier(matchedCol), dialect);
           final val = row[colIdx];
           final colType = _lookupDataType(columnDataTypes, matchedCol) ??
               _lookupDataType(columnDataTypes, pk);
 
           final isText = colType != null && _isTextType(colType);
-          if (val == kNullSentinel || (!isText && (val == 'NULL' || val == 'null'))) {
+          if (val == kNullSentinel ||
+              (!isText && (val == 'NULL' || val == 'null'))) {
             clauses.add('$colName IS NULL');
           } else {
-            clauses.add('$colName = ${formatLiteral(val, dialect, dataTypeName: colType)}');
+            clauses.add(
+                '$colName = ${formatLiteral(val, dialect, dataTypeName: colType)}');
           }
         }
       }
@@ -514,10 +606,12 @@ abstract final class TableMutationEngine {
         final colType = _lookupDataType(columnDataTypes, colName);
 
         final isText = colType != null && _isTextType(colType);
-        if (val == kNullSentinel || (!isText && (val == 'NULL' || val == 'null'))) {
+        if (val == kNullSentinel ||
+            (!isText && (val == 'NULL' || val == 'null'))) {
           clauses.add('$quotedCol IS NULL');
         } else {
-          clauses.add('$quotedCol = ${formatLiteral(val, dialect, dataTypeName: colType)}');
+          clauses.add(
+              '$quotedCol = ${formatLiteral(val, dialect, dataTypeName: colType)}');
         }
       }
     }
@@ -529,4 +623,24 @@ abstract final class TableMutationEngine {
     if (value == kNullSentinel) return true;
     return value.trim().isEmpty;
   }
+}
+
+/// Throws unless a staged single-row DML statement matched exactly one row.
+///
+/// 0 rows means a stale key or concurrent delete; 2+ rows means an unkeyed
+/// table has duplicates and the statement would silently rewrite all of them.
+/// Callers run statements in a transaction, so throwing rolls the batch back.
+void expectDmlMatchedRows(int affectedRows) {
+  if (affectedRows == 1) return;
+  if (affectedRows > 1) {
+    throw StateError(
+      'Save failed: a statement matched $affectedRows rows instead of 1. '
+      'The table has duplicate rows or no unique key. '
+      'No changes were applied.',
+    );
+  }
+  throw StateError(
+    'Save failed: a statement matched 0 rows. '
+    'The row may have been changed or deleted. Refresh and try again.',
+  );
 }

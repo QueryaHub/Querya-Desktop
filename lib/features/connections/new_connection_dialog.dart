@@ -1,6 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/connection_type_choice.dart';
 import 'package:querya_desktop/core/extensions/extension_driver_catalog.dart';
 import 'package:querya_desktop/core/extensions/local_extension_registry.dart';
@@ -106,8 +108,8 @@ class _NewConnectionDialogContentState
                 material.FocusTraversalGroup(
                   policy: material.WidgetOrderTraversalPolicy(),
                   child: material.Padding(
-                    padding:
-                        material.EdgeInsets.fromLTRB(headerPadH, 20, headerPadH, 8),
+                    padding: material.EdgeInsets.fromLTRB(
+                        headerPadH, 20, headerPadH, 8),
                     child: Column(
                       crossAxisAlignment: material.CrossAxisAlignment.stretch,
                       children: [
@@ -146,7 +148,8 @@ class _NewConnectionDialogContentState
                               }
                             });
                           },
-                          onTypeChanged: (type) => setState(() => _selected = type),
+                          onTypeChanged: (type) =>
+                              setState(() => _selected = type),
                         ),
                       ],
                     ),
@@ -163,8 +166,8 @@ class _NewConnectionDialogContentState
                             math.max(0.0, constraints.maxWidth - gridPad * 2);
                         final crossAxisCount =
                             WindowLayout.dbTypeGridCrossAxisCount(innerW);
-                        final cardHeight =
-                            WindowLayout.dbTypeCardHeight(context, crossAxisCount);
+                        final cardHeight = WindowLayout.dbTypeCardHeight(
+                            context, crossAxisCount);
                         final cardWidth = crossAxisCount > 0
                             ? (innerW - spacing * (crossAxisCount - 1)) /
                                 crossAxisCount
@@ -175,24 +178,26 @@ class _NewConnectionDialogContentState
                           padding: material.EdgeInsets.all(gridPad),
                           child: _filteredTypes.isEmpty
                               ? material.Center(
-                                  child:
-                                      const Text('No databases match your search.')
-                                          .muted()
-                                          .small(),
+                                  child: const Text(
+                                          'No databases match your search.')
+                                      .muted()
+                                      .small(),
                                 )
                               : material.GridView.count(
                                   crossAxisCount: crossAxisCount,
                                   mainAxisSpacing: spacing,
                                   crossAxisSpacing: spacing,
                                   childAspectRatio: aspect.clamp(0.4, 4.0),
-                                  physics: const material.ClampingScrollPhysics(),
+                                  physics:
+                                      const material.ClampingScrollPhysics(),
                                   children: [
                                     for (final t in _filteredTypes)
                                       _DbTypeCard(
                                         choice: t,
                                         theme: theme,
                                         selected: _sameChoice(_selected, t),
-                                        onTap: () => setState(() => _selected = t),
+                                        onTap: () =>
+                                            setState(() => _selected = t),
                                       ),
                                   ],
                                 ),
@@ -203,34 +208,16 @@ class _NewConnectionDialogContentState
                 ),
                 material.FocusTraversalGroup(
                   policy: material.WidgetOrderTraversalPolicy(),
-                  child: material.Container(
-                    padding: material.EdgeInsets.symmetric(
-                      horizontal: headerPadH,
-                      vertical: 14,
+                  child: QueryaDialogActions(
+                    cancel: QueryaButton.ghost(
+                      label: 'Cancel',
+                      onPressed: () => material.Navigator.of(context).pop(),
                     ),
-                    decoration: material.BoxDecoration(
-                      border: material.Border(
-                        top: material.BorderSide(
-                            color: theme.border.withValues(alpha: 0.3)),
-                      ),
-                    ),
-                    child: material.Row(
-                      mainAxisAlignment: material.MainAxisAlignment.end,
-                      children: [
-                        QueryaButton.ghost(
-                          label: 'Cancel',
-                          onPressed: () => material.Navigator.of(context).pop(),
-                          size: QueryaControlSize.lg,
-                        ),
-                        const material.SizedBox(width: 12),
-                        QueryaButton.primary(
-                          label: 'Next',
-                          onPressed: _selected == null
-                              ? null
-                              : () => material.Navigator.of(context).pop(_selected),
-                          size: QueryaControlSize.lg,
-                        ),
-                      ],
+                    primary: QueryaButton.primary(
+                      label: 'Next',
+                      onPressed: _selected == null
+                          ? null
+                          : () => material.Navigator.of(context).pop(_selected),
                     ),
                   ),
                 ),
@@ -357,7 +344,7 @@ class _DbTypeCard extends material.StatelessWidget {
   });
 
   final ConnectionTypeChoice choice;
-  final ColorScheme theme;
+  final QueryaUiColors theme;
   final bool selected;
   final VoidCallback onTap;
 
@@ -365,6 +352,17 @@ class _DbTypeCard extends material.StatelessWidget {
   material.Widget build(material.BuildContext context) {
     final t = theme;
     final highlight = t.muted.withValues(alpha: 0.4);
+    return material.Semantics(
+      button: true,
+      selected: selected,
+      label: choice.label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: _surface(t, highlight),
+    );
+  }
+
+  material.Widget _surface(QueryaUiColors t, material.Color highlight) {
     return QueryaHoverSurface(
       borderRadius: material.BorderRadius.circular(10),
       padding: const material.EdgeInsets.symmetric(vertical: 10, horizontal: 8),

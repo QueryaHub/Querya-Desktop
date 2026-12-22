@@ -23,6 +23,12 @@ import '../extensions/extension_paths.dart';
 import '../extensions/models/extension_manifest.dart';
 import '../extensions/models/extension_type.dart';
 
+/// `type` values accepted for `querya.theme.v1` custom themes, lowercased —
+/// the same vocabulary `QueryaThemeManifest` parses. `hc`/`hcLight` are the
+/// high-contrast variants that render dark under the canonical brightness
+/// rule (#2388), so they belong to the accepted set.
+const Set<String> _customThemeTypes = {'dark', 'light', 'hc', 'hclight'};
+
 /// Scans theme directories and exposes lightweight [ThemeDefinition] metadata.
 class ThemeRegistryService {
   ThemeRegistryService({
@@ -158,8 +164,7 @@ class ThemeRegistryService {
         if (ext != '.json' && ext != '.jsonc') continue;
 
         try {
-          final definition =
-              await _definitionFromFile(entity, source);
+          final definition = await _definitionFromFile(entity, source);
           if (definition == null) continue;
 
           // Resolve ID collisions for legacy themes
@@ -167,7 +172,8 @@ class ThemeRegistryService {
           var idSuffix = 2;
           var candidateId = logicalId;
           while (LocalExtensionRegistry.instance.manifests.any(
-              (m) => m.type == ExtensionType.theme && m.id == candidateId)) {
+            (m) => m.type == ExtensionType.theme && m.id == candidateId,
+          )) {
             candidateId = '$logicalId-$idSuffix';
             idSuffix++;
           }
@@ -185,19 +191,21 @@ class ThemeRegistryService {
                 // Another async task or process claimed it, keep looping.
               }
             }
-            finalExtDir =
-                Directory(p.join(extensionsDir.path, '$slug-$counter'));
+            finalExtDir = Directory(
+              p.join(extensionsDir.path, '$slug-$counter'),
+            );
             counter++;
           }
 
           final themeFile = File(p.join(finalExtDir.path, 'theme.json'));
-          
-          if (logicalId != definition.id && definition.format == ThemeFormat.queryaCustom) {
-             final raw = await entity.readAsString();
-             final contentToWrite = _rewriteCustomThemeId(raw, logicalId);
-             await themeFile.writeAsString(contentToWrite);
+
+          if (logicalId != definition.id &&
+              definition.format == ThemeFormat.queryaCustom) {
+            final raw = await entity.readAsString();
+            final contentToWrite = _rewriteCustomThemeId(raw, logicalId);
+            await themeFile.writeAsString(contentToWrite);
           } else {
-             await entity.copy(themeFile.path);
+            await entity.copy(themeFile.path);
           }
 
           final manifest = ExtensionManifest(
@@ -303,7 +311,9 @@ class ThemeRegistryService {
         if (sameIdManifest != null) {
           var suffix = 2;
           var candidateId = '$logicalId-$suffix';
-          while (LocalExtensionRegistry.instance.manifests.any((m) => m.type == ExtensionType.theme && m.id == candidateId)) {
+          while (LocalExtensionRegistry.instance.manifests.any(
+            (m) => m.type == ExtensionType.theme && m.id == candidateId,
+          )) {
             suffix++;
             candidateId = '$logicalId-$suffix';
           }
@@ -314,8 +324,9 @@ class ThemeRegistryService {
           }
         }
 
-        var finalExtDir =
-            Directory(p.join(extensionsDir.path, preferredBaseName));
+        var finalExtDir = Directory(
+          p.join(extensionsDir.path, preferredBaseName),
+        );
         var counter = 2;
         while (true) {
           if (!await finalExtDir.exists()) {
@@ -327,7 +338,8 @@ class ThemeRegistryService {
             }
           }
           finalExtDir = Directory(
-              p.join(extensionsDir.path, '$preferredBaseName-$counter'));
+            p.join(extensionsDir.path, '$preferredBaseName-$counter'),
+          );
           counter++;
         }
 
@@ -350,10 +362,15 @@ class ThemeRegistryService {
         await LocalExtensionRegistry.instance.reload();
       }
 
-      final definition = await _definitionFromFile(resolvedFile, ThemeSource.filesystem, extensionId: logicalId);
+      final definition = await _definitionFromFile(
+        resolvedFile,
+        ThemeSource.filesystem,
+        extensionId: logicalId,
+      );
       if (definition == null) {
         return const ThemeDefinitionImportFailure(
-            'Failed to index imported theme.');
+          'Failed to index imported theme.',
+        );
       }
 
       return ThemeDefinitionImportSuccess(
@@ -490,7 +507,7 @@ class ThemeRegistryService {
           final raw = await file.readAsString();
           contentHash = _contentHash(raw);
           final manifest = VsCodeThemeManifest.fromJsonString(raw);
-          isDark = manifest.isDark || !manifest.isLight;
+          isDark = themeTypeIsDark(manifest.type);
         } on Object catch (e) {
           _logScanError(path, e);
         }
@@ -673,7 +690,7 @@ class ThemeRegistryService {
       _logScanError(path, 'Missing required custom theme fields');
       return null;
     }
-    if (type != 'dark' && type != 'light') {
+    if (type == null || !_customThemeTypes.contains(type)) {
       _logScanError(path, 'Invalid custom theme type "$type"');
       return null;
     }
@@ -683,7 +700,7 @@ class ThemeRegistryService {
       name: name,
       source: source,
       format: ThemeFormat.queryaCustom,
-      isDark: type == 'dark',
+      isDark: themeTypeIsDark(type),
       path: path,
       lastModified: lastModified,
       contentHash: contentHash,
@@ -709,7 +726,7 @@ class ThemeRegistryService {
       name: name,
       source: source,
       format: ThemeFormat.vscode,
-      isDark: type == 'dark',
+      isDark: themeTypeIsDark(type),
       path: path,
       lastModified: lastModified,
       contentHash: contentHash,

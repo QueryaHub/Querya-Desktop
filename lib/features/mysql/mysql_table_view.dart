@@ -15,6 +15,7 @@ import 'package:querya_desktop/features/mysql/mysql_table_utils.dart';
 import 'package:querya_desktop/features/workspace/workspace.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
+import 'package:querya_desktop/core/database/table_schema_meta.dart';
 
 const _defaultLimit = 200;
 
@@ -339,7 +340,7 @@ class _MysqlTableViewState extends material.State<MysqlTableView> {
       onNavigateHome: widget.onNavigateHome,
       showExportToolbar: true,
       customToolbarBuilder: (ctx, state) {
-        final cs = Theme.of(ctx).colorScheme;
+        final cs = ctx.colors;
         final title = '$tableTitle${widget.isView ? ' (view)' : ''}';
 
         return material.Container(

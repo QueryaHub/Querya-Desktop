@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -5,6 +6,8 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/storage/app_settings.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/theme/querya_workbench_theme.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
@@ -47,7 +50,7 @@ class KbdBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wb = context.workbench;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = context.colors.brightness == Brightness.dark;
 
     return material.Row(
       mainAxisSize: material.MainAxisSize.min,
@@ -59,16 +62,14 @@ class KbdBadge extends StatelessWidget {
               vertical: 2,
             ),
             decoration: material.BoxDecoration(
-              color: isDark
-                  ? const material.Color(0xFF1E2024)
-                  : const material.Color(0xFFF1F5F9),
+              color: wb.surface,
               borderRadius: material.BorderRadius.circular(4),
               border: material.Border.all(
                 color: wb.borderSubtle.withValues(alpha: 0.8),
               ),
               boxShadow: [
                 material.BoxShadow(
-                  color: material.Colors.black.withValues(alpha: isDark ? 0.3 : 0.08),
+                  color: wb.shadow.withValues(alpha: isDark ? 0.3 : 0.08),
                   offset: const material.Offset(0, 1),
                   blurRadius: 1,
                 ),
@@ -79,8 +80,9 @@ class KbdBadge extends StatelessWidget {
               style: TextStyle(
                 fontSize: fontSize,
                 fontWeight: material.FontWeight.w600,
-                fontFamily: 'monospace',
-                color: Theme.of(context).colorScheme.foreground,
+                fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
+                color: context.colors.foreground,
               ),
             ),
           ),
@@ -146,15 +148,26 @@ class _WelcomeTourDialogState extends State<WelcomeTourDialog> {
     super.dispose();
   }
 
+  /// Whether the last move went to a later step: the new slide then comes in
+  /// from the right and the old one leaves to the left, and the other way
+  /// round for Back or an earlier dot (#1645).
+  var _forward = true;
+
   void _goToStep(int step) {
     if (step >= 0 && step < _totalSteps && step != _currentStep) {
-      setState(() => _currentStep = step);
+      setState(() {
+        _forward = step > _currentStep;
+        _currentStep = step;
+      });
     }
   }
 
   void _next() {
     if (_currentStep < _totalSteps - 1) {
-      setState(() => _currentStep++);
+      setState(() {
+        _forward = true;
+        _currentStep++;
+      });
     } else {
       _finish();
     }
@@ -162,7 +175,10 @@ class _WelcomeTourDialogState extends State<WelcomeTourDialog> {
 
   void _previous() {
     if (_currentStep > 0) {
-      setState(() => _currentStep--);
+      setState(() {
+        _forward = false;
+        _currentStep--;
+      });
     }
   }
 
@@ -191,7 +207,7 @@ class _WelcomeTourDialogState extends State<WelcomeTourDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final wb = context.workbench;
 
     final isMac = Platform.isMacOS;
@@ -272,11 +288,11 @@ class _WelcomeTourDialogState extends State<WelcomeTourDialog> {
                       const material.SizedBox(width: 4),
                     ],
                     QueryaIconButton(
-icon: const material.Icon(material.Icons.close_rounded),
-tooltip: 'Close',
-size: QueryaControlSize.sm,
-onPressed: _finish,
-),
+                      icon: const material.Icon(material.Icons.close_rounded),
+                      tooltip: 'Close',
+                      size: QueryaControlSize.sm,
+                      onPressed: _finish,
+                    ),
                   ],
                 ),
                 const material.SizedBox(height: 18),
@@ -287,11 +303,22 @@ onPressed: _finish,
                   switchInCurve: context.motionCurve(QueryaMotion.enter),
                   switchOutCurve: context.motionCurve(QueryaMotion.exit),
                   transitionBuilder: (child, animation) {
+                    // The incoming slide starts on the side we move towards;
+                    // the outgoing one (its animation runs back to 0) ends
+                    // on the other side.
+                    final incoming =
+                        child.key == material.ValueKey(_currentStep);
+                    final side = (_forward ? 1.0 : -1.0) * (incoming ? 1 : -1);
+                    // Fade through: the old step is gone before the new one
+                    // shows, so their texts never overlap.
                     return material.FadeTransition(
-                      opacity: animation,
+                      opacity: material.CurvedAnimation(
+                        parent: animation,
+                        curve: const material.Interval(0.5, 1.0),
+                      ),
                       child: material.SlideTransition(
                         position: material.Tween<material.Offset>(
-                          begin: const material.Offset(0.04, 0),
+                          begin: material.Offset(0.04 * side, 0),
                           end: material.Offset.zero,
                         ).animate(animation),
                         child: child,
@@ -305,68 +332,60 @@ onPressed: _finish,
                     wb: wb,
                   ),
                 ),
-                const material.SizedBox(height: 20),
-
                 // Footer controls & Step dots
-                material.Row(
-                  children: [
-                    // Step indicator dots (clickable)
-                    material.Row(
-                      mainAxisSize: material.MainAxisSize.min,
-                      children: List.generate(_totalSteps, (index) {
-                        final active = index == _currentStep;
-                        return material.GestureDetector(
-                          onTap: () => _goToStep(index),
-                          behavior: material.HitTestBehavior.opaque,
-                          child: material.Container(
-                            padding: const material.EdgeInsets.symmetric(
-                              horizontal: 3,
-                              vertical: 6,
-                            ),
-                            child: material.AnimatedContainer(
-                              duration: context.motionDuration(QueryaMotion.fast),
-                              curve: context.motionCurve(QueryaMotion.enter),
-                              width: active ? 22 : 6,
-                              height: 6,
-                              decoration: material.BoxDecoration(
-                                color: active
-                                    ? wb.accent
-                                    : wb.mutedForeground.withValues(alpha: 0.3),
-                                borderRadius: material.BorderRadius.circular(3),
-                              ),
+                QueryaDialogActions(
+                  showDivider: false,
+                  // Step indicator dots (clickable)
+                  leading: material.Row(
+                    mainAxisSize: material.MainAxisSize.min,
+                    children: List.generate(_totalSteps, (index) {
+                      final active = index == _currentStep;
+                      return material.GestureDetector(
+                        onTap: () => _goToStep(index),
+                        behavior: material.HitTestBehavior.opaque,
+                        child: material.Container(
+                          padding: const material.EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 6,
+                          ),
+                          child: material.AnimatedContainer(
+                            duration: context.motionDuration(QueryaMotion.fast),
+                            curve: context.motionCurve(QueryaMotion.enter),
+                            width: active ? 22 : 6,
+                            height: 6,
+                            decoration: material.BoxDecoration(
+                              color: active
+                                  ? wb.accent
+                                  : wb.mutedForeground.withValues(alpha: 0.3),
+                              borderRadius: material.BorderRadius.circular(3),
                             ),
                           ),
-                        );
-                      }),
-                    ),
-                    const material.Spacer(),
-
-                    // Action buttons
+                        ),
+                      );
+                    }),
+                  ),
+                  cancel: _currentStep > 0
+                      ? null
+                      : QueryaButton.ghost(
+                          key: const Key('welcome_tour_skip_button'),
+                          label: 'Skip',
+                          onPressed: _finish,
+                        ),
+                  secondary: [
                     if (_currentStep > 0)
                       QueryaButton.secondary(
                         key: const Key('welcome_tour_prev_button'),
                         label: 'Back',
                         onPressed: _previous,
-                        size: QueryaControlSize.lg,
-                      )
-                    else
-                      QueryaButton.ghost(
-                        key: const Key('welcome_tour_skip_button'),
-                        label: 'Skip',
-                        onPressed: _finish,
-                        size: QueryaControlSize.lg,
                       ),
-                    const material.SizedBox(width: 8),
-
-                    QueryaButton.primary(
-                      key: const Key('welcome_tour_next_button'),
-                      label: _currentStep == _totalSteps - 1
-                            ? 'Get Started'
-                            : 'Next',
-                      onPressed: _next,
-                      size: QueryaControlSize.lg,
-                    ),
                   ],
+                  primary: QueryaButton.primary(
+                    key: const Key('welcome_tour_next_button'),
+                    label: _currentStep == _totalSteps - 1
+                        ? 'Get Started'
+                        : 'Next',
+                    onPressed: _next,
+                  ),
                 ),
               ],
             ),
@@ -379,7 +398,7 @@ onPressed: _finish,
   Widget _buildSlideContent({
     required int step,
     required String cmdCtrl,
-    required ColorScheme cs,
+    required QueryaUiColors cs,
     required QueryaWorkbenchTheme wb,
   }) {
     switch (step) {
@@ -387,7 +406,7 @@ onPressed: _finish,
         return _TourSlideView(
           key: const ValueKey(0),
           icon: material.Icons.hub_rounded,
-          iconColor: const material.Color(0xFF06B6D4), // Cyan
+          iconColor: wb.accent,
           title: 'Connect in Seconds',
           description:
               'Connect directly to PostgreSQL, MySQL, SQLite, Redis, MongoDB or custom extension drivers. Paste a connection URL or use our visual form with real-time field validation.',
@@ -399,7 +418,7 @@ onPressed: _finish,
         return _TourSlideView(
           key: const ValueKey(1),
           icon: material.Icons.view_sidebar_rounded,
-          iconColor: const material.Color(0xFF8B5CF6), // Purple
+          iconColor: cs.chart4,
           title: 'Fluid Sidebar & Navigation',
           description:
               'Browse database schemas, tables, and views with full keyboard navigation. Right-click any object for instant SELECT queries and DDL copy.',
@@ -412,20 +431,31 @@ onPressed: _finish,
         return _TourSlideView(
           key: const ValueKey(2),
           icon: material.Icons.code_rounded,
-          iconColor: const material.Color(0xFF3B82F6), // Blue
+          iconColor: cs.chart1,
           title: 'Pro SQL Editor & Workspaces',
           description:
               'Execute scripts with $cmdCtrl+Enter or F5. Open multiple query tabs, format SQL with $cmdCtrl+Shift+F, and access persistent query history.',
           tipText:
               'Use $cmdCtrl+T or $cmdCtrl+Shift+N to spawn a fresh SQL editor tab.',
-          shortcutBadge: KbdBadge(['F5', 'or', '$cmdCtrl+Enter']),
+          // Two shortcuts, not one chord: KbdBadge joins its keys with "+".
+          shortcutBadge: material.Row(
+            mainAxisSize: material.MainAxisSize.min,
+            children: [
+              const KbdBadge(['F5']),
+              const material.Padding(
+                padding: material.EdgeInsets.symmetric(horizontal: 6),
+                child: Text('or'),
+              ),
+              KbdBadge([cmdCtrl, 'Enter']),
+            ],
+          ),
           wb: wb,
         );
       case 3:
         return _TourSlideView(
           key: const ValueKey(3),
           icon: material.Icons.table_chart_rounded,
-          iconColor: const material.Color(0xFF10B981), // Emerald
+          iconColor: cs.chart2,
           title: 'Interactive 2D Grid & DML Staging',
           description:
               'Edit cells in-place, select ranges with Shift+Click, and copy TSV data with $cmdCtrl+C. Staged changes are safely previewed with DML inspection before committing.',
@@ -438,7 +468,7 @@ onPressed: _finish,
         return _TourSlideView(
           key: const ValueKey(4),
           icon: material.Icons.filter_alt_rounded,
-          iconColor: const material.Color(0xFFF59E0B), // Amber
+          iconColor: cs.chart3,
           title: 'Compound Filter Bar & Quick Calc',
           description:
               'Filter grid results with live autocomplete expressions. Toggle Groupings & Pivot panels with $cmdCtrl+G and inspect instant stats (Sum, Avg, Median) in the status bar.',
@@ -453,7 +483,8 @@ onPressed: _finish,
           key: const ValueKey(5),
           cmdCtrl: cmdCtrl,
           wb: wb,
-          onLaunchDemo: widget.onLaunchDemo != null ? _launchDemoAndClose : null,
+          onLaunchDemo:
+              widget.onLaunchDemo != null ? _launchDemoAndClose : null,
           onGoHome: widget.onGoHome != null ? _goHomeAndClose : null,
         );
     }
@@ -581,10 +612,7 @@ class _TourSlideView extends StatelessWidget {
                   tipText,
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .foreground
-                        .withValues(alpha: 0.9),
+                    color: context.colors.foreground.withValues(alpha: 0.9),
                     height: 1.35,
                   ),
                 ),
@@ -632,13 +660,13 @@ class _HotkeysMatrixSlideView extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: material.BoxDecoration(
-                  color: const material.Color(0xFFEC4899).withValues(alpha: 0.15),
+                  color: context.colors.chart5.withValues(alpha: 0.15),
                   shape: material.BoxShape.circle,
                 ),
-                child: const material.Icon(
+                child: material.Icon(
                   material.Icons.keyboard_rounded,
                   size: 20,
-                  color: material.Color(0xFFEC4899),
+                  color: context.colors.chart5,
                 ),
               ),
               const material.SizedBox(width: 12),
@@ -646,8 +674,11 @@ class _HotkeysMatrixSlideView extends StatelessWidget {
                 child: material.Column(
                   crossAxisAlignment: material.CrossAxisAlignment.start,
                   children: [
-                    const Text('Keyboard Shortcuts Cheat Sheet').semiBold().base(),
-                    const Text('Master Querya like a pro with instant key bindings.')
+                    const Text('Keyboard Shortcuts Cheat Sheet')
+                        .semiBold()
+                        .base(),
+                    const Text(
+                            'Master Querya like a pro with instant key bindings.')
                         .muted()
                         .xSmall(),
                   ],
@@ -730,7 +761,7 @@ class _HotkeysMatrixSlideView extends StatelessWidget {
           label,
           style: TextStyle(
             fontSize: 12,
-            color: Theme.of(context).colorScheme.foreground,
+            color: context.colors.foreground,
             fontWeight: material.FontWeight.w500,
           ),
         ),

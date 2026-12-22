@@ -1,12 +1,15 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/destructive_sql_detector.dart';
 import 'package:querya_desktop/core/database/redis_bulk.dart';
 import 'package:querya_desktop/core/database/redis_connection.dart';
 import 'package:querya_desktop/core/theme/querya_semantic_palette.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/workspace/destructive_query_dialog.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 
 import 'redis_key_tree_engine.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
@@ -76,7 +79,6 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
       _hasMore = true;
     });
     try {
-      await widget.connection.selectDatabase(widget.database);
       _dbSize = await widget.connection.dbSize();
       await _scanBatch();
       if (!mounted) return;
@@ -130,13 +132,13 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
               ttl: metas[i].ttl,
             ),
         ];
-      } catch (e) {
+      } catch (e, st) {
         // Still show keys with unknown type/TTL; surface the failure non-blocking.
         infos = [
           for (final name in accumulatedKeys)
             RedisKeyInfo(name: name, type: 'unknown', ttl: -1),
         ];
-        typeTtlError = 'Failed to load key types/TTLs: $e';
+        typeTtlError = failureMessage('Failed to load key types/TTLs', e, where: 'RedisKeysView', stack: st, driver: DatabaseDriver.redis);
       }
     } else {
       infos = [];
@@ -188,14 +190,13 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
     );
     if (!mounted || !confirmed) return;
     try {
-      await widget.connection.selectDatabase(widget.database);
       await widget.connection.del(keyInfo.name);
       setState(() {
         _keys.removeWhere((k) => k.name == keyInfo.name);
         _dbSize = (_dbSize - 1).clamp(0, _dbSize);
       });
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Delete failed: $e');
+    } catch (e, st) {
+      if (mounted) setState(() => _error = failureMessage('Delete failed', e, where: 'RedisKeysView', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -216,15 +217,18 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
     );
     if (!mounted || !confirmed) return;
     try {
-      await widget.connection.selectDatabase(widget.database);
       await widget.connection.delMany(keys.map((k) => k.name));
+      if (!mounted) return;
       setState(() {
         final toRemove = keys.map((k) => k.name).toSet();
         _keys.removeWhere((k) => toRemove.contains(k.name));
         _dbSize = (_dbSize - count).clamp(0, _dbSize);
       });
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Delete folder failed: $e');
+    } catch (e, st) {
+      if (!mounted) return;
+      // Some chunks may have been removed: show what is really left.
+      await _load();
+      if (mounted) setState(() => _error = failureMessage('Delete folder failed', e, where: 'RedisKeysView', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -294,7 +298,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     if (_loading && _keys.isEmpty) {
       return const material.Center(
@@ -335,7 +339,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
         cacheExtent: 400,
         itemCount: _keys.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, i) {
-          final shadcnCs = shadcn.Theme.of(context).colorScheme;
+          final shadcnCs = context.colors;
           if (i >= _keys.length) {
             return material.Padding(
               padding: const material.EdgeInsets.only(top: 12),
@@ -352,7 +356,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
             padding: EdgeInsets.only(top: i > 0 ? 4 : 0),
             child: _KeyTile(
               keyInfo: _keys[i],
-              colorScheme: cs,
+              colors: cs,
               shadcnCs: shadcnCs,
               palette: context.semanticPalette,
               onTap: () => widget.onKeyTap?.call(_keys[i].name, _keys[i].type),
@@ -370,7 +374,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
         cacheExtent: 400,
         itemCount: visibleItems.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, i) {
-          final shadcnCs = shadcn.Theme.of(context).colorScheme;
+          final shadcnCs = context.colors;
           if (i >= visibleItems.length) {
             return material.Padding(
               padding: const material.EdgeInsets.only(top: 12),
@@ -391,7 +395,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
                 folder: item.folder,
                 isExpanded: item.isExpanded,
                 depth: item.depth,
-                colorScheme: cs,
+                colors: cs,
                 shadcnCs: shadcnCs,
                 palette: context.semanticPalette,
                 onToggle: () {
@@ -415,7 +419,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
                 keyInfo: item.leaf.keyInfo,
                 displayName: item.leaf.name,
                 indent: 16.0 * item.depth,
-                colorScheme: cs,
+                colors: cs,
                 shadcnCs: shadcnCs,
                 palette: context.semanticPalette,
                 onTap: () => widget.onKeyTap?.call(
@@ -445,8 +449,8 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
     );
   }
 
-  Widget _buildFilterBar(ColorScheme cs) {
-    final shadcnCs = shadcn.Theme.of(context).colorScheme;
+  Widget _buildFilterBar(QueryaUiColors cs) {
+    final shadcnCs = context.colors;
     return material.Container(
       padding:
           const material.EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -536,26 +540,15 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
                 material.SizedBox(
                   width: 36,
                   height: 28,
-                  child: material.TextField(
+                  child: QueryaTextField(
                     controller: _delimiterController,
+                    size: QueryaControlSize.sm,
                     textAlign: material.TextAlign.center,
+                    contentPadding: material.EdgeInsets.zero,
                     style: const material.TextStyle(
-                      fontSize: 13,
-                      fontFamily: 'monospace',
-                    ),
-                    decoration: material.InputDecoration(
-                      contentPadding: material.EdgeInsets.zero,
-                      isDense: true,
-                      border: material.OutlineInputBorder(
-                        borderRadius: material.BorderRadius.circular(6),
-                        borderSide: material.BorderSide(
-                          color: cs.border.withValues(alpha: 0.4),
-                        ),
-                      ),
-                      focusedBorder: material.OutlineInputBorder(
-                        borderRadius: material.BorderRadius.circular(6),
-                        borderSide: material.BorderSide(color: cs.primary),
-                      ),
+                      fontFamily: QueryaTypography.mono,
+                      fontFamilyFallback:
+                          QueryaTypography.monoFontFamilyFallback,
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
@@ -589,7 +582,7 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
     );
   }
 
-  Widget _buildErrorBanner(ColorScheme cs) {
+  Widget _buildErrorBanner(QueryaUiColors cs) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: cs.destructive.withValues(alpha: 0.1),
@@ -614,8 +607,8 @@ class _RedisKeysViewState extends material.State<RedisKeysView> {
     );
   }
 
-  Widget _buildStatusBar(ColorScheme cs) {
-    final shadcnCs = shadcn.Theme.of(context).colorScheme;
+  Widget _buildStatusBar(QueryaUiColors cs) {
+    final shadcnCs = context.colors;
     return material.Container(
       constraints: const material.BoxConstraints(minHeight: 44),
       padding: const material.EdgeInsets.symmetric(horizontal: 16),
@@ -688,7 +681,7 @@ class _FolderTile extends material.StatelessWidget {
     required this.folder,
     required this.isExpanded,
     required this.depth,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
     required this.palette,
     required this.onToggle,
@@ -698,15 +691,15 @@ class _FolderTile extends material.StatelessWidget {
   final RedisKeyFolderNode folder;
   final bool isExpanded;
   final int depth;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
   final QueryaSemanticPalette palette;
   final material.VoidCallback onToggle;
   final material.VoidCallback? onDelete;
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = colorScheme;
+    final cs = colors;
     final indent = 16.0 * depth;
 
     return material.Material(
@@ -750,7 +743,8 @@ class _FolderTile extends material.StatelessWidget {
                 style: material.TextStyle(
                   fontSize: 13,
                   fontWeight: material.FontWeight.w600,
-                  fontFamily: 'monospace',
+                  fontFamily: QueryaTypography.mono,
+                  fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                   color: cs.foreground,
                 ),
               ),
@@ -795,7 +789,7 @@ onPressed: onDelete,
 class _KeyTile extends material.StatelessWidget {
   const _KeyTile({
     required this.keyInfo,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
     required this.palette,
     required this.onTap,
@@ -805,8 +799,8 @@ class _KeyTile extends material.StatelessWidget {
   });
 
   final RedisKeyInfo keyInfo;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
   final QueryaSemanticPalette palette;
   final material.VoidCallback onTap;
   final material.VoidCallback? onDelete;
@@ -858,7 +852,7 @@ class _KeyTile extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = colorScheme;
+    final cs = colors;
     final ki = keyInfo;
     final typeCol = _typeColor(ki.type, palette);
 
@@ -908,7 +902,9 @@ class _KeyTile extends material.StatelessWidget {
                     maxLines: 1,
                     style: material.TextStyle(
                       fontSize: 13,
-                      fontFamily: 'monospace',
+                      fontFamily: QueryaTypography.mono,
+                      fontFamilyFallback:
+                          QueryaTypography.monoFontFamilyFallback,
                       color: cs.foreground,
                     ),
                   ),

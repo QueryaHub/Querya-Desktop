@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/security/connection_environment.dart';
 import 'package:querya_desktop/shared/widgets/connection_environment_badge.dart';
@@ -17,7 +18,7 @@ class EnvironmentSection extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final muted = Theme.of(context).colorScheme.mutedForeground;
+    final muted = context.colors.mutedForeground;
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.stretch,
       children: [
@@ -78,6 +79,9 @@ class _Option extends material.StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      // The text inside is the same label; one node, not two.
+      excludeSemantics: true,
+      onTap: onTap,
       child: material.InkWell(
         key: material.Key('environment_option_$optionKey'),
         onTap: onTap,

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:querya_desktop/core/storage/app_data_root.dart';
 
+import 'package:querya_desktop/core/util/querya_log.dart';
+
 import 'local_db.dart';
 
 const _legacyFileName = 'folders.json';
@@ -26,11 +28,14 @@ class FoldersStorage {
     try {
       await _migrateFromLegacyIfNeeded();
       _folders = await LocalDb.instance.getFolders();
+      _loaded = true;
     } catch (e) {
+      // Not marked loaded: the next call reads again instead of caching an
+      // empty list for the rest of the session.
       debugPrint('FoldersStorage.load: $e');
+      QueryaLog.instance.error('FoldersStorage', 'load failed', error: e);
       _folders = [];
     }
-    _loaded = true;
     return folders;
   }
 
@@ -60,15 +65,13 @@ class FoldersStorage {
       await file.delete();
     } catch (e) {
       debugPrint('FoldersStorage._migrateFromLegacyIfNeeded: $e');
+      QueryaLog.instance.error('FoldersStorage', 'legacy folders.json migration failed', error: e);
     }
   }
 
   Future<void> save(List<String> folders) async {
-    _folders = List.from(folders);
-    await LocalDb.instance.clearFolders();
-    for (final name in _folders) {
-      await LocalDb.instance.addFolder(name);
-    }
+    await LocalDb.instance.replaceFolders(folders);
+    _folders = await LocalDb.instance.getFolders();
   }
 
   Future<void> add(String name) async {

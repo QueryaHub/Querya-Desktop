@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// Which connections MCP clients may read. Opt-in per connection: a
 /// connection that was never enabled is invisible to every MCP tool.
@@ -29,12 +30,24 @@ class McpAccessStore implements McpAccessSettings {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) return {for (final v in decoded) if (v is int) v};
-    } catch (_) {}
+    } catch (e) {
+      logIgnored('mcp_access_store', e);
+    }
     return {};
   }
 
+  /// Two quick toggles each read the list, change it and write it back; run
+  /// one at a time so the second sees the first (it used to overwrite it).
+  Future<void> _writes = Future<void>.value();
+
   @override
-  Future<void> setReadable(int connectionId, bool readable) async {
+  Future<void> setReadable(int connectionId, bool readable) {
+    final run = _writes.then((_) => _setReadable(connectionId, readable));
+    _writes = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> _setReadable(int connectionId, bool readable) async {
     final ids = await readableIds();
     if (readable) {
       ids.add(connectionId);

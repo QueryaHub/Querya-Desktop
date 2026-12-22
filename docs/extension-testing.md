@@ -1,29 +1,41 @@
 # Testing extensions in CI
 
-`querya-ext-tester` is a headless runner for Querya database-driver
-extensions. It starts your extension the way Querya Desktop does, drives its
+`querya-ext-tester` is a headless runner for Querya database-driver and
+script extensions. It starts your extension the way Querya Desktop does, drives its
 JSON-RPC lifecycle and reports what a user would run into — without a display
 server, Flutter or the Querya Desktop source tree.
 
 ## What it checks
 
-1. **`manifest.json`** — `id`, `name`, `version`, `type: "database_driver"`,
-   `main`, `engines.querya_desktop` (against the emulated host version),
+1. **`manifest.json`** — `id`, `name`, `version`, `type` (`"database_driver"`
+   or `"script"` — #2307 E5: the hello-panel sample is a script),
+   `main`, `engines.querya_desktop` and `manifestVersion` (both against the
+   emulated host version; see [extension-registry.md](extension-registry.md#versions-what-is-checked-against-what)),
    `contributions.drivers[]` (`driverId`, `displayName`). Every problem is
    reported with its JSON path.
 2. **Launch** — the `main` entry point exists and starts.
-3. **RPC lifecycle**, in this order: `system.handshake`, `system.ping`,
-   `db.connect`, `db.getCapabilities`, `db.getServerStats`,
-   `db.getSchemaTree`, `db.query` (must return `{"columns": [...], "rows":
-   [...]}`), `db.getTableSchema` (only with `--table`), `db.disconnect`,
-   `system.shutdown` (the process must exit afterwards).
+3. **RPC lifecycle**, in this order. For a **database driver**:
+   `system.handshake`, `system.ping`, `system.injectCredentials` (only when
+   `--connect` has a `password`), `db.connect`, `db.getCapabilities`,
+   `db.getServerStats`, `db.getSchemaTree`, `db.query` (must return
+   `{"columns": [...], "rows": [...]}`), `db.getTableSchema` (only with
+   `--table`), `db.mutate` (only with `--table` — a no-op delete probing the
+   Block D Mutation Standard), `db.expandTreeNode` + `db.getObjectMetadata`
+   (only when the schema tree handed back a node id), `db.cancelQuery` (only
+   when the query result carried a `queryId`), `db.disconnect`,
+   `system.shutdown` (the process must exit afterwards). For a **script**
+   extension (type `"script"`, #2307 E5): `system.handshake`, `system.ping`
+   and — when the manifest declares `capabilities.sduiPanels` — `panel.get`
+   (must return a `{"type": "panel", "children": [...]}` node), then
+   `system.shutdown`.
 
 `system.handshake`, `system.shutdown` and the `db.connect` / `db.disconnect` /
 `db.query` / `db.getSchemaTree` calls are **required**: a failure fails the
-run. `system.ping`, `db.getCapabilities`, `db.getServerStats` and
-`db.getTableSchema` are **recommended**: the host falls back gracefully, so
-the runner only warns. Methods the emulated host version does not send are
-skipped.
+run. `system.ping`, `system.injectCredentials`, `db.getCapabilities`,
+`db.getServerStats`, `db.getTableSchema`, `db.mutate`, `db.cancelQuery`,
+`db.expandTreeNode` and `db.getObjectMetadata` are **recommended**: the host
+falls back gracefully, so the runner only warns. Methods the emulated host
+version does not send are skipped.
 
 ## Host versions
 
@@ -31,7 +43,7 @@ skipped.
 
 | Host version | Adds |
 | --- | --- |
-| 0.4.11 | extension RPC: handshake, connect/disconnect, query, schema tree, capabilities, server stats, ping, shutdown |
+| 0.4.11 | extension RPC: handshake, connect/disconnect, query, schema tree, capabilities, server stats, ping, shutdown; the driver-session methods (`db.mutate`, `db.cancelQuery`, `db.expandTreeNode`, `db.getObjectMetadata`) — #2307 D2 took the profile from 12 to all 16 wire methods |
 | 0.4.14 | `db.getTableSchema` |
 | 0.4.16 | `commands.execute` (Command Palette actions) |
 
@@ -69,23 +81,154 @@ querya-ext-tester ./my-extension \
 | `--table <name>` | also check `db.getTableSchema` |
 | `--database <name>` | database passed to `db.connect` |
 | `--sandbox` | run the plugin in the OS sandbox (`bwrap` on Linux, `sandbox-exec` on macOS) when available |
+| `--manifest-only` | check `manifest.json` against `--target-version` and stop: the extension is not started, so no database and no executable are needed. For a quick lint, or a CI step with no database. Not in 0.4.19 or earlier |
+| `--strict` | warnings fail the run too (exit `1`): a recommended method that errors, or a sandbox that could not be applied. Not in 0.4.19 or earlier |
 | `--timeout-ms <n>` | per-request timeout (default 5000) |
 | `--junit <path>` / `--tap <path>` | write a JUnit XML / TAP report |
+| `--trace <path>` | write every RPC round trip as JSON: method, time, request and response size and a bounded view of the data (see *Following the data*) |
 | `--no-color` | plain output |
 
-Exit codes: `0` all checks passed (warnings and skips do not fail), `1` a
-check failed, `2` bad command line.
+Exit codes: `0` all checks passed (warnings and skips do not fail, unless
+`--strict`), `1` a check failed, `2` bad command line.
 
-Credentials only travel inside the `db.connect` payload over the plugin's
-stdio; they are never put on the command line of the plugin or into its
-environment. Use a throwaway database in CI.
+A `password` in `--connect` is sent the way the app sends it: with
+`system.injectCredentials` before `db.connect`, and left out of the `db.connect`
+payload. A driver that reads its password only from the injected secret (as the
+ClickHouse driver does) therefore works with the tester. Credentials travel over
+the plugin's stdio only; they are never put on the command line of the plugin or
+into its environment. Use a throwaway database in CI.
+
+## Following the data: `--trace`
+
+A green run says the lifecycle works. `--trace trace.json` shows *what* went
+over the wire, so you can see whether the data of your driver arrives as the
+host expects:
+
+```json
+{
+  "extension": "acme.clickhouse-driver",
+  "targetVersion": "0.5.0",
+  "success": true,
+  "totalMs": 41,
+  "checks": [{ "name": "db.query", "status": "passed", "ms": 3 }],
+  "rpc": [
+    { "method": "db.connect", "ms": 12, "ok": true, "requestBytes": 76,
+      "responseBytes": 28, "request": { "host": "db", "password": "***" } },
+    { "method": "db.query", "ms": 3, "ok": true, "requestBytes": 47,
+      "responseBytes": 1760,
+      "response": { "columns": ["id", "name"], "rows": [[0, "user0"], "… (+7 more)"] } }
+  ]
+}
+```
+
+- Values of keys that look like secrets (`password`, `secret`, `token`,
+  `passphrase`, ...) are written as `***`.
+- Responses are cut: at most 5 items per list, strings of at most 120
+  characters. The file shows the shape and a sample, not a copy of your data;
+  still, use a throwaway database and do not publish traces of real data.
+- A failing call is recorded with its `error`, so a CI artifact is enough to
+  see which call broke and after how long.
+
+## Docker image
+
+`ghcr.io/queryahub/querya-headless:<version>` (and `:latest`) is the tester of
+that Querya Desktop release in a pinned environment: Debian (glibc), the
+tester checked against the release's `SHA256SUMS.txt`, `bubblewrap` for
+`--sandbox`, a non-root user, entry point `querya-ext-tester`. Nothing else is
+needed on the machine: no Flutter, no display, no Querya install.
+
+```bash
+docker pull ghcr.io/queryahub/querya-headless:latest
+
+docker run --rm \
+  -v "$PWD/dist:/ext:ro" -v "$PWD/out:/out" \
+  ghcr.io/queryahub/querya-headless:0.4.19 /ext \
+  --connect '{"host":"db","port":5432}' \
+  --junit /out/junit.xml --trace /out/trace.json
+```
+
+The extension's `main` is a native executable and runs **inside** the image, so
+build it for Linux x86-64 against glibc. To reach a database from the image,
+put both on one Docker network and use the database's service name as the host.
+
+### In CI, next to a test database
+
+```yaml
+jobs:
+  rpc:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env: { POSTGRES_PASSWORD: querya, POSTGRES_USER: querya, POSTGRES_DB: querya }
+        options: >-
+          --health-cmd "pg_isready -U querya" --health-interval 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh                        # writes ./dist with manifest.json
+      - name: RPC and data check
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm --network "${{ job.services.db.network }}" \
+            -v "$PWD/dist:/ext:ro" -v "$PWD/out:/out" \
+            ghcr.io/queryahub/querya-headless:0.4.19 /ext \
+            --target-version 0.5.0 \
+            --connect '{"host":"db","port":5432,"username":"querya","password":"querya","database":"querya"}' \
+            --query 'SELECT 1' --junit /out/junit.xml --trace /out/trace.json \
+            --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rpc-trace, path: out/ }
+```
+
+Use the same `docker run` locally with `--network querya-dev_default` against
+the stack from [dev-containers.md](dev-containers.md) (`host` is the service
+name, for example `postgres`).
+
+### `--sandbox` in a container
+
+The OS sandbox is `bubblewrap`, which needs unprivileged user namespaces. Many
+container runtimes block them by default; the tester then runs the plugin
+without the sandbox and says so in the report. To test the sandboxed run, start
+the container with `--security-opt seccomp=unconfined` (and, on hosts that
+restrict namespaces with AppArmor, `--security-opt apparmor=unconfined`), or
+run the tester directly on the CI runner with the action below.
+
+The fields of `manifest.json` are in [extension-manifest.md](extension-manifest.md).
+
+Starting a new extension? The [extension template](https://github.com/QueryaHub/extension-template)
+has all of this wired up, and [extension-registry.md](extension-registry.md)
+shows how a tested extension gets into the Marketplace.
+
+## Dev Container Feature
+
+In a dev container the tester can be installed as a Feature. It downloads the
+release archive, checks it against `SHA256SUMS.txt` and puts `querya-ext-tester`
+in `PATH` (Linux x86_64, Debian-family images):
+
+```json
+{
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/queryahub/features/querya-ext-tester:1": { "version": "latest" }
+  }
+}
+```
+
+`version` is a Querya Desktop release (`0.4.19`) or `latest`. Releases before
+0.4.19 are refused: their exit codes were not reliable. The source is in
+`devcontainer-features/src/querya-ext-tester`.
 
 ## GitHub Actions
 
 This repository contains a composite action in
-`.github/actions/test-extension`. Until it is published as
-`QueryaHub/action-test-extension`, reference it by path (pin a release tag once one
-ships the action; `dev` is shown here):
+`.github/actions/test-extension`, published as a copy of that directory in
+`QueryaHub/action-test-extension@v1`. The in-repo copy is the source of
+truth; the `fixtures-drift` job in `.github/workflows/tauri-ci.yml` diffs it
+against the published `v1` copy and fails on drift (#2382) — re-publish (copy
+the file to the action repo and move the `v1` tag) in the same PR that edits
+the action. Reference the published action from extension repositories:
 
 ```yaml
 jobs:
@@ -98,7 +241,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the driver
         run: ./build.sh
-      - uses: QueryaHub/Querya-Desktop/.github/actions/test-extension@dev
+      - uses: QueryaHub/action-test-extension@v1
         with:
           querya-version: ${{ matrix.querya-version }}
           extension-dir: ./dist/my-extension
@@ -230,8 +373,9 @@ test-extension:
    the plugin in the same OS sandbox.
 5. Capture machine-readable results with `--junit report.xml` or `--tap report.tap`.
 
-There is no `--strict` mode: recommended methods only warn, and exit code `1`
-means a required check failed.
+Recommended methods only warn, and exit code `1` means a required check failed.
+Add `--strict` (with `--sandbox` in CI) so a warning, in particular "OS sandbox
+is not available", fails the run instead of passing as green.
 
 ## Running from source
 

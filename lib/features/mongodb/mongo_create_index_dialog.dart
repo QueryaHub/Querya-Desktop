@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
@@ -189,7 +190,7 @@ class _MongoCreateIndexDialogState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     return QueryaModalDialog(
       title: const Text('Create Index'),
@@ -226,18 +227,9 @@ class _MongoCreateIndexDialogState
               children: [
                 material.Expanded(
                   flex: 3,
-                  child: material.TextField(
+                  child: QueryaTextField(
                     controller: _fields[i].controller,
-                    decoration: const material.InputDecoration(
-                      hintText: 'Field name (e.g. email)',
-                      isDense: true,
-                      border: material.OutlineInputBorder(),
-                      contentPadding: material.EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                    ),
-                    style: const material.TextStyle(fontSize: 13),
+                    placeholder: 'Field name (e.g. email)',
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
@@ -298,7 +290,8 @@ class _MongoCreateIndexDialogState
                 onTap: () => setState(() => _isUnique = !_isUnique),
                 borderRadius: material.BorderRadius.circular(4),
                 child: material.Padding(
-                  padding: const material.EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  padding: const material.EdgeInsets.symmetric(
+                      vertical: 4, horizontal: 4),
                   child: material.Row(
                     mainAxisSize: material.MainAxisSize.min,
                     children: [
@@ -318,7 +311,8 @@ class _MongoCreateIndexDialogState
                 onTap: () => setState(() => _isSparse = !_isSparse),
                 borderRadius: material.BorderRadius.circular(4),
                 child: material.Padding(
-                  padding: const material.EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  padding: const material.EdgeInsets.symmetric(
+                      vertical: 4, horizontal: 4),
                   child: material.Row(
                     mainAxisSize: material.MainAxisSize.min,
                     children: [
@@ -337,53 +331,37 @@ class _MongoCreateIndexDialogState
           ),
           const Gap(8),
           // TTL
-          material.TextField(
+          const Text('TTL: expire after seconds (optional)').small().semiBold(),
+          const Gap(6),
+          QueryaTextField(
             controller: _ttlController,
             keyboardType: material.TextInputType.number,
-            decoration: const material.InputDecoration(
-              labelText: 'TTL: Expire After Seconds (optional)',
-              hintText: 'e.g. 86400 (24 hours)',
-              isDense: true,
-              border: material.OutlineInputBorder(),
-              contentPadding: material.EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 8,
-              ),
-            ),
-            style: const material.TextStyle(fontSize: 13),
+            placeholder: 'e.g. 86400 (24 hours)',
           ),
           const Gap(12),
           // Index Name
-          material.TextField(
+          const Text('Index name (optional)').small().semiBold(),
+          const Gap(6),
+          QueryaTextField(
             controller: _nameController,
-            decoration: material.InputDecoration(
-              labelText: 'Index Name (optional)',
-              hintText: _computedIndexName(),
-              isDense: true,
-              border: const material.OutlineInputBorder(),
-              contentPadding: const material.EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 8,
-              ),
-            ),
-            style: const material.TextStyle(fontSize: 13),
+            placeholder: _computedIndexName(),
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.of(context).pop(),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: _submitting ? 'Creating...' : 'Create Index',
           icon: material.Icons.check_rounded,
           loading: _submitting,
           size: QueryaControlSize.lg,
           onPressed: _submitting ? null : _submit,
         ),
-      ],
+      ),
     );
   }
 }

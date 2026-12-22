@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
@@ -98,7 +99,7 @@ class _WorkspaceEmptyHeroState extends State<WorkspaceEmptyHero> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final wb = context.workbench;
     final showRecent = _loaded && _recent.isNotEmpty;
 
@@ -277,7 +278,7 @@ class _QuickStartSection extends StatelessWidget {
               icon: material.Icons.auto_awesome_rounded,
               title: 'Interactive Quick Tour',
               description:
-                  'Learn connections, shortcuts & grid navigation in 4 visual steps',
+                  'Learn connections, shortcuts & grid navigation in 6 visual steps',
               color: primary,
               actionLabel: 'Start Tour',
               onTap: openTour,
@@ -325,7 +326,7 @@ class _RecentConnectionsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final wb = context.workbench;
 
     return material.Container(
@@ -380,7 +381,7 @@ class _RecentConnectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final subtitle = _connectionSubtitle(connection);
 
     return material.Material(
@@ -473,7 +474,7 @@ class _InteractiveQuickStartRowState extends State<_InteractiveQuickStartRow> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final wb = context.workbench;
 
     return material.MouseRegion(

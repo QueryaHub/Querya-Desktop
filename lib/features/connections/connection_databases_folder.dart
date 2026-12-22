@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, LogicalKeyboardKey;
@@ -57,9 +58,9 @@ class _ConnectionDatabasesFolderState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final muted = theme.colorScheme.mutedForeground;
+    final colors = context.colors;
+    final primary = colors.primary;
+    final muted = colors.mutedForeground;
     final label = 'Databases (${widget.databaseCount})';
 
     final row = material.CallbackShortcuts(
@@ -116,7 +117,7 @@ class _ConnectionDatabasesFolderState
                       maxLines: 1,
                       style: material.TextStyle(
                         fontSize: 12,
-                        color: theme.colorScheme.foreground,
+                        color: colors.foreground,
                       ),
                     ),
                   ),
@@ -128,10 +129,10 @@ class _ConnectionDatabasesFolderState
       ),
     );
 
-    final menu = ContextMenu(
+    final menu = QueryaContextMenu(
       items: [
         if (widget.onRefresh != null)
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.refresh_rounded,
               size: 18,
@@ -140,7 +141,7 @@ class _ConnectionDatabasesFolderState
             onPressed: (_) => widget.onRefresh!(),
             child: const Text('Refresh'),
           ),
-        MenuButton(
+        QueryaMenuItem(
           leading: material.Icon(
             material.Icons.copy_rounded,
             size: 18,
@@ -152,7 +153,7 @@ class _ConnectionDatabasesFolderState
           child: const Text('Copy name'),
         ),
         if (widget.onOpenSql != null)
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.terminal_rounded,
               size: 18,

@@ -1,3 +1,6 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
@@ -25,6 +28,7 @@ Future<ConnectionRow?> showPostgresConnectionForm(
   BuildContext context, {
   int? folderId,
   ConnectionRow? initial,
+  ConnectionSaveGate? onSave,
 }) async {
   return showAppDialog<ConnectionRow>(
     context: context,
@@ -34,16 +38,18 @@ Future<ConnectionRow?> showPostgresConnectionForm(
       child: _PostgresConnectionFormContent(
         folderId: folderId,
         initial: initial,
+        onSave: onSave,
       ),
     ),
   );
 }
 
 class _PostgresConnectionFormContent extends material.StatefulWidget {
-  const _PostgresConnectionFormContent({this.folderId, this.initial});
+  const _PostgresConnectionFormContent({this.folderId, this.initial, this.onSave});
 
   final int? folderId;
   final ConnectionRow? initial;
+  final ConnectionSaveGate? onSave;
 
   @override
   material.State<_PostgresConnectionFormContent> createState() =>
@@ -354,12 +360,33 @@ class _PostgresConnectionFormContentState
           result.ok ? 'success' : (result.error ?? 'failed'),
         );
       }
-    } catch (e) {
-      if (mounted) _showTestResult('error: $e');
+    } catch (e, st) {
+      if (mounted) _showTestResult(failureMessage('error', e, where: 'PostgresConnectionForm', stack: st, driver: DatabaseDriver.postgres));
     }
   }
 
-  void _save() {
+  bool _submitting = false;
+
+  /// Closes the form with [row] once the save gate (creation flows) accepts it;
+  /// when it refuses, the form stays open with everything typed and shows why
+  /// (#1758).
+  Future<void> _finish(ConnectionRow row) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      final error = await widget.onSave?.call(row);
+      if (!mounted) return;
+      if (error != null) {
+        _showTestResult('error: $error');
+        return;
+      }
+      material.Navigator.of(context).pop(row);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _save() async {
     if (!_formValidNotifier.value) return;
     final name = _nameController.text.trim();
     final host = _hostController.text.trim();
@@ -415,7 +442,7 @@ class _PostgresConnectionFormContentState
     row = row.withSshTunnelConfig(_sshConfig.enabled ? _sshConfig : null);
     row = row.withEnvironment(_environment);
     row = row.copyWith(removeSavedPassword: _removeSavedPassword);
-    material.Navigator.of(context).pop(row);
+    await _finish(row);
   }
 
   material.Widget _buildSslFileField({
@@ -431,10 +458,10 @@ class _PostgresConnectionFormContentState
         material.Row(
           children: [
             material.Expanded(
-              child: TextField(
+              child: QueryaTextField(
                 key: Key(label),
                 controller: controller,
-                placeholder: const Text('/path/to/file.pem'),
+                placeholder: '/path/to/file.pem',
                 onChanged: (_) => _syncUriSslParams(),
               ),
             ),
@@ -484,7 +511,7 @@ class _PostgresConnectionFormContentState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final theme = context.colors;
 
     return QueryaDialogCard(
       constraints: WindowLayout.dialogConstraints(
@@ -549,9 +576,9 @@ class _PostgresConnectionFormContentState
                       // Connection Name
                       const Text('Connection Name').small().semiBold(),
                       const Gap(8),
-                      TextField(
+                      QueryaTextField(
                         controller: _nameController,
-                        placeholder: const Text('My PostgreSQL Server'),
+                        placeholder: 'My PostgreSQL Server',
                       ),
                       const Gap(16),
                       const Text('Connection URI (optional)').small().semiBold(),
@@ -566,11 +593,9 @@ class _PostgresConnectionFormContentState
                         '(seconds). If sslmode is omitted, Use SSL/TLS below applies.',
                       ).muted().small(),
                       const Gap(8),
-                      TextField(
+                      QueryaTextField(
                         controller: _connectionStringController,
-                        placeholder: const Text(
-                          'postgresql://user:pass@host:5432/dbname?sslmode=require',
-                        ),
+                        placeholder: 'postgresql://user:pass@host:5432/dbname?sslmode=require',
                       ),
                       const Gap(16),
                       ConnectionHostPortSection(
@@ -750,6 +775,19 @@ class _PostgresConnectionFormContentState
                               ),
                             ).small(),
                           ),
+                          if (!_useSSL &&
+                              _testResult!.contains(postgresEnableSslHint)) ...[
+                            QueryaButton.secondary(
+                              label: 'Enable SSL and retry',
+                              size: QueryaControlSize.sm,
+                              onPressed: () {
+                                _dismissResult();
+                                setState(() => _useSSL = true);
+                                unawaited(_testConnection());
+                              },
+                            ),
+                            const Gap(8),
+                          ],
                           QueryaIconButton(
 icon: const material.Icon(material.Icons.close),
 tooltip: 'Dismiss',

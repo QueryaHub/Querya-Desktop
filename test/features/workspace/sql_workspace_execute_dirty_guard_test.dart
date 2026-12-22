@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart' as material;
@@ -7,7 +8,6 @@ import 'package:querya_desktop/core/actions/sql_editor_command_bridge.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/features/sqlite/sqlite_sql_workspace.dart';
 import 'package:querya_desktop/features/workspace/workspace.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 import 'package:querya_desktop/shared/widgets/querya_button.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -36,6 +36,23 @@ class _FakePathProvider extends PathProviderPlatform {
       [_root];
   @override
   Future<String?> getDownloadsPath() async => _root;
+}
+
+/// Lets the real async work of a Run (the settings read in sqflite) finish:
+/// `pumpAndSettle` alone runs on fake time and never waits for it. Polls until
+/// [done] holds (up to 15 s of real time), so a slow runner does not fail it.
+Future<void> _settleRealAsync(
+  WidgetTester tester, {
+  required bool Function() done,
+}) async {
+  for (var i = 0; i < 300 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+  }
+  // Long enough for the closing dialog to finish its exit transition.
+  await tester.pump(const Duration(seconds: 1));
 }
 
 void main() {
@@ -143,8 +160,10 @@ void main() {
 
     expect(find.text('Unsaved changes in "Query 1"'), findsOneWidget);
     await tester.tap(find.text('Discard'));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 150)));
-    await tester.pumpAndSettle();
+    await _settleRealAsync(tester, done: () {
+      final b = activeSession.stagingBuffer as DataGridStagingBuffer?;
+      return b == null || !b.isDirty;
+    });
 
     // Query was allowed to run, previous dirty buffer was discarded
     expect(find.text('Unsaved changes in "Query 1"'), findsNothing);
@@ -154,6 +173,64 @@ void main() {
 
     material.FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpWidget(const SizedBox());
+    // The connection pool arms a release timer when the workspace goes away.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'cancelling the destructive-query dialog keeps the staged edits (#1771)',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const material.Size(1200, 800));
+
+    final conn = ConnectionRow(
+      id: 501,
+      type: 'sqlite',
+      name: 'Test SQLite',
+      host: dbPath,
+      createdAt: '2026-09-24T00:00:00Z',
+    );
+
+    await tester.pumpWidget(
+      queryaThemeTestShell(
+        child: material.SizedBox.expand(
+          child: SqliteSqlWorkspace(connectionRow: conn),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dynamic dynamicState = tester.state(find.byType(SqliteSqlWorkspace));
+    final dynamic activeSession = dynamicState.activeSession;
+    activeSession.controller.text = 'DELETE FROM users;';
+    activeSession.columns = ['id', 'name'];
+    activeSession.rows = [['1', 'Alice']];
+    final buffer = DataGridStagingBuffer(
+      columns: ['id', 'name'],
+      rows: [['1', 'Alice']],
+    );
+    activeSession.stagingBuffer = buffer;
+    buffer.setCell(0, 1, 'Bob');
+
+    await tester.tap(find.widgetWithText(QueryaButton, 'Execute (F5)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await _settleRealAsync(tester,
+        done: () =>
+            find.text('Destructive Operation Detected').evaluate().isNotEmpty);
+
+    expect(find.text('Destructive Operation Detected'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Destructive Operation Detected'), findsNothing);
+    expect(buffer.isDirty, isTrue);
+    expect(activeSession.stagingBuffer, same(buffer));
+
+    material.FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpWidget(const SizedBox());
+    // The connection pool arms a release timer when the workspace goes away.
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
 }

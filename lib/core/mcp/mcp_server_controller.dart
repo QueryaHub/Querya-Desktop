@@ -11,6 +11,7 @@ import 'package:querya_desktop/core/mcp/mcp_query_service.dart';
 import 'package:querya_desktop/core/mcp/mcp_socket_host.dart';
 import 'package:querya_desktop/core/mcp/querya_mcp_server.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// Owns the in-app MCP server: starts it when enabled in settings, stops it
 /// on shutdown, and reports status and tool calls to the UI.
@@ -99,7 +100,21 @@ class McpServerController {
     }
   }
 
-  Future<void> start() async {
+  /// Runs [op] after every earlier start / stop has finished. `start` awaits
+  /// between its `_host != null` check and the assignment, so two overlapping
+  /// calls (a toggle clicked twice, `startIfEnabled` racing the settings page)
+  /// each built a host and the first one was leaked, still listening (#1563).
+  Future<void> _lifecycle = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() op) {
+    final run = _lifecycle.then((_) => op());
+    _lifecycle = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> start() => _serialized(_start);
+
+  Future<void> _start() async {
     if (_host != null) return;
     final version = await _version();
     final host = McpSocketHost(
@@ -119,13 +134,26 @@ class McpServerController {
       },
     );
     host.changes.listen((_) => _publish(host));
-    await host.start();
+    try {
+      await host.start();
+    } catch (_) {
+      // It may have bound the socket before it failed; do not leave it
+      // listening with a token nobody holds.
+      try {
+        await host.stop();
+      } catch (e, st) {
+        logIgnored('McpServerController.start cleanup', e, st);
+      }
+      rethrow;
+    }
     _host = host;
     _publish(host);
   }
 
   /// Disconnects clients and removes the endpoint file.
-  Future<void> stop() async {
+  Future<void> stop() => _serialized(_stop);
+
+  Future<void> _stop() async {
     final host = _host;
     _host = null;
     for (final s in _servers.toList()) {
@@ -137,7 +165,11 @@ class McpServerController {
   }
 
   void _onCall(McpCallRecord r) {
-    if (_logActivity) unawaited(_persist(r));
+    if (_logActivity) {
+      unawaited(_persist(r).catchError((Object e, StackTrace st) {
+        logIgnored('McpServerController.persist activity', e, st);
+      }));
+    }
     _calls.add(r);
   }
 
@@ -147,7 +179,9 @@ class McpServerController {
       try {
         name = (await LocalDb.instance.getConnectionById(r.connectionId!))
             ?.name;
-      } catch (_) {}
+      } catch (e) {
+        logIgnored('mcp_server_controller', e);
+      }
     }
     final sql = r.sql;
     await LocalDb.instance.recordMcpActivity(McpActivityEntry(
@@ -166,11 +200,11 @@ class McpServerController {
 
   /// Stops and starts again with a new token; connected clients must
   /// reconnect (their `querya-mcp` reads the new endpoint file).
-  Future<void> regenerateToken() async {
-    if (_host == null) return;
-    await stop();
-    await start();
-  }
+  Future<void> regenerateToken() => _serialized(() async {
+        if (_host == null) return;
+        await _stop();
+        await _start();
+      });
 
   void _publish(McpSocketHost host) {
     if (_host != host && _host != null) return;

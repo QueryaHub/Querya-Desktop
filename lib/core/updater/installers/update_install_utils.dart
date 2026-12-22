@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
@@ -40,13 +41,70 @@ Future<void> extractZipSecurely({
       );
     }
 
-    if (entry.isFile) {
+    // A link already on disk would carry this entry out of the root, e.g.
+    // `a -> .`, `a/b -> ..`, then a file under `b/`; the checks above only read
+    // the names.
+    if (await _hasLinkBelowRoot(root, p.dirname(targetPath))) {
+      throw AppUpdaterException(
+        'Security violation: archive entry "$name" is below a symlink',
+      );
+    }
+
+    if (entry.isSymbolicLink) {
+      // The macOS bundle keeps its framework symlinks (`Versions/Current`);
+      // flattened to text files they fail `codesign --verify`.
+      final target = entry.symbolicLink!;
+      final resolved = p.normalize(p.join(p.dirname(targetPath), target));
+      if (p.isAbsolute(target) ||
+          !isArchiveExtractPathWithinRoot(root, resolved)) {
+        throw AppUpdaterException(
+          'Security violation: symlink "$name" points outside the archive',
+        );
+      }
+      await Directory(p.dirname(targetPath)).create(recursive: true);
+      await Link(targetPath).create(target);
+    } else if (entry.isFile) {
       final out = File(targetPath);
       await out.parent.create(recursive: true);
-      await out.writeAsBytes(entry.content as List<int>);
+      final Uint8List bytes;
+      try {
+        bytes = SafeZipExtractor.readEntry(entry);
+      } on SafeZipException catch (error) {
+        throw AppUpdaterException(error.message);
+      }
+      await out.writeAsBytes(bytes);
+      await _applyUnixPermissions(out, entry.unixPermissions);
     } else {
       await Directory(targetPath).create(recursive: true);
     }
+  }
+}
+
+/// Whether any directory from [root] (exclusive) down to [directory] is a
+/// symlink.
+Future<bool> _hasLinkBelowRoot(String root, String directory) async {
+  final parts = p.split(p.relative(directory, from: root));
+  var current = root;
+  for (final part in parts) {
+    if (part == '.' || part.isEmpty) continue;
+    current = p.join(current, part);
+    if (await FileSystemEntity.isLink(current)) return true;
+  }
+  return false;
+}
+
+/// Restores the permission bits of an extracted file (POSIX only), so helper
+/// binaries in an update stay executable.
+Future<void> _applyUnixPermissions(File file, int permissions) async {
+  if (Platform.isWindows || permissions == 0) return;
+  final result = await Process.run('chmod', [
+    permissions.toRadixString(8),
+    file.path,
+  ]);
+  if (result.exitCode != 0) {
+    throw AppUpdaterException(
+      'Could not set permissions on ${p.basename(file.path)}: ${result.stderr}',
+    );
   }
 }
 
@@ -153,20 +211,33 @@ SRC='${_shellQuote(sourceDir)}'
 DST='${_shellQuote(targetDir)}'
 EXE='${_shellQuote(executable)}'
 EXE_NAME=\$(basename "\$EXE")
+LOG="\${XDG_STATE_HOME:-\$HOME/.local/state}/querya-update.log"
+# Any failure is logged and the app is started again (the old bundle when the
+# replace did not happen), instead of leaving it closed.
+fail() {
+  mkdir -p "\$(dirname "\$LOG")" 2>/dev/null || true
+  echo "\$(date) querya-update: \$1" >> "\$LOG" 2>/dev/null || true
+  echo "querya-update: \$1" >&2
+  if [ -x "\$EXE" ]; then exec "\$EXE"; fi
+  exit 1
+}
 while kill -0 "\$PID" 2>/dev/null; do sleep 0.2; done
 if [ ! -f "\$SRC/\$EXE_NAME" ]; then
-  echo "querya-update: refusing replace, \$SRC is not a Flutter bundle" >&2
-  exit 1
+  fail "refusing replace, \$SRC is not a Flutter bundle"
 fi
 if [ ! -d "\$SRC/lib" ] && [ ! -d "\$SRC/data" ]; then
-  echo "querya-update: refusing replace, missing lib/ or data/" >&2
-  exit 1
+  fail "refusing replace, missing lib/ or data/"
+fi
+if [ ! -w "\$DST" ]; then
+  fail "refusing replace, \$DST is not writable (installed by a package manager?)"
 fi
 if command -v rsync >/dev/null 2>&1; then
-  rsync -a --delete --exclude='QueryaData' --exclude='.portable' "\$SRC"/ "\$DST"/
+  rsync -a --delete --exclude='QueryaData' --exclude='.portable' "\$SRC"/ "\$DST"/ \\
+    || fail "rsync into \$DST failed"
 else
-  find "\$DST" -mindepth 1 -maxdepth 1 ! -name 'QueryaData' ! -name '.portable' -exec rm -rf {} +
-  cp -a "\$SRC"/. "\$DST"/
+  find "\$DST" -mindepth 1 -maxdepth 1 ! -name 'QueryaData' ! -name '.portable' -exec rm -rf {} + \\
+    || fail "could not remove the old bundle in \$DST"
+  cp -a "\$SRC"/. "\$DST"/ || fail "could not copy the new bundle into \$DST"
 fi
 chmod +x "\$EXE" 2>/dev/null || true
 rm -f "\$0"
@@ -222,24 +293,59 @@ del "%~f0"
 ''';
 }
 
+/// Shell script that waits for [pid], swaps [targetAppBundle] for
+/// [newAppBundle] and opens it, then removes [workDir] (the extracted update).
+///
+/// The old bundle is moved aside to `<target>.old` and restored when the copy
+/// fails, so a failure never leaves a missing or half-copied app; it is
+/// logged to `~/Library/Logs/Querya/querya-update.log` and the app that is
+/// in place is opened again (#1587).
 String buildMacAppReplaceScript({
   required int pid,
   required String newAppBundle,
   required String targetAppBundle,
   required String executable,
+  required String workDir,
 }) {
   return '''
 #!/bin/sh
-set -e
 PID="$pid"
 NEW='${_shellQuote(newAppBundle)}'
 TARGET='${_shellQuote(targetAppBundle)}'
 EXE='${_shellQuote(executable)}'
+WORK='${_shellQuote(workDir)}'
+LOG="\$HOME/Library/Logs/Querya/querya-update.log"
+fail() {
+  mkdir -p "\$(dirname "\$LOG")" 2>/dev/null
+  echo "\$(date) querya-update: \$1" >> "\$LOG" 2>/dev/null
+  echo "querya-update: \$1" >&2
+  rm -rf "\$WORK"
+  rm -f "\$0"
+  if [ -d "\$TARGET" ]; then open "\$TARGET"; fi
+  exit 1
+}
 while kill -0 "\$PID" 2>/dev/null; do sleep 0.2; done
-rm -rf "\$TARGET.old" 2>/dev/null || true
-mv "\$TARGET" "\$TARGET.old" 2>/dev/null || true
-cp -R "\$NEW" "\$TARGET"
-chmod +x "\$EXE" 2>/dev/null || true
+if [ ! -d "\$NEW" ]; then
+  fail "refusing replace, \$NEW is missing"
+fi
+if [ -e "\$TARGET.old" ]; then
+  rm -rf "\$TARGET.old" || fail "could not remove \$TARGET.old"
+fi
+mv "\$TARGET" "\$TARGET.old" \\
+  || fail "could not move \$TARGET aside (is its folder writable?)"
+if command -v ditto >/dev/null 2>&1; then
+  ditto "\$NEW" "\$TARGET"
+else
+  cp -R "\$NEW" "\$TARGET"
+fi
+if [ \$? -ne 0 ]; then
+  rm -rf "\$TARGET"
+  mv "\$TARGET.old" "\$TARGET" \\
+    || fail "could not copy the new app, nor restore \$TARGET.old"
+  fail "could not copy the new app into \$TARGET; the old one is restored"
+fi
+chmod +x "\$EXE" 2>/dev/null
+rm -rf "\$TARGET.old" "\$WORK"
 rm -f "\$0"
 open "\$TARGET"
 ''';

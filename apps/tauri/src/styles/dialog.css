@@ -1,0 +1,143 @@
+/**
+ * Shared dialog chrome (#2071) — querya_dialog_card.dart: radius
+ * surfaceRadius (14), 1px border, popover fill and elevation 0 (the Flutter
+ * card carries no drop shadow); querya_modal_dialog.dart:106-107: the title
+ * is 16px w600 in foreground. One rule for every overlay card.
+ */
+
+.q-dialog-card {
+  border: 1px solid var(--q-glass-border);
+  border-radius: var(--q-radius-surface);
+  /* Glass overlay material (#2612 wave 1, vibrancy #2629) — translucent
+     tint for text contrast over the frosted scrim with the frost reading
+     through; the no-backdrop fallback swaps to the solid card below. */
+  background: var(--q-vibrancy-card);
+  color: var(--q-foreground);
+  box-shadow: var(--q-vibrancy-edge);
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-dialog-card {
+    background: var(--q-glass-bg-strong);
+  }
+}
+
+/* #2692: NO backdrop-filter on the card itself. The card sits on the scrim,
+ * which already carries the bokeh blur; a SECOND backdrop-filter nested in
+ * the first one kills it on WebKitGTK's DMABUF-off raster path (the path
+ * #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) — the modal
+ * lost its bokeh entirely there while Chromium painted both. One filter
+ * (the scrim's) is the whole material; the card's frost is fill + edge. */
+
+.q-dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--q-foreground);
+}
+/* The dialog CHROME base (#2310 S-add3): every overlay dialog repeats the
+   same position/inset/grid rules and the card shell repeats the same
+   flex-column card rules — one base for all. Per-dialog scoped rules keep
+   only their deltas (z-index, place-items, padding, width). */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+}
+
+/* #2583: scoped under .overlay — the bare `.shell` rule leaked onto the
+   main window root (App.vue's `<div class="shell">`), squeezing the whole
+   UI into a 520px card. The card chrome belongs to dialog overlays only. */
+.overlay .shell {
+  display: flex;
+  flex-direction: column;
+  /* Spacing scale, not literals (#2629): 12/16/14 are --q-space-3/4 and
+     --q-radius-surface. */
+  gap: var(--q-space-3);
+  padding: var(--q-space-4);
+  border-radius: var(--q-radius-surface);
+  border: 1px solid var(--q-glass-border);
+  background: var(--q-vibrancy-card);
+  box-shadow: var(--q-vibrancy-edge);
+  width: min(520px, 100%);
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .overlay .shell {
+    background: var(--q-glass-bg-strong);
+  }
+}
+
+/* #2692: same as .q-dialog-card above — the shell card rides the scrim's
+ * blur; a nested backdrop-filter here would kill it on the WebKitGTK
+ * DMABUF-off path. */
+
+.eyebrow {
+  margin: 0;
+  font-size: 11px;
+  /* The eyebrow is a real <h2> (dialog heading semantics, #2302) — the
+     visual weight stays where it was. */
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--q-muted-foreground);
+}
+
+.trace {
+  margin: 0;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--q-muted-foreground);
+}
+
+/**
+ * Overlay enter/exit (#2632) — the shared q-overlay Transition: the scrim
+ * fades on the standard curve while the card pops in on the spring token
+ * (--q-motion-spring, #2626) and settles out on the standard ease. The
+ * Reduced/Off flattening is the tokens' own job (motion.css): Reduced
+ * collapses the spring to the standard curve and halves the durations, Off
+ * zeroes them — no data-motion rule needed here.
+ *
+ * #2656: the scrim root fades its TINT (background-color), never its
+ * opacity — backdrop-filter stays fixed across enter/exit, so the bokeh
+ * blur (#1341: blur constant, tint fades) never ramps from 0 and the
+ * background reads frosted the whole time.
+ */
+.q-overlay-enter-active,
+.q-overlay-leave-active {
+  transition: background-color var(--q-motion-fast) var(--q-motion-ease);
+}
+
+/* #2692: only the EXIT frame fades to transparent. The enter-from frame
+ * must already carry the tint: WebKitGTK's DMABUF-off raster path (the
+ * path #2624/#2690 added; opt-in via QUERYA_DMABUF=0 post-#2692) builds a
+ * backdrop-filter layer on the element's FIRST paint, and a transparent
+ * first frame leaves that layer without the blur — the modal's bokeh never
+ * appears there. Chromium re-rasters and tolerates either frame. The tint
+ * still fades on exit; the enter reads as the card's spring pop over a
+ * frosted (not ramping) scrim, which is what #2656/#1341 wanted anyway. */
+.q-overlay-leave-to {
+  background-color: transparent;
+}
+
+.q-overlay-enter-active > * {
+  transition:
+    transform var(--q-motion-standard) var(--q-motion-spring),
+    opacity var(--q-motion-standard) var(--q-motion-ease);
+}
+
+.q-overlay-enter-from > * {
+  opacity: 0;
+  transform: scale(0.96) translateY(6px);
+}
+
+.q-overlay-leave-active > * {
+  transition:
+    transform var(--q-motion-fast) var(--q-motion-ease),
+    opacity var(--q-motion-fast) var(--q-motion-ease);
+}
+
+.q-overlay-leave-to > * {
+  opacity: 0;
+  transform: scale(0.985);
+}

@@ -24,7 +24,7 @@ class _ExtensionConnectionTile extends StatefulWidget {
   final VoidCallback onEdit;
 
   /// "Move to folder" menu entries; empty when there is nowhere to move.
-  final List<MenuItem> moveItems;
+  final List<QueryaMenuItem> moveItems;
   final VoidCallback? onTap;
 
   /// Fires when a table/view node is clicked in the schema tree.
@@ -150,7 +150,7 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.colors;
     final material.Widget iconWidget;
     if (_iconFilePath != null) {
       iconWidget = DriverIconImage(
@@ -169,42 +169,42 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
         errorBuilder: (_, __, ___) => material.Icon(
           widget.icon,
           size: QueryaIconSizes.sidebarConnectionIcon,
-          color: theme.colorScheme.primary,
+          color: colors.primary,
         ),
       );
     } else {
       iconWidget = material.Icon(
         widget.icon,
         size: QueryaIconSizes.sidebarConnectionIcon,
-        color: theme.colorScheme.primary,
+        color: colors.primary,
       );
     }
 
-    return ContextMenu(
+    return QueryaContextMenu(
       items: [
-        MenuButton(
+        QueryaMenuItem(
           leading: material.Icon(material.Icons.refresh_rounded,
-              size: 18, color: theme.colorScheme.mutedForeground),
+              size: 18, color: colors.mutedForeground),
           onPressed: (_) {
             setState(() => _schema = null);
             _loadTree();
           },
           child: const Text('Refresh tree'),
         ),
-        MenuButton(
+        QueryaMenuItem(
           leading: material.Icon(material.Icons.edit_outlined,
-              size: 18, color: theme.colorScheme.mutedForeground),
+              size: 18, color: colors.mutedForeground),
           onPressed: (_) => widget.onEdit(),
           child: const Text('Edit connection…'),
         ),
         ...widget.moveItems,
-        MenuButton(
+        QueryaMenuItem(
           leading: material.Icon(material.Icons.delete_outline_rounded,
-              size: 18, color: theme.colorScheme.destructive),
+              size: 18, color: colors.destructive),
           onPressed: (_) => widget.onRemove(),
           child: Text(
             'Remove connection',
-            style: material.TextStyle(color: theme.colorScheme.destructive),
+            style: material.TextStyle(color: colors.destructive),
           ),
         ),
       ],
@@ -226,17 +226,9 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
                       borderRadius: material.BorderRadius.circular(4),
                       child: material.Padding(
                         padding: const material.EdgeInsets.all(2),
-                        child: material.AnimatedRotation(
-                          turns: widget.isExpanded ? 0.25 : 0,
-                          duration:
-                              context.motionDuration(QueryaMotion.treeExpand),
-                          curve:
-                              context.motionCurve(QueryaMotion.treeExpandCurve),
-                          child: material.Icon(
-                            QueryaIcons.expandClosed,
-                            size: QueryaIconSizes.sidebarExpand,
-                            color: theme.colorScheme.mutedForeground,
-                          ),
+                        child: TreeExpandChevron(
+                          expanded: widget.isExpanded,
+                          size: QueryaIconSizes.sidebarExpand,
                         ),
                       ),
                     ),
@@ -268,7 +260,7 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
                                   maxLines: 1,
                                   style: material.TextStyle(
                                     fontSize: 13,
-                                    color: theme.colorScheme.foreground,
+                                    color: colors.foreground,
                                   ),
                                 ),
                                 if (widget.connection.host != null)
@@ -278,7 +270,7 @@ class _ExtensionConnectionTileState extends State<_ExtensionConnectionTile> {
                                     maxLines: 1,
                                     style: material.TextStyle(
                                       fontSize: 11,
-                                      color: theme.colorScheme.mutedForeground,
+                                      color: colors.mutedForeground,
                                     ),
                                   ),
                               ],

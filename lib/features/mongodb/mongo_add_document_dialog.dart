@@ -1,10 +1,10 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/editor/querya_code_editor.dart';
 import 'package:querya_desktop/core/editor/querya_code_language.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/features/mongodb/mongo_ejson.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 const kDefaultDraftMongoDocument = '{\n  \n}';
 
@@ -46,7 +46,8 @@ class MongoAddDocumentDialog extends material.StatefulWidget {
       _MongoAddDocumentDialogState();
 }
 
-class _MongoAddDocumentDialogState extends material.State<MongoAddDocumentDialog> {
+class _MongoAddDocumentDialogState
+    extends material.State<MongoAddDocumentDialog> {
   late final material.TextEditingController _controller;
   String? _error;
 
@@ -100,102 +101,91 @@ class _MongoAddDocumentDialogState extends material.State<MongoAddDocumentDialog
           mainAxisSize: material.MainAxisSize.min,
           crossAxisAlignment: material.CrossAxisAlignment.stretch,
           children: [
-          material.Padding(
-            padding: const material.EdgeInsets.fromLTRB(24, 24, 24, 16),
-            child: material.Column(
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              children: [
-                material.Row(
+            material.Padding(
+              padding: const material.EdgeInsets.fromLTRB(24, 24, 24, 16),
+              child: material.Column(
+                crossAxisAlignment: material.CrossAxisAlignment.stretch,
+                children: [
+                  material.Row(
+                    children: [
+                      material.Icon(material.Icons.post_add_rounded,
+                          size: 24, color: theme.primary),
+                      const Gap(12),
+                      const Text('Add Document').large().semiBold(),
+                    ],
+                  ),
+                  const Gap(8),
+                  Text('Insert a new document into ${widget.database}.${widget.collection}.')
+                      .muted()
+                      .small(),
+                ],
+              ),
+            ),
+            const QueryaDivider(height: 1),
+            if (_error != null) ...[
+              material.Container(
+                padding: const material.EdgeInsets.symmetric(
+                    horizontal: 24, vertical: 10),
+                color: theme.destructive.withValues(alpha: 0.1),
+                child: Row(
                   children: [
-                    material.Icon(material.Icons.post_add_rounded,
-                        size: 24, color: theme.primary),
-                    const Gap(12),
-                    const Text('Add Document').large().semiBold(),
+                    material.Icon(material.Icons.error_outline_rounded,
+                        size: 16, color: theme.destructive),
+                    const Gap(8),
+                    material.Expanded(
+                      child: Text(
+                        _error!,
+                        style: material.TextStyle(
+                            color: theme.destructive, fontSize: 12),
+                      ),
+                    ),
                   ],
                 ),
-                const Gap(8),
-                Text('Insert a new document into ${widget.database}.${widget.collection}.')
-                    .muted()
-                    .small(),
-              ],
-            ),
-          ),
-          const QueryaDivider(height: 1),
-          if (_error != null) ...[
-            material.Container(
-              padding: const material.EdgeInsets.symmetric(
-                  horizontal: 24, vertical: 10),
-              color: theme.destructive.withValues(alpha: 0.1),
-              child: Row(
+              ),
+              const QueryaDivider(height: 1),
+            ],
+            material.Padding(
+              padding: const material.EdgeInsets.all(24),
+              child: material.Column(
+                crossAxisAlignment: material.CrossAxisAlignment.stretch,
                 children: [
-                  material.Icon(material.Icons.error_outline_rounded,
-                      size: 16, color: theme.destructive),
+                  const Text('Document (Extended JSON)').small().semiBold(),
                   const Gap(8),
-                  material.Expanded(
-                    child: Text(
-                      _error!,
-                      style: material.TextStyle(
-                          color: theme.destructive, fontSize: 12),
+                  material.Container(
+                    height: 180,
+                    decoration: material.BoxDecoration(
+                      color: editorTheme.background,
+                      borderRadius: material.BorderRadius.circular(6),
+                      border: material.Border.all(
+                        color: _error != null
+                            ? theme.destructive
+                            : theme.border.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: QueryaCodeEditor(
+                      controller: _controller,
+                      language: QueryaCodeLanguage.json,
+                      fontSize: 13,
+                      variant: QueryaCodeEditorVariant.material,
+                      contentPadding: const material.EdgeInsets.all(12),
                     ),
                   ),
                 ],
               ),
             ),
-            const QueryaDivider(height: 1),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(context).pop(),
+              ),
+              primary: QueryaButton.primary(
+                label: 'Insert Document',
+                icon: material.Icons.add_rounded,
+                onPressed: _submit,
+              ),
+            ),
           ],
-          material.Padding(
-            padding: const material.EdgeInsets.all(24),
-            child: material.Column(
-              crossAxisAlignment: material.CrossAxisAlignment.stretch,
-              children: [
-                const Text('Document (Extended JSON)').small().semiBold(),
-                const Gap(8),
-                material.Container(
-                  height: 180,
-                  decoration: material.BoxDecoration(
-                    color: editorTheme.background,
-                    borderRadius: material.BorderRadius.circular(6),
-                    border: material.Border.all(
-                      color: _error != null
-                          ? theme.destructive
-                          : theme.border.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: QueryaCodeEditor(
-                    controller: _controller,
-                    language: QueryaCodeLanguage.json,
-                    fontSize: 13,
-                    variant: QueryaCodeEditorVariant.material,
-                    contentPadding: const material.EdgeInsets.all(12),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const QueryaDivider(height: 1),
-          material.Container(
-            padding: const material.EdgeInsets.symmetric(
-                horizontal: 24, vertical: 16),
-            child: material.Row(
-              mainAxisAlignment: material.MainAxisAlignment.end,
-              children: [
-                QueryaButton.ghost(
-                  label: 'Cancel',
-                  onPressed: () => material.Navigator.of(context).pop(),
-                  size: QueryaControlSize.lg,
-                ),
-                const Gap(12),
-                QueryaButton.primary(
-                  label: 'Insert Document',
-                  icon: material.Icons.add_rounded,
-                  onPressed: _submit,
-                  size: QueryaControlSize.lg,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+        ),
       ),
     );
   }

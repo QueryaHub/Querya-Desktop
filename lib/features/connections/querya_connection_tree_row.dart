@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, LogicalKeyboardKey;
@@ -103,9 +104,10 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final muted = theme.colorScheme.mutedForeground;
+    final colors = context.colors;
+    final primary = colors.primary;
+    final muted = colors.mutedForeground;
+    final wb = context.workbench;
     final row = material.CallbackShortcuts(
       bindings: {
         if (expanded == false && onTap != null)
@@ -157,7 +159,7 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
                     material.Icon(
                       material.Icons.star_rounded,
                       size: 13,
-                      color: material.Colors.amber.shade600,
+                      color: wb.warning,
                     ),
                     const Gap(4),
                   ],
@@ -167,7 +169,7 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
                       textStyle: isSelected
                           ? textStyle.copyWith(
                               fontWeight: material.FontWeight.w600,
-                              color: theme.colorScheme.foreground,
+                              color: colors.foreground,
                             )
                           : textStyle,
                     ),
@@ -186,38 +188,32 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
         onOpenSqlWorkspace != null ||
         onTogglePin != null;
     if (!wantsMenu) {
-      return expanded == null
-          ? row
-          : material.Semantics(
-              button: true,
-              expanded: expanded,
-              child: row,
-            );
+      return expanded == null ? row : _expandSemantics(row);
     }
-    final menu = ContextMenu(
+    final menu = QueryaContextMenu(
       items: [
         if (openSqlName != null) ...[
           if (onTogglePin != null) ...[
-            MenuButton(
+            QueryaMenuItem(
               leading: material.Icon(
                 isPinned
                     ? material.Icons.star_rounded
                     : material.Icons.star_border_rounded,
                 size: 18,
                 color: isPinned
-                    ? material.Colors.amber.shade600
-                    : theme.colorScheme.mutedForeground,
+                    ? wb.warning
+                    : colors.mutedForeground,
               ),
               onPressed: (_) => onTogglePin!(),
               child: Text(isPinned ? 'Unpin from top' : 'Pin to top ⭐'),
             ),
-            const MenuDivider(),
+            const QueryaMenuDivider(),
           ],
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.table_rows_outlined,
               size: 18,
-              color: theme.colorScheme.primary,
+              color: colors.primary,
             ),
             onPressed: (_) {
               final qualified = openSqlSchema != null && openSqlSchema!.isNotEmpty
@@ -238,11 +234,11 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
             },
             child: const Text('Select TOP 100'),
           ),
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.code_rounded,
               size: 18,
-              color: theme.colorScheme.mutedForeground,
+              color: colors.mutedForeground,
             ),
             onPressed: (_) {
               final qualified = openSqlSchema != null && openSqlSchema!.isNotEmpty
@@ -252,23 +248,23 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
             },
             child: const Text('Copy SELECT statement'),
           ),
-          const MenuDivider(),
+          const QueryaMenuDivider(),
         ],
         if (onContextRefresh != null)
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.refresh_rounded,
               size: 18,
-              color: theme.colorScheme.mutedForeground,
+              color: colors.mutedForeground,
             ),
             onPressed: (_) => onContextRefresh!(),
             child: const Text('Refresh'),
           ),
-        MenuButton(
+        QueryaMenuItem(
           leading: material.Icon(
             material.Icons.copy_rounded,
             size: 18,
-            color: theme.colorScheme.mutedForeground,
+            color: colors.mutedForeground,
           ),
           onPressed: (_) {
             Clipboard.setData(ClipboardData(text: label));
@@ -278,11 +274,11 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
         if (onOpenSqlWorkspace != null &&
             openSqlName == null &&
             connection != null)
-          MenuButton(
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.terminal_rounded,
               size: 18,
-              color: theme.colorScheme.mutedForeground,
+              color: colors.mutedForeground,
             ),
             onPressed: (_) => onOpenSqlWorkspace!(
               connection!,
@@ -294,12 +290,12 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
             child: const Text('Open in SQL'),
           ),
         if (onContextDelete != null) ...[
-          const MenuDivider(),
-          MenuButton(
+          const QueryaMenuDivider(),
+          QueryaMenuItem(
             leading: material.Icon(
               material.Icons.delete_outline_rounded,
               size: 18,
-              color: theme.colorScheme.destructive,
+              color: colors.destructive,
             ),
             onPressed: (_) => onContextDelete!(),
             child: Text(contextDeleteLabel ?? 'Delete'),
@@ -309,10 +305,23 @@ class QueryaConnectionTreeRow extends material.StatelessWidget {
       child: row,
     );
     if (expanded == null) return menu;
+    return _expandSemantics(menu);
+  }
+
+  /// One labelled node with the expand / collapse state and a tap action, so
+  /// a screen reader or a switch can open the branch (#1822). The inner
+  /// nodes are excluded: the label is the row's own, not a second one.
+  material.Widget _expandSemantics(material.Widget child) {
     return material.Semantics(
+      container: true,
       button: true,
       expanded: expanded,
-      child: menu,
+      selected: isSelected,
+      label: label,
+      onTap: onTap,
+      // A trailing control keeps its own node.
+      excludeSemantics: trailing == null,
+      child: child,
     );
   }
 

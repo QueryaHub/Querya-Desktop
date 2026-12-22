@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
@@ -6,6 +7,7 @@ import 'package:querya_desktop/core/mcp/mcp_access_store.dart';
 import 'package:querya_desktop/core/mcp/mcp_query_service.dart';
 import 'package:querya_desktop/core/mcp/mcp_redaction.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// Why [McpMongoGuard] refused a filter or sort: a stable rule id
 /// for the audit log and the message the model reads.
@@ -57,6 +59,11 @@ abstract final class McpMongoGuard {
         }
       } else if (node is List) {
         for (final item in node) {
+          // A huge `$in` list is as heavy as as many keys.
+          if (++keys > maxKeys) {
+            return McpMongoRefusal('mongo_too_large',
+                '$what has more than $maxKeys fields or list items.');
+          }
           final inner = walk(item, depth + 1);
           if (inner != null) return inner;
         }
@@ -75,14 +82,20 @@ abstract interface class McpMongoSession {
 
   Future<List<String>> listCollections();
 
+  /// [maxTimeMs]: the server gives up on the query after this long.
   Future<List<Map<String, dynamic>>> find(
     String collection, {
     Map<String, dynamic>? filter,
     Map<String, dynamic>? sort,
     required int limit,
+    int? maxTimeMs,
   });
 
-  Future<int> count(String collection, {Map<String, dynamic>? filter});
+  Future<int> count(
+    String collection, {
+    Map<String, dynamic>? filter,
+    int? maxTimeMs,
+  });
 
   Future<void> close();
 }
@@ -123,14 +136,19 @@ class _LiveMongoSession implements McpMongoSession {
     Map<String, dynamic>? filter,
     Map<String, dynamic>? sort,
     required int limit,
+    int? maxTimeMs,
   }) =>
       _service.find(_connection, database, collection,
-          filter: filter, sort: sort, limit: limit);
+          filter: filter, sort: sort, limit: limit, maxTimeMs: maxTimeMs);
 
   @override
-  Future<int> count(String collection, {Map<String, dynamic>? filter}) =>
+  Future<int> count(
+    String collection, {
+    Map<String, dynamic>? filter,
+    int? maxTimeMs,
+  }) =>
       _service.countDocuments(_connection, database, collection,
-          filter: filter);
+          filter: filter, maxTimeMs: maxTimeMs);
 
   @override
   Future<void> close() => _connection.disconnect();
@@ -149,6 +167,7 @@ class McpMongoService {
     this.maxDocuments = 100,
     this.timeout = const Duration(seconds: 15),
     this.maxFieldChars = 4096,
+    this.maxTotalChars = 200000,
   })  : _access = access ?? McpAccessStore.instance,
         _loadConnections =
             loadConnections ?? (() => LocalDb.instance.getConnections()),
@@ -161,6 +180,10 @@ class McpMongoService {
   final int maxDocuments;
   final Duration timeout;
   final int maxFieldChars;
+
+  /// Characters of all returned documents together (as JSON); more are cut
+  /// off and the result is marked truncated.
+  final int maxTotalChars;
 
   /// Shared MongoDB connections, without credentials.
   Future<List<McpConnectionInfo>> listConnections() async {
@@ -184,11 +207,7 @@ class McpMongoService {
 
   Future<List<String>> listCollections(int connectionId) {
     return _withSession(connectionId, (session) async {
-      final names = await session.listCollections();
-      return [
-        for (final n in names)
-          if (!n.startsWith('system.')) n,
-      ]..sort();
+      return (await _visibleCollections(session)).toList()..sort();
     });
   }
 
@@ -210,15 +229,28 @@ class McpMongoService {
         filter: filter,
         sort: sort,
         limit: n + 1,
+        maxTimeMs: timeout.inMilliseconds,
       );
       final cut = docs.length > n;
+      // Each field is capped, but 100 documents of many capped fields are
+      // still a lot: stop at a total size too.
+      final documents = <Map<String, Object?>>[];
+      var total = 0;
+      var cutBySize = false;
+      for (final d in (cut ? docs.sublist(0, n) : docs)) {
+        final shortened = _shorten(d) as Map<String, Object?>;
+        final size = jsonEncode(shortened, toEncodable: (o) => '$o').length;
+        if (documents.isNotEmpty && total + size > maxTotalChars) {
+          cutBySize = true;
+          break;
+        }
+        total += size;
+        documents.add(shortened);
+      }
       return McpMongoDocuments(
         collection: name,
-        documents: [
-          for (final d in (cut ? docs.sublist(0, n) : docs))
-            _shorten(d) as Map<String, Object?>,
-        ],
-        truncated: cut,
+        documents: documents,
+        truncated: cut || cutBySize,
       );
     });
   }
@@ -231,7 +263,8 @@ class McpMongoService {
     _guard(filter, 'filter');
     return _withSession(connectionId, (session) async {
       final name = await _knownCollection(session, collection);
-      return session.count(name, filter: filter);
+      return session.count(name,
+          filter: filter, maxTimeMs: timeout.inMilliseconds);
     });
   }
 
@@ -242,9 +275,16 @@ class McpMongoService {
     }
   }
 
+  /// The collections the model may see and name; `system.*` ones (profile,
+  /// views) hold past queries and stay hidden from every tool.
+  Future<Iterable<String>> _visibleCollections(McpMongoSession session) async {
+    final names = await session.listCollections();
+    return names.where((n) => !n.startsWith('system.'));
+  }
+
   /// The collection must exist, so model input never names one unchecked.
   Future<String> _knownCollection(McpMongoSession session, String name) async {
-    final names = await session.listCollections();
+    final names = (await _visibleCollections(session)).toList();
     if (names.contains(name)) return name;
     final lower = name.toLowerCase();
     final loose = names.where((n) => n.toLowerCase() == lower).toList();
@@ -287,7 +327,9 @@ class McpMongoService {
     } finally {
       try {
         await session?.close();
-      } catch (_) {}
+      } catch (e) {
+        logIgnored('mcp_mongo_service', e);
+      }
     }
   }
 

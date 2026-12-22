@@ -8,6 +8,7 @@ import 'package:querya_desktop/core/extensions/extension_command_sync.dart';
 import 'package:querya_desktop/core/extensions/extension_paths.dart';
 import 'package:querya_desktop/core/extensions/local_extension_registry.dart';
 import 'package:querya_desktop/core/extensions/models/extension_type.dart';
+import 'package:querya_desktop/core/market/marketplace_selection.dart';
 
 void main() {
   group('LocalExtensionRegistry', () {
@@ -16,6 +17,9 @@ void main() {
     setUp(() async {
       ExtensionCommandSync.instance.resetForTest();
       QueryaCommandRegistry.instance.resetForTest();
+      // #2310 D7: a deterministic host baseline — tests that need
+      // another version set it themselves.
+      MarketplaceHostVersion.value = '0.0.0';
       tempDir = await Directory.systemTemp.createTemp('querya_extensions_test');
       ExtensionPaths.mockExtensionsDirectory = tempDir;
     });
@@ -29,7 +33,79 @@ void main() {
       }
     });
 
+    test('hides an extension whose engines range excludes this host (#2310 D7)',
+        () async {
+      Future<void> write(String dir, String range) async {
+        final d = Directory(p.join(tempDir.path, dir))..createSync();
+        File(p.join(d.path, 'manifest.json')).writeAsStringSync(jsonEncode({
+          'id': 'test.$dir',
+          'name': dir,
+          'version': '1.0.0',
+          'publisher': 'Test',
+          'type': 'theme',
+          'engines': {'querya_desktop': range},
+        }));
+      }
+
+      await write('any', '*');
+      await write('future-host', '^9.0.0');
+
+      await LocalExtensionRegistry.instance.reload();
+      final ids = LocalExtensionRegistry.instance.manifests.map((m) => m.id);
+      expect(ids, containsAll(['test.any']));
+      expect(ids, isNot(contains('test.future-host')));
+      expect(
+        LocalExtensionRegistry.instance.skipped.join('\n'),
+        contains('needs Querya Desktop ^9.0.0'),
+      );
+    });
+
+    test('an unreadable engines range SHOWS the extension (#2310 D7)',
+        () async {
+      final d = Directory(p.join(tempDir.path, 'weird'))..createSync();
+      File(p.join(d.path, 'manifest.json')).writeAsStringSync(jsonEncode({
+        'id': 'test.weird',
+        'name': 'weird',
+        'version': '1.0.0',
+        'publisher': 'Test',
+        'type': 'theme',
+        'engines': {'querya_desktop': '>>bogus'},
+      }));
+
+      await LocalExtensionRegistry.instance.reload();
+      final ids = LocalExtensionRegistry.instance.manifests.map((m) => m.id);
+      expect(ids, contains('test.weird'));
+    });
+
+    test('skips an extension whose manifest format is newer than this build reads',
+        () async {
+      Future<void> write(String dir, int? format) async {
+        final d = Directory(p.join(tempDir.path, dir))..createSync();
+        File(p.join(d.path, 'manifest.json')).writeAsStringSync(jsonEncode({
+          'id': 'test.$dir',
+          'name': dir,
+          'version': '1.0.0',
+          'publisher': 'Test',
+          'type': 'theme',
+          'engines': {'querya_desktop': '*'},
+          if (format != null) 'manifestVersion': format,
+        }));
+      }
+
+      await write('plain', null);
+      await write('current', 1);
+      await write('future', 99);
+
+      await LocalExtensionRegistry.instance.reload();
+      final ids = LocalExtensionRegistry.instance.manifests.map((m) => m.id);
+      expect(ids, containsAll(['test.plain', 'test.current']));
+      expect(ids, isNot(contains('test.future')));
+    });
+
     test('loads extensions from manifest files', () async {
+      // #2310 D7: this fixture declares ^1.0.0 — give the host that
+      // range (the default baseline is 0.0.0, which would hide it).
+      MarketplaceHostVersion.value = '1.2.3';
       // Create a valid extension folder
       final ext1Dir = Directory(p.join(tempDir.path, 'ext1'));
       await ext1Dir.create();
@@ -145,6 +221,9 @@ void main() {
 
     test('registers contributes.commands on load and drops them on uninstall',
         () async {
+      // The fixture declares engines ^0.5.0 — give the host that range
+      // (the D7 baseline is 0.0.0, which would hide it, #2307 ride-along).
+      MarketplaceHostVersion.value = '0.5.0';
       final extDir = Directory(p.join(tempDir.path, 'clickhouse'));
       await extDir.create();
       await File(p.join(extDir.path, 'manifest.json')).writeAsString(jsonEncode({

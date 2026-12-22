@@ -1,8 +1,9 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/redis_bulk.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Editor for a Redis list: RPUSH add bar plus an indexed item list with
@@ -16,7 +17,7 @@ class RedisListEditor extends material.StatefulWidget {
     required this.onPush,
     required this.onSet,
     required this.onRemove,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
     this.footer,
   });
@@ -31,8 +32,8 @@ class RedisListEditor extends material.StatefulWidget {
     RedisBulkValue? expectedCurrent,
   }) onSet;
   final void Function(int index, RedisBulkValue item) onRemove;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
   final material.Widget? footer;
 
   @override
@@ -75,9 +76,9 @@ class _RedisListEditorState extends material.State<RedisListEditor> {
           material.Row(
             children: [
               material.Expanded(
-                child: TextField(
+                child: QueryaTextField(
                   controller: _valueController,
-                  placeholder: const Text('New item'),
+                  placeholder: 'New item',
                 ),
               ),
               const Gap(8),
@@ -111,7 +112,7 @@ class _RedisListEditorState extends material.State<RedisListEditor> {
                     onDelete: widget.isReadOnly
                         ? null
                         : () => widget.onRemove(i, items[i]),
-                    colorScheme: widget.colorScheme,
+                    colors: widget.colors,
                     shadcnCs: widget.shadcnCs,
                   ),
                 ),
@@ -163,26 +164,26 @@ class RedisEditListDialogContentState
         children: [
           const Text('Enter new value').muted().small(),
           const Gap(8),
-          TextField(
+          QueryaTextField(
             controller: _controller,
-            placeholder: const Text('Value'),
+            placeholder: 'Value',
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Save',
           onPressed: () {
             Navigator.of(context).pop(_controller.text);
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }
@@ -195,7 +196,7 @@ class RedisIndexedValueRow extends StatelessWidget {
     this.isBinary = false,
     this.onEdit,
     this.onDelete,
-    required this.colorScheme,
+    required this.colors,
     required this.shadcnCs,
   });
 
@@ -204,18 +205,18 @@ class RedisIndexedValueRow extends StatelessWidget {
   final bool isBinary;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
-  final ColorScheme colorScheme;
-  final shadcn.ColorScheme shadcnCs;
+  final QueryaUiColors colors;
+  final QueryaUiColors shadcnCs;
 
   @override
   material.Widget build(material.BuildContext context) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: material.BoxDecoration(
-        color: colorScheme.card,
+        color: colors.card,
         borderRadius: material.BorderRadius.circular(6),
-        border: material.Border.all(
-            color: colorScheme.border.withValues(alpha: 0.3)),
+        border:
+            material.Border.all(color: colors.border.withValues(alpha: 0.3)),
       ),
       child: material.Row(
         children: [
@@ -236,8 +237,9 @@ class RedisIndexedValueRow extends StatelessWidget {
               value,
               style: material.TextStyle(
                 fontSize: 12,
-                fontFamily: 'monospace',
-                color: colorScheme.foreground,
+                fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
+                color: colors.foreground,
               ),
             ),
           ),
@@ -254,7 +256,8 @@ class RedisIndexedValueRow extends StatelessWidget {
                 'binary',
                 style: material.TextStyle(
                   fontSize: 10,
-                  fontFamily: 'monospace',
+                  fontFamily: QueryaTypography.mono,
+                  fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                   color: shadcnCs.mutedForeground,
                 ),
               ),

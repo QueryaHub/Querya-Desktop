@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/features/workspace/data_grid_staging_buffer.dart';
 import 'package:querya_desktop/features/workspace/grid_cell_editor.dart';
 import 'package:querya_desktop/features/workspace/result_grid_view.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart';
+import 'package:querya_desktop/shared/widgets/querya_context_menu.dart';
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -57,6 +57,33 @@ void main() {
         long,
       );
     });
+  });
+
+  testWidgets('selecting a cell does not move its text', (tester) async {
+    await tester.pumpWidget(
+      queryaThemeTestShell(
+        child: const material.SizedBox(
+          width: 800,
+          height: 400,
+          child: VirtualResultGrid(
+            columns: ['id', 'name'],
+            rows: [
+              ['1', 'Ada'],
+              ['2', 'Bob'],
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('Ada'));
+
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+
+    // The selection outline is painted over the cell, not added to its
+    // padding: the text stays where it was (it moved by the border width).
+    expect(tester.getTopLeft(find.text('Ada')), before);
   });
 
   group('VirtualResultGrid cell hover', () {
@@ -250,7 +277,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const material.ValueKey('result-row-0')),
-          matching: find.byType(ContextMenu),
+          matching: find.byType(QueryaContextMenu),
         ),
         findsNothing,
       );

@@ -1,11 +1,11 @@
-import 'package:querya_desktop/core/layout/ui_scale.dart';
+import 'package:querya_desktop/core/layout/ui_zoom.dart';
 import 'package:querya_desktop/core/layout/ui_scale_controller.dart';
 import 'package:querya_desktop/core/motion/querya_motion_controller.dart';
 import 'package:querya_desktop/core/motion/querya_motion_scope.dart';
 import 'package:querya_desktop/core/motion/querya_theme_motion.dart';
 import 'package:querya_desktop/core/theme/animated_querya_theme.dart';
 import 'package:querya_desktop/core/theme/theme_controller.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:flutter/material.dart';
 
 import 'app_lifecycle_cleanup.dart';
 import '../features/main_screen/main_screen.dart';
@@ -23,7 +23,6 @@ class QueryaApp extends StatelessWidget {
       listenable: themeController,
       builder: (context, __) {
         final queryaTheme = themeController.activeTheme;
-        final colorScheme = queryaTheme.colorScheme;
 
         return ListenableBuilder(
           listenable: uiScaleController,
@@ -53,45 +52,35 @@ class QueryaApp extends StatelessWidget {
                   disableAnimations: disableAnimations,
                 );
 
-                return ShadcnApp(
+                return MaterialApp(
                   title: 'Querya',
-                  theme: themeController.lightShadcnTheme,
-                  darkTheme: themeController.darkShadcnTheme,
+                  theme: themeController.lightMaterialTheme,
+                  darkTheme: themeController.darkMaterialTheme,
                   themeMode: themeController.themeMode,
-                  materialTheme: themeController.materialThemeFor(colorScheme),
                   debugShowCheckedModeBanner: false,
-                  menuHandler: const PopoverOverlayHandler(
-                    defaultShowDuration: Duration(milliseconds: 60),
-                    defaultDismissDuration: Duration(milliseconds: 50),
-                    showCurve: Curves.easeOutCubic,
-                    dismissCurve: Curves.easeIn,
-                  ),
-                  enableThemeAnimation: themeAnimEnabled,
-                  themeAnimationDuration: themeDuration,
+                  // The Material theme follows the mode with the same
+                  // duration as the Querya tokens below.
+                  themeAnimationDuration:
+                      themeAnimEnabled ? themeDuration : Duration.zero,
                   themeAnimationCurve: themeCurve,
-                  enableScrollInterception: false,
                   // Above navigator so dialogs/overlays (SQL editor, Preferences) see tokens.
                   builder: (context, child) {
-                    final mq = MediaQuery.maybeOf(context);
-                    return QueryaUiScaleScope(
+                    // One zoom for the whole interface (text, icons, paddings,
+                    // hit areas), capped by the window size; dialogs and menus
+                    // live in the Navigator below, so they are zoomed with it.
+                    return QueryaUiZoom(
                       scale: scale,
-                      child: MediaQuery(
-                        data: (mq ?? const MediaQueryData()).copyWith(
-                          textScaler: TextScaler.linear(
-                            (mq ?? const MediaQueryData())
-                                    .textScaler
-                                    .scale(1.0) *
-                                scale,
-                          ),
-                        ),
-                        child: AnimatedQueryaTheme(
-                          data: queryaTheme,
-                          duration: themeDuration,
-                          curve: themeCurve,
-                          child: QueryaMotionScope(
-                            level: motionLevel,
-                            child: child ?? const SizedBox.shrink(),
-                          ),
+                      duration: disableAnimations ||
+                              motionLevel == QueryaMotionLevel.off
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      child: AnimatedQueryaTheme(
+                        data: queryaTheme,
+                        duration: themeDuration,
+                        curve: themeCurve,
+                        child: QueryaMotionScope(
+                          level: motionLevel,
+                          child: child ?? const SizedBox.shrink(),
                         ),
                       ),
                     );

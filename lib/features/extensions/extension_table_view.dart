@@ -1,3 +1,7 @@
+import 'package:querya_desktop/core/util/log_ignored.dart';
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
@@ -13,6 +17,7 @@ import 'package:querya_desktop/features/workspace/workspace.dart';
 import 'package:querya_desktop/shared/services/data_export_service.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
+import 'package:querya_desktop/core/database/table_schema_meta.dart';
 
 const _defaultPageSize = 200;
 
@@ -40,8 +45,8 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
   String get _whereClause => whereClauseProvider?.call() ?? '';
 
   Future<ExtensionDriverCapabilities> getCapabilities() async {
-    _capabilities ??= await ExtensionDriverSession.instance
-        .getCapabilities(connectionRow);
+    _capabilities ??=
+        await ExtensionDriverSession.instance.getCapabilities(connectionRow);
     return _capabilities!;
   }
 
@@ -104,7 +109,8 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
     int? totalRows;
     if (refreshCount) {
       try {
-        final countQuery = 'SELECT count(*) AS cnt FROM $qualifiedName$_whereClause';
+        final countQuery =
+            'SELECT count(*) AS cnt FROM $qualifiedName$_whereClause';
         final countResult = await ExtensionDriverSession.instance.query(
           connectionRow,
           countQuery,
@@ -114,15 +120,19 @@ class ExtensionTableDataDelegate extends TableDataMutationDelegate {
         }
       } catch (_) {
         try {
-          final fallbackQuery = 'SELECT count() AS cnt FROM $qualifiedName$_whereClause';
+          final fallbackQuery =
+              'SELECT count() AS cnt FROM $qualifiedName$_whereClause';
           final countResult = await ExtensionDriverSession.instance.query(
             connectionRow,
             fallbackQuery,
           );
-          if (countResult.rows.isNotEmpty && countResult.rows.first.isNotEmpty) {
+          if (countResult.rows.isNotEmpty &&
+              countResult.rows.first.isNotEmpty) {
             totalRows = int.tryParse(countResult.rows.first.first);
           }
-        } catch (_) {}
+        } catch (e, st) {
+          logIgnored('ExtensionTableView.count fallback', e, st);
+        }
       }
     }
 
@@ -352,14 +362,17 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
         _restartingDriver = false;
       });
       await state.refresh();
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
       setState(() {
         _restartingDriver = false;
       });
       showAppToast(
         context: context,
-        message: 'Driver restart failed: $e',
+        message: failureMessage('Driver restart failed', e,
+            where: 'ExtensionTableView',
+            stack: st,
+            driver: DatabaseDriver.extension),
         variant: AppToastVariant.error,
       );
     }
@@ -417,13 +430,10 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
                     ),
                   ),
                 ),
-                const Gap(16),
-                material.Align(
-                  alignment: material.Alignment.centerRight,
-                  child: QueryaButton.ghost(
+                QueryaDialogActions(
+                  cancel: QueryaButton.ghost(
                     label: 'Close',
                     onPressed: () => material.Navigator.of(ctx).pop(),
-                    size: QueryaControlSize.md,
                   ),
                 ),
               ],
@@ -431,12 +441,15 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
           ),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
       if (navigator.canPop()) navigator.pop();
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: 'Failed to fetch DDL: $e',
+        message: failureMessage('Failed to fetch DDL', e,
+            where: 'ExtensionTableView',
+            stack: st,
+            driver: DatabaseDriver.extension),
         variant: AppToastVariant.error,
       );
     }
@@ -483,14 +496,10 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
               padding: const material.EdgeInsets.symmetric(
                   horizontal: 16, vertical: 8),
               decoration: material.BoxDecoration(
-                color:
-                    Theme.of(context).colorScheme.muted.withValues(alpha: 0.3),
+                color: context.colors.muted.withValues(alpha: 0.3),
                 border: material.Border(
                   bottom: material.BorderSide(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .border
-                        .withValues(alpha: 0.3),
+                    color: context.colors.border.withValues(alpha: 0.3),
                   ),
                 ),
               ),
@@ -499,13 +508,9 @@ class _ExtensionTableViewState extends material.State<ExtensionTableView> {
                   const material.Text('WHERE ').semiBold().small(),
                   const Gap(8),
                   material.Expanded(
-                    child: material.TextField(
+                    child: QueryaTextField(
                       controller: _filterController,
-                      decoration: const material.InputDecoration(
-                        hintText: "e.g. id > 100 AND status = 'active'",
-                        isDense: true,
-                        border: material.OutlineInputBorder(),
-                      ),
+                      placeholder: "e.g. id > 100 AND status = 'active'",
                       onSubmitted: (_) {
                         final st = _genericKey.currentState;
                         if (st != null) _applyFilter(st);
@@ -607,13 +612,10 @@ Future<void> _showSaveFileErrorDialog(material.BuildContext context) {
             const Text(
               'The file could not be saved. Please check folder permissions or disk space.',
             ).muted().small(),
-            const Gap(20),
-            material.Align(
-              alignment: material.Alignment.centerRight,
-              child: QueryaButton.primary(
+            QueryaDialogActions(
+              primary: QueryaButton.primary(
                 label: 'OK',
                 onPressed: () => material.Navigator.of(ctx).pop(),
-                size: QueryaControlSize.md,
               ),
             ),
           ],

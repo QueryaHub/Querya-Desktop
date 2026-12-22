@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/core/theme/parser/querya_theme_from_vscode.dart';
@@ -5,13 +6,12 @@ import 'package:querya_desktop/core/theme/querya_editor_theme.dart';
 import 'package:querya_desktop/core/theme/querya_theme.dart';
 import 'package:querya_desktop/core/theme/querya_workbench_theme.dart';
 import 'package:querya_desktop/features/workspace/sql_editor_chrome.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
 void main() {
   group('SqlEditorChrome.inlineFieldDecoration', () {
-    test('uses editor background and workbench accent glow', () {
+    test('uses editor background and workbench accent glow (dialog fields)', () {
       const editor = QueryaEditorTheme(
         background: Color(0xFF111111),
         foreground: Color(0xFFFFFFFF),
@@ -128,15 +128,129 @@ void main() {
         const Color(0xFF112233).withValues(alpha: 0.5),
       );
 
-      final outerGlow = containers
+      // No glow: one framed card (#1558).
+      final shadows = containers
           .map((c) => c.decoration)
           .whereType<material.BoxDecoration>()
-          .expand((d) => d.boxShadow ?? const <material.BoxShadow>[])
-          .map((s) => s.color)
-          .whereType<Color>()
-          .firstWhere(
-              (c) => c == const Color(0xFF00FFEE).withValues(alpha: 0.1));
-      expect(outerGlow, const Color(0xFF00FFEE).withValues(alpha: 0.1));
+          .expand((d) => d.boxShadow ?? const <material.BoxShadow>[]);
+      expect(shadows, isEmpty);
+    });
+
+    testWidgets('the border takes the accent while the editor has the keyboard',
+        (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        queryaThemeTestShell(
+          data: QueryaTheme.darkDefault,
+          child: material.SizedBox(
+            width: 320,
+            height: 200,
+            child: SqlEditorChrome(
+              child: Focus(focusNode: focus, child: const material.SizedBox.expand()),
+            ),
+          ),
+        ),
+      );
+
+      Color borderColor() {
+        final c = tester.widgetList<material.Container>(find.descendant(
+          of: find.byType(SqlEditorChrome),
+          matching: find.byType(material.Container),
+        )).firstWhere((c) => c.decoration is material.BoxDecoration &&
+            (c.decoration! as material.BoxDecoration).border != null);
+        return ((c.decoration! as material.BoxDecoration).border! as Border)
+            .top
+            .color;
+      }
+
+      final idle = borderColor();
+      focus.requestFocus();
+      await tester.pump();
+      final focused = borderColor();
+      expect(focused,
+          QueryaTheme.darkDefault.workbench.accent.withValues(alpha: 0.6));
+      expect(idle, isNot(focused));
+    });
+
+    testWidgets('a card with nothing to type in keeps its border', (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        queryaThemeTestShell(
+          data: QueryaTheme.darkDefault,
+          child: material.SizedBox(
+            width: 320,
+            height: 200,
+            child: SqlEditorChrome(
+              showFocus: false,
+              background: const Color(0xFF123456),
+              child: Focus(focusNode: focus, child: const material.SizedBox.expand()),
+            ),
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await tester.pump();
+      final c = tester.widgetList<material.Container>(find.descendant(
+        of: find.byType(SqlEditorChrome),
+        matching: find.byType(material.Container),
+      )).firstWhere((c) => c.decoration is material.BoxDecoration &&
+          (c.decoration! as material.BoxDecoration).border != null);
+      final d = c.decoration! as material.BoxDecoration;
+      expect(d.color, const Color(0xFF123456));
+      expect(
+        (d.border! as Border).top.color,
+        isNot(QueryaTheme.darkDefault.workbench.accent.withValues(alpha: 0.6)),
+      );
+    });
+  });
+
+  group('SqlEditorChrome.sqlToolbarDecoration', () {
+    testWidgets('uses solid surface and subtle border in dark theme',
+        (tester) async {
+      late material.BoxDecoration deco;
+      await tester.pumpWidget(
+        queryaThemeTestShell(
+          data: QueryaTheme.darkDefault,
+          child: material.Builder(
+            builder: (context) {
+              deco = SqlEditorChrome.sqlToolbarDecoration(context);
+              return const material.SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(deco.color, QueryaTheme.darkDefault.workbench.surface);
+      final border = deco.border as Border?;
+      expect(
+        border?.bottom.color,
+        QueryaTheme.darkDefault.workbench.borderSubtle
+            .withValues(alpha: 0.35),
+      );
+    });
+
+    testWidgets('uses solid surface and subtle border in light theme',
+        (tester) async {
+      late material.BoxDecoration deco;
+      await tester.pumpWidget(
+        queryaThemeTestShell(
+          data: QueryaTheme.lightDefault,
+          child: material.Builder(
+            builder: (context) {
+              deco = SqlEditorChrome.sqlToolbarDecoration(context);
+              return const material.SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(deco.color, QueryaTheme.lightDefault.workbench.surface);
+      final border = deco.border as Border?;
+      expect(
+        border?.bottom.color,
+        QueryaTheme.lightDefault.workbench.borderSubtle
+            .withValues(alpha: 0.35),
+      );
     });
   });
 }

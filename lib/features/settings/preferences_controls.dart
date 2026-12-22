@@ -1,13 +1,14 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
 import 'package:querya_desktop/core/layout/ui_scale_controller.dart';
 import 'package:querya_desktop/core/layout/ui_scale.dart';
 import 'package:querya_desktop/core/storage/app_settings.dart';
 import 'package:querya_desktop/shared/widgets/querya_dropdown.dart';
 import 'package:querya_desktop/shared/widgets/querya_text.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 /// Helper / hint copy in Preferences — readable on imported themes.
 class PreferencesHint extends StatelessWidget {
@@ -17,7 +18,7 @@ class PreferencesHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     return Text(
       text,
       style: TextStyle(
@@ -225,6 +226,11 @@ class _InterfaceScaleSliderState extends material.State<InterfaceScaleSlider> {
   bool _fineControl = false;
   double? _dragScale;
 
+  /// Shift decides the slider's range (presets or 1% steps) only between
+  /// drags: letting go of it mid-drag would change the range under the thumb.
+  bool _dragging = false;
+  bool _dragFine = false;
+
   static int get _fineDivisions =>
       ((kMaxUiScale - kMinUiScale) / kUiScaleStep).round();
 
@@ -269,6 +275,7 @@ class _InterfaceScaleSliderState extends material.State<InterfaceScaleSlider> {
   }
 
   bool _onKeyEvent(KeyEvent event) {
+    if (_dragging) return false;
     final fine = _shiftHeld;
     if (fine != _fineControl) {
       setState(() => _fineControl = fine);
@@ -289,7 +296,7 @@ class _InterfaceScaleSliderState extends material.State<InterfaceScaleSlider> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final displayScale = _displayScale;
     final pct = (displayScale * 100).round();
     final fine = _fineControl;
@@ -297,34 +304,41 @@ class _InterfaceScaleSliderState extends material.State<InterfaceScaleSlider> {
     return material.Row(
       children: [
         material.Expanded(
-          child: Slider(
-            value: SliderValue.single(
-              _sliderPosition(displayScale, fine: fine),
+          child: material.SliderTheme(
+            data: material.SliderTheme.of(context).copyWith(
+              activeTrackColor: cs.primary,
+              inactiveTrackColor: cs.muted,
+              thumbColor: cs.primary,
+              overlayColor: cs.primary.withValues(alpha: 0.12),
+              activeTickMarkColor: cs.primaryForeground.withValues(alpha: 0.5),
+              inactiveTickMarkColor: cs.mutedForeground.withValues(alpha: 0.5),
+              trackHeight: 4,
             ),
-            min: fine ? kMinUiScale : 0,
-            max: fine ? kMaxUiScale : (kUiScalePresets.length - 1).toDouble(),
-            divisions: fine ? _fineDivisions : kUiScalePresets.length - 1,
-            hintValue: const SliderValue.single(kDefaultUiScale),
-            onChanged: (value) {
-              final next = _scaleFromSlider(
-                value.value,
-                fine: _shiftHeld,
-              );
-              setState(() => _dragScale = next);
-            },
-            onChangeEnd: (value) {
-              final next = _scaleFromSlider(
-                value.value,
-                fine: _shiftHeld,
-              );
-              setState(() => _dragScale = null);
-              unawaited(
-                UiScaleController.instance.commitScale(
-                  next,
-                  fine: _shiftHeld,
-                ),
-              );
-            },
+            child: material.Slider(
+              value: _sliderPosition(displayScale, fine: fine),
+              min: fine ? kMinUiScale : 0,
+              max: fine ? kMaxUiScale : (kUiScalePresets.length - 1).toDouble(),
+              divisions: fine ? _fineDivisions : kUiScalePresets.length - 1,
+              onChangeStart: (_) {
+                _dragging = true;
+                _dragFine = _fineControl;
+              },
+              onChanged: (value) {
+                final next = _scaleFromSlider(value, fine: _dragFine);
+                setState(() => _dragScale = next);
+              },
+              onChangeEnd: (value) {
+                final next = _scaleFromSlider(value, fine: _dragFine);
+                final fine = _dragFine;
+                _dragging = false;
+                setState(() => _dragScale = null);
+                // The app zooms to it at once (the slider itself moves with
+                // the zoom, so there is no live preview while dragging).
+                unawaited(
+                  UiScaleController.instance.commitScale(next, fine: fine),
+                );
+              },
+            ),
           ),
         ),
         const material.SizedBox(width: 8),

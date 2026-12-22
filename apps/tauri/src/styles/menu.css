@@ -1,0 +1,117 @@
+/**
+ * Shared menu surface + rows (#2068) — the popup chrome of
+ * querya_menu_surface.dart (popover fill, 1px border, control radius,
+ * elevation-2 shadow at 12% black) and the item rows of
+ * querya_menu_bar.dart / querya_menu_surface.dart (32px rows, 14px labels,
+ * accent@0.14 hover overlay, radius 6). One surface serves the titlebar
+ * menus and the context menus.
+ */
+
+.q-menu-surface {
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--q-glass-border);
+  border-radius: var(--q-radius-control);
+  /* Glass overlay material (#2612 wave 1) — context menus and titlebar
+     menus; strong tint keeps row labels readable over the blur. */
+  background: var(--q-glass-bg-strong);
+  /* QueryaDropdownTokens.menuElevation = 2, menuShadowColor = 0x1F000000. */
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 12%, transparent);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .q-menu-surface {
+    -webkit-backdrop-filter: blur(var(--q-glass-blur))
+      saturate(var(--q-glass-saturate));
+    backdrop-filter: blur(var(--q-glass-blur)) saturate(var(--q-glass-saturate));
+  }
+}
+
+.q-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* QueryaDropdownTokens.menuItemHeight (heightMd). */
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--q-radius-control);
+  font: inherit;
+  font-size: 14px;
+  color: var(--q-foreground);
+  text-align: start;
+  cursor: pointer;
+}
+
+/* MenuItemButton overlayColor: accent @ 0.14, never a solid fill. */
+.q-menu-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
+}
+
+.q-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.q-menu-item__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--q-muted-foreground);
+}
+
+.q-menu-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* QueryaMenuItem trailing hint: `.xSmall().muted()`. */
+.q-menu-kbd {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  font-size: 10px;
+  color: var(--q-muted-foreground);
+  white-space: nowrap;
+}
+
+.q-menu-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--q-border);
+}
+/* Roving focus inside an open menu (C120) rides the global
+   :where(button) ring in base.css (#2726) — same inset recipe. */
+
+/**
+ * Menu enter/exit (#2632) — the shared q-menu Transition. The surface pops
+ * from 96% on the spring token, anchored at its top-left corner (menus
+ * open downward/rightward from the trigger). Covers both host shapes: the
+ * transition target IS the surface (title-bar drops) and the target is the
+ * surface's positioning wrapper (context menu's fixed .ctx div).
+ */
+.q-menu-enter-active.q-menu-surface,
+.q-menu-enter-active > .q-menu-surface,
+.q-menu-leave-active.q-menu-surface,
+.q-menu-leave-active > .q-menu-surface {
+  transition:
+    opacity var(--q-motion-fast) var(--q-motion-ease),
+    transform var(--q-motion-fast) var(--q-motion-spring);
+  transform-origin: top left;
+}
+
+.q-menu-enter-from.q-menu-surface,
+.q-menu-enter-from > .q-menu-surface,
+.q-menu-leave-to.q-menu-surface,
+.q-menu-leave-to > .q-menu-surface {
+  opacity: 0;
+  transform: scale(0.96);
+}

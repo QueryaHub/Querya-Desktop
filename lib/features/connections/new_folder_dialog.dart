@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -78,9 +79,9 @@ class _NewFolderDialogContentState
                       ),
                       const material.SizedBox(width: 10),
                       material.Expanded(
-                        child: TextField(
+                        child: QueryaTextField(
                           controller: _nameController,
-                          placeholder: const Text('Folder name'),
+                          placeholder: 'Folder name',
                         ),
                       ),
                     ],

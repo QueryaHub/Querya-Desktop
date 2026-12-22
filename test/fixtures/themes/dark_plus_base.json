@@ -1,0 +1,37 @@
+{
+  "name": "Dark+ (default dark) base",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#1e1e1e",
+    "editor.foreground": "#d4d4d4",
+    "editor.selectionBackground": "#264f78",
+    "editorLineNumber.foreground": "#858585",
+    "editorBracketMatch.background": "#04395a",
+    "editorWidget.border": "#454545",
+    "sideBar.background": "#252526",
+    "sideBar.foreground": "#cccccc",
+    "activityBar.background": "#333333",
+    "tab.activeBackground": "#1e1e1e",
+    "statusBar.background": "#007acc",
+    "panel.background": "#252526",
+    "focusBorder": "#007fd4",
+    "input.background": "#3c3c3c",
+    "list.hoverBackground": "#2a2d2e",
+    "gitDecoration.modifiedResourceForeground": "#e2c08d",
+    "gitDecoration.untrackedResourceForeground": "#73c991"
+  },
+  "tokenColors": [
+    {
+      "scope": "comment",
+      "settings": { "foreground": "#6a9955" }
+    },
+    {
+      "scope": "keyword",
+      "settings": { "foreground": "#569cd6" }
+    },
+    {
+      "scope": "string",
+      "settings": { "foreground": "#ce9178" }
+    }
+  ]
+}

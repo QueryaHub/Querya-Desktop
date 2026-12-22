@@ -1,12 +1,14 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart' as material;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:querya_desktop/shared/widgets/querya_text_field.dart';
 import 'package:querya_desktop/core/actions/querya_command.dart';
 import 'package:querya_desktop/core/actions/querya_command_registry.dart';
 import 'package:querya_desktop/core/actions/querya_schema_object.dart';
 import 'package:querya_desktop/core/motion/querya_motion_scope.dart';
 import 'package:querya_desktop/features/command_palette/command_palette_dialog.dart';
 import 'package:querya_desktop/features/command_palette/quick_switcher_dialog.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -32,7 +34,7 @@ Future<void> _openDialog(
         child: Builder(
           builder: (context) {
             return Center(
-              child: Button.primary(
+              child: material.ElevatedButton(
                 onPressed: () => open(context),
                 child: const Text('Open dialog'),
               ),
@@ -100,7 +102,7 @@ void main() {
       await _press(tester, LogicalKeyboardKey.arrowDown, 20);
       expect(_listOffset(tester), greaterThan(0));
 
-      await tester.enterText(find.byType(TextField), 'Scroll test');
+      await tester.enterText(find.byType(QueryaTextField), 'Scroll test');
       await tester.pump();
       await tester.pump();
 

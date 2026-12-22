@@ -1,0 +1,32 @@
+# Two keys coexist until the pnpm 11 migration: pnpm 10 (the tauri-ci.yml
+# pin, and the devcontainer image) reads onlyBuiltDependencies; pnpm 11
+# reads allowBuilds and ignores the old key on its own. A dependency that
+# needs a build script goes into BOTH.
+onlyBuiltDependencies:
+  - esbuild
+  - vue-demi
+  - "@scarf/scarf"
+allowBuilds:
+  esbuild: true
+  vue-demi: true
+  "@scarf/scarf": true
+
+# #2734 wave 4: advisory-clearing overrides — minimatch 9→11 (DoS + escape
+# advisories via glide→linaria and vue-tsc→@vue/language-core) and glob
+# 13→14 (braceExpandMax + absolute-ignore advisories via @vue/test-utils→
+# js-beautify). Lives in the workspace manifest: pnpm 11 stopped reading
+# package.json's "pnpm" field; pnpm 10 (the CI pin) reads it here, same as
+# onlyBuiltDependencies above.
+overrides:
+  minimatch: ^11.0.14
+  glob: ^14.0.9
+
+# pnpm 11's supply-chain aging gate (minimumReleaseAge) hold-back same-day
+# releases; both packages below are the versions the overrides above resolve
+# to and were published the day this wave landed (minimatch 11.0.14 and its
+# fresh transitive @isaacs/nonrecursive-glob-match 1.1.3, 2026-12-17). The
+# carve-out expires on its own once they age past the window — drop it then.
+# pnpm 10 (the CI pin) has no such gate and ignores this key.
+minimumReleaseAgeExclude:
+  - '@isaacs/nonrecursive-glob-match@1.1.3'
+  - minimatch@11.0.14

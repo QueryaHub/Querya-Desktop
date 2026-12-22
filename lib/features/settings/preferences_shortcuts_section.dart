@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:io' show Platform;
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/theme/querya_typography.dart';
@@ -208,7 +209,6 @@ class _PreferencesShortcutsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final q = widget.searchQuery.trim().toLowerCase();
 
     final all = PreferencesShortcutsSection.allShortcuts;
@@ -250,13 +250,13 @@ class _PreferencesShortcutsSectionState
                         ),
                         decoration: material.BoxDecoration(
                           color: _selectedCategory == cat
-                              ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                              : theme.colorScheme.muted.withValues(alpha: 0.3),
+                              ? context.colors.primary.withValues(alpha: 0.16)
+                              : context.colors.muted.withValues(alpha: 0.3),
                           borderRadius: material.BorderRadius.circular(16),
                           border: material.Border.all(
                             color: _selectedCategory == cat
-                                ? theme.colorScheme.primary.withValues(alpha: 0.5)
-                                : theme.colorScheme.border.withValues(alpha: 0.25),
+                                ? context.colors.primary.withValues(alpha: 0.5)
+                                : context.colors.border.withValues(alpha: 0.25),
                           ),
                         ),
                         child: material.Row(
@@ -270,8 +270,8 @@ class _PreferencesShortcutsSectionState
                                     ? material.FontWeight.w600
                                     : material.FontWeight.w400,
                                 color: _selectedCategory == cat
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.foreground,
+                                    ? context.colors.primary
+                                    : context.colors.foreground,
                               ),
                             ),
                             const material.SizedBox(width: 4),
@@ -280,8 +280,8 @@ class _PreferencesShortcutsSectionState
                               style: material.TextStyle(
                                 fontSize: 10,
                                 color: _selectedCategory == cat
-                                    ? theme.colorScheme.primary.withValues(alpha: 0.8)
-                                    : theme.colorScheme.mutedForeground,
+                                    ? context.colors.primary.withValues(alpha: 0.8)
+                                    : context.colors.mutedForeground,
                               ),
                             ),
                           ],
@@ -307,7 +307,7 @@ class _PreferencesShortcutsSectionState
             ),
           )
         else ...[
-          _buildShortcutTable(context, filtered, theme),
+          _buildShortcutTable(context, filtered),
         ],
       ],
     );
@@ -316,7 +316,6 @@ class _PreferencesShortcutsSectionState
   material.Widget _buildShortcutTable(
     BuildContext context,
     List<ShortcutItem> items,
-    ThemeData theme,
   ) {
     final categories = <String, List<ShortcutItem>>{};
     for (final item in items) {
@@ -333,10 +332,10 @@ class _PreferencesShortcutsSectionState
           ),
           material.Container(
             decoration: material.BoxDecoration(
-              color: theme.colorScheme.muted.withValues(alpha: 0.16),
+              color: context.colors.muted.withValues(alpha: 0.16),
               borderRadius: material.BorderRadius.circular(8),
               border: material.Border.all(
-                color: theme.colorScheme.border.withValues(alpha: 0.25),
+                color: context.colors.border.withValues(alpha: 0.25),
               ),
             ),
             child: material.Column(
@@ -345,9 +344,9 @@ class _PreferencesShortcutsSectionState
                   if (i > 0)
                     QueryaDivider(
                       height: 1,
-                      color: theme.colorScheme.border.withValues(alpha: 0.18),
+                      color: context.colors.border.withValues(alpha: 0.18),
                     ),
-                  _buildShortcutRow(context, entry.value[i], theme),
+                  _buildShortcutRow(context, entry.value[i]),
                 ],
               ],
             ),
@@ -361,7 +360,6 @@ class _PreferencesShortcutsSectionState
   material.Widget _buildShortcutRow(
     BuildContext context,
     ShortcutItem item,
-    ThemeData theme,
   ) {
     return material.Padding(
       padding: const material.EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -381,30 +379,39 @@ class _PreferencesShortcutsSectionState
             ),
           ),
           const material.SizedBox(width: 12),
-          material.Row(
-            mainAxisSize: material.MainAxisSize.min,
-            children: [
-              for (var c = 0; c < item.allKeys.length; c++) ...[
-                if (c > 0)
-                  material.Padding(
-                    padding: const material.EdgeInsets.symmetric(horizontal: 6),
-                    child: const Text('or').muted().xSmall(),
-                  ),
-                ..._keycaps(item.allKeys[c], theme),
+          material.Flexible(
+            child: material.Wrap(
+              alignment: material.WrapAlignment.end,
+              crossAxisAlignment: material.WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (var c = 0; c < item.allKeys.length; c++) ...[
+                  if (c > 0)
+                    material.Padding(
+                      padding: const material.EdgeInsets.symmetric(horizontal: 4),
+                      child: const Text('or').muted().xSmall(),
+                    ),
+                  ..._keycaps(context, item.allKeys[c]),
+                ],
               ],
-            ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  List<material.Widget> _keycaps(List<String> keys, ThemeData theme) {
+  List<material.Widget> _keycaps(
+    BuildContext context,
+    List<String> keys,
+  ) {
+    final wb = context.workbenchOrDefault;
     return [
       for (var j = 0; j < keys.length; j++) ...[
         if (j > 0)
           material.Padding(
-            padding: const material.EdgeInsets.symmetric(horizontal: 3),
+            padding: const material.EdgeInsets.symmetric(horizontal: 2),
             child: const Text('+').muted().xSmall(),
           ),
         material.Container(
@@ -413,14 +420,14 @@ class _PreferencesShortcutsSectionState
             vertical: 3,
           ),
           decoration: material.BoxDecoration(
-            color: theme.colorScheme.background,
+            color: wb.surface,
             borderRadius: material.BorderRadius.circular(4),
             border: material.Border.all(
-              color: theme.colorScheme.border.withValues(alpha: 0.4),
+              color: context.colors.border.withValues(alpha: 0.4),
             ),
             boxShadow: [
               material.BoxShadow(
-                color: material.Colors.black.withValues(alpha: 0.08),
+                color: wb.shadow.withValues(alpha: 0.12),
                 offset: const material.Offset(0, 1),
                 blurRadius: 1,
               ),
@@ -430,9 +437,10 @@ class _PreferencesShortcutsSectionState
             keys[j],
             style: material.TextStyle(
               fontFamily: QueryaTypography.mono,
+              fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               fontSize: 11,
               fontWeight: material.FontWeight.w600,
-              color: theme.colorScheme.foreground,
+              color: context.colors.foreground,
             ),
           ),
         ),

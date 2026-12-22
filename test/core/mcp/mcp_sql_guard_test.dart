@@ -86,6 +86,67 @@ void main() {
     refused("SELECT load_extension('evil')", SqlDialect.sqlite);
   });
 
+  test('functions with side effects beyond the transaction are refused (#1565)',
+      () {
+    refused("SELECT query_to_xml('DELETE FROM y', true, true, '')");
+    refused("SELECT cursor_to_xml('c', 1, true, true, '')");
+    refused("SELECT table_to_xml('t', true, true, '')");
+    refused('SELECT pg_advisory_lock(1)');
+    refused('SELECT pg_try_advisory_xact_lock(1)');
+    refused('SELECT pg_sleep(60)');
+    refused("SELECT lo_get(1234)");
+    refused("SELECT nextval('s')");
+    refused("SELECT setval('s', 10)");
+  });
+
+  test('a denylisted function is refused quoted, qualified and spaced (#1769)',
+      () {
+    refused('SELECT pg_catalog."pg_terminate_backend"(123)');
+    refused('''SELECT "nextval"('s')''');
+    refused('SELECT "pg_sleep" (60)');
+    refused('SELECT pg_catalog.pg_sleep (60)');
+    refused('SELECT pg_sleep /* c */ (60)');
+    refused('SELECT pg_stat_reset()');
+    refused("SELECT pg_create_restore_point('x')");
+    refused('SELECT pg_promote()');
+    refused('SELECT SLEEP(5)', SqlDialect.mysql);
+    refused("SELECT BENCHMARK(1000000, MD5('a'))", SqlDialect.mysql);
+    refused("SELECT GET_LOCK('l', 10)", SqlDialect.mysql);
+    refused("SELECT RELEASE_LOCK('l')", SqlDialect.mysql);
+    refused("SELECT IS_FREE_LOCK('l')", SqlDialect.mysql);
+    refused('SELECT `sleep`(5)', SqlDialect.mysql);
+  });
+
+  test('syntax the stripper and the server read differently is refused', () {
+    refused('''SELECT 1 AS "--", pg_sleep(100)''');
+    refused('''SELECT 1 AS "'", pg_read_file('/etc/passwd') AS "'"''');
+    refused(r'SELECT U&"pg_sl\0065ep"(5)');
+    refused('SELECT 1 AS `--`, SLEEP(10)', SqlDialect.mysql);
+    refused('SELECT 1--1, SLEEP(30)', SqlDialect.mysql);
+    refused("SELECT 1 # '\n, SLEEP(10) # '", SqlDialect.mysql);
+  });
+
+  test('ordinary quoting is still allowed', () {
+    allowed('''SELECT "id" FROM users WHERE name = 'x' AND "age" > 3''');
+    allowed('''SELECT "a", "b" FROM t WHERE c = 'it''s' ''');
+    allowed("SELECT '#fff', 'a--b' FROM t", SqlDialect.mysql);
+    allowed('SELECT 1 -- a note', SqlDialect.mysql);
+  });
+
+  test('more server-side functions are refused (review of #1769)', () {
+    refused("SELECT pg_notify('chan', 'x')");
+    refused('SELECT * FROM pg_ls_logdir()');
+    refused('SELECT pg_stat_statements_reset()');
+    refused("SELECT pg_create_logical_replication_slot('s', 'test_decoding')");
+    refused("SELECT pg_logical_slot_get_changes('s', NULL, NULL)");
+    refused("SELECT pg_replication_slot_advance('s', '0/0')");
+  });
+
+  test('EXPLAIN of a SELECT that calls REPLACE() is allowed (#1565)', () {
+    allowed("EXPLAIN SELECT REPLACE(name, 'a', 'b') FROM users");
+    refused("EXPLAIN REPLACE INTO users VALUES (1)", SqlDialect.mysql);
+  });
+
   test('SQLite schema pragmas are allowed, others are refused', () {
     allowed('PRAGMA table_info(users)', SqlDialect.sqlite);
     allowed('PRAGMA index_list(users)', SqlDialect.sqlite);
@@ -132,5 +193,24 @@ void main() {
       expect(McpSqlGuard.refusal('', SqlDialect.postgres)!.message,
           'The query is empty.');
     });
+  });
+
+  // A backslash before the closing quote is an escape in MySQL only; reading it
+  // as one in PostgreSQL or SQLite hid the statements after the literal.
+  test('a trailing backslash in a literal does not hide statements (PostgreSQL, SQLite)',
+      () {
+    const smuggled = r"SELECT 'a\'; SELECT pg_terminate_backend(1); --'";
+    refused(smuggled, SqlDialect.postgres);
+    refused(smuggled, SqlDialect.sqlite);
+    const write = r"SELECT 'a\'; DELETE FROM users; --'";
+    refused(write, SqlDialect.postgres);
+    refused(write, SqlDialect.sqlite);
+    expect(McpSqlGuard.refusal(write, SqlDialect.postgres)!.rule, 'single_statement');
+  });
+
+  test('the same text is one literal in MySQL, and an E string in PostgreSQL',
+      () {
+    allowed(r"SELECT 'a\'; SELECT pg_terminate_backend(1); --'", SqlDialect.mysql);
+    allowed(r"SELECT E'a\'; SELECT 1'", SqlDialect.postgres);
   });
 }

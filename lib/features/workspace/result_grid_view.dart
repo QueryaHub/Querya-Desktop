@@ -1,3 +1,5 @@
+import 'package:querya_desktop/core/layout/ui_zoom.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -11,11 +13,13 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, HardwareKeyboard, LogicalKeyboardKey;
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
 import 'package:querya_desktop/core/layout/ui_scale.dart';
 import 'package:querya_desktop/core/motion/querya_motion.dart';
 import 'package:querya_desktop/core/motion/querya_motion_context.dart';
 import 'package:querya_desktop/core/security/pii_masker.dart';
 import 'package:querya_desktop/core/security/pii_masking_controller.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/core/ui/querya_tooltip.dart';
 import 'package:querya_desktop/features/workspace/data_grid_staging_buffer.dart';
 import 'package:querya_desktop/features/workspace/grid_cell_editor.dart';
@@ -23,7 +27,9 @@ import 'package:querya_desktop/features/workspace/grid_cell_popover_inspector.da
 import 'package:querya_desktop/features/workspace/grid/grid_column_sizer.dart';
 import 'package:querya_desktop/features/workspace/grid/grid_selection_manager.dart';
 import 'package:querya_desktop/features/workspace/grid/grid_sorting.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
+import 'package:gap/gap.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
+import 'package:querya_desktop/shared/widgets/querya_context_menu.dart';
 
 export 'package:querya_desktop/features/workspace/grid/grid_column_sizer.dart';
 export 'package:querya_desktop/features/workspace/grid/grid_selection_manager.dart';
@@ -159,12 +165,20 @@ class _VirtualResultGridState extends material.State<VirtualResultGrid> {
   ResultGridColumnWindow? _currentWindow;
   double _currentRowsViewportHeight = 0.0;
 
+  /// Handlers that live in `extension _Grid* on _VirtualResultGridState`. Tearing
+  /// off an extension method makes a new closure each time and two of them are
+  /// never equal, so `removeListener(_onPiiMaskingChanged)` would not find what
+  /// `addListener(_onPiiMaskingChanged)` stored (#1555). Keep one closure and
+  /// pass that to both.
+  late final void Function() _piiMaskingListener = _onPiiMaskingChanged;
+  late final void Function() _horizontalScrollListener = _onHorizontalScroll;
+
   @override
   void initState() {
     super.initState();
-    _horizontalController.addListener(_onHorizontalScroll);
+    _horizontalController.addListener(_horizontalScrollListener);
     _verticalController.addListener(_onVerticalScroll);
-    PiiMaskingController.instance.addListener(_onPiiMaskingChanged);
+    PiiMaskingController.instance.addListener(_piiMaskingListener);
     widget.stagingBuffer?.addListener(_onStagingBufferChanged);
     _lastKnownStagedRowCount = _baseRows.length;
     _updateSortedRows();
@@ -319,14 +333,15 @@ class _VirtualResultGridState extends material.State<VirtualResultGrid> {
     final overlay = material.Overlay.maybeOf(context);
     if (overlay == null || !mounted) return;
 
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = context.colors;
     final media = material.MediaQuery.maybeOf(context);
     final screenW = media?.size.width ?? 1920.0;
     final screenH = media?.size.height ?? 1080.0;
 
-    final left = (globalPosition.dx + 10.0).clamp(8.0, screenW - 320.0);
-    final top = (globalPosition.dy + 18.0).clamp(8.0, screenH - 120.0);
+    // The pointer position is in window coordinates; the overlay is zoomed.
+    final at = context.windowToApp(globalPosition);
+    final left = (at.dx + 10.0).clamp(8.0, screenW - 320.0);
+    final top = (at.dy + 18.0).clamp(8.0, screenH - 120.0);
 
     _cellTooltipOverlayEntry = material.OverlayEntry(
       builder: (context) {
@@ -343,7 +358,7 @@ class _VirtualResultGridState extends material.State<VirtualResultGrid> {
                 ),
                 decoration: material.BoxDecoration(
                   color: cs.popover,
-                  borderRadius: BorderRadius.circular(theme.radiusSm),
+                  borderRadius: BorderRadius.circular(5.0),
                   border: material.Border.all(
                     color: cs.border,
                     width: 0.8,
@@ -389,11 +404,11 @@ class _VirtualResultGridState extends material.State<VirtualResultGrid> {
   void dispose() {
     _hideCellTooltip();
     _selectionValuesDebounce?.cancel();
-    PiiMaskingController.instance.removeListener(_onPiiMaskingChanged);
+    PiiMaskingController.instance.removeListener(_piiMaskingListener);
     _stopAutoScroll();
     _rowWidgets.clear();
     widget.stagingBuffer?.removeListener(_onStagingBufferChanged);
-    _horizontalController.removeListener(_onHorizontalScroll);
+    _horizontalController.removeListener(_horizontalScrollListener);
     _horizontalController.dispose();
     _verticalController.removeListener(_onVerticalScroll);
     _verticalController.dispose();

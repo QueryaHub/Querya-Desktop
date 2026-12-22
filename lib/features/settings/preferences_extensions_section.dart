@@ -1,3 +1,5 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:file_selector/file_selector.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/extensions/extension_paths.dart';
 import 'package:querya_desktop/core/extensions/local_extension_installer.dart';
 import 'package:querya_desktop/core/market/marketplace_repository.dart';
+import 'package:querya_desktop/core/platform/macos_sandbox.dart';
 import 'package:querya_desktop/core/platform/open_directory.dart';
 import 'package:querya_desktop/features/settings/preferences_controls.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -68,9 +71,9 @@ class PreferencesExtensionsSectionState
     } on MarketplaceException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
-      setState(() => _error = 'Failed to install extension: $e');
+      setState(() => _error = failureMessage('Failed to install extension', e, where: 'PreferencesExtensionsSection', stack: st));
     } finally {
       if (mounted) setState(() => _installing = false);
     }
@@ -96,6 +99,7 @@ class PreferencesExtensionsSectionState
   @override
   material.Widget build(material.BuildContext context) {
     final busy = _installing || _openingFolder;
+    final wb = context.workbench;
     return material.Column(
       crossAxisAlignment: material.CrossAxisAlignment.start,
       children: [
@@ -105,6 +109,13 @@ class PreferencesExtensionsSectionState
           'Install a local .zip or .qext package without the Marketplace. '
           'Useful for development and offline environments.',
         ),
+        if (MacOsSandbox.isActive) ...[
+          const material.SizedBox(height: 8),
+          PreferencesHint(
+            key: const material.ValueKey('extensions_sandbox_notice'),
+            MacOsSandbox.unavailable('Running extensions'),
+          ),
+        ],
         const material.SizedBox(height: 12),
         material.Wrap(
           spacing: 8,
@@ -126,11 +137,47 @@ class PreferencesExtensionsSectionState
         ),
         if (_error != null) ...[
           const material.SizedBox(height: 10),
-          Text(_error!).small().foreground(),
+          material.Row(
+            children: [
+              material.Icon(
+                material.Icons.error_outline_rounded,
+                size: 14,
+                color: wb.destructive,
+              ),
+              const Gap(6),
+              material.Expanded(
+                child: material.Text(
+                  _error!,
+                  style: material.TextStyle(
+                    fontSize: 12,
+                    color: wb.destructive,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
         if (_success != null) ...[
           const material.SizedBox(height: 10),
-          Text(_success!).muted().small(),
+          material.Row(
+            children: [
+              material.Icon(
+                material.Icons.check_circle_outline_rounded,
+                size: 14,
+                color: wb.success,
+              ),
+              const Gap(6),
+              material.Expanded(
+                child: material.Text(
+                  _success!,
+                  style: material.TextStyle(
+                    fontSize: 12,
+                    color: wb.success,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ],
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 
@@ -39,9 +40,10 @@ class ConnectionHostPortSection extends StatelessWidget {
             children: [
               Text(hostLabel).small().semiBold(),
               const Gap(8),
-              TextField(
+              QueryaTextField(
                 controller: hostController,
-                placeholder: Text(hostPlaceholder),
+                semanticLabel: hostLabel,
+                placeholder: hostPlaceholder,
               ),
             ],
           ),
@@ -55,9 +57,10 @@ class ConnectionHostPortSection extends StatelessWidget {
             children: [
               Text(portLabel).small().semiBold(),
               const Gap(8),
-              TextField(
+              QueryaTextField(
                 controller: portController,
-                placeholder: Text(portPlaceholder),
+                semanticLabel: portLabel,
+                placeholder: portPlaceholder,
               ),
             ],
           ),

@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart' as material;
@@ -5,8 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:querya_desktop/core/motion/querya_motion_scope.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/theme/querya_theme.dart';
 import 'package:querya_desktop/features/onboarding/welcome_tour_dialog.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../support/querya_theme_test_shell.dart';
 
@@ -108,6 +109,46 @@ void main() {
     expect(find.text('Compound Filter Bar & Quick Calc'), findsOneWidget);
   });
 
+  testWidgets('Back slides the earlier step in from the left (#1645)',
+      (tester) async {
+    await tester.pumpWidget(
+      queryaThemeTestShell(
+        child: const material.Scaffold(body: WelcomeTourDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    double dxOf(int step) => tester
+        .widget<material.SlideTransition>(
+          find
+              .ancestor(
+                of: find.byKey(ValueKey(step)),
+                matching: find.byType(material.SlideTransition),
+              )
+              .first,
+        )
+        .position
+        .value
+        .dx;
+
+    // Forward: the new step comes from the right, the old one leaves left.
+    await tester.tap(find.byKey(const Key('welcome_tour_next_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(dxOf(1), greaterThan(0));
+    expect(dxOf(0), lessThan(0));
+    await tester.pumpAndSettle();
+
+    // Back: mirrored.
+    await tester.tap(find.byKey(const Key('welcome_tour_prev_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(dxOf(0), lessThan(0));
+    expect(dxOf(1), greaterThan(0));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 6'), findsOneWidget);
+  });
+
   testWidgets('WelcomeTourDialog launches demo playground on action button tap',
       (tester) async {
     var demoLaunched = false;
@@ -199,5 +240,43 @@ void main() {
           .duration,
       Duration.zero,
     );
+  });
+
+  testWidgets('slide icons and shortcut badges adapt to theme tokens (#1509)',
+      (tester) async {
+    const lightTheme = QueryaTheme.lightDefault;
+    await tester.pumpWidget(
+      queryaThemeTestShell(
+        data: lightTheme,
+        child: const material.Scaffold(
+          body: WelcomeTourDialog(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Slide 1: Connect in Seconds icon uses lightTheme.workbench.accent
+    final hubIconFinder = find.byIcon(material.Icons.hub_rounded);
+    expect(hubIconFinder, findsOneWidget);
+    final hubIcon = tester.widget<material.Icon>(hubIconFinder);
+    expect(hubIcon.color, lightTheme.workbench.accent);
+
+    // KbdBadge uses lightTheme.workbench.surface
+    final containerFinder = find.ancestor(
+      of: find.text('N'),
+      matching: find.byType(material.Container),
+    );
+    final keycapContainer = tester.widget<material.Container>(containerFinder.first);
+    final boxDecoration = keycapContainer.decoration! as material.BoxDecoration;
+    expect(boxDecoration.color, lightTheme.workbench.surface);
+
+    // Next -> Slide 2: Fluid Sidebar uses lightTheme.colors.chart4
+    await tester.tap(find.byKey(const Key('welcome_tour_next_button')));
+    await tester.pumpAndSettle();
+
+    final sidebarIconFinder = find.byIcon(material.Icons.view_sidebar_rounded);
+    expect(sidebarIconFinder, findsOneWidget);
+    final sidebarIcon = tester.widget<material.Icon>(sidebarIconFinder);
+    expect(sidebarIcon.color, lightTheme.colors.chart4);
   });
 }

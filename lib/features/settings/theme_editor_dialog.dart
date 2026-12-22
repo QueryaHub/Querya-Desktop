@@ -1,8 +1,11 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' as material;
+import 'package:querya_desktop/core/layout/ui_scale.dart';
+import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/core/theme/parser/color_parser.dart';
 import 'package:querya_desktop/core/theme/parser/querya_theme_manifest.dart';
 import 'package:querya_desktop/core/theme/querya_typography.dart';
@@ -92,9 +95,9 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
     try {
       initial = currentHex != null
           ? parseQueryaThemeColor(currentHex)
-          : Theme.of(context).colorScheme.primary;
+          : context.colors.primary;
     } on FormatException {
-      initial = Theme.of(context).colorScheme.primary;
+      initial = context.colors.primary;
     }
 
     final picked = await showThemeColorPickerDialog(
@@ -145,18 +148,21 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = context.colors;
 
     return QueryaModalDialog(
-      constraints: const material.BoxConstraints(maxWidth: 580),
+      constraints: WindowLayout.dialogConstraints(
+        context,
+        maxWidth: 580,
+        maxHeight: 600,
+      ),
       title: const Text('Theme Studio'),
-      description: const Text('Customize color tokens with real-time UI preview'),
+      description:
+          const Text('Customize color tokens with real-time UI preview'),
       icon: const material.Icon(material.Icons.palette_outlined),
       showCloseButton: true,
       content: material.SizedBox(
-        width: 540,
-        height: 480,
+        width: context.scaled(540),
         child: _loading
             ? const material.Center(
                 child: QueryaSpinner(size: QueryaSpinnerSize.lg),
@@ -203,7 +209,6 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                       ),
                       const material.SizedBox(height: 14),
                     ],
-
                     if (_error != null) ...[
                       material.Padding(
                         padding: const material.EdgeInsets.only(bottom: 12),
@@ -216,7 +221,6 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                         ),
                       ),
                     ],
-
                     if (_draft != null) ...[
                       material.Container(
                         decoration: material.BoxDecoration(
@@ -254,24 +258,26 @@ class _ThemeEditorDialogState extends material.State<ThemeEditorDialog> {
                 ),
               ),
       ),
-      actions: [
-        QueryaButton.secondary(
-          label: 'Reset from current',
-          onPressed: _loading ? null : () => unawaited(_loadDraft()),
-          size: QueryaControlSize.lg,
-        ),
-        if (_draft != null)
+      footer: QueryaDialogActions(
+        secondary: [
           QueryaButton.secondary(
-            label: _exporting ? 'Exporting…' : 'Export theme…',
-            onPressed: _exporting ? null : () => unawaited(_exportDraft()),
+            label: 'Reset from current',
+            onPressed: _loading ? null : () => unawaited(_loadDraft()),
             size: QueryaControlSize.lg,
           ),
-        QueryaButton.primary(
+          if (_draft != null)
+            QueryaButton.secondary(
+              label: _exporting ? 'Exporting…' : 'Export theme…',
+              onPressed: _exporting ? null : () => unawaited(_exportDraft()),
+              size: QueryaControlSize.lg,
+            ),
+        ],
+        primary: QueryaButton.primary(
           label: 'Done',
           onPressed: () => material.Navigator.of(context).pop(),
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }
@@ -289,7 +295,7 @@ class _ThemeEditorColorRow extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     Color? swatchColor;
     if (hex != null) {
       try {
@@ -344,6 +350,7 @@ class _ThemeEditorColorRow extends material.StatelessWidget {
                 fontSize: 12,
                 color: cs.mutedForeground,
                 fontFamily: QueryaTypography.mono,
+                fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
               ),
             ),
           ),

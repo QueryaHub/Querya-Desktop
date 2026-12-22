@@ -31,6 +31,7 @@ import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/core/theme/theme_controller.dart';
 import 'package:querya_desktop/features/connections/connections_panel.dart';
 import 'package:querya_desktop/features/erd/erd_view.dart';
+import 'package:querya_desktop/features/settings/preferences_dialog.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:querya_desktop/features/workspace/result_grid_view.dart';
 import 'package:vm_service/vm_service.dart' as vms;
@@ -80,13 +81,17 @@ Future<void> main() async {
   runApp(const QueryaApp());
 
   WidgetsBinding.instance.addPostFrameCallback((_) async {
+    var failed = false;
     try {
       await _runAll();
     } catch (e, st) {
-      stdout.writeln('BENCH error: $e\n$st');
+      // `flutter run` reports 0 whatever the app exits with, so the CI step
+      // looks for this line as well (scripts/ci/app_bench_report.py).
+      stdout.writeln('BENCH FAILED: $e\n$st');
+      failed = true;
     }
     await dataDir.delete(recursive: true).catchError((_) => dataDir);
-    exit(0);
+    exit(failed ? 1 : 0);
   });
 }
 
@@ -108,9 +113,15 @@ Future<void> _runAll() async {
   await _wait(1500);
   await _scenario('idle_workspace', () => _wait(1500));
 
+  await _preferencesScenarios();
+  if (only.isNotEmpty &&
+      only.split(',').every((id) => id.trim().startsWith('prefs_'))) {
+    return; // nothing after this point was asked for
+  }
+
   await _scenario('sidebar_toggle', () async {
     for (var i = 0; i < 8; i++) {
-      (_findState((s) => s.runtimeType.toString() == '_MainContentSplitState')
+      (_findState((s) => s.runtimeType.toString() == 'MainContentSplitState')
               as dynamic)
           .toggleSidebar();
       await _wait(450);
@@ -250,10 +261,25 @@ Future<void> _runAll() async {
   SqlEditorCommandBridge.instance.invokeNew();
   await _wait(300);
   await _runInActiveTab(ddl.toString());
+  // The script must have run: a failed or half-run script leaves the diagram
+  // of the demo's own tables, which looks like a slow ERD.
+  final ddlSession = ws.activeSession;
+  stdout.writeln('BENCH erd_ddl status=${ddlSession.statusLine} '
+      'error=${ddlSession.error}');
+  if (ddlSession.error != null) {
+    throw StateError('the 200-table script failed: ${ddlSession.error}');
+  }
   await _scenario('erd_open_200', () async {
-    await _tap(_byKey('open_diagram_tab'));
-    await _waitFor(() => _find((e) => e.widget.key == const ValueKey('erd_table_erd_t199')) != null,
-        'diagram of 200 tables');
+    // Not a tap on the toolbar button: with seven query tabs open the tab bar
+    // is full and the button is pushed out of the 1280x720 window, so the tap
+    // landed on a tab and the diagram never opened (#1546).
+    ws.openDiagramTab();
+    await _waitFor(() => ws.activeSession.isDiagram as bool, 'the Diagram tab',
+        onTimeout: () => _dumpErdState(ws));
+    await _waitFor(
+        () => _find((e) => e.widget.key == const ValueKey('erd_table_erd_t199')) != null,
+        'diagram of 200 tables',
+        onTimeout: () => _dumpErdState(ws));
     await _wait(800);
   });
   await _scenario('erd_hover', () => _hoverOver(_find((e) => e.widget is ErdView)!, 3000));
@@ -264,9 +290,87 @@ Future<void> _runAll() async {
   });
 }
 
+/// What the screen shows when the diagram did not come up: the active tab and
+/// how many table cards exist, so a failed run says which of the two it was.
+void _dumpErdState(dynamic ws) {
+  var cards = 0;
+  void visit(Element e) {
+    final k = e.widget.key;
+    if (k is ValueKey<String> && k.value.startsWith('erd_table_')) cards++;
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement!.visitChildren(visit);
+  final session = ws.activeSession;
+  stdout.writeln('BENCH erd_state activeTab="${session.title}" '
+      'isDiagram=${session.isDiagram} cards=$cards');
+}
+
 /// The SQL workspace of the open connection.
 dynamic _workspace() =>
     _findState((s) => s.runtimeType.toString() == 'GenericSqlWorkspaceState')!;
+
+/// Preferences over the workspace: the dialog sits on a full-window frosted
+/// backdrop, so these show what one repaint inside it costs.
+Future<void> _preferencesScenarios() async {
+  Element dialog() => _find((e) =>
+      e.widget.runtimeType.toString() == '_PreferencesDialogContent')!;
+
+  await _scenario('prefs_open', () async {
+    showPreferencesDialog(_find((e) => e.widget is ConnectionsPanel)!);
+    await _waitFor(() => _findText('General Settings') != null, 'Preferences');
+    await _wait(600);
+  });
+  await _scenario('prefs_idle', () => _wait(1500));
+  await _scenario('prefs_hover', () => _hoverOver(dialog(), 3000));
+  // One scenario per category: switching to it builds its pane from scratch.
+  for (final label in const [
+    'Appearance', 'SQL & Editor', 'Data Grid', 'Extensions',
+    'MCP Server', 'Shortcuts', 'About & Storage', 'General',
+  ]) {
+    final id = 'prefs_cat_${label.split(' ').first.toLowerCase()}';
+    await _scenario(id, () => _tap(_byText(label)));
+  }
+  await _scenario('prefs_reopen', () async {
+    await _tap(_byText('Close'));
+    await _wait(500);
+    showPreferencesDialog(_find((e) => e.widget is ConnectionsPanel)!);
+    await _waitFor(() => _findText('General Settings') != null, 'Preferences');
+    await _wait(600);
+  });
+  await _tap(_byText('Shortcuts'));
+  await _scenario('prefs_scroll', () => _scrollLoop(
+        dialog, Axis.vertical, 10, 3000, minExtent: 100));
+  await _scenario('prefs_typing', () async {
+    final search = _findState((s) =>
+        s is EditableTextState &&
+        s.widget.controller.runtimeType == TextEditingController) as EditableTextState;
+    var text = '';
+    for (final ch in 'mcp server token'.split('')) {
+      text += ch;
+      search.updateEditingValue(TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ));
+      await _wait(90);
+    }
+    search.updateEditingValue(TextEditingValue.empty);
+    await _wait(300);
+  });
+  await _tap(_byText('MCP Server'));
+  await _scenario('prefs_toggle', () async {
+    final share = _find((e) => '${e.widget.key}'.contains('mcp_share_'));
+    if (share == null) {
+      stdout.writeln('BENCH skip: no shareable connection');
+      return;
+    }
+    for (var i = 0; i < 6; i++) {
+      await _tap(share);
+    }
+  });
+  await _tap(_byText('Close'));
+  await _wait(600);
+}
 
 /// Puts [sql] into the active query tab, runs it and waits for the run to end.
 Future<void> _runInActiveTab(String sql) async {

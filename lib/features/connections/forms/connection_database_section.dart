@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 
@@ -28,9 +29,9 @@ class ConnectionDatabaseSection extends StatelessWidget {
           Text(hint!).muted().small(),
         ],
         const Gap(8),
-        TextField(
+        QueryaTextField(
           controller: databaseController,
-          placeholder: Text(placeholder),
+          placeholder: placeholder,
         ),
       ],
     );

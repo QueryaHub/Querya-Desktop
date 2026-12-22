@@ -109,14 +109,22 @@ abstract final class GridFilterEngine {
       return List<int>.generate(rows.length, (i) => i);
     }
 
+    // Each cell is lower-cased at most once per row, not once per term.
+    var widest = 0;
+    for (final row in rows) {
+      if (row.length > widest) widest = row.length;
+    }
+    final lowered = List<String?>.filled(widest, null);
+
     final result = <int>[];
     for (var r = 0; r < rows.length; r++) {
       final row = rows[r];
+      lowered.fillRange(0, row.length, null);
       var matchAll = true;
       for (final term in terms) {
         var termMatch = false;
         for (var c = 0; c < row.length; c++) {
-          if (row[c].toLowerCase().contains(term)) {
+          if ((lowered[c] ??= row[c].toLowerCase()).contains(term)) {
             termMatch = true;
             break;
           }
@@ -175,8 +183,27 @@ class _NotNode extends _FilterAstNode {
   }
 }
 
+/// What a predicate does, decided once from its operator text.
+enum _PredicateKind {
+  isNull,
+  isNotNull,
+  inList,
+  notInList,
+  between,
+  like,
+  notLike,
+  ilike,
+  notIlike,
+  compare,
+}
+
+enum _Comparison { eq, ne, gt, ge, lt, le, contains }
+
 class _PredicateNode extends _FilterAstNode {
-  const _PredicateNode({
+  /// Everything that depends only on the query text is worked out here, once:
+  /// the operator, the lower-cased target, its number, the normalised `IN` set
+  /// and the `BETWEEN` bounds. [evaluate] runs once per row (#1550).
+  _PredicateNode({
     required this.colIndex,
     required this.op,
     required this.targetValue,
@@ -184,7 +211,13 @@ class _PredicateNode extends _FilterAstNode {
     this.betweenMin,
     this.betweenMax,
     this.likeRegex,
-  });
+  })  : _kind = _kindOf(op.toUpperCase().trim()),
+        _cmp = _cmpOf(op),
+        _lowerTarget = targetValue.toLowerCase(),
+        _numTarget = double.tryParse(targetValue.trim()),
+        _inSet = {for (final v in inValues) v.toLowerCase().trim()},
+        _numMin = betweenMin == null ? null : double.tryParse(betweenMin.trim()),
+        _numMax = betweenMax == null ? null : double.tryParse(betweenMax.trim());
 
   final int colIndex;
   final String op;
@@ -197,115 +230,131 @@ class _PredicateNode extends _FilterAstNode {
   /// per-row scan does not rebuild the same RegExp for every row.
   final RegExp? likeRegex;
 
+  final _PredicateKind _kind;
+  final _Comparison _cmp;
+  final String _lowerTarget;
+  final double? _numTarget;
+  final Set<String> _inSet;
+  final double? _numMin;
+  final double? _numMax;
+
   @override
   bool evaluate(List<String> row, List<String> lowerColumns) {
     if (colIndex < 0 || colIndex >= row.length) return false;
     final cellValue = row[colIndex];
-    final isNull = cellValue == 'NULL' || cellValue == 'null' || cellValue.isEmpty;
-    final upperOp = op.toUpperCase().trim();
 
-    // IS NULL / IS NOT NULL
-    if (upperOp == 'IS NULL') {
-      return isNull;
-    }
-    if (upperOp == 'IS NOT NULL') {
-      return !isNull;
+    switch (_kind) {
+      case _PredicateKind.isNull:
+        return _isNull(cellValue);
+      case _PredicateKind.isNotNull:
+        return !_isNull(cellValue);
+      case _PredicateKind.inList:
+        return _inSet.contains(cellValue.toLowerCase().trim());
+      case _PredicateKind.notInList:
+        return !_inSet.contains(cellValue.toLowerCase().trim());
+      case _PredicateKind.between:
+        final min = betweenMin;
+        final max = betweenMax;
+        if (min != null && max != null) {
+          final numCell = double.tryParse(cellValue.trim());
+          final numMin = _numMin;
+          final numMax = _numMax;
+          if (numCell != null && numMin != null && numMax != null) {
+            return numCell >= numMin && numCell <= numMax;
+          }
+          return cellValue.compareTo(min) >= 0 && cellValue.compareTo(max) <= 0;
+        }
+      case _PredicateKind.like:
+        return (likeRegex ?? _likeToRegExp(targetValue, caseSensitive: true))
+            .hasMatch(cellValue);
+      case _PredicateKind.notLike:
+        return !(likeRegex ?? _likeToRegExp(targetValue, caseSensitive: true))
+            .hasMatch(cellValue);
+      case _PredicateKind.ilike:
+        return (likeRegex ?? _likeToRegExp(targetValue, caseSensitive: false))
+            .hasMatch(cellValue);
+      case _PredicateKind.notIlike:
+        return !(likeRegex ?? _likeToRegExp(targetValue, caseSensitive: false))
+            .hasMatch(cellValue);
+      case _PredicateKind.compare:
+        break;
     }
 
-    // IN / NOT IN
-    if (upperOp == 'IN') {
-      final lowerCell = cellValue.toLowerCase().trim();
-      return inValues.any((v) => v.toLowerCase().trim() == lowerCell);
-    }
-    if (upperOp == 'NOT IN') {
-      final lowerCell = cellValue.toLowerCase().trim();
-      return !inValues.any((v) => v.toLowerCase().trim() == lowerCell);
-    }
-
-    // BETWEEN x AND y
-    if (upperOp == 'BETWEEN' && betweenMin != null && betweenMax != null) {
+    // Numeric comparison if both values can be parsed as numbers. The cell is
+    // only parsed when the target is a number: a text target never needs it.
+    final numTarget = _numTarget;
+    if (numTarget != null) {
       final numCell = double.tryParse(cellValue.trim());
-      final numMin = double.tryParse(betweenMin!.trim());
-      final numMax = double.tryParse(betweenMax!.trim());
-      if (numCell != null && numMin != null && numMax != null) {
-        return numCell >= numMin && numCell <= numMax;
-      }
-      return cellValue.compareTo(betweenMin!) >= 0 && cellValue.compareTo(betweenMax!) <= 0;
-    }
-
-    // LIKE / NOT LIKE
-    if (upperOp == 'LIKE') {
-      final regex =
-          likeRegex ?? _likeToRegExp(targetValue, caseSensitive: true);
-      return regex.hasMatch(cellValue);
-    }
-    if (upperOp == 'NOT LIKE') {
-      final regex =
-          likeRegex ?? _likeToRegExp(targetValue, caseSensitive: true);
-      return !regex.hasMatch(cellValue);
-    }
-
-    // ILIKE / NOT ILIKE
-    if (upperOp == 'ILIKE') {
-      final regex =
-          likeRegex ?? _likeToRegExp(targetValue, caseSensitive: false);
-      return regex.hasMatch(cellValue);
-    }
-    if (upperOp == 'NOT ILIKE') {
-      final regex =
-          likeRegex ?? _likeToRegExp(targetValue, caseSensitive: false);
-      return !regex.hasMatch(cellValue);
-    }
-
-    final lowerCell = cellValue.toLowerCase();
-    final lowerTarget = targetValue.toLowerCase();
-
-    // Numeric comparison if both values can be parsed as numbers
-    final numCell = double.tryParse(cellValue.trim());
-    final numTarget = double.tryParse(targetValue.trim());
-
-    if (numCell != null && numTarget != null) {
-      switch (op) {
-        case '=':
-        case '==':
-        case ':':
-          return (numCell - numTarget).abs() < 1e-9;
-        case '!=':
-        case '<>':
-          return (numCell - numTarget).abs() >= 1e-9;
-        case '>':
-          return numCell > numTarget;
-        case '>=':
-          return numCell >= numTarget;
-        case '<':
-          return numCell < numTarget;
-        case '<=':
-          return numCell <= numTarget;
+      if (numCell != null) {
+        switch (_cmp) {
+          case _Comparison.eq:
+          case _Comparison.contains:
+            // `:` is equality between two numbers.
+            if (_cmp == _Comparison.eq || op == ':') {
+              return (numCell - numTarget).abs() < 1e-9;
+            }
+          case _Comparison.ne:
+            return (numCell - numTarget).abs() >= 1e-9;
+          case _Comparison.gt:
+            return numCell > numTarget;
+          case _Comparison.ge:
+            return numCell >= numTarget;
+          case _Comparison.lt:
+            return numCell < numTarget;
+          case _Comparison.le:
+            return numCell <= numTarget;
+        }
       }
     }
 
     // String / Lexicographic comparison
-    switch (op) {
-      case '=':
-      case '==':
+    final lowerCell = cellValue.toLowerCase();
+    final lowerTarget = _lowerTarget;
+    switch (_cmp) {
+      case _Comparison.eq:
         return lowerCell == lowerTarget;
-      case ':':
+      case _Comparison.contains:
         return lowerCell.contains(lowerTarget);
-      case '!=':
-      case '<>':
+      case _Comparison.ne:
         return lowerCell != lowerTarget;
-      case '>':
+      case _Comparison.gt:
         return lowerCell.compareTo(lowerTarget) > 0;
-      case '>=':
+      case _Comparison.ge:
         return lowerCell.compareTo(lowerTarget) >= 0;
-      case '<':
+      case _Comparison.lt:
         return lowerCell.compareTo(lowerTarget) < 0;
-      case '<=':
+      case _Comparison.le:
         return lowerCell.compareTo(lowerTarget) <= 0;
-      default:
-        return lowerCell.contains(lowerTarget);
     }
   }
+
+  static _PredicateKind _kindOf(String upperOp) => switch (upperOp) {
+        'IS NULL' => _PredicateKind.isNull,
+        'IS NOT NULL' => _PredicateKind.isNotNull,
+        'IN' => _PredicateKind.inList,
+        'NOT IN' => _PredicateKind.notInList,
+        'BETWEEN' => _PredicateKind.between,
+        'LIKE' => _PredicateKind.like,
+        'NOT LIKE' => _PredicateKind.notLike,
+        'ILIKE' => _PredicateKind.ilike,
+        'NOT ILIKE' => _PredicateKind.notIlike,
+        _ => _PredicateKind.compare,
+      };
+
+  /// `:` and any operator this engine does not know compare as "contains" on
+  /// text; `:` alone is also numeric equality.
+  static _Comparison _cmpOf(String op) => switch (op) {
+        '=' || '==' => _Comparison.eq,
+        '!=' || '<>' => _Comparison.ne,
+        '>' => _Comparison.gt,
+        '>=' => _Comparison.ge,
+        '<' => _Comparison.lt,
+        '<=' => _Comparison.le,
+        _ => _Comparison.contains,
+      };
+
+  static bool _isNull(String cellValue) =>
+      cellValue == 'NULL' || cellValue == 'null' || cellValue.isEmpty;
 
   static RegExp _likeToRegExp(String pattern, {required bool caseSensitive}) {
     final buffer = StringBuffer('^');
@@ -325,12 +374,13 @@ class _PredicateNode extends _FilterAstNode {
 }
 
 class _FreeTextNode extends _FilterAstNode {
-  const _FreeTextNode(this.term);
+  _FreeTextNode(this.term) : _lowerTerm = term.toLowerCase();
   final String term;
+  final String _lowerTerm;
 
   @override
   bool evaluate(List<String> row, List<String> lowerColumns) {
-    final lowerTerm = term.toLowerCase();
+    final lowerTerm = _lowerTerm;
     for (var c = 0; c < row.length; c++) {
       if (row[c].toLowerCase().contains(lowerTerm)) {
         return true;
@@ -362,6 +412,21 @@ class _FilterToken {
 }
 
 abstract final class _FilterLexer {
+  // Compiled once. They have no `^`: they are tried with `matchAsPrefix` at an
+  // offset, so the rest of the input is never copied (#1527, #1512).
+  static final _andRe = RegExp(r'AND\b|&&', caseSensitive: false);
+  static final _orRe = RegExp(r'OR\b|\|\|', caseSensitive: false);
+  static final _notRe = RegExp(r'NOT\b|!', caseSensitive: false);
+  static final _isNullRe =
+      RegExp(r'IS\s+(NOT\s+)?NULL\b', caseSensitive: false);
+  static final _inRe = RegExp(r'(NOT\s+)?IN\s*\(', caseSensitive: false);
+  static final _betweenRe = RegExp(r'BETWEEN\s+', caseSensitive: false);
+  static final _andKeywordRe = RegExp(r'AND\s+', caseSensitive: false);
+  static final _likeRe =
+      RegExp(r'(NOT\s+)?(ILIKE|LIKE)\s+', caseSensitive: false);
+  static final _comparisonRe = RegExp(r'>=|<=|!=|<>|==|=|>|<|:');
+  static final _identifierRe = RegExp(r'[a-zA-Z_]\w*');
+
   static List<_FilterToken> tokenize(String input, List<String> lowerColumns) {
     final tokens = <_FilterToken>[];
     var i = 0;
@@ -386,25 +451,21 @@ abstract final class _FilterLexer {
       }
 
       // Check logical operators: AND, &&, OR, ||, NOT, !
-      final rem = input.substring(i);
-      final andMatch =
-          RegExp(r'^(AND\b|&&)', caseSensitive: false).firstMatch(rem);
+      final andMatch = _andRe.matchAsPrefix(input, i);
       if (andMatch != null) {
         tokens.add(const _FilterToken(_TokenType.and, value: 'AND'));
         i += andMatch.group(0)!.length;
         continue;
       }
 
-      final orMatch =
-          RegExp(r'^(OR\b|\|\|)', caseSensitive: false).firstMatch(rem);
+      final orMatch = _orRe.matchAsPrefix(input, i);
       if (orMatch != null) {
         tokens.add(const _FilterToken(_TokenType.or, value: 'OR'));
         i += orMatch.group(0)!.length;
         continue;
       }
 
-      final notMatch =
-          RegExp(r'^(NOT\b|!)', caseSensitive: false).firstMatch(rem);
+      final notMatch = _notRe.matchAsPrefix(input, i);
       if (notMatch != null) {
         tokens.add(const _FilterToken(_TokenType.not, value: 'NOT'));
         i += notMatch.group(0)!.length;
@@ -455,12 +516,10 @@ abstract final class _FilterLexer {
 
     final hadSpace = p > spaceStart;
     final canMatchKeyword = hadSpace || isQuotedCol;
-    final rem = input.substring(p);
 
     // 1. IS NULL / IS NOT NULL
     if (canMatchKeyword) {
-      final isNullMatch =
-          RegExp(r'^IS\s+(NOT\s+)?NULL\b', caseSensitive: false).firstMatch(rem);
+      final isNullMatch = _isNullRe.matchAsPrefix(input, p);
       if (isNullMatch != null) {
         final isNot = isNullMatch.group(1) != null;
         return (
@@ -476,8 +535,7 @@ abstract final class _FilterLexer {
 
     // 2. IN / NOT IN
     if (canMatchKeyword) {
-      final inMatch =
-          RegExp(r'^(NOT\s+)?IN\s*\(', caseSensitive: false).firstMatch(rem);
+      final inMatch = _inRe.matchAsPrefix(input, p);
       if (inMatch != null) {
         final isNot = inMatch.group(1) != null;
         var inPos = p + inMatch.group(0)!.length;
@@ -512,8 +570,7 @@ abstract final class _FilterLexer {
 
     // 3. BETWEEN x AND y
     if (canMatchKeyword) {
-      final betweenMatch =
-          RegExp(r'^BETWEEN\s+', caseSensitive: false).firstMatch(rem);
+      final betweenMatch = _betweenRe.matchAsPrefix(input, p);
       if (betweenMatch != null) {
         var bPos = p + betweenMatch.group(0)!.length;
         final minVal = _parseValue(input, bPos);
@@ -523,9 +580,7 @@ abstract final class _FilterLexer {
           while (andPos < input.length && input[andPos].trim().isEmpty) {
             andPos++;
           }
-          final andRem = input.substring(andPos);
-          final andMatch =
-              RegExp(r'^AND\s+', caseSensitive: false).firstMatch(andRem);
+          final andMatch = _andKeywordRe.matchAsPrefix(input, andPos);
           if (andMatch != null) {
             var maxPos = andPos + andMatch.group(0)!.length;
             final maxVal = _parseValue(input, maxPos);
@@ -549,9 +604,7 @@ abstract final class _FilterLexer {
 
     // 4. LIKE / ILIKE / NOT LIKE / NOT ILIKE
     if (canMatchKeyword) {
-      final likeMatch =
-          RegExp(r'^(NOT\s+)?(ILIKE|LIKE)\s+', caseSensitive: false)
-              .firstMatch(rem);
+      final likeMatch = _likeRe.matchAsPrefix(input, p);
       if (likeMatch != null) {
         final isNot = likeMatch.group(1) != null;
         final likeType = likeMatch.group(2)!.toUpperCase();
@@ -576,10 +629,9 @@ abstract final class _FilterLexer {
     }
 
     // 5. Comparison operators: >=, <=, !=, <>, ==, =, >, <, :
-    final opMatch =
-        RegExp(r'^(>=|<=|!=|<>|==|=|>|<|:)').firstMatch(rem);
+    final opMatch = _comparisonRe.matchAsPrefix(input, p);
     if (opMatch != null) {
-      final op = opMatch.group(1)!;
+      final op = opMatch.group(0)!;
       final oPos = p + opMatch.group(0)!.length;
       final valParsed = _parseValue(input, oPos);
       if (valParsed != null) {
@@ -638,8 +690,7 @@ abstract final class _FilterLexer {
     }
 
     // Unquoted column: [a-zA-Z_]\w*
-    final rem = input.substring(i);
-    final match = RegExp(r'^[a-zA-Z_]\w*').firstMatch(rem);
+    final match = _identifierRe.matchAsPrefix(input, i);
     if (match != null) {
       final name = match.group(0)!;
       final colIdx = lowerColumns.indexOf(name.toLowerCase());
@@ -773,7 +824,7 @@ class _FilterParser {
       return _FreeTextNode(token.value);
     }
 
-    return const _FreeTextNode('');
+    return _FreeTextNode('');
   }
 
   bool _match(_TokenType type) {

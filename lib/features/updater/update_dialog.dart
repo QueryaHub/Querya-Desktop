@@ -1,9 +1,12 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:flutter/material.dart' as material;
+import 'package:url_launcher/url_launcher_string.dart';
 import 'package:flutter/services.dart';
 import 'package:querya_desktop/core/layout/window_layout.dart';
+import 'package:querya_desktop/core/storage/local_db.dart';
 import 'package:querya_desktop/core/unsaved_work_registry.dart';
 import 'package:querya_desktop/core/updater/app_updater_service.dart';
 import 'package:querya_desktop/core/updater/sha256_checksums.dart';
@@ -11,7 +14,6 @@ import 'package:querya_desktop/core/updater/update_manifest.dart';
 import 'package:querya_desktop/features/updater/update_changelog_view.dart';
 import 'package:querya_desktop/features/updater/update_controller.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 enum UpdateDialogPhase {
   checking,
@@ -45,41 +47,84 @@ Future<bool?> showUnsavedUpdateRestartDialog(material.BuildContext context) {
     builder: (ctx) {
       return QueryaDialogCard(
         constraints: const material.BoxConstraints(maxWidth: 420),
-        child: material.Padding(
-          padding: const material.EdgeInsets.all(20),
-          child: material.Column(
-            mainAxisSize: material.MainAxisSize.min,
-            crossAxisAlignment: material.CrossAxisAlignment.start,
-            children: [
-              const Text('Unsaved changes').semiBold().large(),
-              const Gap(8),
-              const Text(
-                'You have unsaved SQL, staged table edits, or document '
-                'changes. Restarting to install the update will discard them.',
-              ).muted().small(),
-              const Gap(20),
-              material.Align(
-                alignment: material.Alignment.centerRight,
-                child: material.Wrap(
-                  alignment: material.WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    QueryaButton.ghost(
-                      label: 'Cancel',
-                      onPressed: () => material.Navigator.of(ctx).pop(false),
-                      size: QueryaControlSize.lg,
-                    ),
-                    QueryaButton.destructive(
-                      label: 'Restart anyway',
-                      onPressed: () => material.Navigator.of(ctx).pop(true),
-                      size: QueryaControlSize.lg,
-                    ),
-                  ],
-                ),
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
+                children: [
+                  const Text('Unsaved changes').semiBold().large(),
+                  const Gap(8),
+                  const Text(
+                    'You have unsaved SQL, staged table edits, or document '
+                    'changes. Restarting to install the update will discard them.',
+                  ).muted().small(),
+                ],
               ),
-            ],
-          ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(false),
+              ),
+              destructive: QueryaButton.destructive(
+                label: 'Restart anyway',
+                onPressed: () => material.Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// The local database could not be copied before the update (#1497): install
+/// anyway, or cancel.
+Future<bool?> showUpdateBackupFailedDialog(
+  material.BuildContext context,
+  String error,
+) {
+  return showAppDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      return QueryaDialogCard(
+        constraints: const material.BoxConstraints(maxWidth: 440),
+        child: material.Column(
+          mainAxisSize: material.MainAxisSize.min,
+          crossAxisAlignment: material.CrossAxisAlignment.stretch,
+          children: [
+            material.Padding(
+              padding: const material.EdgeInsets.all(20),
+              child: material.Column(
+                mainAxisSize: material.MainAxisSize.min,
+                crossAxisAlignment: material.CrossAxisAlignment.start,
+                children: [
+                  const Text('Could not back up local data').semiBold().large(),
+                  const Gap(8),
+                  Text(
+                    'Querya Desktop copies its local data (connections, history, '
+                    'settings) before an update, so you can go back if the new '
+                    'version changes it. The copy failed: $error',
+                  ).muted().small(),
+                ],
+              ),
+            ),
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(ctx).pop(false),
+              ),
+              destructive: QueryaButton.destructive(
+                label: 'Install without a copy',
+                onPressed: () => material.Navigator.of(ctx).pop(true),
+              ),
+            ),
+          ],
         ),
       );
     },
@@ -99,6 +144,7 @@ class UpdateDialogContent extends material.StatefulWidget {
     this.selectAsset,
     this.download,
     this.install,
+    this.backupLocalData,
     this.confirmRestartIfUnsaved,
     this.showCopyToast = true,
   });
@@ -113,6 +159,11 @@ class UpdateDialogContent extends material.StatefulWidget {
   final Future<File> Function(UpdateAsset asset, UpdateManifest manifest)?
       download;
   final Future<void> Function(File file)? install;
+
+  /// Copies the local database before installing; defaults to
+  /// [LocalDb.backupBeforeUpdate].
+  final Future<void> Function(String fromVersion, String toVersion)?
+      backupLocalData;
   final Future<bool?> Function(material.BuildContext context)?
       confirmRestartIfUnsaved;
   final bool showCopyToast;
@@ -270,6 +321,24 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
       if (!mounted || confirmed != true) return;
     }
 
+    // A copy of the local database first: the new version may change its
+    // schema, and an older one cannot read it back (#1497).
+    final from = _currentVersion.isEmpty ? 'unknown' : _currentVersion;
+    final to = _manifest?.version ?? 'unknown';
+    // A test that replaces [install] and not this hook skips the copy.
+    final backup = widget.backupLocalData ??
+        (widget.install == null
+            ? (String f, String t) => LocalDb.instance
+                .backupBeforeUpdate(fromVersion: f, toVersion: t)
+            : null);
+    try {
+      if (backup != null) await backup(from, to);
+    } catch (e) {
+      if (!mounted) return;
+      final proceed = await showUpdateBackupFailedDialog(context, '$e');
+      if (!mounted || proceed != true) return;
+    }
+
     try {
       if (widget.install != null) {
         await widget.install!(file);
@@ -351,7 +420,7 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final colors = context.colors;
     final wb = context.workbench;
 
     return QueryaDialogCard(
@@ -361,7 +430,7 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
         minWidth: 360,
         maxHeight: 640,
       ),
-      borderColor: theme.muted,
+      borderColor: colors.muted,
       child: material.Column(
         mainAxisSize: material.MainAxisSize.min,
         crossAxisAlignment: material.CrossAxisAlignment.stretch,
@@ -412,20 +481,7 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
               ),
             ),
           ),
-          material.Container(
-            padding: const material.EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 16,
-            ),
-            decoration: material.BoxDecoration(
-              border: material.Border(
-                top: material.BorderSide(
-                  color: theme.border.withValues(alpha: 0.3),
-                ),
-              ),
-            ),
-            child: _actions(context),
-          ),
+          _actions(context),
         ],
       ),
     );
@@ -437,7 +493,8 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
       UpdateDialogPhase.upToDate =>
         'You are running the latest version of Querya Desktop (v$_currentVersion).',
       UpdateDialogPhase.available => _installBlocked
-          ? 'This build is managed by ${_packageCommand ?? 'the package manager'}.'
+          ? 'Querya Desktop v${_manifest?.version ?? ''} is available; '
+              'this install is updated outside the app.'
           : 'Querya Desktop v${_manifest?.version ?? ''} is available!',
       UpdateDialogPhase.downloading => 'Downloading update…',
       UpdateDialogPhase.readyToInstall => 'Update ready to install.',
@@ -480,8 +537,10 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
       children: [
         if (_installBlocked && _phase == UpdateDialogPhase.available) ...[
           Text(
-            'Install updates with ${_packageCommand ?? 'the system package manager'} '
-            'instead of downloading a GitHub package.',
+            _packageCommand != null
+                ? 'Install updates with $_packageCommand '
+                    'instead of downloading a GitHub package.'
+                : _updater.packageManagerUpdateHint,
           ).muted().small(),
           const material.SizedBox(height: 12),
         ],
@@ -523,82 +582,67 @@ class UpdateDialogContentState extends material.State<UpdateDialogContent> {
     );
   }
 
-  material.Widget _actions(material.BuildContext context) {
-    return material.Row(
-      mainAxisAlignment: material.MainAxisAlignment.end,
-      children: [
-        ...switch (_phase) {
-          UpdateDialogPhase.checking => [
-              QueryaButton.ghost(
-                label: 'Close',
-                onPressed: () => material.Navigator.of(context).pop(),
-                size: QueryaControlSize.lg,
-              ),
-            ],
-          UpdateDialogPhase.upToDate => [
-              QueryaButton.ghost(
-                label: 'Close',
-                onPressed: () => material.Navigator.of(context).pop(),
-                size: QueryaControlSize.lg,
-              ),
-            ],
-          UpdateDialogPhase.available => [
-              QueryaButton.ghost(
-                label: 'Remind me later',
-                onPressed: () => unawaited(_remindLater()),
-                size: QueryaControlSize.lg,
-              ),
-              const material.SizedBox(width: 8),
-              if (_installBlocked)
-                QueryaButton.primary(
-                  label: 'Copy update command',
-                  onPressed: () => unawaited(_copyPackageCommand()),
-                  size: QueryaControlSize.lg,
-                )
-              else
-                QueryaButton.primary(
-                  label: 'Download',
-                  onPressed: () => unawaited(_startDownload()),
-                  size: QueryaControlSize.lg,
-                ),
-            ],
-          UpdateDialogPhase.downloading => [
-              QueryaButton.ghost(
-                label: 'Cancel',
-                onPressed: () {
-                  setState(() => _downloadCancelled = true);
-                },
-                size: QueryaControlSize.lg,
-              ),
-            ],
-          UpdateDialogPhase.readyToInstall => [
-              QueryaButton.ghost(
-                label: 'Close',
-                onPressed: () => material.Navigator.of(context).pop(),
-                size: QueryaControlSize.lg,
-              ),
-              const material.SizedBox(width: 8),
-              QueryaButton.primary(
-                label: 'Restart & Update Now',
-                onPressed: () => unawaited(_install()),
-                size: QueryaControlSize.lg,
-              ),
-            ],
-          UpdateDialogPhase.error => [
-              QueryaButton.ghost(
-                label: 'Close',
-                onPressed: () => material.Navigator.of(context).pop(),
-                size: QueryaControlSize.lg,
-              ),
-              const material.SizedBox(width: 8),
-              QueryaButton.primary(
-                label: 'Retry',
-                onPressed: () => unawaited(_runCheck()),
-                size: QueryaControlSize.lg,
-              ),
-            ],
-        },
-      ],
+  QueryaButton _availablePrimary() {
+    if (_installBlocked) {
+      if (_packageCommand != null) {
+        return QueryaButton.primary(
+          label: 'Copy update command',
+          onPressed: () => unawaited(_copyPackageCommand()),
+        );
+      }
+      return QueryaButton.primary(
+        label: 'Open release page',
+        onPressed: () => unawaited(launchUrlString(
+          'https://github.com/QueryaHub/Querya-Desktop/releases/tag/'
+          '${_manifest?.version ?? ''}',
+          mode: LaunchMode.externalApplication,
+        )),
+      );
+    }
+    return QueryaButton.primary(
+      label: 'Download',
+      onPressed: () => unawaited(_startDownload()),
     );
+  }
+
+  material.Widget _actions(material.BuildContext context) {
+    final close = QueryaButton.ghost(
+      label: 'Close',
+      onPressed: () => material.Navigator.of(context).pop(),
+    );
+    return switch (_phase) {
+      UpdateDialogPhase.checking ||
+      UpdateDialogPhase.upToDate =>
+        QueryaDialogActions(cancel: close),
+      UpdateDialogPhase.available => QueryaDialogActions(
+          cancel: QueryaButton.ghost(
+            label: 'Remind me later',
+            onPressed: () => unawaited(_remindLater()),
+          ),
+          primary: _availablePrimary(),
+        ),
+      UpdateDialogPhase.downloading => QueryaDialogActions(
+          cancel: QueryaButton.ghost(
+            label: 'Cancel',
+            onPressed: () {
+              setState(() => _downloadCancelled = true);
+            },
+          ),
+        ),
+      UpdateDialogPhase.readyToInstall => QueryaDialogActions(
+          cancel: close,
+          primary: QueryaButton.primary(
+            label: 'Restart & Update Now',
+            onPressed: () => unawaited(_install()),
+          ),
+        ),
+      UpdateDialogPhase.error => QueryaDialogActions(
+          cancel: close,
+          primary: QueryaButton.primary(
+            label: 'Retry',
+            onPressed: () => unawaited(_runCheck()),
+          ),
+        ),
+    };
   }
 }

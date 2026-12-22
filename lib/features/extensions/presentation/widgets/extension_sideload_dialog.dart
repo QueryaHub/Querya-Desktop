@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:path/path.dart' as p;
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -58,7 +59,7 @@ class _ExtensionSideloadDialogState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final fileName = p.basename(widget.archivePath);
 
     return QueryaModalDialog(
@@ -103,29 +104,28 @@ class _ExtensionSideloadDialogState
               ),
             ),
             const material.SizedBox(height: 12),
-            material.TextField(
+            const Text('SHA-256 checksum (optional)').small().semiBold(),
+            const Gap(6),
+            QueryaTextField(
               controller: _checksumController,
-              decoration: const material.InputDecoration(
-                labelText: 'SHA-256 checksum (optional)',
-                hintText: '64-character hex digest from publisher',
-              ),
+              placeholder: '64-character hex digest from publisher',
               autocorrect: false,
             ),
           ],
         ),
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.pop(context),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Install',
           onPressed: _submit,
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

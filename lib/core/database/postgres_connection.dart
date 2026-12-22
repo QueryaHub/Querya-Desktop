@@ -5,14 +5,15 @@ import 'package:flutter/foundation.dart';
 import 'package:postgres/postgres.dart';
 import 'package:querya_desktop/core/database/statement_queue.dart';
 import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:querya_desktop/core/database/ssh_tunnel_host.dart';
 import 'package:querya_desktop/core/database/querya_database_exception.dart';
 import 'package:querya_desktop/core/security/ssh_tunnel_config.dart';
-import 'package:querya_desktop/core/security/ssh_tunnel_manager.dart';
 import 'package:querya_desktop/core/storage/connection_secrets_store.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
 
 // ignore: implementation_imports
-import 'package:postgres/src/connection_string.dart' show parseConnectionString;
+import 'package:postgres/src/connection/connection_string.dart'
+    show parseConnectionString;
 
 import 'postgres_metadata.dart';
 import 'postgres_result_cells.dart';
@@ -69,7 +70,7 @@ int? postgresReltuplesEstimate(Object? value) {
 }
 
 /// PostgreSQL connection using the pure-Dart `postgres` package.
-class PostgresConnection {
+class PostgresConnection with SshTunnelHost {
   PostgresConnection({
     required this.id,
     required this.name,
@@ -135,11 +136,10 @@ class PostgresConnection {
   final String? sslCert;
   final String? sslKey;
 
+  @override
   final SshTunnelConfig? sshConfig;
+  @override
   final SshTunnelSecrets? sshSecrets;
-  SshTunnelHandle? _sshTunnelHandle;
-
-  SshTunnelHandle? get sshTunnelHandle => _sshTunnelHandle;
 
   String? get password => _password;
   String? get connectionString => _connectionString;
@@ -267,25 +267,7 @@ class PostgresConnection {
       'user=$username viaUri=$viaUri useSSL=$useSSL ssh=${sshConfig != null}',
     );
     try {
-      if (sshConfig != null && sshConfig!.enabled) {
-        var sec = sshSecrets;
-        if (sec == null && id > 0) {
-          final stored =
-              await ConnectionSecretsStore.readSshSecretsForConnection(id);
-          sec = SshTunnelSecrets(
-            password: stored.password,
-            privateKey: stored.privateKey,
-            passphrase: stored.passphrase,
-            jumpPassword: stored.jumpPassword,
-          );
-        }
-        _sshTunnelHandle = await SshTunnelManager.instance.openTunnel(
-          config: sshConfig!,
-          secrets: sec ?? SshTunnelSecrets(),
-          remoteHost: host,
-          remotePort: port,
-        );
-      }
+      adoptSshTunnel(await openSshTunnel(id: id, host: host, port: port));
 
       if (_usesConnectionString(effectiveConnectionString)) {
         // Pool passes target catalog via [database]; URI alone would always open
@@ -305,10 +287,10 @@ class PostgresConnection {
               (sslKey != null && sslKey!.trim().isNotEmpty),
           hasRootCert: sslRootCert != null && sslRootCert!.trim().isNotEmpty,
         );
-        final endpoint = _sshTunnelHandle != null
+        final endpoint = sshTunnelHandle != null
             ? Endpoint(
-                host: _sshTunnelHandle!.localHost,
-                port: _sshTunnelHandle!.localPort,
+                host: sshTunnelHandle!.localHost,
+                port: sshTunnelHandle!.localPort,
                 database: parsed.endpoints.first.database,
                 username: parsed.endpoints.first.username,
                 password: parsed.endpoints.first.password,
@@ -335,8 +317,8 @@ class PostgresConnection {
         _conn = await Connection.open(
           _buildEndpoint(
             pass: effectivePassword,
-            hostOverride: _sshTunnelHandle?.localHost,
-            portOverride: _sshTunnelHandle?.localPort,
+            hostOverride: sshTunnelHandle?.localHost,
+            portOverride: sshTunnelHandle?.localPort,
           ),
           settings: _buildSettings(),
         );
@@ -351,10 +333,7 @@ class PostgresConnection {
       );
       _isConnected = false;
       _conn = null;
-      try {
-        await _sshTunnelHandle?.release();
-      } catch (_) {}
-      _sshTunnelHandle = null;
+      await releaseSshTunnel();
       Error.throwWithStackTrace(
         PostgresConnectionException(
           'Failed to connect to PostgreSQL${name.isNotEmpty ? ' ($name)' : ''}: '
@@ -377,12 +356,7 @@ class PostgresConnection {
     } catch (e) {
       debugPrint('PostgresConnection.disconnect: $e');
     }
-    try {
-      await _sshTunnelHandle?.release();
-    } catch (e) {
-      debugPrint('PostgresConnection.sshRelease: $e');
-    }
-    _sshTunnelHandle = null;
+    await releaseSshTunnel(logLabel: 'PostgresConnection.sshRelease');
   }
 
   /// Drops the TCP session immediately (kills pending client I/O). Used when
@@ -397,12 +371,7 @@ class PostgresConnection {
     } catch (e) {
       debugPrint('PostgresConnection.forceClose: $e');
     }
-    try {
-      await _sshTunnelHandle?.release();
-    } catch (e) {
-      debugPrint('PostgresConnection.forceClose ssh: $e');
-    }
-    _sshTunnelHandle = null;
+    await releaseSshTunnel(logLabel: 'PostgresConnection.forceClose ssh');
   }
 
   /// Session-level default for transactions (browse vs SQL editor).
@@ -784,16 +753,23 @@ class PostgresConnection {
     stats['version'] = ver.first[0] as String;
 
     final settings = await _queued((c) => c.execute(
-      "SELECT name, setting FROM pg_settings "
-      "WHERE name IN ('max_connections','shared_buffers','work_mem',"
+      // lower(name): the setting is called "TimeZone", which a plain list of
+      // lower-case names never matched (the Timezone row stayed empty).
+      "SELECT lower(name), setting, unit FROM pg_settings "
+      "WHERE lower(name) IN ('max_connections','shared_buffers','work_mem',"
       "'effective_cache_size','server_version','data_directory',"
       "'listen_addresses','port','server_encoding','timezone')",
     ));
     final settingsMap = <String, String>{};
+    final settingUnits = <String, String>{};
     for (final row in settings) {
-      settingsMap[row[0] as String] = row[1] as String;
+      final name = row[0] as String;
+      settingsMap[name] = row[1] as String;
+      final unit = row[2];
+      if (unit is String && unit.isNotEmpty) settingUnits[name] = unit;
     }
     stats['settings'] = settingsMap;
+    stats['setting_units'] = settingUnits;
 
     final activity = await _queued((c) => c.execute(
       "SELECT count(*) AS total, "

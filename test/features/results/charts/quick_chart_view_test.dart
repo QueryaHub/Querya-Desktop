@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:math' show max, min, sqrt1_2;
 import 'dart:typed_data';
 
@@ -7,9 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:querya_desktop/core/storage/app_settings.dart';
 import 'package:querya_desktop/core/theme/parser/querya_theme_from_vscode.dart';
 import 'package:querya_desktop/core/theme/querya_theme.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
 import 'package:querya_desktop/features/results/charts/chart_data.dart';
 import 'package:querya_desktop/features/results/charts/quick_chart_view.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 import '../../../support/querya_theme_test_shell.dart';
 
@@ -205,7 +206,7 @@ void main() {
       tooltip.getTooltipItem(group, 0, group.barRods.first, 0)?.text,
       contains('1,234,567'),
     );
-    final popover = Theme.of(t.element(find.byType(BarChart))).colorScheme.popover;
+    final popover = t.element(find.byType(BarChart)).colors.popover;
     expect(tooltip.getTooltipColor(group), popover);
   });
 
@@ -229,7 +230,8 @@ void main() {
         .bottomTitles
         .sideTitles
         .reservedSize;
-    expect(many, 52);
+    // Turned labels reserve the height they take at 45 degrees, not a fixed 52.
+    expect(many, greaterThan(80));
 
     await pumpView(t, columns, rows);
     await t.tap(find.bySemanticsLabel('Bar'));
@@ -289,7 +291,7 @@ void main() {
       final background = tooltip.getTooltipColor(group);
       final text =
           tooltip.getTooltipItem(group, 0, group.barRods.first, 0)!.textStyle.color!;
-      final cs = Theme.of(t.element(find.byType(BarChart))).colorScheme;
+      final cs = t.element(find.byType(BarChart)).colors;
       expect(background, cs.popover);
       expect(text, cs.popoverForeground);
       // WCAG AA for normal text.
@@ -314,7 +316,8 @@ void main() {
 
     final labels = find.textContaining('a long category label number');
     final n = labels.evaluate().length;
-    expect(n, inInclusiveRange(2, 8), reason: 'one label per step of five');
+    expect(n, inInclusiveRange(2, 20),
+        reason: 'every nth label, as many as clear each other at 45 degrees');
     final xs = [for (var i = 0; i < n; i++) t.getCenter(labels.at(i)).dx]
       ..sort();
     final lineHeight = t.getSize(labels.first).height;

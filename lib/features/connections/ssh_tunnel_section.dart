@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/security/ssh_tunnel_config.dart';
@@ -194,8 +195,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final colors = context.colors;
+    final cs = colors;
+    final wb = context.workbench;
 
     return material.Container(
       margin: const material.EdgeInsets.only(top: 16),
@@ -245,9 +247,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                     children: [
                       const Text('Bastion Host').small().muted(),
                       const Gap(4),
-                      TextField(
+                      QueryaTextField(
                         controller: _hostController,
-                        placeholder: const Text('bastion.corp.example.com'),
+                        placeholder: 'bastion.corp.example.com',
                       ),
                     ],
                   ),
@@ -260,9 +262,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                     children: [
                       const Text('SSH Port').small().muted(),
                       const Gap(4),
-                      TextField(
+                      QueryaTextField(
                         controller: _portController,
-                        placeholder: const Text('22'),
+                        placeholder: '22',
                       ),
                     ],
                   ),
@@ -278,9 +280,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                     children: [
                       const Text('SSH Username').small().muted(),
                       const Gap(4),
-                      TextField(
+                      QueryaTextField(
                         controller: _usernameController,
-                        placeholder: const Text('ubuntu / root / ec2-user'),
+                        placeholder: 'ubuntu / root / ec2-user',
                       ),
                     ],
                   ),
@@ -340,13 +342,11 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                 children: [
                   const Text('SSH Password').small().muted(),
                   const Gap(4),
-                  TextField(
+                  QueryaTextField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
-                    placeholder: const Text('••••••••'),
-                    features: [
-                      InputFeature.trailing(
-                        QueryaButton.icon(
+                    placeholder: '••••••••',
+                    trailing: QueryaButton.icon(
                           icon: _obscurePassword
                               ? material.Icons.visibility_off_outlined
                               : material.Icons.visibility_outlined,
@@ -356,8 +356,6 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                             setState(() => _obscurePassword = !_obscurePassword);
                           },
                         ),
-                      ),
-                    ],
                   ),
                 ],
               ),
@@ -373,9 +371,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                             .small()
                             .muted(),
                         const Gap(4),
-                        TextField(
+                        QueryaTextField(
                           controller: _keyPathController,
-                          placeholder: const Text('~/.ssh/id_rsa or click Browse'),
+                          placeholder: '~/.ssh/id_rsa or click Browse',
                         ),
                       ],
                     ),
@@ -394,13 +392,11 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                 children: [
                   const Text('Key Passphrase (optional)').small().muted(),
                   const Gap(4),
-                  TextField(
+                  QueryaTextField(
                     controller: _passphraseController,
                     obscureText: _obscurePassphrase,
-                    placeholder: const Text('Passphrase if key is encrypted'),
-                    features: [
-                      InputFeature.trailing(
-                        QueryaButton.icon(
+                    placeholder: 'Passphrase if key is encrypted',
+                    trailing: QueryaButton.icon(
                           icon: _obscurePassphrase
                               ? material.Icons.visibility_off_outlined
                               : material.Icons.visibility_outlined,
@@ -410,8 +406,6 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                             setState(() => _obscurePassphrase = !_obscurePassphrase);
                           },
                         ),
-                      ),
-                    ],
                   ),
                 ],
               ),
@@ -458,7 +452,7 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                 style: material.TextStyle(
                   fontSize: 12,
                   color: _testSuccess
-                      ? material.Colors.green
+                      ? wb.success
                       : cs.destructive,
                 ),
               ),
@@ -481,11 +475,9 @@ class _SshTunnelSectionState extends material.State<SshTunnelSection> {
                         .small()
                         .muted(),
                     const Gap(4),
-                    TextField(
+                    QueryaTextField(
                       controller: _fingerprintController,
-                      placeholder: const Text(
-                        'SHA256:... (leave blank to trust on first connect)',
-                      ),
+                      placeholder: 'SHA256:... (leave blank to trust on first connect)',
                     ),
                     const Gap(6),
                     const Text(
@@ -518,7 +510,7 @@ class _AuthTypeChip extends material.StatelessWidget {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     return material.InkWell(
       onTap: onTap,

@@ -1,6 +1,6 @@
+import 'package:flutter/widgets.dart';
 import 'dart:convert';
 
-import 'package:shadcn_flutter/shadcn_flutter.dart' hide TextExtension;
 
 /// Coordinate of a cell in [VirtualResultGrid].
 @immutable
@@ -66,23 +66,22 @@ class ResultGridSelection {
   String toTsv(List<List<String>> rows, {List<String>? columns}) {
     if (rows.isEmpty) return '';
     final buffer = StringBuffer();
+    // Cells go straight into the buffer: no per-row list and join (#1524).
     if (columns != null && columns.isNotEmpty) {
-      final headerCells = <String>[];
       for (var c = startColumn; c <= endColumn; c++) {
-        final col = c < columns.length ? columns[c] : '';
-        headerCells.add(_escapeTsv(col));
+        if (c > startColumn) buffer.write('\t');
+        buffer.write(_escapeTsv(c < columns.length ? columns[c] : ''));
       }
-      buffer.writeln(headerCells.join('\t'));
+      buffer.writeln();
     }
     for (var r = startRow; r <= endRow; r++) {
       if (r < 0 || r >= rows.length) continue;
       final rowData = rows[r];
-      final cells = <String>[];
       for (var c = startColumn; c <= endColumn; c++) {
-        final val = c < rowData.length ? rowData[c] : '';
-        cells.add(_escapeTsv(val));
+        if (c > startColumn) buffer.write('\t');
+        buffer.write(_escapeTsv(c < rowData.length ? rowData[c] : ''));
       }
-      buffer.writeln(cells.join('\t'));
+      buffer.writeln();
     }
     return buffer.toString().trimRight();
   }
@@ -93,22 +92,20 @@ class ResultGridSelection {
     if (rows.isEmpty) return '';
     final buffer = StringBuffer();
     if (columns != null && columns.isNotEmpty) {
-      final headerCells = <String>[];
       for (var c = startColumn; c <= endColumn; c++) {
-        final col = c < columns.length ? columns[c] : '';
-        headerCells.add(_escapeCsv(col));
+        if (c > startColumn) buffer.write(',');
+        buffer.write(_escapeCsv(c < columns.length ? columns[c] : ''));
       }
-      buffer.writeln(headerCells.join(','));
+      buffer.writeln();
     }
     for (var r = startRow; r <= endRow; r++) {
       if (r < 0 || r >= rows.length) continue;
       final rowData = rows[r];
-      final cells = <String>[];
       for (var c = startColumn; c <= endColumn; c++) {
-        final val = c < rowData.length ? rowData[c] : '';
-        cells.add(_escapeCsv(val));
+        if (c > startColumn) buffer.write(',');
+        buffer.write(_escapeCsv(c < rowData.length ? rowData[c] : ''));
       }
-      buffer.writeln(cells.join(','));
+      buffer.writeln();
     }
     return buffer.toString().trimRight();
   }
@@ -127,16 +124,18 @@ class ResultGridSelection {
         final val = c < rowData.length ? rowData[c] : '';
         if (val == 'NULL') {
           map[colName] = null;
-        } else if (RegExp(r'^0\d+$').hasMatch(val.trim())) {
+        } else if (_hasLeadingZeroDigits(val.trim())) {
           // Preserve numeric strings with leading zeros (e.g. '01234', '007')
           map[colName] = val;
-        } else if (int.tryParse(val) != null) {
-          map[colName] = int.parse(val);
-        } else if (double.tryParse(val) != null) {
-          map[colName] = double.parse(val);
-        } else if (val.toLowerCase() == 'true') {
+        } else if ((_mayBeNumber(val) ? int.tryParse(val) : null)
+            case final asInt?) {
+          map[colName] = asInt;
+        } else if ((_mayBeNumber(val) ? double.tryParse(val) : null)
+            case final asDouble?) {
+          map[colName] = asDouble;
+        } else if (_equalsAsciiIgnoreCase(val, 'true')) {
           map[colName] = true;
-        } else if (val.toLowerCase() == 'false') {
+        } else if (_equalsAsciiIgnoreCase(val, 'false')) {
           map[colName] = false;
         } else {
           map[colName] = val;
@@ -150,22 +149,56 @@ class ResultGridSelection {
     return const JsonEncoder.withIndent('  ').convert(result);
   }
 
-  static String _escapeTsv(String val) {
-    if (val.contains('\t') ||
-        val.contains('\n') ||
-        val.contains('\r') ||
-        val.contains('"')) {
-      return '"${val.replaceAll('"', '""')}"';
+  /// Cheap pre-check so text cells do not pay for two failed number parses:
+  /// after any leading blanks (the parsers skip them) a number starts with a
+  /// digit, a sign or a dot. A non-ASCII start is left to the parsers.
+  static bool _mayBeNumber(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c == 0x20 || (c >= 0x09 && c <= 0x0D)) continue;
+      return (c >= 0x30 && c <= 0x39) ||
+          c == 0x2D ||
+          c == 0x2B ||
+          c == 0x2E ||
+          c > 0x7F;
     }
-    return val;
+    return false;
   }
 
-  static String _escapeCsv(String val) {
-    if (val.contains(',') ||
-        val.contains('"') ||
-        val.contains('\n') ||
-        val.contains('\r')) {
-      return '"${val.replaceAll('"', '""')}"';
+  /// [lower] must be lower-case ASCII. Same answer as
+  /// `s.toLowerCase() == lower`, without the copy.
+  static bool _equalsAsciiIgnoreCase(String s, String lower) {
+    if (s.length != lower.length) return false;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.codeUnitAt(i);
+      if (c >= 0x41 && c <= 0x5A) c += 0x20;
+      if (c != lower.codeUnitAt(i)) return false;
+    }
+    return true;
+  }
+
+  /// `^0\d+$`: a zero followed by one or more ASCII digits and nothing else.
+  static bool _hasLeadingZeroDigits(String s) {
+    if (s.length < 2 || s.codeUnitAt(0) != 0x30) return false;
+    for (var i = 1; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c < 0x30 || c > 0x39) return false;
+    }
+    return true;
+  }
+
+  static String _escapeTsv(String val) => _quoteIfAny(val, 0x09);
+
+  static String _escapeCsv(String val) => _quoteIfAny(val, 0x2C);
+
+  /// Quotes [val] when it holds a quote, a line break or [separator]: one pass
+  /// over the code units instead of one `contains` scan per character.
+  static String _quoteIfAny(String val, int separator) {
+    for (var i = 0; i < val.length; i++) {
+      final c = val.codeUnitAt(i);
+      if (c == 0x22 || c == 0x0A || c == 0x0D || c == separator) {
+        return '"${val.replaceAll('"', '""')}"';
+      }
     }
     return val;
   }

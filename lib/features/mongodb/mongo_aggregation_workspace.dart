@@ -1,7 +1,10 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/core/database/mongodb_connection.dart';
 import 'package:querya_desktop/core/database/mongodb_service.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/features/mongodb/mongo_aggregation_stage.dart';
 import 'package:querya_desktop/features/mongodb/mongo_documents_json_view.dart';
 import 'package:querya_desktop/features/mongodb/mongo_documents_table_view.dart';
@@ -205,7 +208,7 @@ class _MongoAggregationWorkspaceState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
 
     return material.Container(
       color: cs.background,
@@ -225,7 +228,8 @@ class _MongoAggregationWorkspaceState
                     children: [
                       // Left pane: Stages builder
                       material.SizedBox(
-                        width: (constraints.maxWidth * 0.45).clamp(380.0, 560.0),
+                        width:
+                            (constraints.maxWidth * 0.45).clamp(380.0, 560.0),
                         child: _buildStagesPane(cs),
                       ),
                       const QueryaDivider.vertical(width: 1),
@@ -259,7 +263,7 @@ class _MongoAggregationWorkspaceState
     );
   }
 
-  material.Widget _buildActionBar(ColorScheme cs) {
+  material.Widget _buildActionBar(QueryaUiColors cs) {
     final enabledCount = _stages.where((s) => s.isEnabled).length;
 
     return material.Container(
@@ -328,7 +332,7 @@ class _MongoAggregationWorkspaceState
     );
   }
 
-  material.Widget _buildStagesPane(ColorScheme cs) {
+  material.Widget _buildStagesPane(QueryaUiColors cs) {
     return material.Container(
       color: cs.card.withValues(alpha: 0.35),
       child: material.Column(
@@ -385,7 +389,7 @@ class _MongoAggregationWorkspaceState
     );
   }
 
-  material.Widget _buildResultsPane(ColorScheme cs) {
+  material.Widget _buildResultsPane(QueryaUiColors cs) {
     final title = _executedUpToStageIndex == null
         ? 'Pipeline Results'
         : 'Results after Stage #${_executedUpToStageIndex! + 1} (${_stages[_executedUpToStageIndex!].operator})';
@@ -395,7 +399,8 @@ class _MongoAggregationWorkspaceState
       children: [
         // Results header
         material.Container(
-          padding: const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding:
+              const material.EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           color: cs.card,
           child: material.Row(
             children: [
@@ -543,7 +548,8 @@ class _StageCardState extends material.State<_StageCard> {
   @override
   void initState() {
     super.initState();
-    _textController = material.TextEditingController(text: widget.stage.queryText);
+    _textController =
+        material.TextEditingController(text: widget.stage.queryText);
   }
 
   @override
@@ -563,11 +569,11 @@ class _StageCardState extends material.State<_StageCard> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final stage = widget.stage;
     final syntaxError = validateStage(stage);
 
-    return Card(
+    return QueryaCard(
       child: material.Padding(
         padding: const material.EdgeInsets.all(12),
         child: material.Column(
@@ -601,12 +607,11 @@ class _StageCardState extends material.State<_StageCard> {
                     ),
                   ),
                   const Gap(8),
-                  Switch(
+                  material.Switch(
                     value: stage.isEnabled,
                     onChanged: widget.onToggleEnabled,
                   ),
-                  if (!stage.isEnabled)
-                    const Text('Disabled').muted().small(),
+                  if (!stage.isEnabled) const Text('Disabled').muted().small(),
                   const Gap(8),
                   if (stage.executionDurationMs != null) ...[
                     QueryaBadge.status(
@@ -616,19 +621,22 @@ class _StageCardState extends material.State<_StageCard> {
                     const Gap(6),
                   ],
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.arrow_upward_rounded),
+                    icon: const material.Icon(
+                        material.Icons.arrow_upward_rounded),
                     tooltip: 'Move Up',
                     size: QueryaControlSize.sm,
                     onPressed: widget.isFirst ? null : widget.onMoveUp,
                   ),
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.arrow_downward_rounded),
+                    icon: const material.Icon(
+                        material.Icons.arrow_downward_rounded),
                     tooltip: 'Move Down',
                     size: QueryaControlSize.sm,
                     onPressed: widget.isLast ? null : widget.onMoveDown,
                   ),
                   QueryaIconButton(
-                    icon: const material.Icon(material.Icons.delete_outline_rounded),
+                    icon: const material.Icon(
+                        material.Icons.delete_outline_rounded),
                     tooltip: 'Delete Stage',
                     size: QueryaControlSize.sm,
                     isDestructive: true,
@@ -647,21 +655,21 @@ class _StageCardState extends material.State<_StageCard> {
                 borderRadius: material.BorderRadius.circular(6),
                 color: cs.background,
               ),
-              child: material.TextField(
-                controller: _textController,
-                maxLines: null,
-                minLines: 3,
-                style: const material.TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12.5,
-                  height: 1.4,
+              child: material.Padding(
+                padding: const material.EdgeInsets.all(10),
+                child: QueryaTextField(
+                  framed: false,
+                  controller: _textController,
+                  maxLines: null,
+                  minLines: 3,
+                  style: const material.TextStyle(
+                    fontFamily: QueryaTypography.mono,
+                    fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
+                  onChanged: widget.onQueryChanged,
                 ),
-                decoration: const material.InputDecoration(
-                  isDense: true,
-                  border: material.InputBorder.none,
-                  contentPadding: material.EdgeInsets.all(10),
-                ),
-                onChanged: widget.onQueryChanged,
               ),
             ),
             if (syntaxError != null) ...[
@@ -759,12 +767,13 @@ class _ExportDialogState extends material.State<_ExportDialog> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final code = _generateCode();
 
     return QueryaModalDialog(
       title: const Text('Export Aggregation Pipeline'),
-      description: const Text('Copy ready-to-run driver code for your pipeline'),
+      description:
+          const Text('Copy ready-to-run driver code for your pipeline'),
       constraints: const material.BoxConstraints(maxWidth: 680),
       content: material.Column(
         mainAxisSize: material.MainAxisSize.min,
@@ -810,7 +819,8 @@ class _ExportDialogState extends material.State<_ExportDialog> {
               child: material.SelectableText(
                 code,
                 style: const material.TextStyle(
-                  fontFamily: 'monospace',
+                  fontFamily: QueryaTypography.mono,
+                  fontFamilyFallback: QueryaTypography.monoFontFamilyFallback,
                   fontSize: 12.5,
                   height: 1.45,
                 ),
@@ -819,13 +829,13 @@ class _ExportDialogState extends material.State<_ExportDialog> {
           ),
         ],
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Close',
           onPressed: () => material.Navigator.of(context).pop(),
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Copy to Clipboard',
           icon: material.Icons.copy_rounded,
           onPressed: () async {
@@ -839,9 +849,9 @@ class _ExportDialogState extends material.State<_ExportDialog> {
               material.Navigator.of(context).pop();
             }
           },
-          size: QueryaControlSize.md,
+          size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

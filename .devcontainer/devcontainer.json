@@ -1,22 +1,33 @@
 {
   "name": "Querya Desktop",
-  "build": { "dockerfile": "Dockerfile" },
+  "build": {
+    "dockerfile": "Dockerfile",
+    "cacheFrom": "ghcr.io/queryahub/querya-devcontainer:latest"
+  },
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },
-  "postCreateCommand": "flutter config --enable-linux-desktop && flutter pub get",
-  "postStartCommand": "docker compose -f docker/docker-compose.yml up -d || echo 'Docker stack not started (run it manually: cd docker && docker compose up -d)'",
-  "forwardPorts": [5432, 3306, 6379, 27017, 8123, 9000],
+  "postCreateCommand": "flutter config --enable-linux-desktop && flutter pub get && cd apps/tauri && pnpm install --frozen-lockfile",
+  "postStartCommand": "bash scripts/dev/devcontainer_start.sh",
+  "forwardPorts": [5432, 3306, 6379, 27017, 8123, 9000, 3307, 3308, 1420, 1421],
   "portsAttributes": {
     "5432": { "label": "PostgreSQL" },
     "3306": { "label": "MySQL" },
     "6379": { "label": "Redis" },
     "27017": { "label": "MongoDB" },
-    "8123": { "label": "ClickHouse HTTP" }
+    "8123": { "label": "ClickHouse HTTP" },
+    "9000": { "label": "ClickHouse native" },
+    "3307": { "label": "MySQL 8.0 caching_sha2 (profile live-tests)" },
+    "3308": { "label": "MySQL 8.0 native-password (profile live-tests)" },
+    "1420": { "label": "Vite dev server (tauri devUrl)" },
+    "1421": { "label": "Vite HMR websocket (TAURI_DEV_HOST)" }
+  },
+  "remoteEnv": {
+    "WEBKIT_DISABLE_DMABUF_RENDERER": "1"
   },
   "customizations": {
     "vscode": {
-      "extensions": ["Dart-Code.dart-code", "Dart-Code.flutter"]
+      "extensions": ["Dart-Code.dart-code", "Dart-Code.flutter", "vue.volar", "tauri-apps.tauri-vscode"]
     }
   },
   "hostRequirements": { "cpus": 4, "memory": "8gb" }

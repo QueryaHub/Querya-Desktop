@@ -1,3 +1,7 @@
+import 'package:querya_desktop/features/connections/connection_save_gate.dart';
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' as material;
@@ -18,6 +22,7 @@ Future<ConnectionRow?> showSqliteConnectionForm(
   material.BuildContext context, {
   int? folderId,
   ConnectionRow? initial,
+  ConnectionSaveGate? onSave,
 }) async {
   return showAppDialog<ConnectionRow>(
     context: context,
@@ -27,16 +32,18 @@ Future<ConnectionRow?> showSqliteConnectionForm(
       child: _SqliteConnectionFormContent(
         folderId: folderId,
         initial: initial,
+        onSave: onSave,
       ),
     ),
   );
 }
 
 class _SqliteConnectionFormContent extends material.StatefulWidget {
-  const _SqliteConnectionFormContent({this.folderId, this.initial});
+  const _SqliteConnectionFormContent({this.folderId, this.initial, this.onSave});
 
   final int? folderId;
   final ConnectionRow? initial;
+  final ConnectionSaveGate? onSave;
 
   @override
   material.State<_SqliteConnectionFormContent> createState() =>
@@ -137,7 +144,16 @@ class _SqliteConnectionFormContentState
       if (_nameController.text.isEmpty) {
         _nameController.text = p.basenameWithoutExtension(path);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      if (!mounted) return;
+      reportError(
+        context,
+        e,
+        stack: st,
+        where: 'SqliteConnectionForm.pickFile',
+        action: 'The file could not be chosen',
+      );
+    }
   }
 
   Future<void> _testConnection() async {
@@ -164,9 +180,30 @@ class _SqliteConnectionFormContentState
           'error:${result.error ?? 'Failed to open SQLite database.'}',
         );
       }
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
-      _showTestResult('error:$e');
+      _showTestResult(failureMessage('error', e, where: 'SqliteConnectionForm', stack: st, driver: DatabaseDriver.sqlite));
+    }
+  }
+
+  bool _submitting = false;
+
+  /// Closes the form with [row] once the save gate (creation flows) accepts it;
+  /// when it refuses, the form stays open with everything typed and shows why
+  /// (#1758).
+  Future<void> _finish(ConnectionRow row) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      final error = await widget.onSave?.call(row);
+      if (!mounted) return;
+      if (error != null) {
+        _showTestResult('error: $error');
+        return;
+      }
+      material.Navigator.of(context).pop(row);
+    } finally {
+      _submitting = false;
     }
   }
 
@@ -176,9 +213,9 @@ class _SqliteConnectionFormContentState
     if (!_isEditing) {
       try {
         await SqliteConnection.createFileIfMissing(path);
-      } catch (e) {
+      } catch (e, st) {
         if (!mounted) return;
-        _showTestResult('error:$e');
+        _showTestResult(failureMessage('error', e, where: 'SqliteConnectionForm', stack: st, driver: DatabaseDriver.sqlite));
         return;
       }
     }
@@ -196,7 +233,7 @@ class _SqliteConnectionFormContentState
       folderId: initial?.folderId ?? widget.folderId,
       sortOrder: initial?.sortOrder ?? 0,
     );
-    material.Navigator.of(context).pop(row.withEnvironment(_environment));
+    await _finish(row.withEnvironment(_environment));
   }
 
   @override
@@ -251,9 +288,9 @@ class _SqliteConnectionFormContentState
                         // Connection Name
                         const Text('Connection name').small().semiBold(),
                         const Gap(8),
-                        TextField(
+                        QueryaTextField(
                           controller: _nameController,
-                          placeholder: const Text('e.g. Local Cache'),
+                          placeholder: 'e.g. Local Cache',
                         ),
                         if (_nameTouched && _nameController.text.trim().isEmpty) ...[
                           const Gap(4),
@@ -277,9 +314,9 @@ class _SqliteConnectionFormContentState
                         material.Row(
                           children: [
                             material.Expanded(
-                              child: TextField(
+                              child: QueryaTextField(
                                 controller: _pathController,
-                                placeholder: const Text('/path/to/database.db'),
+                                placeholder: '/path/to/database.db',
                               ),
                             ),
                             const Gap(10),

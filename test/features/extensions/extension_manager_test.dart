@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart' as material;
@@ -99,7 +100,7 @@ void main() {
           child: material.Builder(
             builder: (ctx) => material.Scaffold(
               body: material.Center(
-                child: PrimaryButton(
+                child: material.ElevatedButton(
                   onPressed: () => showExtensionManagerDialog(ctx),
                   child: const Text('Open Dialog'),
                 ),
@@ -141,6 +142,53 @@ void main() {
       expect(find.textContaining('Marketplace API'), findsOneWidget);
     });
 
+    group('marketplace catalog states', () {
+      Future<void> openMarketplaceTab(
+        WidgetTester tester,
+        MarketplaceRepository repo,
+      ) async {
+        MarketplaceRepository.instance = repo;
+        await tester.pumpWidget(
+          queryaThemeTestShell(
+            child: material.Builder(
+              builder: (ctx) => material.Scaffold(
+                body: material.Center(
+                  child: material.ElevatedButton(
+                    onPressed: () => showExtensionManagerDialog(ctx),
+                    child: const Text('Open Dialog'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open Dialog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Marketplace'));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('an empty registry says so', (tester) async {
+        await openMarketplaceTab(tester, MockMarketplaceRepository(seed: const []));
+        expect(find.text('No extensions in the registry yet'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+      });
+
+      testWidgets('an unreachable registry shows the reason and retries',
+          (tester) async {
+        final repo = _FailingMarketplace();
+        await openMarketplaceTab(tester, repo);
+        expect(find.text('Could not load the Marketplace'), findsOneWidget);
+        expect(find.text('registry is down'), findsOneWidget);
+
+        repo.failing = false;
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(find.text('Could not load the Marketplace'), findsNothing);
+        expect(find.text('Back Again'), findsOneWidget);
+      });
+    });
+
     group('marketplace search', () {
       Future<_ControlledMarketplace> openMarketplace(
         WidgetTester tester,
@@ -152,7 +200,7 @@ void main() {
             child: material.Builder(
               builder: (ctx) => material.Scaffold(
                 body: material.Center(
-                  child: PrimaryButton(
+                  child: material.ElevatedButton(
                     onPressed: () => showExtensionManagerDialog(ctx),
                     child: const Text('Open Dialog'),
                   ),
@@ -171,7 +219,7 @@ void main() {
 
       testWidgets('debounces keystrokes into a single request', (tester) async {
         final repo = await openMarketplace(tester);
-        final field = find.byType(TextField);
+        final field = find.byType(QueryaTextField);
 
         for (final q in ['c', 'cl', 'cli', 'click']) {
           await tester.enterText(field, q);
@@ -188,7 +236,7 @@ void main() {
 
       testWidgets('a stale response arriving late is ignored', (tester) async {
         final repo = await openMarketplace(tester);
-        final field = find.byType(TextField);
+        final field = find.byType(QueryaTextField);
 
         await tester.enterText(field, 'click');
         await tester.pump(kMarketplaceSearchDebounce);
@@ -210,7 +258,7 @@ void main() {
           (tester) async {
         final repo = await openMarketplace(tester);
 
-        await tester.enterText(find.byType(TextField), 'click');
+        await tester.enterText(find.byType(QueryaTextField), 'click');
         await tester.pump(kMarketplaceSearchDebounce);
         expect(repo.searches, ['click']);
 
@@ -226,7 +274,7 @@ void main() {
           (tester) async {
         final repo = await openMarketplace(tester);
 
-        await tester.enterText(find.byType(TextField), 'click');
+        await tester.enterText(find.byType(QueryaTextField), 'click');
         await tester.pumpWidget(const material.SizedBox());
         await tester.pump(kMarketplaceSearchDebounce * 2);
 
@@ -258,4 +306,16 @@ class _ControlledMarketplace extends MockMarketplaceRepository {
 
   void complete(String query, List<ExtensionManifest> result) =>
       _pending[query]!.complete(result);
+}
+
+class _FailingMarketplace extends MockMarketplaceRepository {
+  _FailingMarketplace() : super(seed: const []);
+
+  bool failing = true;
+
+  @override
+  Future<List<ExtensionManifest>> getTrending({ExtensionType? type}) async {
+    if (failing) throw MarketplaceException('registry is down');
+    return [_manifest('back.ext', 'Back Again')];
+  }
 }

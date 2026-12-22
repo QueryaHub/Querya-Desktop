@@ -39,6 +39,39 @@ class QueryaTabStrip extends material.StatefulWidget {
   final bool Function(int index)? canClose;
   final material.ScrollController? scrollController;
 
+  /// Width the strip needs to show every tab and the add button without
+  /// scrolling: each tab at its widest (selected, with its close target) and
+  /// the add button. Mirrors the metrics of the tabs below; a test keeps the
+  /// two in step.
+  static double naturalWidth(
+    List<String> labels, {
+    required bool closable,
+    bool addButton = true,
+  }) {
+    var width = 0.0;
+    for (var i = 0; i < labels.length; i++) {
+      final text = material.TextPainter(
+        text: material.TextSpan(
+          text: labels[i],
+          style: const material.TextStyle(
+            fontSize: 14,
+            height: 20 / 14,
+            fontWeight: material.FontWeight.w600,
+          ),
+        ),
+        textDirection: material.TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      // Border 2 + 2, side padding, the 2 px gap and 24 px close target, and 4 px
+      // of slack: the measured strip is ~2 px per tab wider than the sum.
+      width += text.width + 4 + 4 + (closable ? 10 + 2 + 24 + 5 : 24);
+      if (i > 0) width += 6;
+    }
+    // 4 px gap and the add button: 16 px icon with 6 px padding.
+    if (addButton) width += 4 + 28;
+    return width;
+  }
+
   /// Tighter strip for toolbars: the same as [QueryaControlSize.sm], as tall
   /// as a dense icon button instead of a full tab row.
   final bool dense;
@@ -309,11 +342,12 @@ class QueryaTabStripState extends material.State<QueryaTabStrip>
                           key: material.ValueKey('querya_tab_$label'),
                           duration: context.motionDuration(QueryaMotion.fast),
                           curve: context.motionCurve(QueryaMotion.enter),
-                          // The tab is as tall as its control size; the row
-                          // centres its content. The close target is 24 px
-                          // (#1372), so its side padding is smaller.
-                          constraints:
-                              material.BoxConstraints(minHeight: tabHeight),
+                          // The tab is exactly as tall as its control size
+                          // whatever the text scale, so a row of controls
+                          // keeps one height (#1340); the row centres its
+                          // content. The close target is 24 px (#1372), so
+                          // its side padding is smaller.
+                          height: tabHeight,
                           padding: showClose
                               ? const material.EdgeInsets.fromLTRB(10, 0, 5, 0)
                               : const material.EdgeInsets.symmetric(

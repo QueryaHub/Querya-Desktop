@@ -1,3 +1,4 @@
+import 'package:querya_desktop/core/database/sql_lexical_scanner.dart';
 import 'package:querya_desktop/core/database/sql_statement_splitter.dart';
 
 /// Categorization of destructive SQL / Mongo / Redis operations that can
@@ -8,6 +9,8 @@ enum DestructiveSqlType {
   dropTable,
   dropView,
   dropMaterializedView,
+  dropColumn,
+  dropOther,
   truncateTable,
   unconditionalDelete,
   unconditionalUpdate,
@@ -30,6 +33,8 @@ enum DestructiveSqlType {
         DestructiveSqlType.dropTable => 'DROP TABLE',
         DestructiveSqlType.dropView => 'DROP VIEW',
         DestructiveSqlType.dropMaterializedView => 'DROP MATERIALIZED VIEW',
+        DestructiveSqlType.dropColumn => 'DROP COLUMN',
+        DestructiveSqlType.dropOther => 'DROP',
         DestructiveSqlType.truncateTable => 'TRUNCATE TABLE',
         DestructiveSqlType.unconditionalDelete => 'UNCONDITIONAL DELETE',
         DestructiveSqlType.unconditionalUpdate => 'UNCONDITIONAL UPDATE',
@@ -66,6 +71,8 @@ enum DestructiveSqlType {
         DestructiveSqlType.redisFlushDb => 'CRITICAL',
         DestructiveSqlType.redisShutdown => 'CRITICAL',
         DestructiveSqlType.redisKeys => 'HIGH',
+        DestructiveSqlType.dropColumn => 'HIGH',
+        DestructiveSqlType.dropOther => 'MEDIUM',
         DestructiveSqlType.dropMaterializedView => 'MEDIUM',
         DestructiveSqlType.dropView => 'MEDIUM',
       };
@@ -93,6 +100,10 @@ class DestructiveSqlOperation {
         DestructiveSqlType.dropView => 'Drops view "$targetName".',
         DestructiveSqlType.dropMaterializedView =>
           'Drops materialized view "$targetName".',
+        DestructiveSqlType.dropColumn =>
+          'Permanently drops a column of "$targetName" and the data in it.',
+        DestructiveSqlType.dropOther =>
+          'Permanently drops "$targetName". Objects that depend on it may be lost too.',
         DestructiveSqlType.truncateTable =>
           'Quickly deletes all rows from table "$targetName" without transaction rollbacks in some engines.',
         DestructiveSqlType.unconditionalDelete =>
@@ -150,45 +161,155 @@ class DestructiveSqlInspectionResult {
 /// Heuristic analyzer and sanitizer for detecting destructive SQL queries
 /// before executing them in the SQL workspace.
 abstract final class DestructiveSqlDetector {
+  /// One identifier part, optionally quoted: letters and digits of any script
+  /// (`заказы`), `_` and `$`.
+  static const _id = r'["`]?([\p{L}\p{N}_$]+)["`]?';
+
+  static String _withId(String pattern) => pattern.replaceAll('{id}', _id);
+
   static final _dropDatabaseRegex = RegExp(
-    r'^\s*DROP\s+DATABASE\s+(?:IF\s+EXISTS\s+)?(?:["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DROP\s+DATABASE\s+(?:IF\s+EXISTS\s+)?(?:{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _dropSchemaRegex = RegExp(
-    r'^\s*DROP\s+SCHEMA\s+(?:IF\s+EXISTS\s+)?(?:["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DROP\s+SCHEMA\s+(?:IF\s+EXISTS\s+)?(?:{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _dropTableRegex = RegExp(
-    r'^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DROP\s+(?:TEMPORARY\s+|FOREIGN\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:{id}\.)?{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _dropMatViewRegex = RegExp(
-    r'^\s*DROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?(?:(?:{id}\.)?{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _dropViewRegex = RegExp(
-    r'^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(?:(?:{id}\.)?{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _truncateRegex = RegExp(
-    r'^\s*TRUNCATE\s+(?:TABLE\s+)?(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*TRUNCATE\s+(?:TABLE\s+)?(?:(?:{id}\.)?{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _deleteRegex = RegExp(
-    r'^\s*DELETE\s+FROM\s+(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*DELETE\s+(?:[^;]*?\s)??FROM\s+(?:(?:{id}\.)?{id})'),
     caseSensitive: false,
+    unicode: true,
   );
 
   static final _updateRegex = RegExp(
-    r'^\s*UPDATE\s+(?:(?:LOW_PRIORITY|IGNORE|ONLY)\s+)*(?:(?:["`]?([a-zA-Z0-9_]+)["`]?\.)?["`]?([a-zA-Z0-9_]+)["`]?)',
+    _withId(r'^\s*UPDATE\s+(?:(?:LOW_PRIORITY|IGNORE|ONLY)\s+)*(?:(?:{id}\.)?{id})'),
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static final _dropOtherRegex = RegExp(
+    _withId(
+      r'^\s*DROP\s+(?:UNIQUE\s+)?(?:INDEX|TYPE|FUNCTION|PROCEDURE|ROLE|USER|TRIGGER|EVENT\s+TRIGGER|SEQUENCE|DOMAIN|EXTENSION|TABLESPACE|PUBLICATION|SUBSCRIPTION|AGGREGATE|POLICY|RULE|SERVER|OWNED\s+BY)\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(?:(?:{id}\.)?{id})',
+    ),
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static final _dropColumnRegex = RegExp(
+    _withId(
+      r'^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:{id}\.)?{id})[^;]*?\bDROP\s+(?:COLUMN\b|(?!(?:CONSTRAINT|INDEX|KEY|PRIMARY|FOREIGN|CHECK|DEFAULT|NOT|IDENTITY|EXPRESSION|PARTITION|IF|TRIGGER|RULE|PERIOD)\b)[\p{L}"`_])',
+    ),
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// `EXPLAIN ANALYZE` runs the statement it explains.
+  static final _explainAnalyzeRegex = RegExp(
+    r'^\s*EXPLAIN\s+(?:\([^)]*\bANALY[SZ]E\b[^)]*\)|ANALY[SZ]E\b(?:\s+VERBOSE\b)?)\s*',
     caseSensitive: false,
   );
+
+  static final _withRegex =
+      RegExp(r'^\s*WITH\s+(?:RECURSIVE\s+)?', caseSensitive: false);
+
+  /// The keyword that starts the main statement after a `WITH` list.
+  static final _mainStartRegex = RegExp(
+    r'^(?:SELECT|INSERT|UPDATE|DELETE|MERGE|VALUES|TABLE)\b',
+    caseSensitive: false,
+  );
+
+  /// Splits [sanitized] (after an `EXPLAIN ANALYZE` prefix) into the bodies of
+  /// its `WITH name AS (...)` list and the main statement that follows it. A
+  /// statement without `WITH` is its own main statement.
+  static ({List<String> bodies, String main}) _splitWith(String sanitized) {
+    var sql = sanitized;
+    final explain = _explainAnalyzeRegex.firstMatch(sql);
+    if (explain != null) sql = sql.substring(explain.end);
+    final withMatch = _withRegex.firstMatch(sql);
+    if (withMatch == null) return (bodies: const [], main: sql);
+    final bodies = <String>[];
+    var depth = 0;
+    var bodyStart = 0;
+    for (var i = withMatch.end; i < sql.length; i++) {
+      final ch = sql[i];
+      if (ch == '(') {
+        if (depth == 0) bodyStart = i + 1;
+        depth++;
+      } else if (ch == ')') {
+        if (depth > 0) depth--;
+        if (depth == 0) bodies.add(sql.substring(bodyStart, i));
+      } else if (depth == 0 &&
+          !RegExp(r'[\w$]').hasMatch(sql[i - 1]) &&
+          _mainStartRegex.hasMatch(sql.substring(i))) {
+        return (bodies: bodies, main: sql.substring(i));
+      }
+    }
+    return (bodies: bodies, main: sql);
+  }
+
+  /// An unconditional `DELETE` / `UPDATE` in [sql], or null.
+  static DestructiveSqlOperation? _unconditionalDml(
+    String sql,
+    String rawStatement,
+  ) {
+    String targetOf(RegExpMatch m) {
+      final schema = m.group(1);
+      final table = m.group(2) ?? 'table';
+      return (schema != null && schema.isNotEmpty) ? '$schema.$table' : table;
+    }
+
+    final deleteMatch = _deleteRegex.firstMatch(sql);
+    if (deleteMatch != null) {
+      if (_hasTopLevelWhere(sql)) return null;
+      return DestructiveSqlOperation(
+        type: DestructiveSqlType.unconditionalDelete,
+        targetName: targetOf(deleteMatch),
+        rawStatement: rawStatement,
+      );
+    }
+    final updateMatch = _updateRegex.firstMatch(sql);
+    if (updateMatch != null &&
+        _setRegex.hasMatch(sql) &&
+        !_hasTopLevelWhere(sql)) {
+      return DestructiveSqlOperation(
+        type: DestructiveSqlType.unconditionalUpdate,
+        targetName: targetOf(updateMatch),
+        rawStatement: rawStatement,
+      );
+    }
+    return null;
+  }
+
+  static final _whereRegex = RegExp(r'\bWHERE\b', caseSensitive: false);
+  static final _setRegex = RegExp(r'\bSET\b', caseSensitive: false);
 
   /// True when [sanitized] has a WHERE outside any parentheses, so a WHERE
   /// inside a subquery (`SET x = (SELECT ... WHERE ...)`) does not count.
@@ -205,102 +326,187 @@ abstract final class DestructiveSqlDetector {
         top.write(ch);
       }
     }
-    return RegExp(r'\bWHERE\b', caseSensitive: false).hasMatch(top.toString());
+    return _whereRegex.hasMatch(top.toString());
+  }
+
+  static const int _chLf = 0x0A;
+  static const int _chCr = 0x0D;
+  static const int _chQuote = 0x27; // '
+  static const int _chDollar = 0x24; // $
+  static const int _chStar = 0x2A; // *
+  static const int _chSlash = 0x2F; // /
+  static const int _chDash = 0x2D; // -
+  static const int _chBackslash = 0x5C; // \
+
+  static bool _isTagChar(int c) =>
+      (c >= 0x30 && c <= 0x39) || // 0-9
+      (c >= 0x41 && c <= 0x5A) || // A-Z
+      (c >= 0x61 && c <= 0x7A) || // a-z
+      c == 0x5F; // _
+
+  /// Offset of the end of the line comment whose body starts at [start]: the
+  /// line break itself is not consumed.
+  static int _skipLineComment(String sql, int start, int len) {
+    var i = start;
+    while (i < len) {
+      final c = sql.codeUnitAt(i);
+      if (c == _chLf || c == _chCr) break;
+      i++;
+    }
+    return i;
+  }
+
+  /// Offset after the `*/` that closes the block comment whose body starts at
+  /// [start]; [len] when it is never closed.
+  static int _skipBlockComment(String sql, int start, int len) {
+    var i = start;
+    while (i + 1 < len) {
+      if (sql.codeUnitAt(i) == _chStar && sql.codeUnitAt(i + 1) == _chSlash) {
+        return i + 2;
+      }
+      i++;
+    }
+    return len;
+  }
+
+  /// Offset after the dollar-quoted string (`$$...$$`, `$tag$...$tag$`) that
+  /// opens at [start], [len] when it is never closed, or [start] when there is
+  /// no opening tag at [start] (`$1`, a lone `$`).
+  static int _skipDollarQuote(String sql, int start, int len) {
+    var j = start + 1;
+    while (j < len && _isTagChar(sql.codeUnitAt(j))) {
+      j++;
+    }
+    if (j >= len || sql.codeUnitAt(j) != _chDollar) return start;
+    final bodyStart = j + 1;
+    final close = sql.indexOf(sql.substring(start, bodyStart), bodyStart);
+    return close == -1 ? len : close + (bodyStart - start);
+  }
+
+  /// Offset after the single-quoted literal whose body starts at [start]
+  /// (`''` and backslash escapes); [len] when it is never closed.
+  static int _skipStringLiteral(
+    String sql,
+    int start,
+    int len, {
+    required bool backslashEscapes,
+  }) {
+    var i = start;
+    while (i < len) {
+      final c = sql.codeUnitAt(i);
+      if (c == _chQuote) {
+        if (i + 1 < len && sql.codeUnitAt(i + 1) == _chQuote) {
+          i += 2; // escaped quote
+        } else {
+          return i + 1; // closing quote
+        }
+      } else if (backslashEscapes && c == _chBackslash && i + 1 < len) {
+        i += 2; // escaped char
+      } else {
+        i++;
+      }
+    }
+    return len;
   }
 
   /// Strips comments and string literals to prevent false positives when keywords
   /// appear inside strings or comments.
-  static String stripCommentsAndStrings(String sql) {
+  ///
+  /// Scans code units with the `_skip*` helpers (no per-character strings, no
+  /// regex, no copy of the rest of the script at every `$`), and appends the
+  /// text between tokens in runs (#1511).
+  ///
+  /// [backslashEscapes] is whether `\'` escapes a quote (MySQL; the default).
+  /// With `false` (PostgreSQL, SQLite) a backslash is an ordinary character,
+  /// except inside an `E'...'` string, as the server reads it.
+  static String stripCommentsAndStrings(
+    String sql, {
+    bool backslashEscapes = true,
+  }) {
     final buffer = StringBuffer();
     final len = sql.length;
     var i = 0;
+    var runStart = 0;
+
+    void flushRun(int end) {
+      if (end > runStart) buffer.write(sql.substring(runStart, end));
+    }
 
     while (i < len) {
-      // 1. Line comment: --
-      if (i + 1 < len && sql[i] == '-' && sql[i + 1] == '-') {
-        i += 2;
-        while (i < len && sql[i] != '\n' && sql[i] != '\r') {
-          i++;
-        }
-        buffer.write(' ');
-        continue;
-      }
+      final c = sql.codeUnitAt(i);
+      final next = i + 1 < len ? sql.codeUnitAt(i + 1) : -1;
+      int after;
+      String? replacement;
 
-      // 2. Block comment: /* ... */
-      if (i + 1 < len && sql[i] == '/' && sql[i + 1] == '*') {
-        i += 2;
-        while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) {
+      if (c == _chDash && next == _chDash) {
+        after = _skipLineComment(sql, i + 2, len);
+        replacement = ' ';
+      } else if (c == _chSlash && next == _chStar) {
+        after = _skipBlockComment(sql, i + 2, len);
+        replacement = ' ';
+      } else if (c == _chDollar) {
+        after = _skipDollarQuote(sql, i, len);
+        if (after == i) {
           i++;
-        }
-        if (i + 1 < len) {
-          i += 2; // skip */
-        } else {
-          i = len;
-        }
-        buffer.write(' ');
-        continue;
-      }
-
-      // 3. Dollar quotes in PostgreSQL: $$ or $tag$
-      if (sql[i] == '\$') {
-        final match =
-            RegExp(r'^\$([a-zA-Z0-9_]*)\$').matchAsPrefix(sql.substring(i));
-        if (match != null) {
-          final tag = match.group(0)!;
-          i += tag.length;
-          final closeIdx = sql.indexOf(tag, i);
-          if (closeIdx != -1) {
-            i = closeIdx + tag.length;
-          } else {
-            i = len;
-          }
-          buffer.write("''");
           continue;
         }
-      }
-
-      // 4. Standard string literal: '...' (supporting '' escaping)
-      if (sql[i] == "'") {
+        replacement = "''";
+      } else if (c == _chQuote) {
+        after = _skipStringLiteral(
+          sql,
+          i + 1,
+          len,
+          backslashEscapes:
+              backslashEscapes || SqlLexicalScanner.isEscapeStringPrefix(sql, i),
+        );
+        replacement = "''";
+      } else {
         i++;
-        while (i < len) {
-          if (sql[i] == "'") {
-            if (i + 1 < len && sql[i + 1] == "'") {
-              i += 2; // escaped quote
-            } else {
-              i++; // closing quote
-              break;
-            }
-          } else if (sql[i] == '\\' && i + 1 < len) {
-            i += 2; // escaped char
-          } else {
-            i++;
-          }
-        }
-        buffer.write("''");
         continue;
       }
 
-      buffer.write(sql[i]);
-      i++;
+      flushRun(i);
+      buffer.write(replacement);
+      i = after;
+      runStart = i;
     }
+    flushRun(len);
 
     return buffer.toString();
   }
 
   /// Splits an SQL query into individual statements on `;`, taking into account
   /// comments and string literals.
-  static List<String> splitStatements(String sql) => [
-        for (final span in SqlStatementSplitter.spans(sql)) span.textIn(sql),
+  ///
+  /// [backslashEscapes]: see [stripCommentsAndStrings].
+  static List<String> splitStatements(
+    String sql, {
+    bool backslashEscapes = true,
+  }) =>
+      [
+        for (final span
+            in SqlStatementSplitter.spans(sql, backslashEscapes: backslashEscapes))
+          span.textIn(sql),
       ];
 
   /// Inspects [sql] and returns any detected destructive operations.
-  static DestructiveSqlInspectionResult inspect(String sql) {
-    final statements = splitStatements(sql);
+  ///
+  /// [backslashEscapes]: see [stripCommentsAndStrings].
+  static DestructiveSqlInspectionResult inspect(
+    String sql, {
+    bool backslashEscapes = true,
+  }) {
+    final statements = splitStatements(sql, backslashEscapes: backslashEscapes);
     final operations = <DestructiveSqlOperation>[];
 
     for (final rawStmt in statements) {
-      final sanitized = stripCommentsAndStrings(rawStmt).trim();
+      final sanitized = stripCommentsAndStrings(
+        rawStmt,
+        backslashEscapes: backslashEscapes,
+      ).trim();
       if (sanitized.isEmpty) continue;
+      final withParts = _splitWith(sanitized);
+      final effective = withParts.main;
 
       // 1. DROP DATABASE
       final dropDbMatch = _dropDatabaseRegex.firstMatch(sanitized);
@@ -381,6 +587,38 @@ abstract final class DestructiveSqlDetector {
         continue;
       }
 
+      // 5b. DROP INDEX / TYPE / FUNCTION / ROLE / USER ...
+      final dropOtherMatch = _dropOtherRegex.firstMatch(sanitized);
+      if (dropOtherMatch != null) {
+        final schema = dropOtherMatch.group(1);
+        final name = dropOtherMatch.group(2) ?? 'object';
+        operations.add(
+          DestructiveSqlOperation(
+            type: DestructiveSqlType.dropOther,
+            targetName:
+                (schema != null && schema.isNotEmpty) ? '$schema.$name' : name,
+            rawStatement: rawStmt.trim(),
+          ),
+        );
+        continue;
+      }
+
+      // 5c. ALTER TABLE ... DROP COLUMN
+      final dropColumnMatch = _dropColumnRegex.firstMatch(sanitized);
+      if (dropColumnMatch != null) {
+        final schema = dropColumnMatch.group(1);
+        final table = dropColumnMatch.group(2) ?? 'table';
+        operations.add(
+          DestructiveSqlOperation(
+            type: DestructiveSqlType.dropColumn,
+            targetName:
+                (schema != null && schema.isNotEmpty) ? '$schema.$table' : table,
+            rawStatement: rawStmt.trim(),
+          ),
+        );
+        continue;
+      }
+
       // 6. TRUNCATE
       final truncateMatch = _truncateRegex.firstMatch(sanitized);
       if (truncateMatch != null) {
@@ -398,41 +636,11 @@ abstract final class DestructiveSqlDetector {
         continue;
       }
 
-      // 7. DELETE FROM table without WHERE
-      final deleteMatch = _deleteRegex.firstMatch(sanitized);
-      if (deleteMatch != null) {
-        if (!_hasTopLevelWhere(sanitized)) {
-          final schema = deleteMatch.group(1);
-          final table = deleteMatch.group(2) ?? 'table';
-          final target =
-              (schema != null && schema.isNotEmpty) ? '$schema.$table' : table;
-          operations.add(
-            DestructiveSqlOperation(
-              type: DestructiveSqlType.unconditionalDelete,
-              targetName: target,
-              rawStatement: rawStmt.trim(),
-            ),
-          );
-        }
-        continue;
-      }
-
-      // 8. UPDATE table SET ... without WHERE
-      final updateMatch = _updateRegex.firstMatch(sanitized);
-      if (updateMatch != null &&
-          RegExp(r'\bSET\b', caseSensitive: false).hasMatch(sanitized) &&
-          !_hasTopLevelWhere(sanitized)) {
-        final schema = updateMatch.group(1);
-        final table = updateMatch.group(2) ?? 'table';
-        final target =
-            (schema != null && schema.isNotEmpty) ? '$schema.$table' : table;
-        operations.add(
-          DestructiveSqlOperation(
-            type: DestructiveSqlType.unconditionalUpdate,
-            targetName: target,
-            rawStatement: rawStmt.trim(),
-          ),
-        );
+      // 7. DELETE / UPDATE without WHERE: the main statement, and a
+      // data-modifying CTE (`WITH d AS (DELETE FROM t RETURNING *) SELECT ...`).
+      for (final body in [effective, ...withParts.bodies]) {
+        final op = _unconditionalDml(body.trim(), rawStmt.trim());
+        if (op != null) operations.add(op);
       }
     }
 

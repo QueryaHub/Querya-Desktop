@@ -1,4 +1,8 @@
+import 'package:querya_desktop/core/database/sql_mutation_classifier.dart';
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:flutter/widgets.dart';
 import 'package:querya_desktop/core/erd/erd_saved_layout.dart';
+import 'package:querya_desktop/core/database/query_error_text.dart';
 import 'package:querya_desktop/core/database/statement_queue.dart';
 import 'package:querya_desktop/core/database/sql_statement_splitter.dart';
 import 'dart:async';
@@ -29,14 +33,16 @@ import 'package:querya_desktop/features/workspace/results_tab.dart';
 import 'package:querya_desktop/features/workspace/sql_editor_chrome.dart';
 import 'package:querya_desktop/features/erd/erd_view.dart';
 import 'package:querya_desktop/features/workspace/plan_tree_view.dart';
-import 'package:querya_desktop/features/workspace/query_plan.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/query_plan.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 import 'package:querya_desktop/features/workspace/sql_query_history_dialog.dart';
 import 'package:querya_desktop/features/workspace/sql_query_tab_bar.dart';
 import 'package:querya_desktop/features/workspace/sql_query_tab_session.dart';
-import 'package:querya_desktop/features/workspace/sql_result_grid_schema.dart';
+import 'package:querya_desktop/core/database/sql_result_grid_schema.dart';
 import 'package:querya_desktop/features/workspace/table_view_staging.dart';
 import 'package:querya_desktop/features/workspace/sql_workspace_toolbar.dart';
+import 'package:querya_desktop/core/theme/querya_theme.dart';
+import 'package:querya_desktop/core/theme/querya_theme_scope.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 
 /// Reusable base SQL workspace supporting multi-tab editing, statement execution,
@@ -149,6 +155,7 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
         id: '${widget.sessionPrefix}_tab_1',
         title: widget.initialTabTitle ?? 'Query 1',
         initialSql: widget.initialSql,
+        dialect: widget.dialect,
       ),
     );
     _appSettingsListener = () {
@@ -167,6 +174,18 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
     if (oldWidget.isReadOnly != widget.isReadOnly) {
       invalidateAllPanes();
     }
+  }
+
+  QueryaTheme? _lastTheme;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final theme = QueryaThemeScope.maybeOf(context);
+    if (_lastTheme != null && _lastTheme != theme) {
+      invalidateAllPanes();
+    }
+    _lastTheme = theme;
   }
 
   SqlExecutionDelegate? _catalogDelegate;
@@ -259,6 +278,7 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
         filePath: filePath,
         initialFraction:
             _sessions.isNotEmpty ? _activeSession.topFraction.value : 0.65,
+        dialect: widget.dialect,
       );
       _sessions.add(session);
       _activeSessionIndex = _sessions.length - 1;
@@ -578,6 +598,7 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
       statementAtCursor: statementAtCursor,
       selected: selected,
       caret: selection.isValid ? selection.baseOffset : scope.length,
+      backslashEscapes: widget.dialect.backslashEscapesQuotes,
     );
     if (spans.isEmpty) {
       // Say so: a silent Run on an empty editor reads as a broken button.
@@ -592,22 +613,36 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
     // whole script is one statement.
     final sent = texts.length == 1 ? [runSql] : texts;
 
+    // Read-only is a guarantee, not a session default: the server setting can
+    // be switched off by a script, so the editor does not send such a script.
+    if (widget.isReadOnly) {
+      final why = readOnlyScriptRefusal(
+        scope,
+        backslashEscapes: widget.dialect.backslashEscapesQuotes,
+      );
+      if (why != null) {
+        setState(() {
+          session.error = 'Read-only mode is on and $why. '
+              'Turn Read-only off to run it.';
+        });
+        return;
+      }
+    }
+
     final safeToProceed = await confirmDiscardTableEditsIfDirty(
       context: context,
       buffer: session.stagingBuffer,
       tableTitle: session.title,
     );
     if (!safeToProceed) return;
-    if (session.stagingBuffer != null && session.stagingBuffer!.isDirty) {
-      session.stagingBuffer?.dispose();
-      session.stagingBuffer = null;
-    }
-
     // Checked once, over the text that will run.
     final confirmDestructive =
         await AppSettings.instance.getConfirmDestructiveOperations();
     if (confirmDestructive) {
-      final inspection = DestructiveSqlDetector.inspect(runSql);
+      final inspection = DestructiveSqlDetector.inspect(
+        runSql,
+        backslashEscapes: widget.dialect.backslashEscapesQuotes,
+      );
       if (inspection.isDestructive) {
         if (!mounted) return;
         final confirmed = await showDestructiveQueryDialog(
@@ -618,6 +653,16 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
         );
         if (confirmed != true) return;
       }
+    }
+
+    // The tab may have been closed while the settings read or the dialog was
+    // pending.
+    if (!mounted) return;
+
+    // Only now: cancelling the destructive dialog above must keep the edits.
+    if (session.stagingBuffer != null && session.stagingBuffer!.isDirty) {
+      session.stagingBuffer?.dispose();
+      session.stagingBuffer = null;
     }
 
     invalidatePane(session);
@@ -790,6 +835,20 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
     } catch (e) {
       if (mounted) {
         invalidatePane(session);
+        // One statement: the caret goes where the driver says it failed.
+        if (sent.length == 1) {
+          final offset = QueryErrorText.offsetIn(e, sent.single);
+          if (offset != null) {
+            final runStart = statementAtCursor
+                ? scopeStart + spans.single.start
+                : scopeStart + (scope.length - scope.trimLeft().length);
+            // The text may have been edited while the query ran.
+            final at = (runStart + offset)
+                .clamp(0, session.controller.text.length);
+            session.controller.selection =
+                material.TextSelection.collapsed(offset: at);
+          }
+        }
         setState(() {
           session.error = e.toString();
           session.running = false;
@@ -827,6 +886,7 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
     required bool statementAtCursor,
     required bool selected,
     required int caret,
+    required bool backslashEscapes,
   }) async {
     if (statementAtCursor && selected) {
       final start = scope.length - scope.trimLeft().length;
@@ -835,7 +895,10 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
           ? [SqlStatementSpan(start: start, end: end, line: 1)]
           : const [];
     }
-    final all = await SqlStatementSplitter.spansAsync(scope);
+    final all = await SqlStatementSplitter.spansAsync(
+      scope,
+      backslashEscapes: backslashEscapes,
+    );
     if (!statementAtCursor) return all;
     final at = SqlStatementSplitter.at(all, caret);
     return at == null ? const [] : [at];
@@ -922,10 +985,10 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
     if (!session.running || !widget.delegate.supportsCancel) return;
     try {
       await widget.delegate.cancelQuery();
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
         invalidatePane(session);
-        setState(() => session.error = 'Cancel failed: $e');
+        setState(() => session.error = failureMessage('Cancel failed', e, where: 'GenericSqlWorkspace', stack: st));
       }
     }
   }
@@ -1043,11 +1106,11 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
       } else {
         addNewTab(initialSql: text, title: file.name, filePath: file.path);
       }
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: 'Failed to open SQL file: $e',
+        message: failureMessage('Failed to open SQL file', e, where: 'GenericSqlWorkspace', stack: st),
         variant: AppToastVariant.error,
       );
     }
@@ -1092,11 +1155,11 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
         message: 'Saved to ${session.title}',
         variant: AppToastVariant.success,
       );
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
       showAppToast(
         context: context,
-        message: 'Failed to save SQL file: $e',
+        message: failureMessage('Failed to save SQL file', e, where: 'GenericSqlWorkspace', stack: st),
         variant: AppToastVariant.error,
       );
     }
@@ -1207,6 +1270,9 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
                 onClose: _sessions.length > 1
                     ? (index) => unawaited(closeTab(index))
                     : null,
+                actions: _activeSession.isDiagram
+                    ? null
+                    : _buildToolbar(context, _activeSession),
                 trailing: widget.showDiagram
                     ? QueryaButton.secondary(
                         key: const material.ValueKey('open_diagram_tab'),
@@ -1233,6 +1299,40 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
           ),
         ),
       ),
+    );
+  }
+
+  /// The run controls of [session], shown in the tab strip.
+  material.Widget _buildToolbar(
+    material.BuildContext context,
+    SqlQueryTabSession session,
+  ) {
+    return SqlWorkspaceToolbar(
+      session: session,
+      delegate: widget.delegate,
+      effectiveDatabase: effectiveDatabase,
+      autocommit: _autocommit,
+      supportsAutocommit: widget.supportsAutocommit,
+      supportsStmtTimeout: widget.supportsStmtTimeout,
+      txOpen: _txOpen,
+      queryTimeoutSeconds: _queryTimeoutSeconds,
+      headerBadge: widget.headerBadge,
+      extraTrailing: widget.extraToolbarTrailing?.call(context, session),
+      historyEnabled: widget.connectionRow.id != null && !session.running,
+      onExecute: (statementAtCursor) =>
+          unawaited(execute(session, statementAtCursor)),
+      onExplain: () => unawaited(explain(session)),
+      onCancel: () => unawaited(cancelRunning(session)),
+      onOpenHistory: () => _openHistory(session),
+      onOpenFile: () => unawaited(openSqlFile()),
+      onSaveFile: () => unawaited(saveSqlFile()),
+      onRunTxCommand: (cmd) => unawaited(runTxCommand(cmd)),
+      onToggleAutocommit: () {
+        invalidateAllPanes();
+        setState(() => _autocommit = !_autocommit);
+        widget.onAutocommitChanged?.call(_autocommit);
+      },
+      onTimeoutChanged: _onStmtTimeoutChanged,
     );
   }
 
@@ -1266,92 +1366,62 @@ class GenericSqlWorkspaceState extends material.State<GenericSqlWorkspace> {
       key: material.ValueKey(session.id),
       fraction: session.topFraction,
       maxFraction: 0.85,
-      top: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          material.Container(
-            padding: const material.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: SqlEditorChrome.sqlToolbarDecoration(context),
-            child: SqlWorkspaceToolbar(
-              session: session,
-              delegate: widget.delegate,
-              effectiveDatabase: effectiveDatabase,
-              autocommit: _autocommit,
-              supportsAutocommit: widget.supportsAutocommit,
-              supportsStmtTimeout: widget.supportsStmtTimeout,
-              txOpen: _txOpen,
-              queryTimeoutSeconds: _queryTimeoutSeconds,
-              headerBadge: widget.headerBadge,
-              extraTrailing: widget.extraToolbarTrailing?.call(context, session),
-              historyEnabled: widget.connectionRow.id != null && !session.running,
-              onExecute: (statementAtCursor) => unawaited(execute(session, statementAtCursor)),
-              onExplain: () => unawaited(explain(session)),
-              onCancel: () => unawaited(cancelRunning(session)),
-              onOpenHistory: () => _openHistory(session),
-              onOpenFile: () => unawaited(openSqlFile()),
-              onSaveFile: () => unawaited(saveSqlFile()),
-              onRunTxCommand: (cmd) => unawaited(runTxCommand(cmd)),
-              onToggleAutocommit: () {
-                invalidateAllPanes();
-                setState(() => _autocommit = !_autocommit);
-                widget.onAutocommitChanged?.call(_autocommit);
-              },
-              onTimeoutChanged: _onStmtTimeoutChanged,
-            ),
-          ),
-          const QueryaDivider(height: 1),
-          Expanded(
-            child: QueryEditorTab(
-              controller: session.controller,
-              fontSize: _editorFontSize,
-            ),
-          ),
-        ],
+      top: QueryEditorTab(
+        controller: session.controller,
+        fontSize: _editorFontSize,
       ),
-      bottom: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (session.planRoot != null)
-            material.Padding(
-              padding: const material.EdgeInsets.fromLTRB(8, 6, 8, 6),
-              child: material.Align(
-                alignment: material.Alignment.centerLeft,
-                child: material.SizedBox(
-                  width: 200,
-                  child: QueryaTabStrip(
-                    labels: const ['Plan', 'Text'],
-                    selectedIndex: session.planAsTree ? 0 : 1,
-                    onSelected: (i) => setState(() => session.planAsTree = i == 0),
+      bottom: material.Padding(
+        // The results sit in a card like the editor above them.
+        padding: const material.EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: SqlEditorChrome(
+          background: context.workbench.surface,
+          showFocus: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (session.planRoot != null)
+                material.Padding(
+                  padding: const material.EdgeInsets.fromLTRB(8, 6, 8, 6),
+                  child: material.Align(
+                    alignment: material.Alignment.centerLeft,
+                    child: material.SizedBox(
+                      width: 200,
+                      child: QueryaTabStrip(
+                        labels: const ['Plan', 'Text'],
+                        selectedIndex: session.planAsTree ? 0 : 1,
+                        onSelected: (i) => setState(() => session.planAsTree = i == 0),
+                      ),
+                    ),
                   ),
                 ),
+              Expanded(
+                child: session.planRoot != null && session.planAsTree
+                    ? PlanTreeView(root: session.planRoot!)
+                    : ResultsTab(
+                  columns: session.columns,
+                  rows: session.rows,
+                  errorMessage: session.error,
+                  isLoading: session.running,
+                  affectedRows: session.affectedRows,
+                  statusLine: session.statusLine,
+                  elapsed: session.elapsed,
+                  stagingBuffer: session.stagingBuffer,
+                  columnDataTypes: session.resultGridColumnDataTypes,
+                  onApplyChanges: widget.isReadOnly ||
+                          !sqlResultGridSaveEnabled(
+                            sql: session.lastExecutedSql,
+                            resultColumns: session.columns,
+                            primaryKeys: session.resultGridPrimaryKeys,
+                          )
+                      ? null
+                      : () => applyStagedChanges(session),
+                  isSaving: session.savingChanges,
+                  errorAction: widget.errorActionBuilder?.call(context, session),
+                ),
               ),
-            ),
-          Expanded(
-            child: session.planRoot != null && session.planAsTree
-                ? PlanTreeView(root: session.planRoot!)
-                : ResultsTab(
-              columns: session.columns,
-              rows: session.rows,
-              errorMessage: session.error,
-              isLoading: session.running,
-              affectedRows: session.affectedRows,
-              statusLine: session.statusLine,
-              elapsed: session.elapsed,
-              stagingBuffer: session.stagingBuffer,
-              columnDataTypes: session.resultGridColumnDataTypes,
-              onApplyChanges: widget.isReadOnly ||
-                      !sqlResultGridSaveEnabled(
-                        sql: session.lastExecutedSql,
-                        resultColumns: session.columns,
-                        primaryKeys: session.resultGridPrimaryKeys,
-                      )
-                  ? null
-                  : () => applyStagedChanges(session),
-              isSaving: session.savingChanges,
-              errorAction: widget.errorActionBuilder?.call(context, session),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// Backend for reading/writing per-connection secrets (password, connection string).
 /// In unit/widget tests, set [ConnectionSecretsStore.backend] to a memory implementation.
@@ -9,8 +11,9 @@ abstract class SecretsStorageBackend {
 }
 
 class _FlutterSecureStorageBackend implements SecretsStorageBackend {
-  /// Desktop targets use the default platform options from the plugin.
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    mOptions: ConnectionSecretsStore.macOsOptions,
+  );
 
   @override
   Future<String?> read(String key) => _storage.read(key: key);
@@ -59,6 +62,15 @@ class ConnectionSecretsStore {
 
   /// Production uses OS-backed storage; tests override [backend] (see `test/flutter_test_config.dart`).
   static SecretsStorageBackend backend = _FlutterSecureStorageBackend();
+
+  /// macOS: the file-based login keychain. The plugin's default, the data
+  /// protection keychain, needs the `keychain-access-groups` entitlement,
+  /// which none of the builds carry (a restricted entitlement: a Developer ID
+  /// build with it needs a provisioning profile or does not launch), so every
+  /// read and write failed with errSecMissingEntitlement (#1586).
+  @visibleForTesting
+  static const MacOsOptions macOsOptions =
+      MacOsOptions(usesDataProtectionKeychain: false);
 
   /// Identifies the current profile's local database (installed / portable /
   /// migrated-legacy — see `AppDataRoot`), so that two independent profile
@@ -215,12 +227,16 @@ class ConnectionSecretsStore {
           if (legacyPassword != null) {
             try {
               await backend.delete(_legacyPasswordKey(connectionId));
-            } catch (_) {}
+            } catch (e) {
+              logIgnored('connection_secrets_store', e);
+            }
           }
           if (legacyConnectionString != null) {
             try {
               await backend.delete(_legacyConnectionStringKey(connectionId));
-            } catch (_) {}
+            } catch (e) {
+              logIgnored('connection_secrets_store', e);
+            }
           }
           password = effectivePassword;
           connectionString = effectiveConnectionString;
@@ -242,7 +258,9 @@ class ConnectionSecretsStore {
     try {
       await backend.delete(_legacyPasswordKey(connectionId));
       await backend.delete(_legacyConnectionStringKey(connectionId));
-    } catch (_) {}
+    } catch (e) {
+      logIgnored('connection_secrets_store', e);
+    }
   }
 
   /// One-time migration (issue #986): before keyring keys were namespaced by

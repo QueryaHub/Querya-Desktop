@@ -1,8 +1,9 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/services.dart';
 import 'package:querya_desktop/core/database/table_mutation_engine.dart';
+import 'package:querya_desktop/core/theme/querya_typography.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Opens the DML Preview and Confirmation dialog before executing staged changes.
 ///
@@ -60,9 +61,9 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final cs = context.colors;
+    final wb = context.workbench;
+    final isDark = context.colors.brightness == Brightness.dark;
     final sql = widget.plan.toTransactionSql();
 
     return QueryaDialogCard(
@@ -73,7 +74,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
         maxHeight: 580,
       ),
       child: material.FocusTraversalGroup(
-          child: material.Padding(
+        child: material.Padding(
           padding: const material.EdgeInsets.all(18),
           child: material.Column(
             mainAxisSize: material.MainAxisSize.min,
@@ -122,12 +123,17 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                           color: cs.foreground,
                         ),
                         const Gap(6),
-                        Text(
-                          widget.plan.schema != null &&
-                                  widget.plan.schema!.isNotEmpty
-                              ? '${widget.plan.schema}.${widget.plan.tableName}'
-                              : widget.plan.tableName,
-                        ).semiBold().small(),
+                        // A long schema.table name is cut, not overflowed (#1642).
+                        material.Flexible(
+                          child: Text(
+                            widget.plan.schema != null &&
+                                    widget.plan.schema!.isNotEmpty
+                                ? '${widget.plan.schema}.${widget.plan.tableName}'
+                                : widget.plan.tableName,
+                            maxLines: 1,
+                            overflow: material.TextOverflow.ellipsis,
+                          ).semiBold().small(),
+                        ),
                       ],
                     ),
                   ),
@@ -159,19 +165,19 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                   if (_updateCount > 0)
                     _buildCountPill(
                       label: '$_updateCount UPDATE',
-                      color: material.Colors.amber.shade700,
+                      color: wb.warning,
                       isDark: isDark,
                     ),
                   if (_insertCount > 0)
                     _buildCountPill(
                       label: '$_insertCount INSERT',
-                      color: material.Colors.green.shade600,
+                      color: wb.success,
                       isDark: isDark,
                     ),
                   if (_deleteCount > 0)
                     _buildCountPill(
                       label: '$_deleteCount DELETE',
-                      color: material.Colors.red.shade600,
+                      color: wb.destructive,
                       isDark: isDark,
                     ),
                 ],
@@ -191,12 +197,12 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                     vertical: 6,
                   ),
                   decoration: material.BoxDecoration(
-                    color: material.Colors.amber.withValues(
+                    color: wb.warning.withValues(
                       alpha: isDark ? 0.15 : 0.08,
                     ),
                     borderRadius: material.BorderRadius.circular(6),
                     border: material.Border.all(
-                      color: material.Colors.amber.withValues(alpha: 0.4),
+                      color: wb.warning.withValues(alpha: 0.4),
                     ),
                   ),
                   child: material.Row(
@@ -204,7 +210,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                       material.Icon(
                         material.Icons.warning_amber_rounded,
                         size: 15,
-                        color: material.Colors.amber.shade700,
+                        color: wb.warning,
                       ),
                       const Gap(8),
                       material.Expanded(
@@ -239,9 +245,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                                 ? material.Icons.check_rounded
                                 : material.Icons.copy_rounded,
                             size: 13,
-                            color: _copied
-                                ? material.Colors.green
-                                : cs.mutedForeground,
+                            color: _copied ? wb.success : cs.mutedForeground,
                           ),
                           const Gap(4),
                           Text(_copied ? 'Copied' : 'Copy SQL').xSmall(),
@@ -258,9 +262,7 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                 child: material.Container(
                   padding: const material.EdgeInsets.all(12),
                   decoration: material.BoxDecoration(
-                    color: isDark
-                        ? const material.Color(0xFF141416)
-                        : const material.Color(0xFFF4F4F6),
+                    color: context.workbench.editorBackground,
                     borderRadius: material.BorderRadius.circular(8),
                     border: material.Border.all(
                       color: cs.border.withValues(alpha: 0.6),
@@ -270,12 +272,12 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                     child: material.SelectableText(
                       sql,
                       style: material.TextStyle(
-                        fontFamily: 'monospace',
+                        fontFamily: QueryaTypography.mono,
+                        fontFamilyFallback:
+                            QueryaTypography.monoFontFamilyFallback,
                         fontSize: 12.5,
                         height: 1.45,
-                        color: isDark
-                            ? const material.Color(0xFFE2E8F0)
-                            : const material.Color(0xFF1E293B),
+                        color: cs.foreground,
                       ),
                     ),
                   ),
@@ -309,25 +311,17 @@ class _DmlPreviewDialogState extends material.State<_DmlPreviewDialog> {
                   ],
                 ),
               ),
-              const Gap(16),
-
               // Actions
-              material.Row(
-                mainAxisAlignment: material.MainAxisAlignment.end,
-                children: [
-                  QueryaButton.ghost(
-                    label: 'Cancel',
-                    onPressed: () => material.Navigator.of(context).pop(false),
-                    size: QueryaControlSize.lg,
-                  ),
-                  const Gap(8),
-                  QueryaButton.primary(
-                    label: 'Apply Changes',
-                    icon: material.Icons.save_outlined,
-                    onPressed: () => material.Navigator.of(context).pop(true),
-                    size: QueryaControlSize.lg,
-                  ),
-                ],
+              QueryaDialogActions(
+                cancel: QueryaButton.ghost(
+                  label: 'Cancel',
+                  onPressed: () => material.Navigator.of(context).pop(false),
+                ),
+                primary: QueryaButton.primary(
+                  label: 'Apply Changes',
+                  icon: material.Icons.save_outlined,
+                  onPressed: () => material.Navigator.of(context).pop(true),
+                ),
               ),
             ],
           ),

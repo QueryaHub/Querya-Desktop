@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path/path.dart' as p;
 import 'package:querya_desktop/core/storage/local_db.dart';
 
@@ -53,9 +54,6 @@ class FileLaunchService {
   /// Returns the first pending launch target, or `null` if none.
   FileLaunchTarget? get pendingTarget =>
       _pendingTargets.isNotEmpty ? _pendingTargets.first : null;
-
-  /// Whether there is at least one pending launch target.
-  bool get hasPendingTarget => _pendingTargets.isNotEmpty;
 
   /// Sets or clears the pending launch target (useful for testing or single-target flows).
   void setPendingTarget(FileLaunchTarget? target) {
@@ -124,9 +122,14 @@ class FileLaunchService {
     }
   }
 
+  /// Bumped by [addPendingTarget], so a running window can open files that
+  /// arrive after it started (Finder "Open With" on macOS, #1589).
+  final ValueNotifier<int> pendingRevision = ValueNotifier<int>(0);
+
   /// Adds a target to the pending launch list (e.g. for testing or runtime open events).
   void addPendingTarget(FileLaunchTarget target) {
     _pendingTargets.add(target);
+    pendingRevision.value++;
   }
 
   /// Consumes and returns the first pending launch target, or `null` if none.
@@ -153,7 +156,7 @@ class FileLaunchService {
     for (final conn in connections) {
       if (conn.type == 'sqlite' && conn.host != null) {
         final existingNormalized = p.normalize(p.absolute(conn.host!));
-        if (existingNormalized == target.path) {
+        if (_samePath(existingNormalized, target.path)) {
           return conn;
         }
       }
@@ -173,6 +176,13 @@ class FileLaunchService {
     final id = await LocalDb.instance.addConnection(newRow);
     return newRow.copyWith(id: id);
   }
+
+  /// Windows and macOS volumes are case-insensitive by default, so
+  /// `C:\Data\A.db` and `c:\data\a.db` are one database there.
+  static bool _samePath(String a, String b) =>
+      Platform.isWindows || Platform.isMacOS
+          ? a.toLowerCase() == b.toLowerCase()
+          : a == b;
 
   /// Reads the full text of an SQL script for [target].
   Future<String> readSqlContent(FileLaunchTarget target) async {

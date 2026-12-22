@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
@@ -72,7 +73,7 @@ class _ThemeRemoteInstallDialogState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = context.colors;
     final host = Uri.tryParse(_urlController.text.trim())?.host;
 
     return QueryaModalDialog(
@@ -97,23 +98,21 @@ class _ThemeRemoteInstallDialogState
               ),
             ],
             const material.SizedBox(height: 12),
-            material.TextField(
+            const Text('Theme URL').small().semiBold(),
+            const Gap(6),
+            QueryaTextField(
               controller: _urlController,
-              decoration: const material.InputDecoration(
-                labelText: 'Theme URL',
-                hintText: 'https://example.com/themes/my-theme.json',
-              ),
+              placeholder: 'https://example.com/themes/my-theme.json',
               keyboardType: material.TextInputType.url,
               autocorrect: false,
               onChanged: (_) => setState(() => _validationError = null),
             ),
             const material.SizedBox(height: 12),
-            material.TextField(
+            const Text('SHA-256 checksum (optional)').small().semiBold(),
+            const Gap(6),
+            QueryaTextField(
               controller: _checksumController,
-              decoration: const material.InputDecoration(
-                labelText: 'SHA-256 checksum (optional)',
-                hintText: 'hex digest or ?sha256= on URL',
-              ),
+              placeholder: 'hex digest or ?sha256= on URL',
               autocorrect: false,
             ),
             if (_validationError != null) ...[
@@ -129,18 +128,18 @@ class _ThemeRemoteInstallDialogState
           ],
         ),
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.pop(context),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Install',
           onPressed: _submit,
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     );
   }
 }

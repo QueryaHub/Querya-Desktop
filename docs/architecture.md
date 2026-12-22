@@ -2,7 +2,7 @@
 
 A high-level map of the codebase for contributors. The app is a Flutter desktop
 client with a custom window frame ([bitsdojo_window](https://pub.dev/packages/bitsdojo_window))
-and [shadcn_flutter](https://pub.dev/packages/shadcn_flutter) UI components.
+and Material with the Querya UI kit (`lib/shared/`).
 
 ## Layered layout
 
@@ -30,8 +30,9 @@ When `core/` needs something that lives in `features/`, it declares a hook and
 | `McpServerController.delegateFactory` | `createReadOnlyMcpDelegate` (`app/mcp_sql_delegates.dart`): the SQL editor's read-only delegates |
 
 Core code that only reads SQL depends on `SqlQueryRunner`
-(`core/database/sql_query_runner.dart`), which the workspace's
-`SqlExecutionDelegate` implements. The schema catalog behind the ER diagram and
+(`core/database/sql_query_runner.dart`), which the unified
+`SqlExecutionDelegate` (`core/database/sql_execution_delegate.dart`)
+implements. The schema catalog behind the ER diagram and
 MCP (`ErdCatalog`, `ErdSchema`, `ErdTableNames`) is in `core/erd/`.
 
 ## `core/`
@@ -61,7 +62,7 @@ MCP (`ErdCatalog`, `ErdSchema`, `ErdTableNames`) is in `core/erd/`.
 
 | Path | Responsibility |
 |------|----------------|
-| `shared/widgets/` | shadcn re-exports, `QueryaDropdown`, app dialog, shared tokens. |
+| `shared/widgets/` | `QueryaDropdown`, app dialog, shared tokens. |
 
 ## Cross-cutting systems
 

@@ -30,6 +30,16 @@ void _throwIfMongoWriteFailed(
 }
 
 /// Service for managing MongoDB connections.
+/// How many documents `find` returns when the caller gives no limit (or `0`,
+/// which MongoDB reads as "no limit"). Decoding is about 64 us per document on
+/// the UI isolate: 50,000 documents are a three-second wait and a 40-60 ms
+/// stall (#1357).
+const int kMongoDefaultFindLimit = 1000;
+
+/// The limit `find` really applies for a requested [limit].
+int effectiveMongoFindLimit(int? limit) =>
+    limit == null || limit <= 0 ? kMongoDefaultFindLimit : limit;
+
 class MongoService {
   MongoService._();
 
@@ -147,6 +157,7 @@ class MongoService {
     Map<String, dynamic>? sort,
     int? limit,
     int? skip,
+    int? maxTimeMs,
   }) async {
     if (!connection.isConnected) {
       throw StateError('Not connected to MongoDB');
@@ -170,11 +181,20 @@ class MongoService {
       if (skip != null && skip > 0) {
         selector.skip(skip);
       }
-      if (limit != null && limit > 0) {
-        selector.limit(limit);
-      }
+      // Never unbounded: `stream.toList()` below holds every document.
+      selector.limit(effectiveMongoFindLimit(limit));
 
-      final stream = coll.find(selector);
+      // `maxTimeMS` makes the server stop a runaway query (`$regex`, `$expr`)
+      // itself; dropping the client future would leave it running. It needs
+      // the find command (MongoDB 3.6+); older servers get the plain find.
+      final stream = maxTimeMs != null &&
+              maxTimeMs > 0 &&
+              db.masterConnection.serverCapabilities.supportsOpMsg
+          ? coll.modernFind(
+              selector: selector,
+              findOptions: FindOptions(maxTimeMS: maxTimeMs),
+            )
+          : coll.find(selector);
       return await stream.toList();
     });
   }
@@ -234,11 +254,13 @@ class MongoService {
     String database,
     String collection, {
     Map<String, dynamic>? filter,
+    int? maxTimeMs,
   }) async {
     return _withDb(connection, database, (db) async {
       final result = await db.runCommand(<String, Object>{
         'count': collection,
         if (filter != null && filter.isNotEmpty) 'query': filter,
+        if (maxTimeMs != null && maxTimeMs > 0) 'maxTimeMS': maxTimeMs,
       });
       final n = result['n'];
       if (n is int) return n;

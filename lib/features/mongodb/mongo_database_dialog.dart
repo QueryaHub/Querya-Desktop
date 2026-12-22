@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/layout/window_layout.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -79,9 +80,9 @@ class _CreateMongoDBDialogContentState
               children: [
                 const Text('Database Name').small().semiBold(),
                 const Gap(8),
-                TextField(
+                QueryaTextField(
                   controller: _nameController,
-                  placeholder: const Text('mydb'),
+                  placeholder: 'mydb',
                 ),
               ],
             ),

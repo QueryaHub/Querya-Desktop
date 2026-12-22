@@ -37,6 +37,29 @@ Connection passwords remain in the **OS keyring** (`flutter_secure_storage` /
 libsecret / Credential Manager / Keychain). Portable mode does **not** move
 secrets into `QueryaData` in v1.
 
+## Tauri client parity (#2106)
+
+The `apps/tauri` client honours the same contract. ONE resolver —
+[`apps/tauri/src-tauri/src/portable.rs`](../apps/tauri/src-tauri/src/portable.rs)
+(the `AppDataRoot` parity) — feeds every data path instead of each caller
+re-deriving it:
+
+- **When portable:** `QUERYA_PORTABLE=1` (also `true` / `yes` / `on`), a
+  `.portable` or `portable.txt` marker next to the binary (AppImage: next to
+  the `.AppImage` file, resolved through `$APPIMAGE`), or an existing
+  `QueryaData/` folder — the same detection shape and truthy words as the
+  Flutter client.
+- **Where data lives (portable):** `QueryaData/` next to the binary —
+  `querya_desktop/querya.db` (profiles), `themes/`, `extensions/`. Passwords
+  stay in the OS keyring either way.
+- **Where data lives (normal):** profiles in OS application-support
+  (`dirs::data_dir` + `querya_desktop/querya.db`); themes and extensions in
+  `~/.querya/themes` / `~/.querya/extensions` (the Tauri client's home-data
+  convention — Flutter's app-support layout differs).
+- **Badge:** the About dialog shows a `PORTABLE` badge + "Portable Mode
+  Active" line when portable (Flutter badge parity; the state comes from the
+  `portable_info` command).
+
 ## Bundle / application IDs
 
 | Platform | ID |
@@ -51,6 +74,7 @@ Legacy `com.example.*` support directories are migrated once into the new paths
 ## Related code
 
 - `lib/core/storage/app_data_root.dart` — portable detection, support-dir redirect, id migration
+- `apps/tauri/src-tauri/src/portable.rs` — the Tauri parity resolver (#2106): env / marker / sidecar detection + `data_directory()`
 - Updater packaging context: `lib/core/updater/installers/update_install_context.dart`
 - Release workflow: `.github/workflows/release.yml`
 
@@ -67,6 +91,12 @@ payload as the portable zip and AppImage.
 | AUR | [`packaging/linux/aur/`](../packaging/linux/aur/) | `yay -S querya-desktop` (CI publishes on Release when `AUR_SSH_PRIVATE_KEY` is set) |
 
 **Runtime dependencies (deb/rpm):** GTK 3, libsecret, GLib; app indicator recommended for tray.
+
+### Betas on package channels (decision, #1495)
+
+**Betas are GitHub-only.** A pre-release (`X.Y.Z-beta.N`) is published as a GitHub pre-release with its zip, AppImage, `.deb`, `.rpm`, `.flatpak` and Windows / macOS builds, and it **does not** reach AUR, the APT / DNF repository or Flathub: the Release workflow skips those jobs for it (#1492), so package users keep Stable. Someone who wants a beta on a package install downloads the zip or AppImage from the release page. The final `X.Y.Z` then reaches everyone, and a beta `.deb` / `.rpm` is versioned `X.Y.Z~beta.N` so that it upgrades to the final package (#1494).
+
+A separate beta line per package system (an APT `beta` component and a DNF `querya-beta` repository from `publish_package_repo.sh`, an AUR `querya-desktop-beta` package that conflicts with `querya-desktop`, a Flatpak `beta` branch) is **not** built. Revisit it when there is demand; `publish_package_repo.sh` would need a parameter for the component that never touches the stable index from a beta tag, and the Flatpak branch waits for the Flathub submission.
 
 ### Updater policy
 
@@ -111,5 +141,11 @@ One-time setup:
    custom domain `repo.querya.app` (DNS `CNAME` to `queryahub.github.io`).
 4. Run a release (or re-run `publish-linux-repo`) and check
    `https://repo.querya.app/gpg.key` and `https://repo.querya.app/apt/dists/stable/InRelease`.
+
+Status (December 2026): the script and job are merged; the `QueryaHub/repo`
+repository, the `repo.querya.app` domain and the two secrets are still pending,
+so `publish-linux-repo` reports "secrets not set; skipping" on every release
+(so far). Until the domain resolves, install from the GitHub Release assets;
+the commands above work as soon as step 1–3 are done.
 
 Rotating the key means re-running the job and asking users to refresh `gpg.key`.

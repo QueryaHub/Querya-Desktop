@@ -8,7 +8,7 @@ class _GridCell extends material.StatelessWidget {
     this.columnName = '',
     required this.text,
     required this.width,
-    required this.colorScheme,
+    required this.colors,
     required this.striped,
     this.rowStatus = StagedRowStatus.unchanged,
     this.cellStatus = StagedCellStatus.clean,
@@ -29,7 +29,7 @@ class _GridCell extends material.StatelessWidget {
   final String columnName;
   final String text;
   final double width;
-  final ColorScheme colorScheme;
+  final QueryaUiColors colors;
   final bool striped;
   final StagedRowStatus rowStatus;
   final StagedCellStatus cellStatus;
@@ -61,7 +61,7 @@ class _GridCell extends material.StatelessWidget {
           columnName == other.columnName &&
           text == other.text &&
           width == other.width &&
-          colorScheme == other.colorScheme &&
+          colors == other.colors &&
           striped == other.striped &&
           rowStatus == other.rowStatus &&
           cellStatus == other.cellStatus &&
@@ -109,30 +109,32 @@ class _GridCell extends material.StatelessWidget {
     final isInserted = rowStatus == StagedRowStatus.inserted;
     final isModified = cellStatus == StagedCellStatus.modified;
 
-    final style = material.TextStyle(
-      fontSize: 12,
-      fontWeight: material.FontWeight.normal,
-      fontFamily: 'monospace',
-      color: isDeleted
-          ? colorScheme.destructive.withValues(alpha: 0.7)
-          : (isNull
-              ? colorScheme.mutedForeground.withValues(alpha: 0.5)
-              : colorScheme.foreground),
-      decoration: isDeleted ? material.TextDecoration.lineThrough : null,
-      fontStyle: isNull ? material.FontStyle.italic : material.FontStyle.normal,
+    final style = _CellLook.style(
+      colors,
+      isNull: isNull,
+      isDeleted: isDeleted,
     );
-
-    final bg = isSelected
-        ? colorScheme.primary.withValues(alpha: 0.18)
-        : (isDeleted
-            ? colorScheme.destructive.withValues(alpha: 0.08)
-            : (isModified
-                ? colorScheme.primary.withValues(alpha: 0.14)
-                : (isInserted
-                    ? colorScheme.primary.withValues(alpha: 0.08)
-                    : (striped
-                        ? colorScheme.muted.withValues(alpha: 0.12)
-                        : material.Colors.transparent))));
+    final decoration = _CellLook.decoration(
+      colors,
+      background: isSelected
+          ? _CellBackground.selected
+          : (isDeleted
+              ? _CellBackground.deleted
+              : (isModified
+                  ? _CellBackground.modified
+                  : (isInserted
+                      ? _CellBackground.inserted
+                      : (striped
+                          ? _CellBackground.striped
+                          : _CellBackground.none)))),
+    );
+    final selectionEdge = _CellLook.selectionEdge(
+      colors,
+      right: isSelectionRight,
+      left: isSelectionLeft,
+      top: isSelectionTop,
+      bottom: isSelectionBottom,
+    );
 
     // Primary/secondary gestures and hover tooltips are hoisted to the grid
     // level (#983, #1346). _GridCell is a lightweight leaf widget.
@@ -144,28 +146,10 @@ class _GridCell extends material.StatelessWidget {
       height: double.infinity,
       padding: const material.EdgeInsets.symmetric(horizontal: 10),
       alignment: material.Alignment.centerLeft,
-      decoration: material.BoxDecoration(
-        color: bg,
-        border: material.Border(
-          right: material.BorderSide(
-            color: isSelectionRight
-                ? colorScheme.primary
-                : colorScheme.border.withValues(alpha: 0.3),
-            width: isSelectionRight ? 1.5 : 1.0,
-          ),
-          left: isSelectionLeft
-              ? material.BorderSide(color: colorScheme.primary, width: 1.5)
-              : material.BorderSide.none,
-          top: isSelectionTop
-              ? material.BorderSide(color: colorScheme.primary, width: 1.5)
-              : material.BorderSide.none,
-          bottom: isSelectionBottom
-              ? material.BorderSide(color: colorScheme.primary, width: 1.5)
-              : material.BorderSide(
-                  color: colorScheme.border.withValues(alpha: 0.15),
-                ),
-        ),
-      ),
+      decoration: decoration,
+      // On top, not in [decoration]: a border there is added to the padding,
+      // so the text of a selected cell moved by the border's width.
+      foregroundDecoration: selectionEdge,
       child: material.Stack(
         clipBehavior: material.Clip.none,
         alignment: material.Alignment.centerLeft,
@@ -182,12 +166,109 @@ class _GridCell extends material.StatelessWidget {
               right: -8,
               child: material.CustomPaint(
                 size: const material.Size(6, 6),
-                painter: _TriangleCornerPainter(color: colorScheme.primary),
+                painter: _TriangleCornerPainter(color: colors.primary),
               ),
             ),
         ],
       ),
     ),
+    );
+  }
+}
+
+enum _CellBackground { selected, deleted, modified, inserted, striped, none }
+
+/// The looks a cell can have are few, so each is built once per colour scheme
+/// and shared (#1519): a scroll that builds a new row reuses them instead of
+/// allocating a style, a decoration, a border and four sides per cell.
+abstract final class _CellLook {
+  static QueryaUiColors? _scheme;
+  static final _styles = List<material.TextStyle?>.filled(4, null);
+  static final _decorations = <int, material.BoxDecoration>{};
+
+  /// A new colour scheme (theme switch) drops what was built for the old one.
+  static void _forget(QueryaUiColors scheme) {
+    if (identical(_scheme, scheme)) return;
+    _scheme = scheme;
+    _styles.fillRange(0, _styles.length, null);
+    _decorations.clear();
+  }
+
+  static material.TextStyle style(
+    QueryaUiColors scheme, {
+    required bool isNull,
+    required bool isDeleted,
+  }) {
+    _forget(scheme);
+    final key = (isNull ? 1 : 0) | (isDeleted ? 2 : 0);
+    return _styles[key] ??= material.TextStyle(
+      fontSize: 12,
+      fontWeight: material.FontWeight.normal,
+      fontFamily: 'monospace',
+      // Without a CJK family the engine searches for a fallback per paragraph
+      // and is ~40x slower on CJK text (#1553).
+      fontFamilyFallback: QueryaTypography.cjkFontFamilyFallback,
+      color: isDeleted
+          ? scheme.destructive.withValues(alpha: 0.7)
+          : (isNull
+              ? scheme.mutedForeground.withValues(alpha: 0.5)
+              : scheme.foreground),
+      decoration: isDeleted ? material.TextDecoration.lineThrough : null,
+      fontStyle: isNull ? material.FontStyle.italic : material.FontStyle.normal,
+    );
+  }
+
+  static material.BoxDecoration decoration(
+    QueryaUiColors scheme, {
+    required _CellBackground background,
+  }) {
+    _forget(scheme);
+    // The grid lines are the same in every cell, so the content of every cell
+    // sits at the same place; the selection outline is [selectionEdge].
+    return _decorations[background.index] ??= material.BoxDecoration(
+      color: switch (background) {
+        _CellBackground.selected => scheme.primary.withValues(alpha: 0.18),
+        _CellBackground.deleted => scheme.destructive.withValues(alpha: 0.08),
+        _CellBackground.modified => scheme.primary.withValues(alpha: 0.14),
+        _CellBackground.inserted => scheme.primary.withValues(alpha: 0.08),
+        _CellBackground.striped => scheme.muted.withValues(alpha: 0.12),
+        _CellBackground.none => material.Colors.transparent,
+      },
+      border: material.Border(
+        right: material.BorderSide(
+          color: scheme.border.withValues(alpha: 0.3),
+        ),
+        bottom: material.BorderSide(
+          color: scheme.border.withValues(alpha: 0.15),
+        ),
+      ),
+    );
+  }
+
+  /// The outline of the selected range on the sides of this cell that are an
+  /// edge of it, painted over the cell; null when the cell has none.
+  static material.BoxDecoration? selectionEdge(
+    QueryaUiColors scheme, {
+    required bool right,
+    required bool left,
+    required bool top,
+    required bool bottom,
+  }) {
+    if (!(right || left || top || bottom)) return null;
+    _forget(scheme);
+    final key = 1 << 8 |
+        (right ? 1 : 0) |
+        (left ? 2 : 0) |
+        (top ? 4 : 0) |
+        (bottom ? 8 : 0);
+    final edge = material.BorderSide(color: scheme.primary, width: 1.5);
+    return _decorations[key] ??= material.BoxDecoration(
+      border: material.Border(
+        right: right ? edge : material.BorderSide.none,
+        left: left ? edge : material.BorderSide.none,
+        top: top ? edge : material.BorderSide.none,
+        bottom: bottom ? edge : material.BorderSide.none,
+      ),
     );
   }
 }

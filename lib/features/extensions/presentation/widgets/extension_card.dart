@@ -1,7 +1,10 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/extensions/extension_support.dart';
 import 'package:querya_desktop/core/extensions/models/extension_manifest.dart';
+import 'package:querya_desktop/core/market/compat_records.dart';
 import 'package:querya_desktop/core/extensions/models/extension_type.dart';
+import 'package:querya_desktop/core/theme/querya_ui_colors.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
@@ -16,6 +19,7 @@ class ExtensionCard extends material.StatelessWidget {
     this.onInstall,
     this.onUninstall,
     this.onUpdate,
+    this.compat,
   });
 
   final ExtensionManifest manifest;
@@ -27,10 +31,14 @@ class ExtensionCard extends material.StatelessWidget {
   final material.VoidCallback? onUninstall;
   final material.VoidCallback? onUpdate;
 
+  /// #2306: the compat.json test record for this extension × host —
+  /// «Tested on X» / «failed» / «Untested»; null hides the badge.
+  final ({CompatVerdict verdict, String label})? compat;
+
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
-    final radius = Theme.of(context).radiusMd;
+    final theme = context.colors;
+    const radius = 7.0;
     final isPreview = ExtensionSupport.isPreviewOnlyManifest(manifest);
     
     return material.Container(
@@ -75,6 +83,27 @@ class ExtensionCard extends material.StatelessWidget {
                     ),
                     const material.SizedBox(width: 8),
                     Text('v${manifest.version}').muted().small(),
+                    if (compat != null) ...[
+                      const material.SizedBox(width: 8),
+                      material.Icon(
+                        switch (compat!.verdict) {
+                          CompatVerdict.pass =>
+                            material.Icons.verified_rounded,
+                          CompatVerdict.fail =>
+                            material.Icons.error_rounded,
+                          CompatVerdict.untested =>
+                            material.Icons.help_rounded,
+                        },
+                        size: 12,
+                        color: switch (compat!.verdict) {
+                          CompatVerdict.pass => material.Colors.green,
+                          CompatVerdict.fail => material.Colors.amber,
+                          CompatVerdict.untested => theme.mutedForeground,
+                        },
+                      ),
+                      const material.SizedBox(width: 4),
+                      Text(compat!.label).muted().small(),
+                    ],
                   ],
                 ),
                 const material.SizedBox(height: 8),
@@ -161,7 +190,7 @@ class ExtensionCard extends material.StatelessWidget {
     );
   }
 
-  material.Widget _buildIcon(ColorScheme theme, double radius) {
+  material.Widget _buildIcon(QueryaUiColors theme, double radius) {
     return material.Container(
       width: 48,
       height: 48,
@@ -179,7 +208,7 @@ class ExtensionCard extends material.StatelessWidget {
     );
   }
 
-  material.Widget _buildPreviewBadge(ColorScheme theme) {
+  material.Widget _buildPreviewBadge(QueryaUiColors theme) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: material.BoxDecoration(
@@ -198,7 +227,7 @@ class ExtensionCard extends material.StatelessWidget {
     );
   }
 
-  material.Widget _buildTagBadge(ColorScheme theme, String tag) {
+  material.Widget _buildTagBadge(QueryaUiColors theme, String tag) {
     return material.Container(
       padding: const material.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: material.BoxDecoration(

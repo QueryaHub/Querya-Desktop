@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io' show SecurityContext;
 
 import 'package:flutter/foundation.dart';
+import 'package:mysql_client/exception.dart';
 import 'package:mysql_client/mysql_client.dart';
 import 'package:querya_desktop/core/database/statement_queue.dart';
 import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:querya_desktop/core/database/ssh_tunnel_host.dart';
 import 'package:querya_desktop/core/database/querya_database_exception.dart';
 import 'package:querya_desktop/core/database/mysql_result_cells.dart';
 import 'package:querya_desktop/core/database/table_schema_meta.dart';
@@ -12,6 +15,7 @@ import 'package:querya_desktop/core/security/ssh_tunnel_manager.dart';
 import 'package:querya_desktop/core/security/ssl_certificate_support.dart';
 import 'package:querya_desktop/core/storage/connection_secrets_store.dart';
 import 'package:querya_desktop/core/storage/local_db.dart';
+import 'package:querya_desktop/core/util/log_ignored.dart';
 
 /// TLS policy from `ssl-mode` / `sslmode` / `ssl` on a MySQL URI.
 enum MysqlSslMode {
@@ -93,7 +97,7 @@ String replaceDatabaseInMysqlConnectionString(
 }
 
 /// Pure-Dart MySQL client wrapper around [MySQLConnection] (`mysql_client`).
-class MysqlConnection {
+class MysqlConnection with SshTunnelHost {
   MysqlConnection({
     required this.id,
     required this.name,
@@ -137,11 +141,10 @@ class MysqlConnection {
   final bool useSSL;
   String? _connectionString;
 
+  @override
   final SshTunnelConfig? sshConfig;
+  @override
   final SshTunnelSecrets? sshSecrets;
-  SshTunnelHandle? _sshTunnelHandle;
-
-  SshTunnelHandle? get sshTunnelHandle => _sshTunnelHandle;
 
   String? get password => _password;
   String? get connectionString => _connectionString;
@@ -212,7 +215,9 @@ class MysqlConnection {
     if (_conn != null && !_conn!.connected) {
       try {
         await _conn?.close();
-      } catch (_) {}
+      } catch (e) {
+        logIgnored('mysql_connection', e);
+      }
       _conn = null;
     }
     final generation = _generation;
@@ -234,27 +239,9 @@ class MysqlConnection {
     }
 
     try {
-      if (sshConfig != null && sshConfig!.enabled) {
-        var sec = sshSecrets;
-        if (sec == null && id > 0) {
-          final stored =
-              await ConnectionSecretsStore.readSshSecretsForConnection(id);
-          sec = SshTunnelSecrets(
-            password: stored.password,
-            privateKey: stored.privateKey,
-            passphrase: stored.passphrase,
-            jumpPassword: stored.jumpPassword,
-          );
-        }
-        openedHandle = await SshTunnelManager.instance.openTunnel(
-          config: sshConfig!,
-          secrets: sec ?? SshTunnelSecrets(),
-          remoteHost: host,
-          remotePort: port,
-        );
-        if (generation != _generation) throw _ConnectSuperseded();
-        _sshTunnelHandle = openedHandle;
-      }
+      openedHandle = await openSshTunnel(id: id, host: host, port: port);
+      if (generation != _generation) throw _ConnectSuperseded();
+      adoptSshTunnel(openedHandle);
 
       final user = username ?? '';
       final pass = effectivePassword ?? '';
@@ -274,38 +261,40 @@ class MysqlConnection {
         }
         validateMysqlSslMode(sslMode, sslPaths);
         final securityContext = buildSecurityContext(sslPaths);
-        final effectiveHost = _sshTunnelHandle?.localHost ?? parsed.host;
-        final effectivePort = _sshTunnelHandle?.localPort ?? parsed.port;
-        opened = await MySQLConnection.createConnection(
+        final effectiveHost = sshTunnelHandle?.localHost ?? parsed.host;
+        final effectivePort = sshTunnelHandle?.localPort ?? parsed.port;
+        opened = await _createAndConnect(
           host: effectiveHost,
           port: effectivePort,
           userName: parsed.userName,
           password: parsed.password,
-          secure: sslMode.secure,
           databaseName: parsed.databaseName,
+          secure: sslMode.secure,
           securityContext: securityContext,
           sslVerifyCertificates: sslMode.verifyCertificates,
-          sslServerName: sslMode.verifyIdentity && parsed.host is String ? parsed.host : null,
+          sslServerName: sslMode.verifyIdentity && parsed.host is String
+              ? parsed.host
+              : null,
+          timeoutMs: connectTimeoutMs,
         );
         _conn = opened;
-        await opened.connect(timeoutMs: connectTimeoutMs);
       } else {
         final sslPaths =
             extractSslCertificatePathsFromString(effectiveConnectionString);
         final securityContext = buildSecurityContext(sslPaths);
-        final effectiveHost = _sshTunnelHandle?.localHost ?? host;
-        final effectivePort = _sshTunnelHandle?.localPort ?? port;
-        opened = await MySQLConnection.createConnection(
+        final effectiveHost = sshTunnelHandle?.localHost ?? host;
+        final effectivePort = sshTunnelHandle?.localPort ?? port;
+        opened = await _createAndConnect(
           host: effectiveHost,
           port: effectivePort,
           userName: user,
           password: pass,
-          secure: useSSL || sslPaths.hasAny,
           databaseName: database,
+          secure: useSSL || sslPaths.hasAny,
           securityContext: securityContext,
+          timeoutMs: connectTimeoutMs,
         );
         _conn = opened;
-        await opened.connect(timeoutMs: connectTimeoutMs);
       }
       if (generation != _generation) throw _ConnectSuperseded();
       _isConnected = true;
@@ -323,22 +312,88 @@ class MysqlConnection {
         if (identical(_conn, opened)) _conn = null;
         try {
           if (opened != null && opened.connected) await opened.close();
-        } catch (_) {}
+        } catch (e) {
+          logIgnored('mysql_connection', e);
+        }
         try {
           await openedHandle?.release();
-        } catch (_) {}
-        if (identical(_sshTunnelHandle, openedHandle)) _sshTunnelHandle = null;
+        } catch (e) {
+          logIgnored('mysql_connection', e);
+        }
+        forgetSshTunnel(openedHandle);
         throw StateError('The connection was closed while it was being opened');
       }
       _isConnected = false;
       _conn = null;
-      try {
-        await _sshTunnelHandle?.release();
-      } catch (_) {}
-      _sshTunnelHandle = null;
+      await releaseSshTunnel();
       rethrowMappedDatabaseError(e, st, driver: DatabaseDriver.mysql);
     }
   }
+
+  /// Create + connect with the #2269 auth escalation.
+  ///
+  /// The vendored mysql_client has no RSA public-key exchange —
+  /// caching_sha2_password full auth throws "supported only with secure
+  /// connections" before even inspecting the fast-auth status, while
+  /// Tauri's sqlx does the RSA exchange over plaintext. When the profile
+  /// has TLS off and the server insists on caching_sha2, reopen once with
+  /// `secure: true` (the dev-stack MySQL 8.4 container advertises SSL).
+  /// Plaintext stays the first attempt: profiles that work today —
+  /// TLS-less hosts, other auth plugins — keep working untouched, and an
+  /// explicit `ssl-mode=disable` is overridden only because this driver's
+  /// auth demands a secure channel; a server without SSL surfaces its own
+  /// error on the retry instead of silently changing the connection.
+  Future<MySQLConnection> _createAndConnect({
+    required dynamic host,
+    required int port,
+    required String userName,
+    required String password,
+    String? databaseName,
+    required bool secure,
+    SecurityContext? securityContext,
+    bool sslVerifyCertificates = false,
+    String? sslServerName,
+    required int timeoutMs,
+  }) async {
+    var escalated = false;
+    // One escalation at most: with `secure: true` the only outcomes are a
+    // live connection or the server's own error.
+    while (true) {
+      final opened = await MySQLConnection.createConnection(
+        host: host,
+        port: port,
+        userName: userName,
+        password: password,
+        secure: escalated || secure,
+        databaseName: databaseName,
+        securityContext: securityContext,
+        sslVerifyCertificates: sslVerifyCertificates,
+        sslServerName: sslServerName,
+      );
+      try {
+        await opened.connect(timeoutMs: timeoutMs);
+        return opened;
+      } on MySQLClientException catch (e) {
+        // Whatever the decision below, this attempt's half-shaken socket
+        // does not linger until GC.
+        try {
+          await opened.close();
+        } catch (closeError) {
+          logIgnored('mysql_connection', closeError);
+        }
+        if (escalated || secure || !isCachingSha2SecureRequired(e)) rethrow;
+        escalated = true;
+      }
+    }
+  }
+
+  /// The vendored driver's wording for the caching_sha2 full-auth refusal
+  /// (#2269). The package carries no error codes, so the message IS the
+  /// contract — pinned by a test.
+  @visibleForTesting
+  static bool isCachingSha2SecureRequired(MySQLClientException e) =>
+      e.message.contains(
+          'caching_sha2_password is supported only with secure connections');
 
   /// Parsed URI fields for `mysql://` / `mariadb://`.
   static ({
@@ -432,12 +487,7 @@ class MysqlConnection {
     } catch (e) {
       debugPrint('MysqlConnection.disconnect: $e');
     }
-    try {
-      await _sshTunnelHandle?.release();
-    } catch (e) {
-      debugPrint('MysqlConnection.sshRelease: $e');
-    }
-    _sshTunnelHandle = null;
+    await releaseSshTunnel(logLabel: 'MysqlConnection.sshRelease');
   }
 
   /// Best-effort close. The `mysql_client` driver may not allow graceful [close]
@@ -459,12 +509,7 @@ class MysqlConnection {
     } catch (e) {
       debugPrint('MysqlConnection.forceClose: $e');
     }
-    try {
-      await _sshTunnelHandle?.release();
-    } catch (e) {
-      debugPrint('MysqlConnection.forceClose ssh: $e');
-    }
-    _sshTunnelHandle = null;
+    await releaseSshTunnel(logLabel: 'MysqlConnection.forceClose ssh');
   }
 
   /// Session hint for Table Browser / tree (`MysqlSessionMode.readOnly`).
@@ -547,7 +592,8 @@ class MysqlConnection {
         final pending = seam != null
             ? seam(sql, params, iterable, timeout)
             : c!.execute(sql, params, iterable);
-        final rs = timeout == null ? await pending : await pending.timeout(timeout);
+        final rs =
+            timeout == null ? await pending : await pending.timeout(timeout);
         _noteTransactionSql(sql);
         return rs;
       } on TimeoutException {
@@ -591,7 +637,9 @@ class MysqlConnection {
       if (!join) {
         try {
           await execute('ROLLBACK');
-        } catch (_) {}
+        } catch (e) {
+          logIgnored('mysql_connection', e);
+        }
       }
       rethrow;
     }

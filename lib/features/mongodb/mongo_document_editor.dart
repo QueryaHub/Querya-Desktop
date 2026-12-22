@@ -1,3 +1,6 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart' as material;
@@ -11,8 +14,6 @@ import 'package:querya_desktop/core/unsaved_work_registry.dart';
 import 'package:querya_desktop/features/mongodb/mongo_ejson.dart';
 import 'package:querya_desktop/features/workspace/destructive_query_dialog.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn
-    hide TextExtension;
 import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Full-screen JSON editor for a single MongoDB document.
@@ -113,9 +114,9 @@ class _MongoDocumentEditorState extends material.State<MongoDocumentEditor> {
       setState(() {
         _dirty = false;
       });
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
-        setState(() => _error = 'Failed to reload: $e');
+        setState(() => _error = failureMessage('Failed to reload', e, where: 'MongoDocumentEditor', stack: st, driver: DatabaseDriver.mongodb));
       }
     }
   }
@@ -197,11 +198,11 @@ class _MongoDocumentEditorState extends material.State<MongoDocumentEditor> {
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted) setState(() => _success = null);
       });
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = 'Failed to save: $e';
+          _error = failureMessage('Failed to save', e, where: 'MongoDocumentEditor', stack: st, driver: DatabaseDriver.mongodb);
         });
       }
     }
@@ -235,11 +236,11 @@ class _MongoDocumentEditorState extends material.State<MongoDocumentEditor> {
       );
       if (!mounted) return;
       widget.onDocumentDeleted?.call();
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
         setState(() {
           _deleting = false;
-          _error = 'Failed to delete: $e';
+          _error = failureMessage('Failed to delete', e, where: 'MongoDocumentEditor', stack: st, driver: DatabaseDriver.mongodb);
         });
       }
     }
@@ -247,8 +248,8 @@ class _MongoDocumentEditorState extends material.State<MongoDocumentEditor> {
 
   @override
   material.Widget build(material.BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final shadcnCs = shadcn.Theme.of(context).colorScheme;
+    final cs = context.colors;
+    final shadcnCs = context.colors;
     final workbench = context.workbench;
     final editorTheme = context.editorTheme;
     final success = workbench.success;

@@ -24,7 +24,7 @@ Future<bool> showUnsandboxedDriverConsentDialog(
                 details.installHint!,
                 style: material.TextStyle(
                   fontSize: 13,
-                  color: Theme.of(dialogContext).colorScheme.mutedForeground,
+                  color: dialogContext.colors.mutedForeground,
                 ),
               ),
             ],
@@ -37,18 +37,18 @@ Future<bool> showUnsandboxedDriverConsentDialog(
           ],
         ),
       ),
-      actions: [
-        QueryaButton.ghost(
+      footer: QueryaDialogActions(
+        cancel: QueryaButton.ghost(
           label: 'Cancel',
           onPressed: () => material.Navigator.pop(dialogContext, false),
           size: QueryaControlSize.lg,
         ),
-        QueryaButton.primary(
+        primary: QueryaButton.primary(
           label: 'Run without OS sandbox',
           onPressed: () => material.Navigator.pop(dialogContext, true),
           size: QueryaControlSize.lg,
         ),
-      ],
+      ),
     ),
   );
   return approved == true;

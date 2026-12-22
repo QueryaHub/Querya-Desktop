@@ -7,7 +7,7 @@ import 'package:querya_desktop/core/erd/erd_catalog.dart';
 import 'package:querya_desktop/core/erd/erd_saved_layout.dart';
 import 'package:querya_desktop/features/erd/erd_source.dart';
 import 'package:querya_desktop/features/erd/erd_view.dart';
-import 'package:querya_desktop/features/workspace/sql_execution_delegate.dart';
+import 'package:querya_desktop/core/database/sql_execution_delegate.dart';
 
 import '../../support/fake_sql_execution_delegate.dart';
 import '../../support/querya_theme_test_shell.dart';
@@ -125,6 +125,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.tap(find.byKey(const material.ValueKey('erd_group_ungroup_g1')));
     await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
     expect(_frame, findsNothing);
     await t.pump(const Duration(seconds: 1));
     expect(store.layouts[_key]!.groups, isEmpty);
@@ -173,6 +174,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.tap(find.byKey(const material.ValueKey('erd_menu_ungroup_tags')));
     await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
     expect(_frame, findsNothing);
   });
 

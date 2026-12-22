@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:querya_desktop/core/security/ssl_certificate_support.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
@@ -78,10 +79,10 @@ class _SslFileField extends material.StatelessWidget {
         material.Row(
           children: [
             material.Expanded(
-              child: TextField(
+              child: QueryaTextField(
                 key: Key(label),
                 controller: controller,
-                placeholder: const Text('/path/to/file.pem'),
+                placeholder: '/path/to/file.pem',
                 onChanged: onChanged == null ? null : (_) => onChanged!(),
               ),
             ),

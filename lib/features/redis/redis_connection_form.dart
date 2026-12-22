@@ -1,3 +1,6 @@
+import 'package:querya_desktop/shared/report_error.dart';
+import 'package:querya_desktop/core/database/database_error_mapper.dart';
+import 'package:flutter/widgets.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' as material;
@@ -23,6 +26,7 @@ Future<ConnectionRow?> showRedisConnectionForm(
   BuildContext context, {
   int? folderId,
   ConnectionRow? initial,
+  ConnectionSaveGate? onSave,
 }) async {
   return showAppDialog<ConnectionRow>(
     context: context,
@@ -32,16 +36,18 @@ Future<ConnectionRow?> showRedisConnectionForm(
       child: _RedisConnectionFormContent(
         folderId: folderId,
         initial: initial,
+        onSave: onSave,
       ),
     ),
   );
 }
 
 class _RedisConnectionFormContent extends material.StatefulWidget {
-  const _RedisConnectionFormContent({this.folderId, this.initial});
+  const _RedisConnectionFormContent({this.folderId, this.initial, this.onSave});
 
   final int? folderId;
   final ConnectionRow? initial;
+  final ConnectionSaveGate? onSave;
 
   @override
   material.State<_RedisConnectionFormContent> createState() =>
@@ -66,7 +72,6 @@ class _RedisConnectionFormContentState
 
   bool _removeSavedPassword = false;
   bool _useSSL = false;
-  bool _showPassword = false;
   bool _isTesting = false;
   String? _testResult;
   Timer? _dismissTimer;
@@ -219,8 +224,8 @@ class _RedisConnectionFormContentState
       if (mounted) {
         _showTestResult(result.ok ? 'success' : (result.error ?? 'failed'));
       }
-    } catch (e) {
-      if (mounted) _showTestResult('error: $e');
+    } catch (e, st) {
+      if (mounted) _showTestResult(failureMessage('error', e, where: 'RedisConnectionForm', stack: st, driver: DatabaseDriver.redis));
     }
   }
 
@@ -264,9 +269,30 @@ class _RedisConnectionFormContentState
         .withEnvironment(_environment);
   }
 
-  void _save() {
+  bool _submitting = false;
+
+  /// Closes the form with [row] once the save gate (creation flows) accepts it;
+  /// when it refuses, the form stays open with everything typed and shows why
+  /// (#1758).
+  Future<void> _finish(ConnectionRow row) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      final error = await widget.onSave?.call(row);
+      if (!mounted) return;
+      if (error != null) {
+        _showTestResult('error: $error');
+        return;
+      }
+      material.Navigator.of(context).pop(row);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _save() async {
     if (!_formValidNotifier.value) return;
-    material.Navigator.of(context).pop(
+    await _finish(
       _draftRow(id: widget.initial?.id)
           .copyWith(removeSavedPassword: _removeSavedPassword),
     );
@@ -302,7 +328,7 @@ class _RedisConnectionFormContentState
 
   @override
   material.Widget build(material.BuildContext context) {
-    final theme = Theme.of(context).colorScheme;
+    final theme = context.colors;
 
     return QueryaDialogCard(
       constraints: WindowLayout.dialogConstraints(
@@ -349,9 +375,9 @@ class _RedisConnectionFormContentState
                     children: [
                       const Text('Connection Name').small().semiBold(),
                       const Gap(8),
-                      TextField(
+                      QueryaTextField(
                       controller: _nameController,
-                      placeholder: const Text('My Redis Server'),
+                      placeholder: 'My Redis Server',
                     ),
                     const Gap(16),
                     const Text('Connection URI (optional)').small().semiBold(),
@@ -361,9 +387,9 @@ class _RedisConnectionFormContentState
                       'sslcert, sslkey.',
                     ).muted().small(),
                     const Gap(8),
-                    TextField(
+                    QueryaTextField(
                       controller: _connectionStringController,
-                      placeholder: const Text('rediss://user:pass@host:6379'),
+                      placeholder: 'rediss://user:pass@host:6379',
                     ),
                     const Gap(16),
                     material.Row(
@@ -377,9 +403,9 @@ class _RedisConnectionFormContentState
                             children: [
                               const Text('Host').small().semiBold(),
                               const Gap(8),
-                              TextField(
+                              QueryaTextField(
                                 controller: _hostController,
-                                placeholder: const Text('localhost'),
+                                placeholder: 'localhost',
                               ),
                             ],
                           ),
@@ -394,9 +420,9 @@ class _RedisConnectionFormContentState
                             children: [
                               const Text('Port').small().semiBold(),
                               const Gap(8),
-                              TextField(
+                              QueryaTextField(
                                 controller: _portController,
-                                placeholder: const Text('6379'),
+                                placeholder: '6379',
                               ),
                             ],
                           ),
@@ -408,10 +434,9 @@ class _RedisConnectionFormContentState
                         .small()
                         .semiBold(),
                     const Gap(8),
-                    TextField(
+                    QueryaTextField(
                       controller: _usernameController,
-                      placeholder:
-                          const Text('default (leave empty for default user)'),
+                      placeholder: 'default (leave empty for default user)',
                     ),
                     const Gap(16),
                     const Text('Password (optional)').small().semiBold(),
@@ -422,35 +447,15 @@ class _RedisConnectionFormContentState
                             setState(() => _removeSavedPassword = v),
                       ),
                     const Gap(8),
-                    material.Stack(
-                      children: [
-                        TextField(
-                          controller: _passwordController,
-                          enabled: !_removeSavedPassword,
-                          placeholder: Text(
-                            _isEditing
-                                ? 'Leave blank to keep existing'
-                                : 'Password',
-                          ),
-                          obscureText: !_showPassword,
-                        ),
-                        material.Positioned(
-                          right: 8,
-                          top: 0,
-                          bottom: 0,
-                          child: material.Center(
-                            child: QueryaIconButton(
-icon: material.Icon(_showPassword
-                                    ? material.Icons.visibility_off
-                                    : material.Icons.visibility),
-tooltip: _showPassword ? 'Hide password' : 'Show password',
-size: QueryaControlSize.sm,
-onPressed: () => setState(
-                                  () => _showPassword = !_showPassword),
-),
-                          ),
-                        ),
-                      ],
+                    QueryaTextField(
+                      controller: _passwordController,
+                      enabled: !_removeSavedPassword,
+                      placeholder: _isEditing
+                          ? 'Leave blank to keep existing'
+                          : 'Password',
+                      semanticLabel: 'Password',
+                      // The field brings its own show / hide button.
+                      obscureText: true,
                     ),
                     material.Row(
                       children: [
