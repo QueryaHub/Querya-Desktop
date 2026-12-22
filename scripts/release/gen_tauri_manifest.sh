@@ -94,11 +94,6 @@ while IFS=$'\t' read -r plat _prio asset sig; do
 done < "$tmp/picked.tsv"
 
 mkdir -p "$OUT"
-# version = the release's own semver (tag minus the stream prefix — the pre
-# suffix stays: 0.5.0-beta.4; the updater compares it against the app version).
-# Fail closed on a stale tag: the artifacts were built from the Cargo.toml
-# triplet, so a tag that disagrees would name the manifest after a version
-# that was never built (the re-tag cadence of 0.5.0-3 hit exactly this).
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The whole triplet + the msi wix pin must agree — the manifest is named after
 # them; a disagreement would ship a manifest for a version never built.
@@ -108,13 +103,22 @@ SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   echo "error: prepare_tauri.sh --check failed — see the ✗ lines above" >&2
   exit 1
 }
-CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$SCRIPT_ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
+ROOT="${QUERYA_RELEASE_ROOT:-$SCRIPT_ROOT}"
+CARGO_V="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' "$ROOT/apps/tauri/src-tauri/Cargo.toml" | head -1)"
 TAG_VERSION="${TAG#querya-tauri-v}"
-[[ "$TAG_VERSION" == "$CARGO_V" ]] || {
-  echo "error: tag version $TAG_VERSION != Cargo.toml version $CARGO_V — re-tag or fix the triplet" >&2
+TAG_BASE="${TAG_VERSION%%-*}"
+# version = the BUILT triplet (CARGO_V), never the tag: the updater compares
+# the manifest against the app version actually built. Fail closed only on a
+# genuinely stale tag: releases-from-main (#2838) puts a pre-release tag
+# (0.5.0-beta.4) on a commit whose triplet is the stable base (0.5.0) — the
+# release page is named after the tag, the manifests after the built version.
+# An exact tag==triplet keeps passing (the old cadence, where tag and triplet
+# moved together — 0.5.0-3, 0.5.0-beta.4 on their release commits).
+[[ "$TAG_VERSION" == "$CARGO_V" || "$TAG_BASE" == "$CARGO_V" ]] || {
+  echo "error: tag version $TAG_VERSION (base $TAG_BASE) != built triplet $CARGO_V — stale tag: re-tag or fix the triplet" >&2
   exit 1
 }
-jq -s --arg v "$TAG_VERSION" \
+jq -s --arg v "$CARGO_V" \
   '{version: $v, platforms: (add // {})}' "$entries" > "$OUT/querya-tauri-latest.json"
 cp "$OUT/querya-tauri-latest.json" "$OUT/querya-tauri-latest-dev.json"
 echo "wrote $OUT/querya-tauri-latest.json and $OUT/querya-tauri-latest-dev.json:"
