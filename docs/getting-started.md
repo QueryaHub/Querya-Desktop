@@ -44,7 +44,7 @@ restore it from Git (`git checkout -- linux/`) instead.
 **Linux.** Use the helper script:
 
 ```bash
-./run_linux.sh            # extra arguments go to `flutter run`
+scripts/run_linux.sh      # extra arguments go to `flutter run`
 ```
 
 It checks that `libsecret-1` is installed (with install hints for Debian,
