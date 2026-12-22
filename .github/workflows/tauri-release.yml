@@ -280,9 +280,59 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-ext-tester:
+    name: Build querya-ext-tester (linux-x64)
+    # The headless extension test runner rides the Tauri releases too — the
+    # devcontainer-features querya-ext-tester resolves `latest` to these tags
+    # (the Flutter release.yml build-ext-tester job skips them). Linux x64
+    # only: install.sh supports Linux x86_64.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the version (parity with the publish job)
+        id: version
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#querya-tauri-v}"
+          else
+            VERSION="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' apps/tauri/src-tauri/Cargo.toml | head -1)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Compile + smoke test
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          # Pure Dart in a throwaway package: `dart compile exe` rejects the
+          # app's build-hook graph — the script owns that dance (parity:
+          # release.yml build-ext-tester; run from the repo root).
+          scripts/ci/build_ext_tester.sh build/ext-tester/querya-ext-tester
+          build/ext-tester/querya-ext-tester --help | grep -q "Usage: querya-ext-tester"
+
+      - name: Package
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          NAME="querya-ext-tester-v${{ steps.version.outputs.version }}-linux-x64"
+          tar -czf "$NAME.tar.gz" -C build/ext-tester querya-ext-tester
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: querya-tauri-tester-packages
+          path: querya-ext-tester-v${{ steps.version.outputs.version }}-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     name: Publish GitHub Release
-    needs: [version-hint, package-linux, package-windows, package-macos]
+    needs: [version-hint, package-linux, package-windows, package-macos, build-ext-tester]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -367,6 +417,7 @@ jobs:
             echo "- **Linux .deb** (Debian/Ubuntu): \`*.deb\` — \`sudo apt install ./<file>.deb\`"
             echo "- **Windows** (per-user): NSIS \`*-setup.exe\` + MSI \`*.msi\`"
             echo "- **macOS**: \`*.dmg\` (drag to Applications); \`*.app.tar.gz\` — updater artifact"
+            echo "- **querya-ext-tester** (headless extension test runner, no Flutter needed): \`querya-ext-tester-v*-linux-x64.tar.gz\` — see docs/extension-testing.md"
             echo ""
             echo "**Updater:** \`querya-tauri-latest.json\` (stable) and \`querya-tauri-latest-dev.json\` (dev channel) — minisign-signed artifacts, pubkey in \`tauri.conf.json\`."
             echo ""
@@ -427,6 +478,7 @@ jobs:
             artifacts/**/*.sig
             artifacts/querya-tauri-latest.json
             artifacts/querya-tauri-latest-dev.json
+            artifacts/querya-ext-tester-*.tar.gz
             artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

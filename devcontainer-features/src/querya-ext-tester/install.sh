@@ -41,8 +41,59 @@ if [ "$REQUESTED" = "latest" ]; then
 else
   TAG="${REQUESTED#v}"
 fi
-VERSION_NUMBER="${TAG#v}"
-[[ "$VERSION_NUMBER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "cannot read a version from '${TAG}'"
+# The tester asset's version comes from the release pipeline's version file
+# (pubspec.yaml / Cargo.toml), not from the tag, and the two tag families
+# (bare 0.4.x, querya-tauri-vX.Y.Z) attach testers differently — so resolve
+# BOTH the release and the version from the asset the release actually
+# publishes.
+# Prints the version; rc: 0 found, 1 no tester for TARGET, 2 list unreadable.
+find_tester_version() {
+  local tag="$1" page
+  page="$(curl -fsSL "https://github.com/${REPO}/releases/expanded_assets/${tag}" 2>/dev/null)" || return 2
+  # Bash regex, not `curl | grep -q`: grep -q exits on the first match and
+  # SIGPIPEs curl, which pipefail then reads as a failure. The optional
+  # pre-release group keeps suffixed testers resolvable (0.5.0-beta.2,
+  # 0.5.0-3); it cannot swallow "-linux" because the literal tail after the
+  # group pins the split — only one assignment satisfies the pattern.
+  [[ "$page" =~ querya-ext-tester-v([0-9][0-9.]*(-[0-9A-Za-z.]+)?)\-${TARGET}\.tar\.gz ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+rc=0
+VERSION_NUMBER="$(find_tester_version "$TAG")" || rc=$?
+if [ "$rc" -eq 2 ] && [ "$REQUESTED" != "latest" ]; then
+  # A pinned bare version may name the family whose tag carries the prefix
+  # (0.5.0 exists as querya-tauri-v0.5.0, never as a bare 0.5.0 tag) —
+  # retry the Tauri-prefixed variant before giving up. The legacy tags
+  # resolve directly and never reach this probe.
+  ALT_TAG="querya-tauri-v${TAG}"
+  ALT_VERSION="$(find_tester_version "$ALT_TAG")" || ALT_VERSION=""
+  if [ -n "$ALT_VERSION" ]; then
+    rc=0
+    VERSION_NUMBER="$ALT_VERSION"
+    TAG="$ALT_TAG"
+  fi
+fi
+if [ "$rc" -eq 2 ]; then
+  fail "cannot read the asset list of release '${TAG}'"
+elif [ "$rc" -eq 1 ]; then
+  if [ "$REQUESTED" != "latest" ]; then
+    fail "release '${TAG}' publishes no tester for ${TARGET}"
+  fi
+  # "latest" points at a release without a tester: walk the release list back
+  # to the newest release that carries one. Unreadable entries are skipped
+  # (the walk is best-effort; the primary tag already failed loudly above).
+  found=""
+  while read -r tag; do
+    v="$(find_tester_version "$tag")" || continue
+    TAG="$tag"
+    VERSION_NUMBER="$v"
+    found=1
+    break
+  done < <(curl -fsSL "https://github.com/${REPO}/releases.atom" |
+    grep -oE 'releases/tag/[^"<]*' | sed 's|releases/tag/||')
+  [ -n "$found" ] || fail "no release carries a tester for ${TARGET}"
+fi
 
 if [ "$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION_NUMBER" | sort -V | head -n1)" != "$MIN_VERSION" ]; then
   fail "querya-ext-tester ${VERSION_NUMBER} is older than ${MIN_VERSION}; its exit codes are not reliable"
