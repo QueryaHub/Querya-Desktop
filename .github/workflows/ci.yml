@@ -254,6 +254,12 @@ jobs:
           python3 scripts/ci/test_bench_compare.py
           python3 scripts/ci/test_app_bench_report.py
 
+      # The re-tag gate of gen_tauri_manifest.sh (#2838): a pre-release tag
+      # over the stable triplet must pass with the manifest named after the
+      # built triplet; a stale tag must fail.
+      - name: Test the release scripts
+        run: ./scripts/release/test_gen_tauri_manifest.sh
+
       # packages/ is excluded above: the bridge is its own dependency-free
       # package and must keep compiling to a single static binary.
       - name: Analyze and build querya-mcp

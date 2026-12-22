@@ -56,16 +56,16 @@ jobs:
           TAG_BASE="${TAG_VERSION%%-*}"
           CARGO_VERSION="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' apps/tauri/src-tauri/Cargo.toml | head -1)"
           # Same rule gen_tauri_manifest.sh gates on (#2838): warn only when
-          # the tag is genuinely stale. A re-pointed pre-release tag over the
-          # stable base is the releases-from-main cadence — the page is named
-          # after the tag, the updater manifests after the built triplet — and
-          # an exact tag==triplet is the old cadence; neither is a problem.
+          # the tag is genuinely stale. A pre-release tag over the stable base
+          # is the releases-from-main cadence — the page is named after the
+          # tag, the updater manifests after the built triplet — and an exact
+          # tag==triplet is the old cadence; neither is a problem.
           if [ "$CARGO_VERSION" = "$TAG_VERSION" ]; then
             echo "Tag $GITHUB_REF_NAME matches the Tauri triplet ($CARGO_VERSION)."
           elif [ "$CARGO_VERSION" = "$TAG_BASE" ]; then
-            echo "Tag $GITHUB_REF_NAME is a re-pointed pre-release over the built triplet $CARGO_VERSION — expected under releases-from-main (#2838); manifests are named after the triplet."
+            echo "Tag $GITHUB_REF_NAME is a pre-release over the built triplet $CARGO_VERSION — expected under releases-from-main (#2838); manifests are named after the triplet."
           else
-            echo "::warning::Tag is $GITHUB_REF_NAME (base $TAG_BASE) but Cargo.toml says $CARGO_VERSION — the manifest is named after the built triplet; re-point the tag onto a commit with this triplet or run prepare_tauri.sh."
+            echo "::warning::Tag is $GITHUB_REF_NAME (base $TAG_BASE) but Cargo.toml says $CARGO_VERSION — the manifest is named after the built triplet; re-tag onto a commit with this triplet or run prepare_tauri.sh."
           fi
 
   package-linux:
@@ -306,6 +306,11 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=querya-tauri-v$VERSION" >> "$GITHUB_OUTPUT"
+          # The built version — the Cargo.toml triplet — what "Build info"
+          # must show: on a re-tag (releases-from-main, #2838) the tag and
+          # the triplet differ legitimately, and the notes name what was built.
+          BUILT="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' apps/tauri/src-tauri/Cargo.toml | head -1)"
+          echo "built=$BUILT" >> "$GITHUB_OUTPUT"
 
       # A SemVer pre-release part (`0.5.0-beta.1`) keeps a Tauri release off
       # `latest`, so stable-channel `releases/latest` users are not offered an
@@ -351,13 +356,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          V="${{ steps.ver.outputs.version }}"
-          # The manifest names the BUILT triplet (gen_tauri_manifest.sh); on a
-          # re-pointed tag that differs from the tag's own version (#2838) —
-          # the notes must not claim a version the bundles never carried.
-          # Fall back to the tag version when the manifest is unavailable.
-          BUILT="$(jq -r '.version // empty' artifacts/querya-tauri-latest.json 2>/dev/null || true)"
-          BUILT="${BUILT:-$V}"
+          # The BUILT version (triplet), not the tag version: on a re-tag the
+          # page is named after the tag while the artifacts come from the
+          # triplet (#2838) — Build info must name what was built.
+          V="${{ steps.ver.outputs.built }}"
           {
             echo "### Downloads"
             echo ""
@@ -371,26 +373,18 @@ jobs:
             echo "Verify checksums: \`SHA256SUMS.txt\`."
             echo ""
             echo "### Build info"
-            echo "- **Tauri version**: $BUILT (tag \`${{ steps.ver.outputs.tag }}\`)"
-            if [ "$BUILT" != "$V" ]; then
-              echo "- **Re-pointed tag**: \`${{ steps.ver.outputs.tag }}\` was moved onto the $BUILT commit — the bundles, manifest and checksums in this release carry $BUILT."
-            fi
+            echo "- **Tauri version**: $V (tag \`${{ steps.ver.outputs.tag }}\`)"
             echo "- **Commit**: ${{ github.sha }}"
           } > release-notes.md
 
-      # A re-pointed tag may carry the previous build's assets: softprops
-      # overwrites same-named files only, so the old version-named bundles
-      # would coexist with this run's (the #2838 wave force-moved
-      # querya-tauri-v0.5.0-beta.4 onto the 0.5.0 commit — its old
-      # Querya_0.5.0-beta.4_* assets would sit next to the new 0.5.0 ones).
-      # Delete ALL releases of the tag first — a re-pointed tag may carry
-      # more than one and `gh release delete` is ambiguous there; the API
-      # loop also leaves the tag pointer the run checked out untouched.
-      # TAG is compared in bash, never interpolated into the jq filter
-      # (security review 4a9487b6). Delete-first is fail-CLOSED: only the
-      # 404 a concurrent run's delete leaves is tolerated; a genuine gh
-      # failure fails the step rather than skipping the delete silently.
-      - name: Delete the tag's releases (re-tag safety)
+      # Re-tag semantics (#2838): softprops reuses the release that holds the
+      # tag and replaces only same-named assets — a rebuilt tag would pile a
+      # second asset generation onto the old one (~28 assets instead of 14).
+      # Delete every release of the tag first; softprops recreates it (body
+      # from "Release notes", assets from this build). TAG is compared in
+      # bash, never interpolated into the jq filter (security review
+      # 4a9487b6); the 404 guard covers a release a concurrent run deleted.
+      - name: Delete the tag's releases (re-tag)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -401,7 +395,9 @@ jobs:
             --jq '.[] | [.id, .tag_name] | @tsv' |
           while IFS=$'\t' read -r id tag_name; do
             if [ "$tag_name" = "$TAG" ]; then
-              echo "deleting release ${id} of tag ${TAG} (re-tag safety)"
+              echo "deleting release ${id} of tag ${TAG} — softprops would accumulate a second asset generation"
+              # Tolerate only a 404 (a concurrent run deleted it); a genuine
+              # failure fails the step instead of skipping the delete silently.
               out="$(gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" 2>&1)" || {
                 [[ "$out" == *404* ]] || { echo "$out" >&2; exit 1; }
               }
