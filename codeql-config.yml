@@ -64,7 +64,21 @@ query-filters:
       path: apps/tauri/src-tauri/src/lib.rs
   - exclude:
       id: rust/unsafe-deserialization
-      path: apps/tauri/src-tauri/src/mcp/**
+      path: apps/tauri/src-tauri/src/mcp/host.rs
+  - exclude:
+      id: rust/unsafe-deserialization
+      path: apps/tauri/src-tauri/src/mcp/server.rs
+  # Blind spot, accepted 2026-12-22: untrusted-input deserialization landing
+  # in the OTHER mcp modules (endpoint.rs, headless.rs, paths.rs, mod.rs) will
+  # NOT alert — the harness taint source lives in host.rs/server.rs. Re-audit
+  # when a production sink is added there.
+  # Re-audit pins (security review 2026-12-22): the path-scoped families stay
+  # pinned to #2840 (the 36-alert triage) and #2021 (logging sink for the
+  # cleartext-logging commands.rs exclusion); re-run those analyses on any
+  # change to the scoped files. Verified 2026-12-22: open-alert count 13
+  # (actions/* + js/* only), zero open rust alerts — the path keys are not a
+  # silent no-op (an ignored path key would still exclude the 36, but a
+  # broken one would surface rust alerts; neither happens).
   - exclude:
       id: rust/non-https-url
       path: apps/tauri/src-tauri/src/extensions/marketplace.rs
