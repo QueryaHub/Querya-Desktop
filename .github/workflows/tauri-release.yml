@@ -361,6 +361,24 @@ jobs:
             echo "- **Commit**: ${{ github.sha }}"
           } > release-notes.md
 
+      # A re-pointed tag may carry the previous build's assets: softprops
+      # overwrites same-named files only, so the old version-named bundles
+      # would coexist with this run's (the #2838 wave force-moved
+      # querya-tauri-v0.5.0-beta.4 onto the 0.5.0 commit — its old
+      # Querya_0.5.0-beta.4_* assets would sit next to the new 0.5.0 ones).
+      # Delete the release first; softprops recreates it from this run's
+      # artifacts, so the page shows exactly what this tag builds now.
+      # --cleanup-tag=false keeps the tag pointer the run checked out.
+      - name: Delete a stale release (re-tag safety)
+        shell: bash
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag=false
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
