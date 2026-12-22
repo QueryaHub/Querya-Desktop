@@ -56,7 +56,7 @@ Preferences (except secrets) live in the same local SQLite file as connection me
 
 ## Linux notes
 
-- **Wayland**: if you see Gdk pointer warnings, try `GDK_BACKEND=x11 flutter run -d linux` or run via `./run_linux.sh` as documented in the README.
+- **Wayland**: if you see Gdk pointer warnings, try `GDK_BACKEND=x11 flutter run -d linux` or run via `scripts/run_linux.sh`.
 - **libsecret**: release builds on Linux link against the system keyring stack; distro packages such as `libsecret-1-dev` are required to **compile** the Linux desktop binary (CI installs these headers).
 
 ## Supported capabilities
