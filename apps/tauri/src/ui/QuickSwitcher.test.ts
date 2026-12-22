@@ -82,6 +82,25 @@ const VIEW_NODE: SqlObjectNode = {
 
 let current: ReturnType<typeof mount> | null = null;
 
+/** Pump until `done` instead of a fixed number of flushPromises: on a
+ *  loaded runner the async read/render chain needs more than two passes
+ *  (#2100 flake). Follows the pump-until-visible precedent (ce3b9db1,
+ *  PR #2571): a deadline loop, not a fixed iteration count. */
+async function pumpUntil(done: () => boolean, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // Flush BEFORE checking — the DOM is stale until a pass runs.
+    await flushPromises();
+    // Yield the macrotask queue too — the load chain schedules the
+    // relations sweep on requestIdleCallback/setTimeout (#2650).
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (done()) return;
+  }
+  // Name the deadline on red runs instead of letting later assertions
+  // fail against stale DOM (#2826).
+  throw new Error(`pumpUntil timed out after ${timeoutMs}ms`);
+}
+
 async function openSwitcher(initialQuery?: string) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -103,8 +122,14 @@ async function openSwitcher(initialQuery?: string) {
   });
   current = wrapper;
   await wrapper.setProps({ open: true });
-  // The open watcher → ensureLoaded → loadCounts chains resolve here.
-  await flushPromises();
+  // The open watcher → ensureLoaded → idle-time sweep → loadCounts
+  // chain: pump until the live tree's schema children are cached (the
+  // slow step behind the rows), not a fixed flush count — a pre-filled
+  // query filters the DOM, so the store state is the honest signal.
+  await pumpUntil(() => {
+    const st = useObjectTreeStore().byConnection.get(LIVE.id);
+    return st?.roots.some((n) => n.children.s === "loaded") ?? false;
+  });
   await flushPromises();
   // #2711: the relations index fills in the store's IDLE sweep (#2650) —
   // flushPromises rounds do not guarantee the idle callback landed, so a
@@ -163,7 +188,7 @@ describe("QuickSwitcher (#2100)", () => {
     const wrapper = await openSwitcher();
     const input = wrapper.get("input.query");
     await input.setValue("t12");
-    await flushPromises();
+    await pumpUntil(() => items(wrapper).length > 0);
     const rows = items(wrapper);
     expect(rows.length).toBeGreaterThan(0);
     const marked = rows[0]!.findAll("mark.hl");
@@ -218,7 +243,7 @@ describe("QuickSwitcher (#2100)", () => {
   it("an unmatched query shows the empty state", async () => {
     const wrapper = await openSwitcher();
     await wrapper.get("input.query").setValue("zzz-nothing");
-    await flushPromises();
+    await pumpUntil(() => wrapper.find(".empty").exists());
     expect(items(wrapper)).toHaveLength(0);
     expect(wrapper.get(".empty").text()).toBe("No matching objects");
   });
