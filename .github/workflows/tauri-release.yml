@@ -53,11 +53,19 @@ jobs:
         run: |
           set -euo pipefail
           TAG_VERSION="${GITHUB_REF_NAME#querya-tauri-v}"
+          TAG_BASE="${TAG_VERSION%%-*}"
           CARGO_VERSION="$(sed -n '0,/^version = "/{s/^version = "\([^"]*\)".*/\1/p;}' apps/tauri/src-tauri/Cargo.toml | head -1)"
-          if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
-            echo "::warning::Tag is $GITHUB_REF_NAME but Cargo.toml says $CARGO_VERSION — artifacts are named after the triplet; re-tag or run prepare_tauri.sh $TAG_VERSION."
-          else
+          # Same rule gen_tauri_manifest.sh gates on (#2838): warn only when
+          # the tag is genuinely stale. A re-pointed pre-release tag over the
+          # stable base is the releases-from-main cadence — the page is named
+          # after the tag, the updater manifests after the built triplet — and
+          # an exact tag==triplet is the old cadence; neither is a problem.
+          if [ "$CARGO_VERSION" = "$TAG_VERSION" ]; then
             echo "Tag $GITHUB_REF_NAME matches the Tauri triplet ($CARGO_VERSION)."
+          elif [ "$CARGO_VERSION" = "$TAG_BASE" ]; then
+            echo "Tag $GITHUB_REF_NAME is a re-pointed pre-release over the built triplet $CARGO_VERSION — expected under releases-from-main (#2838); manifests are named after the triplet."
+          else
+            echo "::warning::Tag is $GITHUB_REF_NAME (base $TAG_BASE) but Cargo.toml says $CARGO_VERSION — the manifest is named after the built triplet; re-point the tag onto a commit with this triplet or run prepare_tauri.sh."
           fi
 
   package-linux:
