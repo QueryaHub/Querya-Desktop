@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:mysql_client/mysql_protocol.dart';
 import 'package:mysql_client/exception.dart';
+import 'package:mysql_client/src/mysql_client/rsa_exchange.dart';
 
 enum _MySQLConnectionState {
   fresh,
@@ -40,6 +41,16 @@ class MySQLConnection {
   int _serverCapabilities = 0;
   String? _activeAuthPluginName;
   int _timeoutMs = 10000;
+
+  /// Set while the caching_sha2_password full-authentication RSA exchange
+  /// is in flight: the next packet from the server is the public key
+  /// response (`[0x01][PEM]`, issue #2269).
+  bool _awaitingRsaPublicKey = false;
+
+  /// The handshake scramble (auth-plugin-data part 1 + part 2, 20 bytes),
+  /// which the full-authentication password is XORed with before the RSA
+  /// exchange.
+  Uint8List? _authPluginScramble;
 
   MySQLConnection._({
     required Socket socket,
@@ -193,6 +204,11 @@ class MySQLConnection {
     }
 
     if (_state == _MySQLConnectionState.initialHandshakeResponseSend) {
+      if (_awaitingRsaPublicKey) {
+        await _processRsaPublicKeyResponse(data);
+        return;
+      }
+
       // check for auth switch request
       try {
         final authSwitchPacket =
@@ -242,11 +258,6 @@ class MySQLConnection {
               "Unexpected auth plugin name $_activeAuthPluginName, while receiving MySQLPacketExtraAuthData packet");
         }
 
-        if (_secure == false) {
-          throw MySQLClientException(
-              "Auth plugin caching_sha2_password is supported only with secure connections. Pass secure: true or use another auth method");
-        }
-
         final payload = packet.payload as MySQLPacketExtraAuthData;
         final status = payload.pluginData.codeUnitAt(0);
 
@@ -254,16 +265,31 @@ class MySQLConnection {
           // server has password cache. just ignore
           return;
         } else if (status == 4) {
-          // send password to the server
-          final authExtraDataResponse = MySQLPacket(
+          if (_secure) {
+            // send password to the server
+            final authExtraDataResponse = MySQLPacket(
+              sequenceID: packet.sequenceID + 1,
+              payload: MySQLPacketExtraAuthDataResponse(
+                data: Uint8List.fromList(utf8.encode(_password)),
+              ),
+              payloadLength: 0,
+            );
+
+            _socket.add(authExtraDataResponse.encode());
+            return;
+          }
+
+          // Plaintext connection: full authentication runs the RSA public-key
+          // exchange and sends the password encrypted with the server's key
+          // (issue #2269 — the sqlx-over-plaintext parity).
+          _awaitingRsaPublicKey = true;
+          final publicKeyRequest = MySQLPacket(
             sequenceID: packet.sequenceID + 1,
-            payload: MySQLPacketExtraAuthDataResponse(
-              data: Uint8List.fromList(utf8.encode(_password)),
-            ),
+            payload: MySQLPacketRawPayload(Uint8List.fromList([0x02])),
             payloadLength: 0,
           );
 
-          _socket.add(authExtraDataResponse.encode());
+          _socket.add(publicKeyRequest.encode());
           return;
         } else {
           throw MySQLClientException("Unsupported extra auth data: $data");
@@ -292,6 +318,52 @@ class MySQLConnection {
     throw MySQLClientException(
       "Skipping socket data, because of connection bad state\nState: ${_state.name}\nData: $data",
     );
+  }
+
+  /// Processes the server's answer to the caching_sha2_password public-key
+  /// request (issue #2269): an AuthMoreData packet `[0x01][PEM public key]`,
+  /// which decodes as extra auth data with the PEM in
+  /// [MySQLPacketExtraAuthData.pluginData].
+  ///
+  /// The password — NUL-terminated and XORed with the handshake scramble,
+  /// the way the MySQL client and sqlx do it — is encrypted with the
+  /// server's RSA key and sent back unwrapped. The server answers with the
+  /// OK packet, which completes the handshake through the regular
+  /// [MySQLPacket.isOkPacket] branch.
+  Future<void> _processRsaPublicKeyResponse(Uint8List data) async {
+    _awaitingRsaPublicKey = false;
+
+    final keyPacket = MySQLPacket.decodeGenericPacket(data);
+    final keyPayload = keyPacket.payload;
+
+    if (keyPayload is MySQLPacketError) {
+      throw MySQLServerException(keyPayload.errorMessage, keyPayload.errorCode);
+    }
+
+    if (keyPayload is! MySQLPacketExtraAuthData) {
+      throw MySQLClientException(
+          "Expected MySQLPacketExtraAuthData with the RSA public key, got $keyPayload");
+    }
+
+    final key = parseRsaPublicKeyPem(keyPayload.pluginData);
+
+    final scramble = _authPluginScramble;
+    // The password is NUL-terminated before the scramble XOR, the way the
+    // MySQL client and sqlx send it.
+    final plain = Uint8List.fromList(<int>[...utf8.encode(_password), 0]);
+    if (scramble != null && scramble.isNotEmpty) {
+      for (var i = 0; i < plain.length; i++) {
+        plain[i] ^= scramble[i % scramble.length];
+      }
+    }
+
+    final responsePacket = MySQLPacket(
+      sequenceID: keyPacket.sequenceID + 1,
+      payload: MySQLPacketRawPayload(rsaEncryptOaepSha1(plain, key)),
+      payloadLength: 0,
+    );
+
+    _socket.add(responsePacket.encode());
   }
 
   Iterable<Uint8List> _splitPackets(Uint8List data) sync* {
@@ -347,6 +419,19 @@ class MySQLConnection {
     }
 
     _serverCapabilities = payload.capabilityFlags;
+
+    // Keep the scramble for the caching_sha2_password full-authentication
+    // RSA exchange over plaintext (issue #2269): the password is XORed with
+    // it before being encrypted with the server's public key.
+    final scramblePart2 = payload.authPluginDataPart2;
+    final scrambleBytes = <int>[...payload.authPluginDataPart1];
+    if (scramblePart2 != null) {
+      scrambleBytes.addAll(
+        scramblePart2.sublist(
+            0, scramblePart2.length < 12 ? scramblePart2.length : 12),
+      );
+    }
+    _authPluginScramble = Uint8List.fromList(scrambleBytes);
 
     if (_secure && (_serverCapabilities & mysqlCapFlagClientSsl == 0)) {
       throw MySQLClientException(

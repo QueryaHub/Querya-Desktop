@@ -5,7 +5,7 @@ import { useObjectTreeStore } from "./objectTree";
 /** #2624 — the redis key-tree toolbar state (MATCH pattern, Flat/Tree
  * mode, delimiter): the sidebar tree shapes its leaves from it and the
  * browser toolbar edits it. */
-export type RedisTreeUi = {
+type RedisTreeUi = {
   pattern: string;
   mode: "flat" | "tree";
   delimiter: string;
@@ -29,6 +29,9 @@ export const useRedisDbStore = defineStore("redisDb", () => {
    * previous connection's toolbar state into the new one. */
   const ui = ref(new Map<string, RedisTreeUi>());
 
+  /** #2723 — the pending pattern-reshape timer per connection. */
+  const reshapeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
   function uiFor(connectionId: string): RedisTreeUi {
     let entry = ui.value.get(connectionId);
     if (!entry) {
@@ -43,7 +46,19 @@ export const useRedisDbStore = defineStore("redisDb", () => {
    * call-time (the shellNav↔queryResult pattern). */
   function setPattern(connectionId: string, pattern: string) {
     uiFor(connectionId).pattern = pattern;
-    useObjectTreeStore().reshapeRedis(connectionId);
+    // #2723: pattern typing fires per keystroke and each fire re-ran the
+    // glob + filter + buildKeyTree for every loaded db. Debounce the
+    // reshape (~150 ms, the gridFilter precedent); setMode/setDelimiter
+    // stay immediate — one event each, no burst to coalesce.
+    const pending = reshapeTimers.get(connectionId);
+    if (pending != null) clearTimeout(pending);
+    reshapeTimers.set(
+      connectionId,
+      setTimeout(() => {
+        reshapeTimers.delete(connectionId);
+        useObjectTreeStore().reshapeRedis(connectionId);
+      }, 150),
+    );
   }
 
   function setMode(connectionId: string, mode: RedisTreeUi["mode"]) {
@@ -65,10 +80,17 @@ export const useRedisDbStore = defineStore("redisDb", () => {
   }
 
   /** Drop a connection's pick (disconnect / profile delete) — the browser
-   * falls back to the profile db. */
+   * falls back to the profile db. #2746 m5: test-only for now — production
+   * never calls clear(), and a pending reshape timer firing after the
+   * connection is gone is harmless (reshapeRedis early-returns on the
+   * missing byConnection entry). Wire it into the disconnect path if the
+   * per-dropped-connection ui Map leak ever matters. */
   function clear(connectionId: string) {
     selected.value.delete(connectionId);
     ui.value.delete(connectionId);
+    const pending = reshapeTimers.get(connectionId);
+    if (pending != null) clearTimeout(pending);
+    reshapeTimers.delete(connectionId);
   }
 
   return {

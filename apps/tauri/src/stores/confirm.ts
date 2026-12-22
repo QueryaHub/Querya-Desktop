@@ -28,7 +28,7 @@ export type ConfirmRequest = {
   resolve: (ok: boolean) => void;
 };
 
-export type ConfirmOptions = Omit<ConfirmRequest, "resolve" | "id">;
+type ConfirmOptions = Omit<ConfirmRequest, "resolve" | "id">;
 
 /** #2104 review: the id counter is module-level — request identity must
  * survive a store re-creation only insofar as it never repeats within a

@@ -2,13 +2,13 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { dbTableRowCounts, type RelationRowCount } from "../api/connection";
-import { DEMO_CONNECTION } from "../mock/demoCatalog";
+import { DEMO_CONNECTION, sqliteRelationId } from "../mock/demoCatalog";
 import {
   connTargetText,
   useConnectionsStore,
   type LiveConnection,
 } from "../stores/connections";
-import { useObjectTreeStore } from "../stores/objectTree";
+import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
 import { useShellNavStore } from "../stores/shellNav";
 
 const props = withDefaults(
@@ -21,7 +21,7 @@ const props = withDefaults(
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const connections = useConnectionsStore();
@@ -81,6 +81,57 @@ function countKey(
   return JSON.stringify([database ?? "", schema, name, kind]);
 }
 
+/* #2705 — per-keystroke allocations out of the search hot path. The
+   lowercased haystacks are cached on node/connection identity (WeakMap —
+   a reshaped tree drops its entry); the `sig` guard re-verifies the
+   MUTABLE inputs baked into the haystack (a connection renamed in place
+   must not serve the old name's rows). The count index is rebuilt only
+   when the counts array it was built from changes identity (i.e. once
+   per loadCounts, not per keystroke). */
+const hayCache = new WeakMap<object, { sig: string; hay: string }>();
+
+function cachedHay(keyed: object, sig: string, build: () => string): string {
+  const hit = hayCache.get(keyed);
+  if (hit != null && hit.sig === sig) return hit.hay;
+  const hay = build();
+  hayCache.set(keyed, { sig, hay });
+  return hay;
+}
+/* #2709 — the count lookup key is stamped on the node identity too:
+   the per-hit JSON.stringify in the search hot path runs once per tree
+   reshuffle, not once per keystroke. Same sig-guard as cachedHay — the
+   key inputs are all node fields, so a mutated node re-stamps. */
+const countKeyCache = new WeakMap<object, { sig: string; key: string }>();
+
+function cachedCountKey(node: TreeUiNode): string {
+  const sig = `${node.database ?? ""}|${node.schema ?? ""}|${node.name}|${node.kind}`;
+  const hit = countKeyCache.get(node);
+  if (hit != null && hit.sig === sig) return hit.key;
+  const key = countKey(node.database ?? null, node.schema ?? "", node.name, node.kind);
+  countKeyCache.set(node, { sig, key });
+  return key;
+}
+
+const countIndexCache = new Map<
+  string,
+  { src: readonly RelationRowCount[] | undefined; index: Map<string, number | null> }
+>();
+
+function countIndexOf(connId: string): Map<string, number | null> {
+  const src = counts.get(connId);
+  const hit = countIndexCache.get(connId);
+  if (hit != null && hit.src === src) return hit.index;
+  const index = new Map<string, number | null>();
+  for (const row of src ?? []) {
+    index.set(
+      countKey(row.database, row.schema, row.name, row.kind),
+      row.row_count,
+    );
+  }
+  countIndexCache.set(connId, { src, index });
+  return index;
+}
+
 /** #2100: per-connection row counts, refreshed on every open — a failed
  * read just hides the count cell (the rows stay searchable). */
 const counts = reactive(new Map<string, RelationRowCount[]>());
@@ -109,14 +160,21 @@ const results = computed(() => {
      loads, with no extra fetch fired from here. */
   for (const c of connections.items) {
     // The connection row itself — the hand-off the issue asks for: a
-    // server name lands on its home.
-    const connHay = `${c.name} ${connTargetText(c)}`.toLowerCase();
+    // server name lands on its home. #2705: the haystack is cached on
+    // the connection identity, and connTargetText runs once per MATCH
+    // (it used to run twice inside the meta ternary).
+    // The sig covers EVERY mutable input baked into the haystack (name +
+    // the target text's host/port/database/path parts).
+    const connHay = cachedHay(c, `${c.name}|${connTargetText(c)}`, () =>
+      `${c.name} ${connTargetText(c)}`.toLowerCase(),
+    );
     if (matches(connHay)) {
+      const target = connTargetText(c);
       out.push({
         kind: "connection",
         connectionId: c.id,
         name: c.name,
-        meta: c.mock ? `${connTargetText(c)} · demo` : connTargetText(c),
+        meta: c.mock ? `${target} · demo` : target,
         schema: null,
         objectId: c.id,
         database: null,
@@ -135,7 +193,7 @@ const results = computed(() => {
           name: o.name,
           meta: `${o.kind} · ${c.name}`,
           schema: "main",
-          objectId: `sqlite:${o.kind}:main:${o.name}`,
+          objectId: sqliteRelationId(o.kind, o.name),
           database: null,
           rowCount: o.rows.length,
         });
@@ -143,24 +201,31 @@ const results = computed(() => {
       continue;
     }
     if (!isSqlDriver(c)) continue;
-    const st = tree.byConnection[c.id];
+    const st = tree.peek(c.id);
     if (!st?.loaded) continue;
     /* #2109 review: relationsOf spans every branch — on a multi-root
        server (PG databases / MySQL schemas) same-named relations need
        the qualifier on the row AND in the key, per connection. */
     const multiRoot = tree.hasMultipleRootBranches(c.id);
-    const countIndex = new Map<string, number | null>();
-    for (const row of counts.get(c.id) ?? []) {
-      countIndex.set(
-        countKey(row.database, row.schema, row.name, row.kind),
-        row.row_count,
+    // #2705: the count index survives keystrokes (rebuilt only when the
+    // counts array identity changes) and the relation haystack is cached
+    // on the node identity — a 10k-relation search stops allocating two
+    // template strings + a toLowerCase per node per keystroke.
+    const countIndex = countIndexOf(c.id);
+    for (const node of tree.relationsFor(c.id)) {
+      const hay = cachedHay(
+        node,
+        `${node.name}|${node.kind}|${c.name}`,
+        () => {
+          const qualified = node.schema
+            ? `${node.schema}.${node.name}`
+            : node.name;
+          return (
+            `${node.name} ${qualified} ${node.kind} ${c.name} ` +
+            `${node.database ?? ""} ${node.schema ?? ""}`
+          ).toLowerCase();
+        },
       );
-    }
-    for (const node of tree.relationsOf(st.roots)) {
-      const qualified = node.schema ? `${node.schema}.${node.name}` : node.name;
-      const hay =
-        `${node.name} ${qualified} ${node.kind} ${c.name} ` +
-        `${node.database ?? ""} ${node.schema ?? ""}`.toLowerCase();
       if (!matches(hay)) continue;
       out.push({
         kind: node.kind as Hit["kind"],
@@ -170,10 +235,7 @@ const results = computed(() => {
         schema: node.schema ?? null,
         objectId: node.id,
         database: multiRoot ? (node.database ?? node.schema ?? null) : null,
-        rowCount:
-          countIndex.get(
-            countKey(node.database ?? null, node.schema ?? "", node.name, node.kind),
-          ) ?? null,
+        rowCount: countIndex.get(cachedCountKey(node)) ?? null,
       });
     }
   }
@@ -201,7 +263,7 @@ watch(
     // the switcher never connects the world behind the user's back.
     for (const c of connections.items) {
       if (c.mock || !isSqlDriver(c)) continue;
-      const st = tree.byConnection[c.id];
+      const st = tree.peek(c.id);
       if (st?.loaded) {
         loadCounts(c.id);
       } else if (c.connected) {
@@ -246,10 +308,17 @@ watch(selected, async () => {
  * Flutter's highlight has (a length-changing fold, e.g. İ→i̇, can shift the
  * span by a character; parity wins over correcting it here). */
 type NamePart = { text: string; hit: boolean };
-function highlightParts(text: string): NamePart[] {
+/* #2723: the trimmed + lowered query was re-derived per row per render —
+   one computed for the whole list (the per-row `text.toLowerCase()`
+   stays: each row's own case-fold is the match index's base). */
+const hlQuery = computed(() => {
   const q = query.value.trim();
+  return { q, low: q.toLowerCase() };
+});
+function highlightParts(text: string): NamePart[] {
+  const { q, low } = hlQuery.value;
   if (!q) return [{ text, hit: false }];
-  const index = text.toLowerCase().indexOf(q.toLowerCase());
+  const index = text.toLowerCase().indexOf(low);
   if (index < 0) return [{ text, hit: false }];
   return [
     { text: text.slice(0, index), hit: false },
@@ -293,10 +362,7 @@ function openHit() {
 
 function onKey(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  } else if (e.key === "ArrowDown") {
+  if (e.key === "ArrowDown") {
     e.preventDefault();
     // #2293 review: arm the scroll only when the clamp actually moves —
     // a flag armed at the list edge would fire on the next HOVER.
@@ -350,10 +416,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
               : "Launch Demo or open a connection first"
           }}
         </li>
+        <!-- #2711 F3: NO index in the key — an `:i` suffix re-keys every
+             row on each keystroke's filter change (full 500-row re-render).
+             The key is the store's canonical identity: connectionId + the
+             node's own id (relIndex dedupes on it; connection/demo rows
+             carry c.id / sqliteRelationId, equally unique). JSON, not a
+             joined delimiter — a node id may legitimately contain the
+             separator (`redis:db:0`). -->
         <li
           v-for="(hit, i) in hits"
           :id="`switcher-opt-${i}`"
-          :key="`${hit.connectionId}:${hit.schema ?? '-'}:${hit.database ?? '-'}:${hit.kind}:${hit.name}:${i}`"
+          :key="JSON.stringify([hit.connectionId, hit.objectId])"
           :data-idx="i"
           role="option"
           class="item"
@@ -385,7 +458,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: start center;
   padding-top: 12vh;
 }
@@ -402,7 +475,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
   border-bottom: 1px solid var(--q-border-strong);
   background: transparent;
   color: var(--q-foreground);
-  padding: 0 16px;
+  padding: 0 var(--q-space-4);
   font: inherit;
   font-size: 14px;
   outline: none;
@@ -426,8 +499,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 .item {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: var(--q-space-3);
+  padding: var(--q-space-2) 10px;
   border-radius: var(--q-radius-control);
   cursor: pointer;
   font-size: 13px;
@@ -464,7 +537,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .empty {
-  padding: 16px;
+  padding: var(--q-space-4);
   text-align: center;
   color: var(--q-muted-foreground);
   font-size: 12px;

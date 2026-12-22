@@ -106,9 +106,9 @@ function onTitleMenu(e: MouseEvent) {
 
 .title {
   position: absolute;
-  left: 10px;
+  inset-inline-start: 10px;
   top: 3px;
-  right: 10px;
+  inset-inline-end: 10px;
   display: flex;
   align-items: center;
   gap: 5px;

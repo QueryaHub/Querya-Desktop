@@ -21,6 +21,13 @@ use tokio::task::JoinHandle;
 /// bound. Exceeding the cap is a clean JSON-RPC error, not an OOM.
 pub(crate) const MAX_MCP_SESSIONS: usize = 8;
 
+/// #2687: transient accept-error budget for the MCP listener, and the
+/// bounded drain budget `stop_async` gives each session task (a half-open
+/// client that never closes its socket is aborted, not waited forever).
+const MAX_ACCEPT_RETRIES: u32 = 3;
+const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(500);
+const SESSION_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Inbound JSON-RPC messages are newline-delimited; a single message larger
 /// than this is refused instead of buffered to OOM (#2027). Outbound is
 /// bounded by the row/cell caps in `server.rs`.
@@ -95,6 +102,12 @@ pub enum McpStatus {
         /// The live handshake token (#2098): the UI shows / copies it and
         /// Regenerate replaces it.
         token: String,
+        /// #2776 (ssh `SshTunnelInfo` twin): the accept loop died after
+        /// MAX_ACCEPT_RETRIES — the port still answers from the backlog,
+        /// but no session takes the connection.
+        dead: bool,
+        /// The first accept error that killed the loop (#2776), if any.
+        error: Option<String>,
     },
     Stopped {
         endpoint_path: String,
@@ -143,8 +156,18 @@ struct RunningHost {
     /// #2292 R14: wakes the accept loop on stop — no idle polling.
     stop_notify: Arc<tokio::sync::Notify>,
     accept_task: JoinHandle<()>,
+    /// #2687: live session tasks — `stop_async` joins them so the session
+    /// count drains under Stopped instead of leaking a zombie that holds a
+    /// MAX_MCP_SESSIONS slot.
+    sessions: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// #2098: the live token, for the UI's Access-token row.
     token: String,
+    /// #2776 (ssh twin): set when the accept loop dies after
+    /// MAX_ACCEPT_RETRIES — `status` reports it so the UI does not claim
+    /// a healthy listener while shims queue in an unaccepted backlog.
+    dead: Arc<AtomicBool>,
+    /// The first accept error (#2776), mirrored from `ssh_tunnel.rs`.
+    last_error: Arc<Mutex<Option<String>>>,
 }
 
 /// Starts / stops the in-process MCP loopback server.
@@ -201,6 +224,9 @@ impl McpController {
                 session_count: h.session_count.load(Ordering::SeqCst) as u32,
                 endpoint_path: h.endpoint_path.display().to_string(),
                 token: h.token.clone(),
+                // #2776: merge the liveness flags, like ssh_tunnel's list().
+                dead: h.dead.load(Ordering::SeqCst),
+                error: h.last_error.lock().ok().and_then(|g| g.clone()),
             }),
             None => Ok(McpStatus::Stopped {
                 endpoint_path: path.display().to_string(),
@@ -276,9 +302,21 @@ impl McpController {
         // #2292 R14: event-driven stop — see ssh_tunnel.rs.
         let stop_notify = Arc::new(tokio::sync::Notify::new());
         let session_count = Arc::new(AtomicUsize::new(0));
+        // #2687: the live session tasks — `stop_async` joins them (bounded)
+        // so the count drains under Stopped instead of leaking a zombie
+        // that holds a MAX_MCP_SESSIONS slot.
+        let session_tasks: Arc<Mutex<Vec<JoinHandle<()>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let session_tasks_accept = Arc::clone(&session_tasks);
         let stop_flag = Arc::clone(&stop);
         let accept_notify = Arc::clone(&stop_notify);
+        // #2687: the backoff sleep stays wakeable by stop.
+        let accept_notify_retry = Arc::clone(&accept_notify);
         let sessions = Arc::clone(&session_count);
+        // #2776 (ssh twin #2687): accept-loop observability — a dead loop
+        // must not report Running with an intact endpoint file.
+        let dead = Arc::new(AtomicBool::new(false));
+        let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let accept_token = token.clone();
         let registry = Arc::clone(&self.registry);
         // #2098: the activity backend + emitter travel with every session.
@@ -293,7 +331,11 @@ impl McpController {
             .map(|slot| slot.clone())
             .map_err(|_| McpError::Poisoned)?;
 
+        let dead_accept = Arc::clone(&dead);
+        let last_error_accept = Arc::clone(&last_error);
         let accept_task = tokio::spawn(async move {
+            // #2687: bounded retries on transient accept errors (#2034 pattern).
+            let mut accept_fails = 0u32;
             loop {
                 if stop_flag.load(Ordering::SeqCst) {
                     break;
@@ -303,13 +345,14 @@ impl McpController {
                     _ = accept_notify.notified() => break,
                     accepted = listener.accept() => match accepted {
                         Ok((socket, _)) => {
+                            accept_fails = 0;
                             let token = accept_token.clone();
                             let sessions = Arc::clone(&sessions);
                             let stop_flag = Arc::clone(&stop_flag);
                             let registry = Arc::clone(&registry);
                             let activity = activity.clone();
                             let emitter = emitter.clone();
-                            tokio::spawn(async move {
+                            let task = tokio::spawn(async move {
                                 if let Err(e) = handle_connection(
                                     socket,
                                     token,
@@ -324,8 +367,38 @@ impl McpController {
                                     eprintln!("mcp session error: {e}");
                                 }
                             });
+                            // Prune finished tasks opportunistically — the
+                            // vector is only joined at stop; without this a
+                            // long-lived host grows it forever.
+                            let mut tasks = session_tasks_accept
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            tasks.retain(|t| !t.is_finished());
+                            tasks.push(task);
                         }
-                        Err(_) => break,
+                        // #2687: transient accept failure — retry (bounded),
+                        // the listener must not die on one Err.
+                        Err(e) => {
+                            eprintln!("mcp accept error: {e}");
+                            // #2776 (ssh twin): first-wins error text +
+                            // the dead flag on exhaustion — status() then
+                            // reports the loop's death instead of hiding it.
+                            if let Ok(mut guard) = last_error_accept.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(format!("accept: {e}"));
+                                }
+                            }
+                            accept_fails += 1;
+                            if accept_fails >= MAX_ACCEPT_RETRIES {
+                                dead_accept.store(true, Ordering::SeqCst);
+                                break;
+                            }
+                            let _ = tokio::time::timeout(
+                                ACCEPT_RETRY_BACKOFF,
+                                accept_notify_retry.notified(),
+                            )
+                            .await;
+                        }
                     },
                 }
             }
@@ -339,7 +412,10 @@ impl McpController {
             stop,
             stop_notify,
             accept_task,
+            sessions: session_tasks,
             token,
+            dead,
+            last_error,
         });
         drop(guard);
         self.status()
@@ -359,6 +435,28 @@ impl McpController {
             h.stop_notify.notify_waiters();
             h.accept_task.abort();
             let _ = McpEndpoint::clear(&h.endpoint_path);
+            // #2687: drain the sessions. A session task lives until its
+            // client closes the socket (read loop ends on EOF), so an idle
+            // client must NOT wedge `stop`: join them concurrently with a
+            // bounded budget, abort the stragglers. The count reads 0 under
+            // Stopped (a half-open client's slot goes with its aborted task).
+            let tasks: Vec<JoinHandle<()>> = h
+                .sessions
+                .lock()
+                .map(|mut tasks| std::mem::take(&mut *tasks))
+                .unwrap_or_default();
+            if !tasks.is_empty() {
+                let mut draining = Vec::with_capacity(tasks.len());
+                for mut task in tasks {
+                    draining.push(async move {
+                        // Wait the bounded budget; abort whatever is left so
+                        // stop never hangs on a half-open client.
+                        let _ = tokio::time::timeout(SESSION_DRAIN_TIMEOUT, &mut task).await;
+                        task.abort();
+                    });
+                }
+                futures_util::future::join_all(draining).await;
+            }
         }
         self.status()
     }
@@ -564,6 +662,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #2687: a session task lives until its client closes the socket; after
+    /// `stop` drained it (bounded), a start again serves a FRESH session —
+    /// the drained slot is reusable and the zombie never keeps holding a
+    /// MAX_MCP_SESSIONS slot.
+    #[test]
+    fn stop_drains_sessions_then_host_restarts() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-drain-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ep_path = dir.join("mcp-endpoint.json");
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = McpController::new(Arc::new(ConnectionRegistry::new()));
+            let status = ctrl.start_async(Some(ep_path.clone())).await.expect("start");
+            let McpStatus::Running { port, .. } = status else {
+                panic!("expected running");
+            };
+
+            // Connect a client WITH the good token, then keep it half-open:
+            // the session task parks in the read loop holding its slot.
+            let endpoint = McpEndpoint::read(&ep_path).unwrap().expect("endpoint");
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+            stream
+                .write_all(format!("{}\n", endpoint.token).as_bytes())
+                .await
+                .unwrap();
+            // Wait until the session registered itself (bounded).
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let running = match ctrl.status() {
+                    Ok(McpStatus::Running { session_count, .. }) => session_count,
+                    _ => panic!("expected running"),
+                };
+                if running >= 1 || tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+
+            // stop() must return even with the half-open client (bounded drain).
+            let stopped = tokio::time::timeout(
+                SESSION_DRAIN_TIMEOUT + Duration::from_secs(3),
+                ctrl.stop_async(),
+            )
+            .await
+            .expect("stop must not hang on a half-open client")
+            .expect("stop");
+            assert!(matches!(stopped, McpStatus::Stopped { .. }));
+            drop(stream);
+
+            // Restart: a fresh host serves again.
+            let restarted = ctrl.start_async(Some(ep_path.clone())).await.expect("restart");
+            assert!(matches!(restarted, McpStatus::Running { .. }));
+            ctrl.stop_async().await.expect("stop2");
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rejects_bad_token() {
         if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
@@ -703,6 +866,40 @@ mod tests {
             ctrl.stop_async().await.expect("stop");
             let stopped = ctrl.regenerate_async().await.expect("stopped regenerate");
             assert!(matches!(stopped, McpStatus::Stopped { .. }));
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2776: pin the accept-liveness wire shape — a healthy host reports
+    /// `dead: false` / `error: None`. Forcing the exhausted-retry path
+    /// needs an injectable listener error; the flag wiring itself mirrors
+    /// the ssh twin whose `dead_tunnel_surfaces_in_list` pins the other
+    /// side.
+    #[test]
+    fn status_reports_accept_liveness_fields() {
+        if std::env::var_os("QUERYA_SKIP_MCP").is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "querya-mcp-liveness-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        crate::connection::runtime::block_on(async {
+            let ctrl = McpController::new(Arc::new(ConnectionRegistry::new()));
+            let status = ctrl
+                .start_async(Some(dir.join("mcp-endpoint.json")))
+                .await
+                .expect("start mcp");
+            let McpStatus::Running { dead, error, .. } = status else {
+                panic!("expected a running host");
+            };
+            assert!(!dead, "a fresh host must not report a dead accept loop");
+            assert!(error.is_none());
+            ctrl.stop_async().await.expect("stop");
         });
 
         let _ = std::fs::remove_dir_all(&dir);

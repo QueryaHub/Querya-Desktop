@@ -1,4 +1,4 @@
-import { defineStore } from "pinia";
+import { defineStore, getActivePinia } from "pinia";
 import { reactive, ref } from "vue";
 import {
   dbDisconnect,
@@ -159,6 +159,31 @@ const sessionSshForms = reactive(new Map<string, SshTunnelForm | null>());
 function fileName(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
+}
+
+/**
+ * #2779 review: the edit dialog's safeMode overlays the PERSISTED driver
+ * options bag — the bag may carry keys the dialog does not own, so a
+ * from-scratch `{ safeMode }` literal would drop them (profiles_upsert is
+ * a full-row replacement). The persisted bag merges UNDER the new flag;
+ * an unparsable/absent bag degrades to a bare `{ safeMode }`.
+ */
+function mergeOptionsBag(
+  persisted: string | null | undefined,
+  safeMode: boolean,
+): string {
+  let base: Record<string, unknown> = {};
+  if (persisted) {
+    try {
+      const parsed: unknown = JSON.parse(persisted);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* degrade to the bare overlay */
+    }
+  }
+  return JSON.stringify({ ...base, safeMode });
 }
 
 /**
@@ -408,6 +433,18 @@ export function toProfile(conn: LiveConnection): ConnectionProfile {
   }
 }
 
+/** #2685: the object tree's cache drop, reached through the pinia
+ * registry instead of `useObjectTreeStore()` — lazily creating the tree
+ * store inside a disconnect tail would fire its selection watchers
+ * (ensureLoaded → a re-connect) from the tail, and a store that was
+ * never created has no cache to drop anyway. */
+function dropTreeCache(id: string) {
+  const pinia = getActivePinia() as unknown as
+    | { _s?: Map<string, { drop(connId: string): void }> }
+    | undefined;
+  pinia?._s?.get("objectTree")?.drop(id);
+}
+
 /** Saved / live sessions shown in SERVERS (Flutter connections list). */
 export const useConnectionsStore = defineStore("connections", () => {
   const items = ref<LiveConnection[]>([]);
@@ -451,6 +488,23 @@ export const useConnectionsStore = defineStore("connections", () => {
     );
   }
 
+  /* #2779 MAJ-1: the catch-tail delete gate. remove() filtered the stack
+     BEFORE this run's reject lands, and the gone id never matches
+     entryBelongsTo again — an ungated push resurrected the deleted
+     connection's card until the restart. Push only while the run's
+     delete epoch still stands (the same epoch connectTailGate compares);
+     a generation-less first connect (no id) can never be deleted
+     mid-flight and keeps its card. */
+  function pushConnectionErrorIfLive(
+    id: string | null | undefined,
+    name: string,
+    message: string,
+    epoch: number,
+  ) {
+    if (id != null && (deleteEpoch.get(id) ?? 0) !== epoch) return;
+    pushConnectionError(id ?? name, name, message);
+  }
+
   /* #2109 review (security round): remove() bumps a per-id epoch —
    * byId alone cannot tell whether a connection was deleted during an
    * in-flight connect, because that connect's own upsert would refill
@@ -490,6 +544,14 @@ export const useConnectionsStore = defineStore("connections", () => {
          upsert-only verdict. */
       navGen: selectGen,
     };
+  }
+
+  /** #2684: the catch-tail mirror of connectTailGate's generation gate —
+   * a superseded select-driven run must not paint its failure over the
+   * winner's status bar (the error card still pushes: the failure is
+   * real). Generation-less runs (dialog/loadRoots) always paint. */
+  function tailOwnsStatusPaint(entry: { gen: number | undefined }): boolean {
+    return entry.gen === undefined || entry.gen === selectGen;
   }
 
   /** #2448: the session a connect tail / teardown closes — a driver row's
@@ -811,8 +873,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       return conn;
     } catch (err) {
       const msg = formatConnectionError(err);
-      status.setError(msg);
-      pushConnectionError(opts?.id ?? name, name, msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
+      pushConnectionErrorIfLive(opts?.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -989,8 +1052,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1119,8 +1183,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1270,8 +1335,9 @@ export const useConnectionsStore = defineStore("connections", () => {
     } catch (err) {
       if (tunnelId) await sshTunnelClose(tunnelId).catch(() => undefined);
       const msg = formatConnectionError(err);
-      status.setError(msg);
-      pushConnectionError(opts.id ?? name, name, msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
+      pushConnectionErrorIfLive(opts.id, name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1296,30 +1362,20 @@ export const useConnectionsStore = defineStore("connections", () => {
   }) {
     const status = useShellStatusStore();
     const now = nowEpochSeconds();
-    const profile: ConnectionProfile = {
-      id: opts.id ?? `conn-${crypto.randomUUID()}`,
-      driver: opts.driverId,
-      name:
-        opts.name.trim() ||
-        `${opts.user}@${opts.host}:${opts.port}`,
-      host: opts.host,
-      port: opts.port,
-      username: opts.user,
-      database_name: opts.database,
-      extension_id: opts.extensionId,
-      driver_options:
-        opts.safeMode == null
-          ? null
-          : JSON.stringify({ safeMode: opts.safeMode }),
-      // The dialog has no environment field (#2105 — the Connection menu
-      // owns the tag): an EDIT preserves the persisted tag, a create
-      // starts untagged.
-      environment: (opts.id && byId.get(opts.id)?.environment) || null,
-      folder_id: opts.folderId ?? null,
-      sort_order: 0,
-      created_at: now,
-      updated_at: now,
-      read_only: false,
+    // #2109 gate parity: capture the delete epoch BEFORE ANY await below
+    // — a remove() mid-flight must still trip the tail's gate (including
+    // the MIN-5 profilesList await). The dialog passes no initiating
+    // generation (a fresh row goes live even when a tree click bumped
+    // selectGen mid-connect).
+    const entry = connectEntryGates(opts.id);
+    // #2448: the deleted-run compensation — remove() landed mid-flight
+    // (the delete epoch moved) and this run's upsert resurrected the
+    // profile of a gone row; the DB keeps no orphan (profiles_delete also
+    // clears the keyring slots). A no-op while the epoch stands.
+    const compensateDeletedRun = async (id: string) => {
+      if ((deleteEpoch.get(id) ?? 0) === entry.epoch) return;
+      await profilesDelete(id).catch(() => undefined);
+      sessionPasswords.delete(id);
     };
     // #2448: the live row the persisted profile materializes into — the
     // success tail and the failed-edit compensation share the mapping.
@@ -1338,25 +1394,62 @@ export const useConnectionsStore = defineStore("connections", () => {
       driverOptions: p.driver_options ?? null,
       connected: true,
     });
-    // #2109 gate parity: capture the delete epoch BEFORE the awaits below
-    // — a remove() mid-flight must still trip the tail's gate. The
-    // dialog passes no initiating generation (a fresh row goes live even
-    // when a tree click bumped selectGen mid-connect).
-    const entry = connectEntryGates(opts.id);
-    // #2448: the deleted-run compensation — remove() landed mid-flight
-    // (the delete epoch moved) and this run's upsert resurrected the
-    // profile of a gone row; the DB keeps no orphan (profiles_delete also
-    // clears the keyring slots). A no-op while the epoch stands.
-    const compensateDeletedRun = async (id: string) => {
-      if ((deleteEpoch.get(id) ?? 0) === entry.epoch) return;
-      await profilesDelete(id).catch(() => undefined);
-      sessionPasswords.delete(id);
-    };
     status.setBusy(`Connecting ${opts.host}:${opts.port}…`);
     // #2103 parity for the edit path: the live session belongs to the
     // pre-edit config — close it so ext_driver_start respawns.
     await closeStaleSession(opts.id);
     try {
+      /* #2779 MIN-5: profiles_upsert is a FULL-row replacement, and an
+         EDIT must round-trip the persisted fields the dialog does not own
+         (store.rs: "every round-tripping caller carries it") — a
+         from-scratch literal re-stamped created_at, reset sort_order and
+         erased connection_string on every driver edit. The built-in
+         drivers merge over `store.get(&existing_id)` on the Rust side;
+         this is the one round-tripping caller that runs in TS. The read
+         is INSIDE the try: a failed list fails the edit (status bar +
+         error card) instead of silently wiping the persisted fields. */
+      const existing =
+        opts.id != null
+          ? ((await profilesList()).find((p) => p.id === opts.id) ?? null)
+          : null;
+      const profile: ConnectionProfile = {
+        id: opts.id ?? `conn-${crypto.randomUUID()}`,
+        driver: opts.driverId,
+        name:
+          opts.name.trim() ||
+          `${opts.user}@${opts.host}:${opts.port}`,
+        host: opts.host,
+        port: opts.port,
+        username: opts.user,
+        database_name: opts.database,
+        extension_id: opts.extensionId,
+        /* #2779 review: the dialog's safeMode OVERLAYS the persisted
+           options bag — the bag may carry keys the dialog does not own,
+           and a dialog that carries no safeMode keeps the bag instead of
+           wiping it (full-row replacement). */
+        driver_options:
+          opts.safeMode == null
+            ? (existing?.driver_options ?? null)
+            : mergeOptionsBag(existing?.driver_options, opts.safeMode),
+        // The dialog has no environment field (#2105 — the Connection menu
+        // owns the tag): an EDIT preserves the persisted tag, a create
+        // starts untagged. #2779 review: ONE snapshot — when the fresh
+        // read FOUND the row it is the only source (a null tag means
+        // untagged, not "ask the live row"); the byId fallback only
+        // covers a read that missed the row.
+        environment:
+          existing != null
+            ? (existing.environment ?? null)
+            : ((opts.id
+                ? byId.get(opts.id)?.environment
+                : undefined) ?? null),
+        folder_id: opts.folderId ?? null,
+        connection_string: existing?.connection_string ?? null,
+        sort_order: existing?.sort_order ?? 0,
+        created_at: existing?.created_at ?? now,
+        updated_at: now,
+        read_only: existing?.read_only ?? false,
+      };
       const saved = await profilesUpsert(profile);
       if (opts.password) {
         await profilesSetPassword(saved.id, opts.password);
@@ -1414,8 +1507,9 @@ export const useConnectionsStore = defineStore("connections", () => {
       return saved;
     } catch (err) {
       const msg = formatConnectionError(err);
-      status.setError(msg);
-      pushConnectionError(opts.id ?? opts.name, opts.name, msg);
+      // #2684: a superseded run's failure does not repaint the winner.
+      if (tailOwnsStatusPaint(entry)) status.setError(msg);
+      pushConnectionErrorIfLive(opts.id, opts.name, msg, entry.epoch);
       throw err;
     }
   }
@@ -1462,7 +1556,7 @@ export const useConnectionsStore = defineStore("connections", () => {
       } catch (err) {
         const msg = formatConnectionError(err);
         status.setError(msg);
-        pushConnectionError(conn.id, conn.name, msg);
+        pushConnectionErrorIfLive(conn.id, conn.name, msg, initiatingEpoch);
         throw err;
       }
       // The row can be removed DURING the start await — a detached row
@@ -1580,10 +1674,14 @@ export const useConnectionsStore = defineStore("connections", () => {
         // it, so every surface (the Connection menu, the panel ctx, the
         // palette commands) gets the same behaviour from the store.
         conn.connected = false;
-        byId.set(id, conn);
       } else {
         remove(id);
       }
+      /* #2685: the single drop-site — the tree cache dies WITH the
+         session on every disconnect path (panel ctx, menu, palette), so a
+         reconnect re-fetches the roots instead of serving stale children;
+         call-sites no longer carry their own tree.drop. */
+      dropTreeCache(id);
       if (nav.selectedConnectionId === id) {
         /* #2462: the workspace must not stay live over the dead session —
            clear the object (its staging Apply could only fail) and the
@@ -1635,6 +1733,11 @@ export const useConnectionsStore = defineStore("connections", () => {
         status.setError(formatConnectionError(err));
       }
     }
+    // #2685: the single drop-site — same contract as disconnect()'s
+    // finally: the session died even when profilesDelete failed, so the
+    // cache must die with it (the row survives, the next ensureConnected
+    // re-opens and the tree re-fetches).
+    dropTreeCache(id);
     if (!deleted) return;
     remove(id);
     if (nav.selectedConnectionId === id) {
@@ -1825,14 +1928,21 @@ export const useConnectionsStore = defineStore("connections", () => {
     return reauthTarget.value;
   }
 
+  /** #2779 MIN-4: the same WRITE-FIRST contract as setEnvironment below —
+   * the row mutates only once the DB acknowledged, so a failed upsert
+   * cannot leave the row in the new folder while the DB keeps the old one
+   * (drift until restart; hydrate does not overwrite an existing byId).
+   * The payload snapshots THIS move's folder, like the environment write. */
   async function moveToFolder(connectionId: string, folderId: string | null) {
     const conn = byId.get(connectionId);
     if (!conn) return;
-    conn.folderId = folderId;
-    byId.set(connectionId, conn);
-    if (conn.mock) return;
+    if (conn.mock) {
+      conn.folderId = folderId;
+      return;
+    }
     try {
-      await profilesUpsert(toProfile(conn));
+      await profilesUpsert(toProfile({ ...conn, folderId }));
+      conn.folderId = folderId;
     } catch (err) {
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));
@@ -1853,7 +1963,6 @@ export const useConnectionsStore = defineStore("connections", () => {
     if (!conn) return;
     if (conn.mock) {
       conn.environment = environment;
-      byId.set(id, conn);
       return;
     }
     try {
@@ -1861,7 +1970,6 @@ export const useConnectionsStore = defineStore("connections", () => {
       // each carry their own tag, the last acknowledged write wins.
       await profilesUpsert(toProfile({ ...conn, environment }));
       conn.environment = environment;
-      byId.set(id, conn);
     } catch (err) {
       const status = useShellStatusStore();
       status.setError(formatConnectionError(err));

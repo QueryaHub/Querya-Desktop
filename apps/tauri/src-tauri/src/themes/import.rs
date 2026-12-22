@@ -101,7 +101,10 @@ pub fn import_theme_bytes(
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let existing = super::registry::scan_directory(root);
 
-    // Content-hash dedupe: the identical file is already installed.
+    // Content-hash dedupe on the RAW source: the identical file is already
+    // installed. The collision path below re-checks on the FINAL content —
+    // a colliding custom import lands REWRITTEN, so the raw hash alone
+    // never matches (#2701).
     let hash = content_hash(&raw);
     if let Some(entry) = existing.themes.iter().find(|t| t.content_hash == hash) {
         return Ok(entry.clone());
@@ -112,11 +115,28 @@ pub fn import_theme_bytes(
     let mut content = raw.clone();
     let mut scanned = scanned;
     if scanned.format == ThemeFormat::QueryaCustom {
-        let taken: Vec<&str> = existing.themes.iter().map(|t| t.id.as_str()).collect();
+        // #2724 #10: one borrowed id index answers the collision walk —
+        // the old shape re-scanned the catalog per `-N` suffix. The entry
+        // keeps the FIRST duplicate id, the old `.iter().find` shape's
+        // winner; a HashMap collect() would keep the last (#2745 #5).
+        let by_id: std::collections::HashMap<&str, &ThemeEntry> =
+            existing.themes.iter().fold(
+                std::collections::HashMap::new(),
+                |mut m, t| {
+                    m.entry(t.id.as_str()).or_insert(t);
+                    m
+                },
+            );
         let logical_id = scanned.id.clone();
         let mut candidate = logical_id.clone();
         let mut suffix = 2;
-        while taken.contains(&candidate.as_str()) {
+        while let Some(taken) = by_id.get(candidate.as_str()).copied() {
+            // The id is taken — but if the file under it is already the
+            // rewrite of THIS source, it IS the import: dedupe onto it
+            // instead of proliferating `-3`, `-4`… files (#2701).
+            if taken.content_hash == content_hash(&rewrite_custom_theme_id(&raw, &candidate)) {
+                return Ok(taken.clone());
+            }
             candidate = format!("{logical_id}-{suffix}");
             suffix += 1;
         }
@@ -277,6 +297,29 @@ mod tests {
         assert_eq!(second.file_name, "q.dark-2.json");
         let landed = std::fs::read_to_string(dir.join("q.dark-2.json")).unwrap();
         assert!(landed.contains("\"q.dark-2\""), "the id is rewritten: {landed}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_re_import_of_a_colliding_source_dedupes_onto_the_rewrite() {
+        // The colliding source lands REWRITTEN (suffix id + pretty-print),
+        // so its raw hash never matches a landed file — re-importing the
+        // SAME source must dedupe onto the rewrite, not add `-3`, `-4`…
+        // files (#2701: save→load round-trip idempotence).
+        let dir = tmp_dir("recollision");
+        let first = import_theme_bytes(&dir, CUSTOM.as_bytes(), Some("a.json")).expect("1st");
+        assert_eq!(first.file_name, "q.dark.json");
+        let other = CUSTOM.replacen("\"Q Dark\"", "\"Q Dark Two\"", 1);
+        let second = import_theme_bytes(&dir, other.as_bytes(), Some("b.json")).expect("2nd");
+        assert_eq!(second.id, "q.dark-2");
+        let third = import_theme_bytes(&dir, other.as_bytes(), Some("b.json")).expect("3rd");
+        assert_eq!(third.path, second.path, "re-import dedupes onto the rewrite");
+        assert_eq!(third.file_name, "q.dark-2.json");
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files.len(), 2, "no -3 file: {files:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

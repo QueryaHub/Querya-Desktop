@@ -5,6 +5,7 @@ import { useConnectionsStore } from "../stores/connections";
 import { useConfirmStore } from "../stores/confirm";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { QueryaIcon } from "./icons";
+import QueryaButton from "./QueryaButton.vue";
 import {
   checkCliDangerousCommand,
   completeCommandPrefix,
@@ -344,27 +345,21 @@ onMounted(() => {
 
 <template>
   <div class="cli-console" data-testid="redis-cli-console">
-    <header class="cli-head">
+    <header class="cli-head q-glass-bar">
       <QueryaIcon name="terminal" :size="18" class="head-ico" />
       <span class="head-title">Redis CLI Console</span>
       <span class="head-conn">{{ endpoint }} [db{{ cliDb }}]</span>
       <span class="head-spacer" />
-      <button
-        type="button"
-        class="btn"
+      <QueryaButton
+        size="sm"
         data-testid="redis-cli-clear"
         @click="entries = []"
       >
         Clear
-      </button>
-      <button
-        type="button"
-        class="btn"
-        data-testid="redis-cli-close"
-        @click="emit('close')"
-      >
+      </QueryaButton>
+      <QueryaButton size="sm" data-testid="redis-cli-close" @click="emit('close')">
         Close CLI
-      </button>
+      </QueryaButton>
     </header>
 
     <div ref="entriesEl" class="cli-entries" data-testid="redis-cli-entries">
@@ -433,15 +428,15 @@ onMounted(() => {
         autocomplete="off"
         @keydown="onInputKeydown"
       />
-      <button
-        type="button"
-        class="btn primary"
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="redis-cli-run"
-        :disabled="executing"
+        :loading="executing"
         @click="submit"
       >
-        {{ executing ? "Running…" : "Run" }}
-      </button>
+        Run
+      </QueryaButton>
     </div>
   </div>
 </template>
@@ -458,6 +453,8 @@ onMounted(() => {
 
 /* Header toolbar — Flutter RedisCliWorkspace's 40px bar: terminal icon,
  * title, `host:port [dbN]` chip, Clear / Close CLI. */
+/* Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+   box keeps only the layout/border. */
 .cli-head {
   display: flex;
   align-items: center;
@@ -465,7 +462,6 @@ onMounted(() => {
   height: 40px;
   padding: 0 16px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
@@ -480,7 +476,7 @@ onMounted(() => {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -489,28 +485,6 @@ onMounted(() => {
 
 .head-spacer {
   flex: 1;
-}
-
-.btn {
-  font: inherit;
-  font-size: 12px;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
-  cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-  color: var(--q-foreground);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.btn.primary {
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  font-weight: 600;
 }
 
 .cli-entries {
@@ -524,7 +498,7 @@ onMounted(() => {
 .entry {
   margin-bottom: 10px;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border-hairline);
   background: color-mix(in srgb, var(--q-foreground) 4%, transparent);
 }
@@ -558,7 +532,7 @@ onMounted(() => {
 .entry-latency {
   flex-shrink: 0;
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -614,7 +588,7 @@ onMounted(() => {
 .suggestion {
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -649,7 +623,7 @@ onMounted(() => {
   font-size: 13px;
   font-family: var(--q-font-mono);
   padding: 6px 8px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border-hairline);
   background: var(--q-editor-bg);
   color: var(--q-foreground);

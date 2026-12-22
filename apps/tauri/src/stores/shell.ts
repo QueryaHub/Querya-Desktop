@@ -8,7 +8,7 @@ const SIDEBAR_OPEN_KEY = "querya.sidebar.open";
 // `--q-sidebar-min` (tokens.css) as the ConnectionsPanel clamp floor.
 export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 500;
-export const SIDEBAR_DEFAULT = 260;
+const SIDEBAR_DEFAULT = 260;
 
 function readWidth(): number {
   const raw = Number(localStorage.getItem(SIDEBAR_KEY));
@@ -24,15 +24,10 @@ function readOpen(): boolean {
   return raw !== "0";
 }
 
-/** Shell chrome — Flutter MainScreen sidebar + ready flag. */
+/** Shell chrome — Flutter MainScreen sidebar. */
 export const useShellStore = defineStore("shell", () => {
-  const ready = ref(false);
   const sidebarOpen = ref(readOpen());
   const sidebarWidth = ref(readWidth());
-
-  function markReady() {
-    ready.value = true;
-  }
 
   function setSidebarOpen(open: boolean) {
     sidebarOpen.value = open;
@@ -50,8 +45,6 @@ export const useShellStore = defineStore("shell", () => {
   }
 
   return {
-    ready,
-    markReady,
     sidebarOpen,
     sidebarWidth,
     setSidebarOpen,

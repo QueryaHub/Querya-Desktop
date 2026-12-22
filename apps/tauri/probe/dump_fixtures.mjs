@@ -17,8 +17,10 @@ const sh = (bin, args) =>
 const docker = (container, args) =>
   sh("docker", ["exec", "-i", container, ...args]);
 
-/** Rust enc_segment: '%' → %25, ':' → %3A (object_tree.rs). */
-const enc = (s) => s.replaceAll("%", "%25").replaceAll(":", "%3A");
+// #2704 m11: the rig's ONE enc_segment — the Rust grammar of
+// object_tree.rs, shared with the probe backend so the two copies cannot
+// drift (this script used to carry its own).
+import { enc } from "./encSegment.ts";
 
 /** The is_expandable set (object_tree.rs:189). */
 const EXPANDABLE = new Set([
@@ -363,7 +365,7 @@ function mongoTree(_connId) {
          }));
        } catch (e) { "[]" }`,
     ]).trim();
-    let list = [];
+    let list;
     try {
       list = JSON.parse(colls || "[]");
     } catch {

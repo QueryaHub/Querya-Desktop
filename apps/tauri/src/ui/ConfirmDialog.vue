@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { useShellStatusStore } from "../stores/shellStatus";
 import QueryaButton from "./QueryaButton.vue";
@@ -27,7 +27,7 @@ const props = withDefaults(
 );
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("cancel"));
 const emit = defineEmits<{
   confirm: [];
   cancel: [];
@@ -82,18 +82,7 @@ watch(
   { immediate: true },
 );
 
-function onKey(e: KeyboardEvent) {
-  // C127 pattern: window-level Escape while open — an overlay keydown
-  // misses clicks that land on non-focusable copy.
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("cancel");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(copyTimer);
   window.clearInterval(holdTimer);
 });
@@ -154,7 +143,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -198,7 +187,7 @@ h2 {
   padding: 10px 12px;
   max-height: 180px;
   overflow: auto;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);

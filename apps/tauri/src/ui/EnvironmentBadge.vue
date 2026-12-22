@@ -51,7 +51,7 @@ const option = computed(() => {
   display: inline-block;
   padding: 2px 7px;
   border: 1px solid color-mix(in srgb, var(--q-env-accent) 55%, transparent);
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   background: color-mix(in srgb, var(--q-env-accent) 16%, transparent);
   color: var(--q-env-accent);
   font-size: 10.5px;

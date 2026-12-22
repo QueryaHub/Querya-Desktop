@@ -2,23 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ConnectionProfile } from "./connection";
 import type { SshBastionPayload } from "./sshTunnel";
 
-export type RedisScanPage = {
-  nextCursor: number;
-  keys: string[];
-};
-
-/** One row of the server's database list (#2270 — the sidebar's
- * `Databases (N)` rows): the db index and its INFO keyspace counts. */
-export type RedisDbKeyspace = {
-  db: number;
-  keys: number;
-  expires: number;
-};
-
-export async function redisKeyspace(id: string): Promise<RedisDbKeyspace[]> {
-  return invoke<RedisDbKeyspace[]>("redis_keyspace", { id });
-}
-
 /** TTL without the -1/-2 magic numbers (#2115). */
 export type Ttl =
   | { kind: "noExpiry" }
@@ -31,12 +14,12 @@ export type RedisKeyMeta = {
   ttl: Ttl;
 };
 
-export type RedisHashField = {
+type RedisHashField = {
   field: string;
   value: string;
 };
 
-export type RedisZsetMember = {
+type RedisZsetMember = {
   member: string;
   score: number;
 };
@@ -122,26 +105,7 @@ export async function profilesConnectRedis(opts: {
   });
 }
 
-export async function redisScan(
-  id: string,
-  opts?: {
-    cursor?: number;
-    pattern?: string | null;
-    count?: number;
-    /** The db the sidebar picked (#2270); null keeps the profile's. */
-    db?: number | null;
-  },
-): Promise<RedisScanPage> {
-  return invoke<RedisScanPage>("redis_scan", {
-    id,
-    db: opts?.db ?? null,
-    cursor: opts?.cursor ?? 0,
-    pattern: opts?.pattern ?? null,
-    count: opts?.count ?? 100,
-  });
-}
-
-export type RedisScanPageWithMetas = {
+type RedisScanPageWithMetas = {
   nextCursor: number;
   keys: string[];
   /** Typed metas for `keys`, in scan order (#2291 S11). */
@@ -200,19 +164,6 @@ export async function redisExpire(
   db?: number | null,
 ): Promise<Ttl> {
   return invoke<Ttl>("redis_expire", { id, db: db ?? null, key, seconds });
-}
-
-export async function redisKeyMetas(
-  id: string,
-  keys: string[],
-  /** The db the sidebar picked (#2270); null keeps the profile's. */
-  db?: number | null,
-): Promise<RedisKeyMeta[]> {
-  return invoke<RedisKeyMeta[]>("redis_key_metas", {
-    id,
-    db: db ?? null,
-    keys,
-  });
 }
 
 export async function redisReadKey(

@@ -188,23 +188,41 @@ fn merge_password(
     }
 }
 
-/// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
+/// The fields every connect request repeated verbatim (#2708 #2) — the
+/// tri-state semantics ("None keeps the persisted value") are documented
+/// HERE once instead of per request struct.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConnectPostgresRequest {
+pub struct ConnectCommon {
     pub name: String,
-    pub host: String,
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password: Option<String>,
+    pub folder_id: Option<String>,
+    pub id: Option<String>,
     /// #2412: the edit form's explicit clear — a blank password plus
     /// this flag deletes the saved secret instead of keeping it
     /// (Flutter `removeSavedPassword`; a typed password still wins).
     #[serde(default)]
     pub clear_password: bool,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
+    /// Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` |
+    /// `verify-full` | `disable`. Tri-state like `ssh_enabled` — `None`
+    /// keeps the persisted value.
+    #[serde(default)]
+    pub ssl_mode: Option<String>,
+    /// The raw URI of the from-URL intake (#2101 follow-up to #2406):
+    /// persisted verbatim so its query parameters (`replicaSet`,
+    /// `readPreference`, …) survive re-editing — Flutter `connectionString`
+    /// parity. The mongo `replicaSet`/`readPreference` parameters are
+    /// exactly what the decomposed fields cannot carry, so the URI rides
+    /// the profile. Tri-state like `ssl_mode`: `None` keeps the persisted
+    /// URI, an explicit blank clears it (host-mode edit), a value replaces.
+    #[serde(default)]
+    pub connection_string: Option<String>,
+}
+
+/// The SSH/tunnel half of a connect request (#2708 #2) — the ephemeral
+/// local-forward target and the bastion form.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelForm {
     /// Ephemeral local-forward target when the connection runs through an SSH
     /// bastion (#2029); the profile keeps host/port as the real remote target.
     pub tunnel_host: Option<String>,
@@ -216,17 +234,21 @@ pub struct ConnectPostgresRequest {
     /// Bastion form for persistence (#2150); `None` keeps the persisted form.
     #[serde(default)]
     pub ssh_bastion: Option<SshBastionForm>,
-    /// Canonical TLS mode (#2020): `prefer` | `require` | `verify-ca` |
-    /// `verify-full` | `disable`. Tri-state like `ssh_enabled` — `None`
-    /// keeps the persisted value.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The raw URI of the from-URL intake (#2101 follow-up to #2406):
-    /// persisted verbatim so its query parameters (`replicaSet`,
-    /// `readPreference`, …) survive re-editing — Flutter `connectionString`
-    /// parity. Tri-state like `ssl_mode`: `None` keeps the persisted URI.
-    #[serde(default)]
-    pub connection_string: Option<String>,
+}
+
+/// Bundled IPC args for Postgres/MySQL save+connect (keeps clippy under the limit).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectPostgresRequest {
+    #[serde(flatten)]
+    pub common: ConnectCommon,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 /// Same shape as Postgres — separate type so Tauri command names stay clear.
@@ -236,77 +258,31 @@ pub type ConnectMysqlRequest = ConnectPostgresRequest;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectRedisRequest {
-    pub name: String,
+    #[serde(flatten)]
+    pub common: ConnectCommon,
     pub host: String,
     pub port: u16,
     pub database: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
-    #[serde(default)]
-    pub clear_password: bool,
-    /// Canonical TLS mode (#2020), tri-state: `None` keeps the persisted
-    /// value. #2101: the from-URL intake (`rediss://`, `?ssl=true`) threads
-    /// it through — the redis/mongo sessions do not consume it yet (their
-    /// TLS is a follow-up), the profile round-trip carries it.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The from-URL intake's raw URI (#2101 follow-up to #2406); tri-state
-    /// like `ssl_mode` — absent keeps the persisted URI, an explicit blank
-    /// clears it (host-mode edit), a value replaces it.
-    #[serde(default)]
-    pub connection_string: Option<String>,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
-    /// Ephemeral local-forward target when the connection runs through an SSH
-    /// bastion (#2029); the profile keeps host/port as the real remote target.
-    pub tunnel_host: Option<String>,
-    pub tunnel_port: Option<u16>,
-    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
-    /// reconnect without the cached SSH form cannot wipe it.
-    #[serde(default)]
-    pub ssh_enabled: Option<bool>,
-    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
-    #[serde(default)]
-    pub ssh_bastion: Option<SshBastionForm>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 /// Mongo save+connect args.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectMongoRequest {
-    pub name: String,
+    #[serde(flatten)]
+    pub common: ConnectCommon,
     pub host: String,
     pub port: u16,
     pub database: String,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// #2412: the edit form's explicit clear — see ConnectPostgresRequest.
-    #[serde(default)]
-    pub clear_password: bool,
     pub auth_source: Option<String>,
-    /// Canonical TLS mode (#2020), tri-state like ConnectRedisRequest's.
-    #[serde(default)]
-    pub ssl_mode: Option<String>,
-    /// The from-URL intake's raw URI (#2101 follow-up to #2406); the mongo
-    /// `replicaSet`/`readPreference` query parameters are exactly what the
-    /// decomposed fields cannot carry, so the URI rides the profile.
-    /// Tri-state — absent keeps the persisted URI, a blank clears it.
-    #[serde(default)]
-    pub connection_string: Option<String>,
-    pub folder_id: Option<String>,
-    pub id: Option<String>,
-    /// Ephemeral local-forward target when the connection runs through an SSH
-    /// bastion (#2029); the profile keeps host/port as the real remote target.
-    pub tunnel_host: Option<String>,
-    pub tunnel_port: Option<u16>,
-    /// Tri-state (#2029 review): `None` keeps the persisted flag, so a
-    /// reconnect without the cached SSH form cannot wipe it.
-    #[serde(default)]
-    pub ssh_enabled: Option<bool>,
-    /// Bastion form for persistence (#2150); `None` keeps the persisted form.
-    #[serde(default)]
-    pub ssh_bastion: Option<SshBastionForm>,
+    #[serde(flatten)]
+    pub tunnel: TunnelForm,
 }
 
 #[tauri::command]
@@ -713,7 +689,8 @@ pub fn profiles_upsert(
     if let Some(raw) = profile.ssl_mode.as_deref() {
         let canonical = crate::connection::ssl::check_canonical(raw)
             .map_err(|m| ProfileStoreError::Invalid { message: m })?;
-        profile.ssl_mode = Some(canonical);
+        // The column stays TEXT — the token is the canonical spelling.
+        profile.ssl_mode = Some(canonical.to_string());
     }
     profile.touch();
     store.upsert(&profile)?;
@@ -776,29 +753,29 @@ pub fn folders_delete(
 /// [crate::profiles::store::K_SQL_HISTORY_CAP].
 #[tauri::command]
 pub fn history_record(
-    connection_id: String,
+    connection_id: ConnectionId,
     sql_text: String,
     cap: Option<i64>,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.record_sql_history(&connection_id, &sql_text, cap)
+    store.record_sql_history(connection_id.as_str(), &sql_text, cap)
 }
 
 #[tauri::command]
 pub fn history_list(
-    connection_id: String,
+    connection_id: ConnectionId,
     limit: i64,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Vec<SqlHistoryEntry>, ProfileStoreError> {
-    store.list_sql_history(&connection_id, limit)
+    store.list_sql_history(connection_id.as_str(), limit)
 }
 
 #[tauri::command]
 pub fn history_clear(
-    connection_id: String,
+    connection_id: ConnectionId,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.clear_sql_history(&connection_id)
+    store.clear_sql_history(connection_id.as_str())
 }
 
 #[tauri::command]
@@ -823,10 +800,10 @@ pub fn recent_connections(
 /// `recordRecentConnection` parity — front-insert, cap five).
 #[tauri::command]
 pub fn record_recent_connection(
-    id: String,
+    id: ConnectionId,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.record_recent_connection(&id)
+    store.record_recent_connection(id.as_str())
 }
 
 /// #2472: the stored i64 port becomes the form's u16 — an out-of-range
@@ -834,9 +811,7 @@ pub fn record_recent_connection(
 fn bastion_form_port(raw: Option<i64>) -> Result<u16, ConnectionError> {
     let port = raw.unwrap_or(22).max(1);
     u16::try_from(port).map_err(|_| {
-        ConnectionError::invalid_config(format!(
-            "bastion port {port} is outside the u16 range"
-        ))
+        ConnectionError::invalid_config(format!("bastion port {port} is outside the u16 range"))
     })
 }
 
@@ -982,22 +957,28 @@ pub fn profiles_connect_postgres(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectPostgresRequest {
-        name,
         host,
         port,
         database,
         user,
         password,
-        clear_password,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        ssl_mode,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A pasted full URL persists without userinfo; its credentials fill the
     // form fields they supply and the password joins the keyring path (#2021).
@@ -1087,7 +1068,7 @@ pub fn profiles_connect_postgres(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1128,7 +1109,9 @@ pub fn profiles_connect_postgres(
             user,
             password,
             id: Some(profile.id.clone()),
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1143,22 +1126,28 @@ pub fn profiles_connect_mysql(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectMysqlRequest {
-        name,
         host,
         port,
         database,
         user,
         password,
-        clear_password,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        ssl_mode,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A pasted full URL persists without userinfo; its credentials fill the
     // form fields they supply and the password joins the keyring path (#2021).
@@ -1240,7 +1229,7 @@ pub fn profiles_connect_mysql(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1280,7 +1269,9 @@ pub fn profiles_connect_mysql(
             user,
             password,
             id: Some(profile.id.clone()),
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1295,22 +1286,28 @@ pub fn profiles_connect_redis(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectRedisRequest {
-        name,
         host,
         port,
         database,
         username,
         password,
-        clear_password,
-        ssl_mode,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     // A non-numeric index is a config error, not a silent db 0 (#2135).
     let raw_db = database.as_deref().unwrap_or("0").trim();
@@ -1406,7 +1403,7 @@ pub fn profiles_connect_redis(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1448,7 +1445,9 @@ pub fn profiles_connect_redis(
             id: Some(profile.id.clone()),
             // #2415: the persisted canonical mode rides into the session —
             // the same flow pg/mysql have used since #2020.
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1463,23 +1462,29 @@ pub fn profiles_connect_mongo(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<ConnectionProfile, ConnectionError> {
     let ConnectMongoRequest {
-        name,
         host,
         port,
         database,
         username,
         password,
-        clear_password,
         auth_source,
-        ssl_mode,
+        common,
+        tunnel,
+    } = request;
+    let ConnectCommon {
+        name,
         folder_id,
         id,
+        clear_password,
+        ssl_mode,
+        connection_string,
+    } = common;
+    let TunnelForm {
         tunnel_host,
         tunnel_port,
         ssh_enabled,
         ssh_bastion,
-        connection_string,
-    } = request;
+    } = tunnel;
 
     let database = {
         let t = database.trim();
@@ -1576,7 +1581,7 @@ pub fn profiles_connect_mongo(
     }
     persist_bastion(&mut profile, ssh_bastion.as_ref(), &secrets)?;
     if let Some(v) = ssl_mode {
-        profile.ssl_mode = Some(v);
+        profile.ssl_mode = Some(v.to_string());
     }
     // #2101 follow-up: the from-URL raw URI rides the profile — the
     // effective password (typed / credential-derived / keyring-saved) gets
@@ -1618,7 +1623,9 @@ pub fn profiles_connect_mongo(
             auth_source: auth,
             id: Some(profile.id.clone()),
             // #2415: the persisted canonical mode rides into the session.
-            ssl_mode: profile.ssl_mode.clone(),
+            // The persisted column is TEXT — re-parse the canonical token;
+            // an unparseable value means the driver default (#2708 #7).
+            ssl_mode: profile.ssl_mode.as_deref().and_then(|s| s.parse().ok()),
         })?;
     }
     Ok(profile)
@@ -1894,11 +1901,14 @@ pub async fn db_sqlite_overview(
 /// id routes the catalog load to that object's PG database — the
 /// connection-level call (no object id) keeps the connection's own
 /// database, matching the Flutter workspace-scoped ERD parity.
+/// `focus_schema` (#2702): the focused tree node's schema — disambiguates
+/// a bare focus name that exists in several schemas (PG only).
 #[tauri::command]
 pub async fn db_erd_schema(
     id: ConnectionId,
     schema: Option<String>,
     focus: Option<String>,
+    focus_schema: Option<String>,
     depth: Option<u32>,
     object_id: Option<String>,
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
@@ -1911,6 +1921,7 @@ pub async fn db_erd_schema(
         &id,
         schema.as_deref(),
         focus.as_deref(),
+        focus_schema.as_deref(),
         depth,
         database.as_deref(),
     )
@@ -1920,23 +1931,23 @@ pub async fn db_erd_schema(
 /// or null when never saved — Flutter `LocalDbErdLayoutStore.read` parity.
 #[tauri::command]
 pub fn erd_layout_read(
-    id: String,
+    id: ConnectionId,
     scope: String,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<Option<String>, ProfileStoreError> {
-    store.read_erd_layout(&id, &scope)
+    store.read_erd_layout(id.as_str(), &scope)
 }
 
 /// Insert or replace the stored ER diagram layout JSON (#2093). The payload
 /// is the TS side's `v1` document; Rust stores it verbatim.
 #[tauri::command]
 pub fn erd_layout_write(
-    id: String,
+    id: ConnectionId,
     scope: String,
     payload: String,
     store: State<'_, Arc<ProfileStore>>,
 ) -> Result<(), ProfileStoreError> {
-    store.write_erd_layout(&id, &scope, &payload)
+    store.write_erd_layout(id.as_str(), &scope, &payload)
 }
 
 /// Execute SQL and stream `QueryEvent` batches over `on_event`.
@@ -2073,12 +2084,14 @@ pub fn ssh_tunnel_open(
     tunnels.open(request)
 }
 
+/// #2776: the async twin — joins the disconnect thread so the UI sees the
+/// tunnel fully retired. Close itself stays detached for blocking callers.
 #[tauri::command]
-pub fn ssh_tunnel_close(
+pub async fn ssh_tunnel_close(
     id: String,
     tunnels: State<'_, crate::ssh_tunnel::SshTunnelRegistry>,
 ) -> Result<bool, crate::ssh_tunnel::SshTunnelError> {
-    tunnels.close(&id)
+    tunnels.close_async(&id).await
 }
 
 /// The registry's live view (#2540) — `list` merges the liveness flags,
@@ -2188,25 +2201,27 @@ fn extension_catalog() -> Result<Vec<std::path::PathBuf>, String> {
     // Canonical-path dedup: the tracked catalog ELF and the sidecar can be
     // the same file in dev builds. Membership canonicalizes anyway — the
     // dedup keeps the list honest, not the gate correct.
-    let mut seen: Vec<std::path::PathBuf> = Vec::new();
-    catalog.retain(|p| {
+    // #2724 #10: canonicalize ONCE and keep the canonical form — the old
+    // shape re-canonicalized every entry per `executable_in_catalog` call
+    // and probed a Vec (O(n²) syscalls for n entries).
+    let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+    let mut canonical: Vec<std::path::PathBuf> = Vec::with_capacity(catalog.len());
+    for p in catalog {
         let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        if seen.contains(&canon) {
-            false
-        } else {
-            seen.push(canon);
-            true
+        if seen.insert(canon.clone()) {
+            canonical.push(canon);
         }
-    });
-    Ok(catalog)
+    }
+    Ok(canonical)
 }
 
 /// Canonical-path membership: a symlink to a catalog binary is the same
-/// binary; unresolvable (not-yet-existing) paths compare as-is.
+/// binary; unresolvable (not-yet-existing) paths compare as-is. The
+/// catalog is already canonical (#2724 #10) — only the input pays a
+/// canonicalize.
 fn executable_in_catalog(path: &std::path::Path, catalog: &[std::path::PathBuf]) -> bool {
-    let canon = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let target = canon(path);
-    catalog.iter().any(|allowed| canon(allowed) == target)
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    catalog.contains(&target)
 }
 
 #[tauri::command]
@@ -2564,6 +2579,13 @@ pub fn ext_extensions_dir() -> Result<String, String> {
 
 /// #2079: the read twin — plugin-dialog hands the picked .sql path, this
 /// is the file read behind «Open SQL File…».
+///
+/// #2730 note: these fs commands (read/write text + bytes) are UNSCOPED —
+/// any path string is accepted, there is no fs-scope plugin. The trust
+/// boundary is the first-party renderer, and every current caller passes
+/// a dialog-picked path (gridExport, sqlFile, ThemeStudioDialog,
+/// erdActions). A scope-to-app-data guard is the upgrade if the surface
+/// ever grows; documented-by-design, not an oversight.
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
@@ -2648,7 +2670,8 @@ pub async fn ext_install_marketplace(
     index_url: Option<String>,
 ) -> Result<crate::extensions::InstalledExtension, String> {
     let root = extensions_root()?;
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = crate::extensions::marketplace::policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     stop_sessions_for(&host, id.as_str()).await;
@@ -2672,9 +2695,11 @@ pub async fn ext_marketplace_list(
     index_url: Option<String>,
 ) -> Result<crate::extensions::marketplace::MarketplaceIndexListing, String> {
     use crate::extensions::marketplace::{
-        fetch_index, last_good_index, parse_index_with_stats, platform_key, MarketplaceIndexListing,
+        fetch_index, last_good_index, parse_index_with_stats, platform_key, policy_client,
+        MarketplaceIndexListing,
     };
-    let client = reqwest::Client::new();
+    // #2730: the trust-policy client re-checks every redirect hop.
+    let client = policy_client();
     let url =
         index_url.unwrap_or_else(|| crate::extensions::marketplace::DEFAULT_INDEX_URL.to_owned());
     // #2378: the index hop retries with the archive download, and a
@@ -3131,8 +3156,14 @@ mod tests {
         std::fs::write(&real, b"#!/bin/sh\n").unwrap();
         let link = dir.join("link-ext");
         symlink(&real, &link).unwrap();
-        // The symlink to a catalog binary IS the catalog binary.
-        assert!(executable_in_catalog(&link, std::slice::from_ref(&real)));
+        // The symlink to a catalog binary IS the catalog binary. The
+        // catalog side is canonical (#2724 #10 contract) — on macOS the
+        // temp dir itself is a symlink (/var → /private/var).
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
+        assert!(executable_in_catalog(
+            &link,
+            std::slice::from_ref(&real_canon)
+        ));
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3157,9 +3188,14 @@ mod tests {
         let sub = dir.join("sub");
         std::fs::create_dir(&sub).unwrap();
         let roundabout = sub.join("..").join("ext");
+        // The catalog side arrives canonicalized (extension_catalog's
+        // contract since #2724 #10): Windows canonicalize prepends a
+        // `\\?\` verbatim prefix and re-cases, so the raw temp path never
+        // equals the canonicalized roundabout — only the canonical form does.
+        let real_canon = real.canonicalize().unwrap_or_else(|_| real.clone());
         assert!(executable_in_catalog(
             &roundabout,
-            std::slice::from_ref(&real)
+            std::slice::from_ref(&real_canon)
         ));
         let _ = std::fs::remove_file(&real);
         let _ = std::fs::remove_dir(&sub);
@@ -3179,11 +3215,24 @@ mod tests {
         dir
     }
 
+    /// `QUERYA_EXTENSIONS_DIR` is process-global — the catalog / palette /
+    /// echo tests race the env var under cargo test's parallel threads (a
+    /// sibling's `set_var` landed mid-scan and the catalog flaked). One
+    /// lock serializes the three readers.
+    static EXTENSIONS_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_extensions_dir() -> std::sync::MutexGuard<'static, ()> {
+        EXTENSIONS_DIR_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// #2374: the catalog IS the registry scan — an installed extension's
     /// manifest `main` joins the spawn surface, and the sample keeps its
     /// sidecar/catalog fallback.
     #[test]
     fn catalog_includes_installed_extensions() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-catalog-installed");
         let ext = dir.join("probe");
         std::fs::create_dir_all(&ext).unwrap();
@@ -3194,9 +3243,9 @@ mod tests {
         .unwrap();
         std::fs::write(ext.join("querya-ext-probe"), b"#!/bin/sh\n").unwrap();
 
-        // The env knob is process-global: no other test in this module
-        // reads the install directory, and the restore keeps the leak
-        // inside this process.
+        // The env knob is process-global — the lock above keeps the other
+        // install-directory readers out while this one scans; the restore
+        // keeps the leak inside this process.
         std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
         let result = extension_catalog();
         std::env::remove_var("QUERYA_EXTENSIONS_DIR");
@@ -3222,6 +3271,7 @@ mod tests {
     /// or the extension name, title = the manifest's title or the id.
     #[test]
     fn palette_commands_carry_the_manifest_contracts() {
+        let _dir_guard = lock_extensions_dir();
         let dir = unique_temp_dir("querya-palette");
         // ext a — a prefixed command with its own title/category/aliases.
         let a = dir.join("a");
@@ -3320,9 +3370,15 @@ mod tests {
         });
         std::fs::write(ext.join("manifest.json"), manifest.to_string()).unwrap();
 
-        std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
-        let catalog = extension_catalog().expect("catalog");
-        std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+        // The scan block owns the env lock — the guard must not live
+        // across the host.start await below (clippy::await_holding_lock).
+        let catalog = {
+            let _dir_guard = lock_extensions_dir();
+            std::env::set_var("QUERYA_EXTENSIONS_DIR", &dir);
+            let catalog = extension_catalog().expect("catalog");
+            std::env::remove_var("QUERYA_EXTENSIONS_DIR");
+            catalog
+        };
         let spawned = ext.join(&echo_name);
         assert!(executable_in_catalog(&spawned, &catalog));
 

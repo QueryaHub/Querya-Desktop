@@ -76,14 +76,6 @@ export function renameInStack(
   });
 }
 
-/** Drop one connection's entries — a successful connect dismisses them. */
-export function withoutConnection(
-  list: readonly ConnectionErrorEntry[],
-  connectionId: string,
-): readonly ConnectionErrorEntry[] {
-  return list.filter((e) => e.connectionId !== connectionId);
-}
-
 /**
  * The two identities a stack entry can carry: the profile id a reconnect
  * failure pushed under, or the NAME a first-connect failure pushed under
@@ -111,5 +103,10 @@ export function splitVisible(
   list: readonly ConnectionErrorEntry[],
   cap: number = CONNECTION_ERROR_STACK_CAP,
 ): { visible: readonly ConnectionErrorEntry[]; overflow: number } {
-  return { visible: list.slice(0, cap), overflow: Math.max(0, list.length - cap) };
+  /* #2663 C7 — RECENCY: the fold hides the OLDEST entries, so the visible
+     slice is the newest CAP (the stack appends). A toast stack's job is the
+     latest failures — slice(0, cap) hid the freshest one behind «+N»; the
+     expanded view still renders the full push-ordered stack. */
+  const visible = cap <= 0 ? [] : list.slice(-cap);
+  return { visible, overflow: Math.max(0, list.length - visible.length) };
 }

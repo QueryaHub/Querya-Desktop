@@ -112,7 +112,7 @@ function vscodeDefinition(
 }
 
 /** Marketplace metadata from a `querya.theme.v1` JSON root, or null. */
-export function themeMetadataFromQueryaJson(
+function themeMetadataFromQueryaJson(
   json: Record<string, unknown>,
 ): ThemeMetadata | null {
   const description = optionalString(json["description"]);

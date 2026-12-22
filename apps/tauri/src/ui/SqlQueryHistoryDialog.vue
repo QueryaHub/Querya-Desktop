@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
+import { formatDate } from "../lib/format";
 import QueryaButton from "./QueryaButton.vue";
 import QueryaIcon from "./icons/QueryaIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
@@ -37,7 +38,17 @@ const emit = defineEmits<{
 }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => {
+  // #2542: the App-level Clear confirm owns Escape while its request is
+  // open — one press must pop the confirm, not the dialog behind it.
+  if (useConfirmStore().request != null) return;
+  // Escape pops the topmost layer: the Replace confirm first (#2510).
+  if (pending.value) {
+    pending.value = null;
+    return;
+  }
+  emit("close");
+});
 
 const entries = ref<SqlHistoryEntry[]>([]);
 const loading = ref(false);
@@ -82,12 +93,10 @@ function preview(sql: string): string {
   return one.length > 140 ? `${one.slice(0, 140)}…` : one;
 }
 
-/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm`. */
+/** Flutter dialog's `_formatWhen`: local `YYYY-MM-DD HH:mm` — the shared
+ * Intl wrapper (#2729). */
 function formatWhen(iso: string): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return "";
-  const z = (n: number) => String(n).padStart(2, "0");
-  return `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`;
+  return formatDate(iso);
 }
 
 /* #2510: the Flutter toast parity — copy feedback ("Query copied to
@@ -178,23 +187,7 @@ async function onClear() {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (props.open && e.key === "Escape") {
-    // #2542: the App-level Clear confirm owns Escape while its request is
-    // open — one press must pop the confirm, not the dialog behind it.
-    if (useConfirmStore().request != null) return;
-    e.preventDefault();
-    // Escape pops the topmost layer: the Replace confirm first (#2510).
-    if (pending.value) {
-      pending.value = null;
-      return;
-    }
-    emit("close");
-  }
-}
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey, true);
   window.clearTimeout(toastTimer);
 });
 </script>
@@ -419,7 +412,7 @@ onUnmounted(() => {
 
 <style scoped>
 .overlay {
-  z-index: 2100;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -466,7 +459,7 @@ h2 {
   max-height: 40vh;
   overflow: auto;
   border: 1px solid var(--q-border);
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   background: var(--q-surface);
 }
 
@@ -491,7 +484,7 @@ h2 {
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -544,7 +537,7 @@ h2 {
 }
 
 .confirm {
-  z-index: 2101;
+  z-index: var(--q-z-dialog);
   place-items: center;
 }
 
@@ -573,17 +566,21 @@ h2 {
 /* #2510: the copy success toast — floats over the list, reverts in 2s. */
 .toast {
   position: fixed;
-  left: 50%;
+  /* RTL-safe centring (App.vue .toast-host): auto inline margins. */
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
   bottom: 28px;
-  transform: translateX(-50%);
-  z-index: 2102;
+  z-index: var(--q-z-toast);
   padding: 8px 14px;
-  border-radius: var(--q-radius-sm, 6px);
+  border-radius: var(--q-radius-sm);
   border: 1px solid var(--q-border);
   background: var(--q-surface);
   color: var(--q-foreground);
   font-size: 12px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  /* #2663 B4 — the elevation token; the glass toast-card recipe (.q-toast-card)
+     owns this shadow for the popup cards, this surface chip just rides the token. */
+  box-shadow: var(--q-shadow-md);
 }
 
 footer {

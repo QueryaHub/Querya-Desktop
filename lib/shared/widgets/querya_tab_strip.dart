@@ -342,11 +342,12 @@ class QueryaTabStripState extends material.State<QueryaTabStrip>
                           key: material.ValueKey('querya_tab_$label'),
                           duration: context.motionDuration(QueryaMotion.fast),
                           curve: context.motionCurve(QueryaMotion.enter),
-                          // The tab is as tall as its control size; the row
-                          // centres its content. The close target is 24 px
-                          // (#1372), so its side padding is smaller.
-                          constraints:
-                              material.BoxConstraints(minHeight: tabHeight),
+                          // The tab is exactly as tall as its control size
+                          // whatever the text scale, so a row of controls
+                          // keeps one height (#1340); the row centres its
+                          // content. The close target is 24 px (#1372), so
+                          // its side padding is smaller.
+                          height: tabHeight,
                           padding: showClose
                               ? const material.EdgeInsets.fromLTRB(10, 0, 5, 0)
                               : const material.EdgeInsets.symmetric(

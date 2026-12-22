@@ -10,12 +10,11 @@ export type {
   SduiTextNode,
   SduiTextRole,
 } from "./types";
+// The barrel carries only the parse surface consumers actually import
+// (api/extensions.ts uses parseSduiPanelWithDiagnostics + diagnostics);
+// parse.test.ts pulls parseSduiPanel/SduiParseError straight from ./parse.
 export {
-  parseSduiNode,
-  parseSduiPanel,
   parseSduiPanelWithDiagnostics,
-  SduiParseError,
-  type ParsedPanel,
   type SduiDiagnostic,
 } from "./parse";
 export { SAMPLE_HELLO_PANEL_DESCRIPTOR } from "./sampleHelloPanel";

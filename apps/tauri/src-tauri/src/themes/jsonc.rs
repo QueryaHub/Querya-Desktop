@@ -37,9 +37,47 @@ pub fn strip_jsonc(input: &str) -> String {
                 }
             }
             b',' => {
+                // #2702: the lookahead skips comments too — a trailing
+                // comma followed by `/* c */ }` must still drop, else the
+                // strip output keeps the comma and serde_json rejects it.
                 let mut j = i + 1;
-                while j < bytes.len() && is_whitespace(bytes[j]) {
-                    j += 1;
+                loop {
+                    while j < bytes.len() && is_whitespace(bytes[j]) {
+                        j += 1;
+                    }
+                    if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'/' {
+                        j += 2;
+                        while j < bytes.len() && bytes[j] != b'\n' {
+                            j += 1;
+                        }
+                        continue;
+                    }
+                    if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                        j += 2;
+                        while j < bytes.len() {
+                            if bytes[j] == b'*' && j + 1 < bytes.len() && bytes[j + 1] == b'/' {
+                                j += 2;
+                                break;
+                            }
+                            j += 1;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                // #2724 #10: the lookahead's gap memo — a comma followed by
+                // PURE whitespace (the common `,\n  }` shape) was re-walked
+                // byte-by-byte by the main loop; hand the gap over in one
+                // slice instead. Gaps with comments fall through — they are
+                // stripped, not copied.
+                let gap = &input[i + 1..j];
+                if !gap.is_empty() && gap.bytes().all(is_whitespace) {
+                    i = j;
+                    if !(j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']')) {
+                        // The closer is absent — the comma itself stands.
+                        out.push(',');
+                    }
+                    continue;
                 }
                 if j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']') {
                     i += 1;
@@ -112,6 +150,25 @@ mod tests {
         assert_eq!(value["name"], "X");
         assert_eq!(value["colors"]["a"], "1");
         assert_eq!(value["list"][0], "b");
+    }
+
+    #[test]
+    fn a_trailing_comma_before_a_comment_still_strips() {
+        // #2702: the lookahead skipped whitespace only — a comma before a
+        // comment survived and serde_json rejected the whole theme.
+        let raw = r#"{"a": 1, /* c */ }"#;
+        let value = strip_and_parse(raw);
+        assert_eq!(value["a"], 1);
+        let raw2 = "{\"a\": 1, // line\n}";
+        let value2 = strip_and_parse(raw2);
+        assert_eq!(value2["a"], 1);
+        let raw3 = "[ 1, /* x */ 2, // y\n]";
+        let value3 = strip_and_parse(raw3);
+        assert_eq!(value3[1], 2);
+        // A comma NOT before the closer still stays.
+        let raw4 = r#"{"a": 1, /* c */ "b": 2}"#;
+        let value4 = strip_and_parse(raw4);
+        assert_eq!(value4["b"], 2);
     }
 
     #[test]

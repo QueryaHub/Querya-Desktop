@@ -2,17 +2,17 @@
 import { computed, useSlots } from "vue";
 
 /** Flutter `QueryaButtonVariant` — do not invent extra kinds. */
-export type QueryaButtonVariant =
+type QueryaButtonVariant =
   | "primary"
   | "secondary"
   | "ghost"
   | "destructive";
 
 /** Flutter `QueryaControlSize`. */
-export type QueryaButtonSize = "sm" | "md" | "lg";
+type QueryaButtonSize = "sm" | "md" | "lg";
 
 /** Flutter `QueryaButtonTone` for secondary/ghost. */
-export type QueryaButtonTone = "normal" | "destructive";
+type QueryaButtonTone = "normal" | "destructive";
 
 const props = withDefaults(
   defineProps<{

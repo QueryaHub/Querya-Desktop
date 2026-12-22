@@ -128,17 +128,20 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// bytes_to_hex built a temp String per blob (and `write!` per byte inside
 /// it). A table lookup beats both.
 pub(crate) fn write_hex0x(out: &mut String, bytes: &[u8]) {
-    // #2292 review: the OLD blob path wrapped bytes_to_hex in
-    // write_json_str — the wire form is a QUOTED "0x…" string. Bare hex
-    // digits would not even parse as JSON (`0x48` is not a token), so the
-    // quotes belong to the helper every blob call site shares.
     out.push('"');
     out.push_str("0x");
+    write_hex_digits(out, bytes);
+    out.push('"');
+}
+
+/// #2706: the shared hex digit loop — sqlite's `X'…'` blob writer uses
+/// it too (the quoted wire form belongs to each caller; only the digit
+/// emission is common).
+pub(crate) fn write_hex_digits(out: &mut String, bytes: &[u8]) {
     for b in bytes {
         out.push(HEX_DIGITS[(b >> 4) as usize] as char);
         out.push(HEX_DIGITS[(b & 0xf) as usize] as char);
     }
-    out.push('"');
 }
 
 /// Writes `value` verbatim — for cells that already decoded into a

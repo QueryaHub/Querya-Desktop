@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:postgres/postgres.dart' show SslMode;
 // ignore: implementation_imports
-import 'package:postgres/src/connection_string.dart' show parseConnectionString;
+import 'package:postgres/src/connection/connection_string.dart'
+    show parseConnectionString;
 import 'package:querya_desktop/core/database/postgres_connection.dart';
 
 /// Ensures libpq-style URI params match what we document for [PostgresConnection.connect].

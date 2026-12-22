@@ -46,6 +46,18 @@ CREATE TABLE IF NOT EXISTS shop.order_lines (
   PRIMARY KEY (order_id, product_id)
 );
 
+-- #2731: a partitioned table + its child — the tree's Tables folder and
+-- the row-count batch must read the SAME relation set (the child is not a
+-- relation; the parent is).
+CREATE TABLE IF NOT EXISTS shop.events (
+  id BIGINT NOT NULL,
+  day DATE NOT NULL,
+  payload TEXT
+) PARTITION BY RANGE (day);
+
+CREATE TABLE IF NOT EXISTS shop.events_2024
+  PARTITION OF shop.events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+
 -- Seed 100 customers
 INSERT INTO shop.customers (name, email, city, country, is_vip, metadata, created_at)
 SELECT

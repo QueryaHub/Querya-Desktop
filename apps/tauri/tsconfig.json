@@ -3,7 +3,8 @@
     "target": "ES2020",
     "useDefineForClassFields": true,
     "module": "ESNext",
-    "lib": ["ES2020", "DOM"],
+    /* ES2022: Error options (`cause`) — preserve-caught-error, eslint 10 (#2734 wave 2) */
+    "lib": ["ES2022", "DOM"],
     "skipLibCheck": true,
 
     /* Bundler mode */
@@ -20,6 +21,16 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
+  /* #2663 C11 — the root dev harnesses (preview.ts / shots.ts) were OUTSIDE
+     src/**, so vue-tsc never type-checked them; they now ride the main
+     project like the code they mount. */
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "src/**/*.tsx",
+    "src/**/*.vue",
+    "preview.ts",
+    "shots.ts"
+  ],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

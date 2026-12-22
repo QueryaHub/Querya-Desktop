@@ -35,6 +35,8 @@ const pos = ref({ x: 0, y: 0 });
 let restoreFocus: HTMLElement | null = null;
 
 const style = computed(() => ({
+  /* Physical on purpose: pos.x is a raw clientX cursor coordinate —
+     the popover anchors where the pointer is, not an inline edge. */
   left: `${pos.value.x}px`,
   top: `${pos.value.y}px`,
 }));
@@ -75,16 +77,23 @@ function clampToViewport() {
   };
 }
 
-/** C121: a submenu whose right edge leaves the window opens leftward. */
+/** C121: a submenu whose trailing edge leaves the window opens the other
+ * way — the trailing edge is the inline END, so the check follows the
+ * resolved direction (RTL mirrors: it overflows LEFT and flips right). */
 watch(submenu, async (id) => {
   subLeft.value = false;
   if (!id) return;
   await nextTick();
   const sub = root.value?.querySelector<HTMLElement>(".sub");
   if (!sub) return;
-  if (sub.getBoundingClientRect().right > window.innerWidth - 8) {
-    subLeft.value = true;
-  }
+  const rect = sub.getBoundingClientRect();
+  const rtl =
+    getComputedStyle(root.value ?? document.documentElement).direction ===
+    "rtl";
+  const overflow = rtl
+    ? 8 - rect.left
+    : rect.right - (window.innerWidth - 8);
+  if (overflow > 0) subLeft.value = true;
 });
 
 function onSelect(item: CtxItem) {
@@ -266,7 +275,7 @@ onUnmounted(() => {
    (#2068). */
 .ctx {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--q-z-menu);
   min-width: 168px;
 }
 
@@ -281,14 +290,14 @@ onUnmounted(() => {
 
 .sub {
   position: absolute;
-  left: calc(100% - 4px);
+  inset-inline-start: calc(100% - 4px);
   top: -4px;
   min-width: 160px;
 }
 
 /* C121: near the right edge the submenu opens leftward instead. */
 .sub--left {
-  left: auto;
-  right: calc(100% - 4px);
+  inset-inline-start: auto;
+  inset-inline-end: calc(100% - 4px);
 }
 </style>

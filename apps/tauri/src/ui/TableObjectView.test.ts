@@ -6,14 +6,16 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { dbDescribeObject } from "../api/connection";
+import { dbDescribeObject, dbObjectDdl } from "../api/connection";
 import { dbExecuteQuery } from "../api/query";
 import {
   extDriverCapabilities,
   extDriverObjectMetadata,
   extDriverServerStats,
+  extRegistryScan,
 } from "../api/extensions";
 import { useShellNavStore } from "../stores/shellNav";
+import { useConnectionsStore } from "../stores/connections";
 import { useGridStagingStore } from "../stores/gridStaging";
 import { useQueryResultStore } from "../stores/queryResult";
 import TableObjectView from "./TableObjectView.vue";
@@ -22,6 +24,7 @@ vi.mock("../api/connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/connection")>()),
   dbDescribeObject: vi.fn(),
   dbListColumns: vi.fn(),
+  dbObjectDdl: vi.fn(),
 }));
 
 vi.mock("../api/query", () => ({ dbExecuteQuery: vi.fn() }));
@@ -30,6 +33,7 @@ vi.mock("../api/extensions", () => ({
   extDriverCapabilities: vi.fn(),
   extDriverServerStats: vi.fn(),
   extDriverObjectMetadata: vi.fn(),
+  extRegistryScan: vi.fn(),
 }));
 
 // The relations tab's vue-flow stack stays out of the queue test.
@@ -38,12 +42,12 @@ vi.mock("./erd/ErdView.vue", () => ({
 }));
 
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 /** The clickhouse tree's table object — the connection is NOT in the
  * connections store (extension drivers are not materialized yet), the
@@ -182,6 +186,16 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     expect(fb.text()).toContain("MergeTree");
     expect(fb.text()).toContain("Server stats");
     expect(fb.text()).not.toContain("Capabilities");
+
+    // #2711 F4 (security review): a FAILED load retries on the
+    // round-trip — the error is not a dead end without re-selecting the
+    // object (a successful load's rows stay; the failed one re-runs).
+    const nav = useShellNavStore();
+    nav.objectTab = "relations";
+    await flushPromises();
+    nav.objectTab = "data";
+    await flushPromises();
+    expect(dbExecuteQuery).toHaveBeenCalledTimes(2);
   });
 
   it("a re-triggered load still renders the card — the queue re-runs for the newer generation", async () => {
@@ -215,12 +229,19 @@ describe("TableObjectView — driver detail fallback (#2403)", () => {
     await flushPromises();
     expect(extDriverServerStats).toHaveBeenCalledOnce();
 
-    // The tab round-trip re-triggers the load (gen 2) — the queued
-    // batch waits for batch 1 to drain.
+    // #2711 F4: the data↔relations round-trip no longer re-runs the load
+    // pipeline — the query store outlives the v-if pane's remount, so a
+    // return to "data" paints the rows already in the store.
     const nav = useShellNavStore();
     nav.objectTab = "relations";
     await flushPromises();
     nav.objectTab = "data";
+    await flushPromises();
+    expect(extDriverServerStats).toHaveBeenCalledOnce(); // no reload on return
+
+    // The appliedCount bump (#2539) re-triggers the load (gen 2) — the
+    // queued batch waits for batch 1 to drain.
+    useGridStagingStore().appliedCount += 1;
     await flushPromises();
     expect(extDriverServerStats).toHaveBeenCalledOnce(); // serialized — no second batch yet
 
@@ -299,5 +320,62 @@ describe("TableObjectView — LIMIT truncation indicator (#2040)", () => {
     expect(wrapper.find('[data-testid="limit-badge"]').exists()).toBe(false);
     expect(wrapper.get(".meta").text()).toContain("200 rows");
     expect(useQueryResultStore().rowCount).toBe(200);
+  });
+});
+
+describe("TableObjectView — extension DDL surface (#2807)", () => {
+  beforeEach(() => {
+    mem.clear();
+    vi.clearAllMocks();
+    vi.mocked(dbExecuteQuery).mockImplementation(async (_id, _sql, onEvent) => {
+      onEvent({ type: "columns", names: ["Name"] });
+      onEvent({ type: "rows", rows: [["a"]], offset: 0 });
+      onEvent({ type: "done", row_count: 1, truncated: false, elapsed_ms: 1 });
+    });
+    // The extension branch's catalog scan (#2485) — an empty scan
+    // degrades the family axis to the driver id, like a failed scan.
+    vi.mocked(extRegistryScan).mockResolvedValue({
+      installed: [],
+      skipped: [],
+      warnings: [],
+    });
+  });
+
+  it("an extension connection shows the DDL button and rides db.getObjectDDL", async () => {
+    vi.mocked(dbObjectDdl).mockResolvedValue(
+      "CREATE TABLE default.events (id UInt64) ENGINE = MergeTree ORDER BY id",
+    );
+    const wrapper = await mountView();
+    // mountView owns the pinia — the connection lands in ITS store.
+    useConnectionsStore().byId.set("ch1", {
+      id: "ch1",
+      name: "ClickHouse",
+      driver: "clickhouse",
+      extensionId: "queryahub.clickhouse-driver",
+      host: "127.0.0.1",
+      port: 8123,
+      database: "default",
+      user: "querya",
+    });
+    await flushPromises();
+    await wrapper.get('[data-testid="object-ddl-button"]').trigger("click");
+    await flushPromises();
+    expect(dbObjectDdl).toHaveBeenCalledWith("ch1", "default.events");
+  });
+
+  it("a non-SQL built-in connection shows no DDL button", async () => {
+    const wrapper = await mountView();
+    useConnectionsStore().byId.set("ch1", {
+      id: "ch1",
+      name: "Cache",
+      driver: "redis",
+      host: "127.0.0.1",
+      port: 6379,
+      database: "0",
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="object-ddl-button"]').exists()).toBe(
+      false,
+    );
   });
 });

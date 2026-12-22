@@ -18,7 +18,10 @@ mkdirSync(`${OUT}/shots`, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const SHOWCASE_SEL = ".showcase-surface, .showcase-body .row";
-const STRIP_SEL = ".strip";
+// #2717 m13: the strip is keyed on its testid, not `.strip` — that class
+// is re-declared in three panels (ConnectionHome / TableObjectView /
+// ResultViewPane), so a bare class selector is ambiguous.
+const STRIP_SEL = '[data-testid="home-strip"]';
 // The #2617 states: lens decision at surface creation → the dialog is
 // recreated per state; frost-0 rides the CSS state (drive.mjs precedent).
 const STATES = [
@@ -249,11 +252,14 @@ await page.evaluate(async () => {
   await window.__probe.stores.connections.select(c.id);
 });
 await page.evaluate(() => window.__probe.runCommand("home"));
-await page.waitForSelector(".strip", { timeout: 5000 });
+await page.waitForSelector(STRIP_SEL, { timeout: 5000 });
 await sleep(600);
 console.log(
   "strip canvases (lens surfaces):",
-  await page.evaluate(() => document.querySelectorAll(".strip canvas").length),
+  await page.evaluate(
+    (s) => document.querySelectorAll(`${s} canvas`).length,
+    STRIP_SEL,
+  ),
 );
 await shot("05-home-strip");
 

@@ -470,7 +470,7 @@ defineExpose({ loadInstalled, loadCatalog });
   border: 1px solid var(--q-border);
   background: transparent;
   color: var(--q-muted-foreground);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   padding: 4px 12px;
   font-size: 12px;
   cursor: pointer;
@@ -479,7 +479,7 @@ defineExpose({ loadInstalled, loadCatalog });
 .tab--on {
   background: var(--q-surface);
   color: var(--q-foreground);
-  border-color: var(--q-accent, var(--q-border));
+  border-color: var(--q-accent);
 }
 
 .cards {
@@ -497,7 +497,7 @@ defineExpose({ loadInstalled, loadCatalog });
   justify-content: space-between;
   gap: 12px;
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: var(--q-surface);
   padding: 10px 12px;
 }
@@ -539,7 +539,7 @@ defineExpose({ loadInstalled, loadCatalog });
 }
 
 .mono {
-  font-family: var(--q-font-mono, ui-monospace, monospace);
+  font-family: var(--q-font-mono);
   font-size: 11px;
 }
 
@@ -552,7 +552,7 @@ defineExpose({ loadInstalled, loadCatalog });
 
 .skipped ul {
   margin: 4px 0 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 11px;
   color: var(--q-muted-foreground);
 }

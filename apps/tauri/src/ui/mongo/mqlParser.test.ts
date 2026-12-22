@@ -181,6 +181,30 @@ describe("parseMql — relaxed JS object literals", () => {
     // A standalone `NumberLong(...)` argument is a number (Dart parity).
     expect(parseMql(`db.users.find({}).limit(NumberLong(7))`).limit).toBe(7);
   });
+
+  it("keeps a RegExp pattern whole across its commas (#2731)", () => {
+    // The bare-argument path — the same `parseArgumentsList` ride as the
+    // `NumberLong(7)` test above (object literals go through the BSON-call
+    // scanner, which has no RegExp arm in either app). The naive
+    // `slice(7,-1).split(",")` cut at the FIRST comma: the pattern kept
+    // `"a` and lost the rest. The shared top-level splitter keeps commas
+    // inside the quotes intact; the options stay dropped (Dart parity).
+    const command = parseMql(`db.users.find(RegExp("a,b", "i"))`);
+    expect(command.filter).toEqual({
+      $regularExpression: { pattern: "a,b", options: "" },
+    });
+    // A single-argument RegExp still parses (the old path's only case).
+    const single = parseMql(`db.users.find(RegExp("^querya"))`);
+    expect(single.filter).toEqual({
+      $regularExpression: { pattern: "^querya", options: "" },
+    });
+    // An EMPTY body must not crash the non-null consumer: the splitter
+    // returns [] for "" and the pattern falls back to "".
+    const empty = parseMql(`db.users.find(RegExp())`);
+    expect(empty.filter).toEqual({
+      $regularExpression: { pattern: "", options: "" },
+    });
+  });
 });
 
 describe("parseMql — refusals (Flutter FormatException strings)", () => {

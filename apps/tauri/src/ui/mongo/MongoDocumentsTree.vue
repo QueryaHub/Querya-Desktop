@@ -5,6 +5,7 @@
 //! `mongoTreeRows`, so folding is a Set of ids and the component owns no
 //! recursion.
 import { computed, ref, watch } from "vue";
+import QueryaButton from "../QueryaButton.vue";
 import { mongoTreeRows, type MongoTreeRow } from "./mongoTreeRows";
 
 const props = defineProps<{ documents: Record<string, unknown>[] }>();
@@ -52,7 +53,7 @@ function keyed(docIndex: number): boolean {
           type="button"
           class="node"
           :class="{ selected: selected === row.id }"
-          :style="{ paddingLeft: `${0.5 + row.depth * 1.1}rem` }"
+          :style="{ paddingLeft: `${8 + row.depth * 18}px` }"
           @click="toggle(row)"
         >
           <span v-if="row.branch" class="twisty" aria-hidden="true">
@@ -67,22 +68,23 @@ function keyed(docIndex: number): boolean {
           </template>
         </button>
         <template v-if="row.branch && row.depth === 0 && keyed(row.docIndex)">
-          <button
-            type="button"
+          <QueryaButton
+            size="sm"
             class="edit"
             :data-testid="`mongo-tree-edit-${row.docIndex}`"
             @click="emit('edit', row.docIndex)"
           >
             Edit
-          </button>
-          <button
-            type="button"
-            class="edit destructive"
+          </QueryaButton>
+          <QueryaButton
+            size="sm"
+            tone="destructive"
+            class="edit"
             :data-testid="`mongo-tree-delete-${row.docIndex}`"
             @click="emit('delete', row.docIndex)"
           >
             Delete
-          </button>
+          </QueryaButton>
         </template>
       </li>
     </ul>
@@ -96,7 +98,7 @@ function keyed(docIndex: number): boolean {
   overflow: auto;
   border: 1px solid var(--q-border);
   border-radius: 8px;
-  padding: 0.4rem 0;
+  padding: 6px 0;
 }
 
 .tree {
@@ -108,23 +110,23 @@ function keyed(docIndex: number): boolean {
 li {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 .node {
   flex: 1;
   display: flex;
   align-items: baseline;
-  gap: 0.35rem;
+  gap: 6px;
   width: 100%;
-  text-align: left;
+  text-align: start;
   border: none;
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
-  padding: 0.15rem 0.5rem;
+  font-size: 12px;
+  padding: 2px 8px;
   cursor: pointer;
 }
 
@@ -137,7 +139,7 @@ li {
 }
 
 .twisty {
-  width: 0.8rem;
+  width: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
@@ -154,26 +156,16 @@ li {
 }
 
 .chip {
-  font-size: 0.62rem;
-  padding: 0 0.3rem;
+  font-size: 10px;
+  padding: 0 5px;
   border-radius: 999px;
   border: 1px solid var(--q-border);
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
-.edit.destructive {
-  color: var(--q-danger);
-}
-
+/* Kit button (#2725) — the class only carries the row's layout gap;
+   the material language is the kit's own. */
 .edit {
-  font: inherit;
-  font-size: 0.72rem;
-  padding: 0.1rem 0.5rem;
-  margin-right: 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
+  margin-inline-end: 8px;
 }
 </style>

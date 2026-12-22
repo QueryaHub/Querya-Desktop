@@ -18,7 +18,7 @@
 #              tables: customers, products, orders, order_lines, events
 # MySQL 8.0  port 3307 (profile live-tests: docker compose --profile live-tests up -d)
 #              caching_sha2_password: for test/core/database/stream_take_drain_test.dart —
-#              the client escalates to TLS on its own (#2269)
+#              the client completes the RSA full-auth exchange over plaintext (#2269)
 # MySQL 8.0  port 3308 (profile live-tests)
 #              mysql_native_password: the plaintext counterpart, what the
 #              pre-#2269 container proved (#2365 review)
@@ -87,9 +87,9 @@ services:
 
   # MySQL for the live database tests (profile `live-tests`, not started by a
   # plain `docker compose up`): 8.0 with MySQL 8's default
-  # caching_sha2_password — the test client connects without TLS, so the
-  # plaintext auth is refused and the client escalates to TLS on its own
-  # (#2269). Same server CI starts.
+  # caching_sha2_password — the test client connects without TLS and
+  # completes the full-auth RSA public-key exchange over plaintext (#2269).
+  # Same server CI starts.
   #   docker compose --profile live-tests up -d --wait mysql-live
   #   MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart
   mysql-live:

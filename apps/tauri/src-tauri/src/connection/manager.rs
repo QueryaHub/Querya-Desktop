@@ -40,7 +40,7 @@ pub enum ConnectionConfig {
         id: Option<String>,
         /// Canonical ssl mode from the profile (#2020); `None` → Prefer.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Mysql {
         host: String,
@@ -53,7 +53,7 @@ pub enum ConnectionConfig {
         id: Option<String>,
         /// Canonical ssl mode from the profile (#2020); `None` → Preferred.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Redis {
         host: String,
@@ -69,7 +69,7 @@ pub enum ConnectionConfig {
         /// Canonical ssl mode from the profile (#2415); `None` → the
         /// driver default (plain).
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
     Mongo {
         host: String,
@@ -86,7 +86,7 @@ pub enum ConnectionConfig {
         /// Canonical ssl mode from the profile (#2415); `None` → the
         /// driver default.
         #[serde(default)]
-        ssl_mode: Option<String>,
+        ssl_mode: Option<super::ssl::SslMode>,
     },
 }
 
@@ -132,8 +132,9 @@ pub struct ConnectionRegistry {
     object_trees: Mutex<HashMap<ConnectionId, Arc<dyn super::object_tree::ObjectTreeProvider>>>,
     /// #2396: the driver-session runtime — the tree source for extension
     /// driver connections (they have no registry session; the runtime's
-    /// `is_alive` is their liveness). Attached once at setup.
-    driver_runtime: Mutex<Option<Arc<crate::extensions::DriverSessionManager>>>,
+    /// `is_alive` is their liveness). Attached once at setup; a set-once
+    /// value needs no Mutex's `Option` dance (#2708).
+    driver_runtime: std::sync::OnceLock<Arc<crate::extensions::DriverSessionManager>>,
     /// #2036: the per-connection cancel flag of the running UI query
     /// stream — `db_cancel_query` sets it, the driver streamers observe it
     /// (pg cancel key / mysql KILL QUERY / sqlite interrupt).
@@ -263,7 +264,7 @@ impl ConnectionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             object_trees: Mutex::new(HashMap::new()),
-            driver_runtime: Mutex::new(None),
+            driver_runtime: std::sync::OnceLock::new(),
             cancels: Mutex::new(HashMap::new()),
             opener: Arc::new(opener),
         }
@@ -319,9 +320,23 @@ impl ConnectionRegistry {
     /// extension driver connections (setup wires this once, after both
     /// the registry and the runtime exist).
     pub fn attach_driver_runtime(&self, runtime: Arc<crate::extensions::DriverSessionManager>) {
-        if let Ok(mut guard) = self.driver_runtime.lock() {
-            *guard = Some(runtime);
-        }
+        // Setup attaches once (lib.rs); a second attach keeps the first —
+        // the wiring has no re-attach caller today (#2708 #8).
+        let _ = self.driver_runtime.set(runtime);
+    }
+
+    /// #2807: the manifest family axis of a driver (#2485's precedent) —
+    /// the extension contribution's `family` from the registry scan, or
+    /// `None` for the built-ins and for drivers that name no family (the
+    /// driver id IS their own axis). The guards read this so an id
+    /// differing from its family ("tidb" → "mysql") parses as its family.
+    pub fn family_of(&self, driver: &DriverKind) -> Option<String> {
+        let DriverKind::Extension(driver_id) = driver else {
+            return None;
+        };
+        self.driver_runtime
+            .get()
+            .and_then(|runtime| runtime.family_of_driver(driver_id))
     }
 
     /// #2396: the driver-session tree for a driver connection — `None`
@@ -335,14 +350,10 @@ impl ConnectionRegistry {
         &self,
         id: &ConnectionId,
     ) -> ConnectionResult<Option<Arc<dyn super::object_tree::ObjectTreeProvider>>> {
-        let runtime = self
-            .driver_runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(runtime) = runtime else {
+        let Some(runtime) = self.driver_runtime.get() else {
             return Ok(None);
         };
+        let runtime = runtime.clone();
         if !runtime.is_alive(id.as_str()) {
             return Ok(None);
         }
@@ -387,12 +398,9 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         tree: &Arc<dyn super::object_tree::ObjectTreeProvider>,
     ) {
-        let runtime = self
-            .driver_runtime
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(runtime) = runtime else { return };
+        let Some(runtime) = self.driver_runtime.get() else {
+            return;
+        };
         // A builtin id keeps its session — its tree stays cached.
         if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
             return;
@@ -438,19 +446,35 @@ impl ConnectionRegistry {
             .ok_or_else(|| ConnectionError::NotFound { id: id.clone() })
     }
 
+    /// The ONE checkout path — five copy-paste `downcast_ref` blocks (#2708):
+    /// session_arc + downcast + `UnsupportedDriver`, differing only in the
+    /// target type. The per-driver `with_*` wrappers below are thin tags.
+    fn with_session<T, R>(
+        &self,
+        id: &ConnectionId,
+        f: impl FnOnce(&T) -> ConnectionResult<R>,
+    ) -> ConnectionResult<R>
+    where
+        T: Any,
+    {
+        let session = self.session_arc(id)?;
+        let typed =
+            session
+                .as_any()
+                .downcast_ref::<T>()
+                .ok_or(ConnectionError::UnsupportedDriver {
+                    driver: session.driver(),
+                })?;
+        f(typed)
+    }
+
     /// Run a closure against a live [`SqliteSession`] **outside** the registry map lock.
     pub fn with_sqlite<T>(
         &self,
         id: &ConnectionId,
         f: impl FnOnce(&SqliteSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let sqlite = session.as_any().downcast_ref::<SqliteSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(sqlite)
+        self.with_session(id, f)
     }
 
     /// Stream a query through the SQLite session API (commands stay thin).
@@ -479,13 +503,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&PostgresSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let pg = session.as_any().downcast_ref::<PostgresSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(pg)
+        self.with_session(id, f)
     }
 
     pub fn with_mysql<T>(
@@ -493,13 +511,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&MysqlSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let mysql = session.as_any().downcast_ref::<MysqlSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(mysql)
+        self.with_session(id, f)
     }
 
     pub fn with_redis<T>(
@@ -507,13 +519,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&RedisSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let redis = session.as_any().downcast_ref::<RedisSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(redis)
+        self.with_session(id, f)
     }
 
     pub fn with_mongo<T>(
@@ -521,13 +527,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         f: impl FnOnce(&MongoSession) -> ConnectionResult<T>,
     ) -> ConnectionResult<T> {
-        let session = self.session_arc(id)?;
-        let mongo = session.as_any().downcast_ref::<MongoSession>().ok_or(
-            ConnectionError::UnsupportedDriver {
-                driver: session.driver(),
-            },
-        )?;
-        f(mongo)
+        self.with_session(id, f)
     }
 
     /// #2109: the database a data-path call for this object id runs in —
@@ -596,7 +596,15 @@ impl ConnectionRegistry {
         // Extension(String) variant, #2375). #2077: the relaxed
         // statements gate — the editor's script mode may hand a whole
         // scope; single-statement text behaves exactly as before.
-        super::sql_guard::assert_statements_allowed(sql, driver.clone(), confirmed)?;
+        // #2807: the manifest family axis rides the gate — the
+        // contribution's `family` when the catalog names one.
+        let family = self.family_of(&driver);
+        super::sql_guard::assert_statements_allowed(
+            sql,
+            driver.clone(),
+            family.as_deref(),
+            confirmed,
+        )?;
         match driver {
             DriverKind::Sqlite => {
                 self.execute_sqlite_query(id, sql, limit, timeout_secs, read_only, cancel, emit)
@@ -612,19 +620,208 @@ impl ConnectionRegistry {
                 None => s.execute_streaming(sql, limit, timeout_secs, cancel, emit),
             }),
             // MySQL ids stay flat — `database` is ignored.
-            DriverKind::Mysql => {
-                self.with_mysql(id, |s| {
-                    s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
-                })
+            DriverKind::Mysql => self.with_mysql(id, |s| {
+                s.execute_streaming(sql, limit, timeout_secs, cancel, emit)
+            }),
+            // #2634: the driver-session lane — `db.query` over the wire,
+            // the QueryResult mapped onto the same QueryEvent stream the
+            // built-in streamers emit.
+            DriverKind::Extension(_) => {
+                self.execute_driver_query(id, &driver, sql, limit, timeout_secs, cancel.as_ref(), emit)
             }
-            // Exhaustiveness floor, not live paths: Redis/Mongo returned
-            // above (before the SQL guard), and an extension id dies on the
-            // NotFound above — driver_of reads the registry session map,
-            // extension sessions live in the driver runtime (#2375).
-            DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
+            // Exhaustiveness floor: Redis/Mongo carry no SQL lane.
+            DriverKind::Redis | DriverKind::Mongo => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
         }
+    }
+
+    /// #2634: the driver-session query lane — `db.query` on the wire, its
+    /// `QueryResult` mapped onto the same [`QueryEvent`] stream the
+    /// built-in streamers emit (#2043: rows ride as one serialized array,
+    /// one batch, offset 0).
+    ///
+    /// #2039/#2022 timeout parity: `Some(0)` = "No limit", `None` = the
+    /// global default — the budget is enforced host-side (the wire has no
+    /// timeout knob; the server-side query finishes on its own).
+    /// #2036 cancel parity: the host generates the queryId and a watcher
+    /// thread fires `db.cancelQuery` (KILL QUERY) while the call blocks —
+    /// the killed query answers the driver's error path, which the
+    /// frontend renders as "Cancelled" like pg 57014 / mysql 1317.
+    ///
+    /// shortcut: `read_only` and `database` do not reach the wire — the
+    /// driver's safe mode and the session's own database gate them.
+    #[allow(clippy::too_many_arguments)] // #2634: timeout + cancel joined the db.query plumbing
+    fn execute_driver_query(
+        &self,
+        id: &ConnectionId,
+        driver: &DriverKind,
+        sql: &str,
+        limit: Option<usize>,
+        timeout_secs: Option<u64>,
+        cancel: Option<&Arc<AtomicBool>>,
+        mut emit: impl FnMut(QueryEvent) -> ConnectionResult<()> + Send + 'static,
+    ) -> ConnectionResult<()> {
+        let Some(runtime) = self.driver_runtime.get().cloned() else {
+            return Err(ConnectionError::NotFound { id: id.clone() });
+        };
+        // The error mapping stays outside the future (the #2706 shape):
+        // wire errors name the serving driver, pinned before the call.
+        let error_driver = driver.clone();
+        let connection_id = id.as_str().to_owned();
+        let sql = sql.to_owned();
+        let budget = match timeout_secs {
+            Some(0) => None,
+            Some(secs) => Some(std::time::Duration::from_secs(secs)),
+            None => Some(super::query_timeout()),
+        };
+        let wire = crate::extensions::driver_session::wire_connection_id(&connection_id);
+        // The wire validates queryId as [a-zA-Z0-9_.-] — numeric wire id +
+        // nanos keeps it valid and unique per call.
+        let query_id = format!(
+            "querya-{wire}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        // #2036: the watcher polls the UI cancel flag while the call
+        // blocks; `done` stops it once the query answered.
+        let timeout_query_id = query_id.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        if let Some(cancel) = cancel {
+            let cancel = Arc::clone(cancel);
+            let runtime = Arc::clone(&runtime);
+            let connection_id = connection_id.clone();
+            let done = Arc::clone(&done);
+            let watch_query_id = query_id.clone();
+            let _ = std::thread::Builder::new()
+                .name("driver-cancel".to_owned())
+                .spawn(move || {
+                    while !cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    if cancel.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+                        runtime::block_on(async move {
+                            let _ = runtime
+                                .call(
+                                    connection_id.as_str(),
+                                    "db.cancelQuery",
+                                    serde_json::json!({
+                                        "connectionId": wire,
+                                        "queryId": watch_query_id,
+                                    }),
+                                )
+                                .await;
+                        });
+                    }
+                });
+        }
+        let result = runtime::block_on_handed_off(async move {
+            let fut = runtime.call(
+                connection_id.as_str(),
+                "db.query",
+                serde_json::json!({
+                    "connectionId": wire,
+                    "sql": sql,
+                    "limit": limit,
+                    "queryId": query_id,
+                }),
+            );
+            // #2634 review: the kill is best-effort with its OWN short
+            // deadline — its latency never exceeds the timeout it reports —
+            // and its failure folds into the returned message so the
+            // orphaning path stays diagnosable.
+            let kill = || async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    runtime.call(
+                        connection_id.as_str(),
+                        "db.cancelQuery",
+                        serde_json::json!({
+                            "connectionId": wire,
+                            "queryId": timeout_query_id,
+                        }),
+                    ),
+                )
+                .await
+            };
+            // Both kill-failure modes reach the returned message: a wire
+            // failure names the cause, the cleanup deadline names itself —
+            // a clean timeout stays clean.
+            let kill_note = || async {
+                match kill().await {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(wire)) => Some(format!(" (cancelQuery failed: {wire})")),
+                    Err(_cleanup) => Some(" (cancelQuery timed out after 5s)".to_owned()),
+                }
+            };
+            match budget {
+                Some(budget) => match tokio::time::timeout(budget, fut).await {
+                    // The inner RPC timeout also lands here as an Err —
+                    // any error exit kills the server-side query: KILL
+                    // QUERY on a finished id is a no-op, on a running one
+                    // it ends the orphan.
+                    Ok(result) => match result {
+                        Ok(value) => Ok(value),
+                        Err(wire) => Err(wire + &kill_note().await.unwrap_or_default()),
+                    },
+                    Err(_elapsed) => {
+                        // The dropped future would leave the server-side
+                        // query running — KILL QUERY it instead of orphaning.
+                        let mut message = format!("query timed out after {}s", budget.as_secs());
+                        message += &kill_note().await.unwrap_or_default();
+                        Err(message)
+                    }
+                },
+                None => fut.await,
+            }
+        });
+        done.store(true, Ordering::SeqCst);
+        let result = result.map_err(|message| ConnectionError::driver(error_driver, message))?;
+        let names: Vec<String> = result["columns"]
+            .as_array()
+            .map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| {
+                        column["name"].as_str().unwrap_or_default().to_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        emit(QueryEvent::Columns { names })?;
+        let rows = result
+            .get("rows")
+            .filter(|rows| rows.is_array())
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(Vec::new()));
+        let row_count = rows.as_array().map_or(0, Vec::len) as u64;
+        let raw = serde_json::to_string(&rows)
+            .map_err(|e| ConnectionError::io(e.to_string()))?;
+        emit(QueryEvent::Rows {
+            rows: serde_json::value::RawValue::from_string(raw)
+                .map_err(|e| ConnectionError::io(e.to_string()))?,
+            offset: 0,
+        })?;
+        emit(QueryEvent::Done {
+            row_count,
+            // The wire flag is authoritative when present; a driver that
+            // omits it with a host limit set still reads as truncated once
+            // the row count reached the cap — the permissive branch
+            // requires an affirmative signal.
+            truncated: result
+                .get("isTruncated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or_else(|| limit.is_some_and(|l| row_count >= l as u64)),
+            affected_rows: None,
+            elapsed_ms: result
+                .get("statistics")
+                .and_then(|stats| stats.get("elapsedMs"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+        })?;
+        Ok(())
     }
 
     /// Postgres function / sequence / index / trigger / type detail (or schema listing).
@@ -719,23 +916,21 @@ impl ConnectionRegistry {
                     )))
                 }
                 DriverKind::Redis => {
-                    let redis = session
-                        .as_any()
-                        .downcast_ref::<RedisSession>()
-                        .ok_or(ConnectionError::UnsupportedDriver {
+                    let redis = session.as_any().downcast_ref::<RedisSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
                             driver: DriverKind::Redis,
-                        })?;
+                        },
+                    )?;
                     Ok(Arc::new(super::redis_object_tree::RedisObjectTree::new(
                         redis.clone_handle(),
                     )))
                 }
                 DriverKind::Mongo => {
-                    let mongo = session
-                        .as_any()
-                        .downcast_ref::<MongoSession>()
-                        .ok_or(ConnectionError::UnsupportedDriver {
+                    let mongo = session.as_any().downcast_ref::<MongoSession>().ok_or(
+                        ConnectionError::UnsupportedDriver {
                             driver: DriverKind::Mongo,
-                        })?;
+                        },
+                    )?;
                     Ok(Arc::new(super::mongo_object_tree::MongoObjectTree::new(
                         mongo.clone_handle(),
                     )))
@@ -869,10 +1064,11 @@ impl ConnectionRegistry {
                 );
                 self.describe_object(id, &oid)
             }
-            // Exhaustiveness floor: Redis/Mongo carry no SQL schema, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map; extension sessions live in the driver
-            // runtime (#2375).
+            // Exhaustiveness floor: Redis/Mongo carry no SQL schema; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here. #2807 decided — stays honest: grid_schema feeds
+            // the staging DML generator, and the staging apply/preview
+            // lanes are the built-in dialects only (staging/ipc.rs).
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -893,9 +1089,7 @@ impl ConnectionRegistry {
             DriverKind::Sqlite => self.with_sqlite(id, |s| {
                 s.with_connection(|c| super::row_counts::sqlite_counts(c))
             }),
-            DriverKind::Postgres => {
-                self.with_postgres(id, super::row_counts::postgres_counts)
-            }
+            DriverKind::Postgres => self.with_postgres(id, super::row_counts::postgres_counts),
             DriverKind::Mysql => self.with_mysql(id, super::row_counts::mysql_counts),
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => Ok(vec![]),
         }
@@ -903,7 +1097,8 @@ impl ConnectionRegistry {
 
     /// Table/view DDL text per driver (#2104): sqlite's stored
     /// `sqlite_master.sql`, mysql's `SHOW CREATE`, postgres viewdef /
-    /// assembled CREATE TABLE. Extension drivers have no DDL source yet.
+    /// assembled CREATE TABLE. Extension drivers ride `db.getObjectDDL`
+    /// (#2807).
     pub fn object_ddl(&self, id: &ConnectionId, object_id: &str) -> ConnectionResult<String> {
         let driver = self
             .driver_of(id)
@@ -918,11 +1113,67 @@ impl ConnectionRegistry {
             DriverKind::Mysql => {
                 self.with_mysql(id, |s| super::object_ddl::mysql_object_ddl(s, object_id))
             }
+            // #2807: the extension DDL lane — `db.getObjectDDL` over the
+            // wire (the clickhouse driver serves it; RECOMMENDED-method
+            // contract — a driver without it answers an Rpc error).
+            DriverKind::Extension(_) => self.object_ddl_extension(id, &driver, object_id),
             // Floor for the non-SQL drivers: Redis/Mongo have registry
-            // sessions and land here; an extension id dies on the
-            // NotFound above (driver_of reads the session map, #2375).
+            // sessions and land here.
             other => Err(ConnectionError::UnsupportedDriver { driver: other }),
         }
+    }
+
+    /// #2807: the extension DDL lane — `db.getObjectDDL` on the wire. The
+    /// object id IS the driver's own tree node id (#2396 passes ids
+    /// through), so it rides as `nodeId`; `nodeType` is the id's first
+    /// segment — the driver prefix convention (clickhouse's
+    /// `table.<db>.<table>`), and a DDL-serving driver reads the type
+    /// from the id anyway.
+    fn object_ddl_extension(
+        &self,
+        id: &ConnectionId,
+        driver: &DriverKind,
+        object_id: &str,
+    ) -> ConnectionResult<String> {
+        let Some(runtime) = self.driver_runtime.get().cloned() else {
+            return Err(ConnectionError::NotFound { id: id.clone() });
+        };
+        // The error mapping stays outside the future (the #2706 shape):
+        // the wire error names the serving driver.
+        let error_driver = driver.clone();
+        let connection_id = id.as_str().to_owned();
+        let object_id = object_id.to_owned();
+        let error_object_id = object_id.clone();
+        let value = runtime::block_on_handed_off(async move {
+            let wire = crate::extensions::driver_session::wire_connection_id(&connection_id);
+            let node_type = object_id
+                .split('.')
+                .next()
+                .filter(|segment| !segment.is_empty())
+                .unwrap_or("table");
+            runtime
+                .call(
+                    connection_id.as_str(),
+                    "db.getObjectDDL",
+                    serde_json::json!({
+                        "connectionId": wire,
+                        "nodeId": object_id,
+                        "nodeType": node_type,
+                    }),
+                )
+                .await
+        })
+        .map_err(|message| ConnectionError::driver(error_driver, message))?;
+        value["ddl"]
+            .as_str()
+            .filter(|ddl| !ddl.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                ConnectionError::driver(
+                    driver.clone(),
+                    format!("db.getObjectDDL answered no ddl for {error_object_id:?}"),
+                )
+            })
     }
 
     /// ER diagram catalog (tables + FK edges). Optional neighbourhood around `focus`.
@@ -939,6 +1190,7 @@ impl ConnectionRegistry {
         id: &ConnectionId,
         schema: Option<&str>,
         focus: Option<&str>,
+        focus_schema: Option<&str>,
         depth: Option<u32>,
         database: Option<&str>,
     ) -> ConnectionResult<super::erd::ErdSchema> {
@@ -958,6 +1210,9 @@ impl ConnectionRegistry {
                 let database = database.map(str::to_owned);
                 let schema = schema.map(str::to_owned);
                 let focus = focus.map(str::to_owned);
+                // #2702: the tree node's schema — a bare focus name that
+                // exists in several schemas resolves to this one.
+                let focus_schema = focus_schema.map(str::to_owned);
                 runtime::block_on_handed_off(async move {
                     let pool = match database.as_deref() {
                         Some(db) => session.pool_for(db).await?,
@@ -967,6 +1222,7 @@ impl ConnectionRegistry {
                         &pool,
                         schema.as_deref(),
                         focus.as_deref(),
+                        focus_schema.as_deref(),
                         depth,
                     )
                 })
@@ -991,9 +1247,11 @@ impl ConnectionRegistry {
                     })
                 })
             }),
-            // Exhaustiveness floor: no SQL catalog for Redis/Mongo, and
-            // an extension id never gets here — driver_of reads the
-            // registry session map (#2375).
+            // Exhaustiveness floor: no SQL catalog for Redis/Mongo; an
+            // extension id resolves through the driver runtime (#2634) and
+            // lands here. #2807 decided — stays honest: the driver wire
+            // carries no FK surface (the tree is groups and tables only),
+            // so an ERD could only ever be nodes without edges.
             DriverKind::Redis | DriverKind::Mongo | DriverKind::Extension(_) => {
                 Err(ConnectionError::UnsupportedDriver { driver })
             }
@@ -1036,11 +1294,38 @@ impl ConnectionManager for ConnectionRegistry {
     }
 
     fn is_connected(&self, id: &ConnectionId) -> bool {
-        self.lock().map(|m| m.contains_key(id)).unwrap_or(false)
+        if self.lock().map(|m| m.contains_key(id)).unwrap_or(false) {
+            return true;
+        }
+        // #2634: a driver-session connection has no registry session — its
+        // liveness registers through the driver runtime, the same lane the
+        // tree provider (#2396) reads.
+        self.driver_runtime
+            .get()
+            .is_some_and(|rt| rt.is_alive(id.as_str()))
     }
 
     fn driver_of(&self, id: &ConnectionId) -> Option<DriverKind> {
-        self.lock().ok()?.get(id).map(|s| s.driver())
+        // Poison falls THROUGH to the runtime lane (the is_connected shape)
+        // — a poisoned registry map must not hide a live driver session.
+        if let Ok(map) = self.lock() {
+            if let Some(kind) = map.get(id).map(|s| s.driver()) {
+                return Some(kind);
+            }
+        }
+        // #2634: an extension driver's kind registers through the driver
+        // runtime — the is_alive gate drops the corpse (#2687), so the
+        // data lane sees exactly the sessions the tree (#2396) serves. A
+        // driver change tears the old session down first (the store's
+        // closeRowSession → ext_driver_stop, #2448), so the lane cannot
+        // serve a stale identity.
+        let runtime = self.driver_runtime.get()?;
+        if !runtime.is_alive(id.as_str()) {
+            return None;
+        }
+        runtime
+            .driver_of(id.as_str())
+            .map(DriverKind::Extension)
     }
 }
 
@@ -1245,10 +1530,18 @@ mod tests {
             })
             .unwrap();
         let mut events = Vec::new();
-        reg.execute_sqlite_query(&id, "SELECT n FROM t ORDER BY n", Some(10), None, false, None, |ev| {
-            events.push(ev);
-            Ok(())
-        })
+        reg.execute_sqlite_query(
+            &id,
+            "SELECT n FROM t ORDER BY n",
+            Some(10),
+            None,
+            false,
+            None,
+            |ev| {
+                events.push(ev);
+                Ok(())
+            },
+        )
         .unwrap();
         assert!(matches!(events.first(), Some(QueryEvent::Columns { .. })));
         assert!(matches!(

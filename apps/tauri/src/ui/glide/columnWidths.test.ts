@@ -46,4 +46,22 @@ describe("sizeGlideColumns", () => {
     expect(streamedPayload.width).toBeGreaterThan(atMountPayload.width);
     expect(streamedPayload.width).toBe(280); // clamped to MAX_COLUMN_WIDTH
   });
+
+  /* #2686 m8 — CJK glyphs are two units wide (the 7.5px-per-char
+     constant is a Latin width); counting UTF-16 length truncated CJK
+     columns to half their rendered width. */
+  it("counts CJK cells as two glyph units", () => {
+    const cjk = sizeGlideColumns({
+      columns: ["名前"],
+      rows: [["ユーザー名"]], // 5 chars → 10 units
+      viewportWidth: 4000,
+    });
+    const latin = sizeGlideColumns({
+      columns: ["名前"],
+      rows: [["a".repeat(10)]], // 10 units
+      viewportWidth: 4000,
+    });
+    expect(cjk[0]!.width).toBe(latin[0]!.width);
+    expect(cjk[0]!.width).toBeGreaterThan(5 * 7.5 + 38); // > UTF-16-length math
+  });
 });

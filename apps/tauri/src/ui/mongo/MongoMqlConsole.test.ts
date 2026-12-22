@@ -40,15 +40,16 @@ vi.mock("../SqlEditor.vue", async () => {
   };
 });
 
-// The node test env has no localStorage — the RedisCliConsole.test.ts
-// precedent supplies an in-memory stub (the history slot rides it).
+// The history slot rides localStorage; jsdom ships one, the
+// RedisCliConsole.test.ts precedent's in-memory stub is belt-and-braces
+// (#2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 async function mountConsole(defaultCollection: string | null = "users") {
   const pinia = createPinia();
@@ -125,6 +126,28 @@ describe("MongoMqlConsole (#2091)", () => {
     expect(wrapper.text()).toContain("1 row");
     // The grid renders the parsed document.
     expect(wrapper.get("[data-testid='mongo-documents-table']").text()).toContain("a");
+  });
+
+  it("a malformed document rides as raw text, not a failed run (#2731)", async () => {
+    // The console's twin of MongoBrowserView's guard: one unparseable
+    // document used to throw into the run-error slot and drop the result.
+    vi.mocked(mongoExecuteMql).mockResolvedValue({
+      documents: [
+        '{"_id":{"$oid":"507f1f77bcf86cd799439011"},"name":"a"}',
+        '{"broken":',
+      ],
+      summary: "Fetched 2 documents",
+      isMutation: false,
+      elapsedMs: 3,
+    });
+    const wrapper = await mountConsole();
+    await clickRun(wrapper);
+    expect(wrapper.get("[data-testid='mongo-mql-summary']").text()).toBe(
+      "Fetched 2 documents",
+    );
+    const table = wrapper.get("[data-testid='mongo-documents-table']").text();
+    expect(table).toContain("a");
+    expect(table).toContain('{"broken":');
   });
 
   it("Ctrl+Enter runs the statement", async () => {
@@ -364,5 +387,15 @@ describe("MongoMqlConsole (#2091)", () => {
         pipeline: [{ $match: { name: "a" } }],
       }),
     );
+  });
+});
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("MongoMqlConsole glass material (#2624)", () => {
+  it("the console head rides the glass-bar material", async () => {
+    const wrapper = await mountConsole();
+    expect(wrapper.get(".mql-head").classes()).toContain("q-glass-bar");
+    // The content-level row stays flat on the pane surface (#2624
+    // review): chrome rides the material, content rows do not.
+    expect(wrapper.get(".mql-toolbar").classes()).not.toContain("q-glass-bar");
   });
 });

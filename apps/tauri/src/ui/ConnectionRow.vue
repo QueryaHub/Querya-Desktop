@@ -16,17 +16,29 @@ import {
   isSelectableTreeNode,
   useShellNavStore,
 } from "../stores/shellNav";
-import { useObjectTreeStore, type TreeUiNode } from "../stores/objectTree";
+import {
+  EMPTY_NODES,
+  EMPTY_TREE_STATE,
+  useObjectTreeStore,
+  type TreeUiNode,
+} from "../stores/objectTree";
+import QueryaButton from "./QueryaButton.vue";
 import SqlObjectTreeNodes from "./SqlObjectTreeNodes.vue";
 import { QueryaIcon, QueryaDriverIcon } from "./icons";
 import { SIDEBAR_ICON_CONNECTION, SIDEBAR_ICON_EXPAND } from "./treeTokens";
 
-const props = defineProps<{
-  conn: LiveConnection;
-  /** #2075: this row is the drag source — the panel dims it while the
-   * pointer carries it (Flutter childWhenDragging opacity 0.4). */
-  dragging?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    conn: LiveConnection;
+    /** #2075: this row is the drag source — the panel dims it while the
+     * pointer carries it (Flutter childWhenDragging opacity 0.4). */
+    dragging?: boolean;
+    /** #2729: the row's depth in the panel's role=tree — 1 at the SERVERS
+     * root, 2 inside a folder (the tree semantics walk the level). */
+    treeLevel?: number;
+  }>(),
+  { dragging: false, treeLevel: 1 },
+);
 
 const emit = defineEmits<{
   /** The panel owns the context menu; it supplies the target itself. */
@@ -120,8 +132,13 @@ async function onRelationClick(node: TreeUiNode) {
   });
 }
 
+/* #2711 F6 — peek + frozen fallback: `stateOf` WRITES a map key during
+   render (a missing slot created a key mid-render), and the `?? []` in
+   the template allocated a fresh array per render. Both read the shared
+   frozen constants instead — the store's expanded-ids watcher owns the
+   state creation (#2293 S13). */
 function treeState(connId: string) {
-  return tree.stateOf(connId);
+  return tree.peek(connId) ?? EMPTY_TREE_STATE;
 }
 </script>
 
@@ -129,6 +146,10 @@ function treeState(connId: string) {
   <li
     class="conn"
     :class="{ active, expanded: expanded, 'drag-src': dragging }"
+    role="treeitem"
+    :aria-level="treeLevel"
+    :aria-expanded="expanded"
+    :aria-selected="active || undefined"
     data-testid="connection-row"
   >
     <div
@@ -173,14 +194,17 @@ function treeState(connId: string) {
     <div v-if="expanded" class="tree" data-testid="object-tree">
       <div class="tree-header">
         <span class="tree-label">{{ treeLabel }}</span>
-        <button
-          type="button"
-          class="refresh"
+        <QueryaButton
+          variant="ghost"
+          size="sm"
+          icon
+          class="tree-refresh"
           aria-label="Refresh"
+          title="Refresh"
           @click="tree.refresh(conn.id)"
         >
           <QueryaIcon name="refresh" :size="12" />
-        </button>
+        </QueryaButton>
       </div>
       <p v-if="treeState(conn.id).loading" class="hint">Loading…</p>
       <p v-else-if="treeState(conn.id).error" class="hint err">
@@ -193,7 +217,7 @@ function treeState(connId: string) {
         :aria-label="`Object tree for ${conn.name}`"
       >
         <SqlObjectTreeNodes
-          :nodes="tree.peek(conn.id)?.roots ?? []"
+          :nodes="tree.peek(conn.id)?.roots ?? EMPTY_NODES"
           :connection-id="conn.id"
           :selected-object="nav.selectedObject"
           :depth="0"
@@ -223,9 +247,11 @@ function treeState(connId: string) {
 }
 
 .chev {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  /* 24px minimum hit target (#2143, #2725) — the 18px box was below the
+     desktop floor; the 16px glyph keeps its size inside the larger box. */
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -259,7 +285,7 @@ function treeState(connId: string) {
   background: transparent;
   color: var(--q-foreground);
   font: inherit;
-  text-align: left;
+  text-align: start;
   /* Flutter shell content Padding(h8, v6) — root tile
    * (connections_panel_sidebar.dart:153-155). */
   padding: 6px 8px;
@@ -327,19 +353,16 @@ function treeState(connId: string) {
   color: var(--q-muted-foreground);
 }
 
-.refresh {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--q-radius-sm);
+/* Kit ghost icon (#2725) — the class only keeps the tree-refresh icon at
+   the compact 24px (#2143 floor) and the quiet muted colour the tree
+   chrome uses; material/focus/hover language is the kit's. */
+.tree-refresh.q-btn {
+  width: 24px;
+  height: 24px;
   color: var(--q-muted-foreground);
-  cursor: pointer;
 }
 
-.refresh:hover {
-  background: var(--q-accent);
+.tree-refresh.q-btn:hover {
   color: var(--q-foreground);
 }
 
@@ -347,7 +370,8 @@ function treeState(connId: string) {
  * (QueryaTreeIndentGuide parity, #2063). */
 .tree {
   margin: 2px 0 8px;
-  padding: 6px 0 4px var(--q-tree-under-connection);
+  padding-block: 6px 4px;
+  padding-inline: var(--q-tree-under-connection) 0;
   background-image: linear-gradient(
     to right,
     var(--q-tree-guide) 0 1px,
@@ -356,6 +380,17 @@ function treeState(connId: string) {
   background-position: var(--q-tree-guide-inset) 0;
   background-size: 1px 100%;
   background-repeat: no-repeat;
+}
+
+/* #2754: RTL mirror of the guide (SqlObjectTreeNodes .kids /
+   ConnectionsPanel .folder-kids) — dormant until dir=rtl lands. */
+[dir="rtl"] .tree {
+  background-image: linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px
+  );
+  background-position: right var(--q-tree-guide-inset) top;
 }
 
 .tree-header {

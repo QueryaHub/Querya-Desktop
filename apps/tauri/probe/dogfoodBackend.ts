@@ -9,6 +9,7 @@
 //! measurement run.
 import { createBackend, type Backend } from "../src/e2e/harness";
 import fixtures from "./fixtures.json";
+import { enc } from "./encSegment";
 
 type FixtureNode = {
   id: string;
@@ -44,9 +45,6 @@ type Profile = {
   ssl_mode?: string | null;
 };
 
-/** Rust enc_segment (object_tree.rs): '%' → %25, ':' → %3A. */
-const enc = (s: string) => s.replaceAll("%", "%25").replaceAll(":", "%3A");
-
 const trees = fixtures.trees as unknown as Record<string, FixtureTree>;
 const profiles = fixtures.profiles as unknown as Profile[];
 const mongoDocs = fixtures.mongoDocs as Record<string, Record<string, string[]>>;
@@ -64,6 +62,51 @@ export type DogfoodBackend = {
 export function createDogfoodBackend(): DogfoodBackend {
   const base = createBackend({ profiles: profiles as never });
   const unhandled: string[] = [];
+
+  /* #2690: `?fail=1` — the field report's boot state: every saved dial
+     dies at once (the five-toast stack of the AppImage report), so the
+     storm phase has failures to push onto the #2655 error stack. */
+  const fail =
+    typeof location !== "undefined" && location.search.includes("fail=1");
+  const failMsg: Record<string, string> = {
+    postgres: "postgres: pool timed out while waiting for an open connection",
+    mysql: "mysql: Connection refused (os error 111)",
+    mongo: "mongo: Server selection timeout: No available servers",
+    redis: "redis: Connection refused (os error 111)",
+    clickhouse: "HTTP request error: error sending request for url",
+  };
+
+  /* #2711 F2 probe: `?big=1` — the postgres tree becomes a synthetic
+     200-table schema under ONE schema root. The dogfood DB's pg tree has
+     16 tables; F2's inventory (and the idle sweep's magnitude) assumed
+     ~200. Generated once per page load. */
+  const big =
+    typeof location !== "undefined" && location.search.includes("big=1");
+  if (big) {
+    const pgId = profiles.find((p) => p.driver === "postgres")!.id;
+    const schemaId = `${pgId}:probe-big-schema`;
+    const tables: FixtureNode[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `${schemaId}:t${i}`,
+      name: `big_table_${i}`,
+      kind: "table",
+      schema: "probe_big",
+      database: "querya",
+      parent_id: schemaId,
+      expandable: false,
+    }));
+    trees[pgId] = {
+      roots: [
+        {
+          id: schemaId,
+          name: "probe_big",
+          kind: "schema",
+          parent_id: null,
+          expandable: true,
+        },
+      ],
+      byParent: { [schemaId]: tables },
+    };
+  }
 
   const findProfile = (driver: string) =>
     profiles.find((p) => p.driver === driver) ?? profiles[0]!;
@@ -102,9 +145,11 @@ export function createDogfoodBackend(): DogfoodBackend {
       case "profiles_connect_mongo":
       case "profiles_connect_redis": {
         const driver = cmd.slice("profiles_connect_".length);
+        if (fail) return Promise.reject(new Error(failMsg[driver] ?? driver));
         return findProfile(driver);
       }
       case "ext_driver_start":
+        if (fail) return Promise.reject(new Error(failMsg.clickhouse));
         return {
           connectionId: args.connectionId,
           sessionId: `probe-session-${args.connectionId}`,

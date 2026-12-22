@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
@@ -24,6 +31,7 @@ import {
   sampleChartRows,
 } from "../charts/chartData";
 import { toEchartsOption } from "../charts/toEchartsOption";
+import QueryaButton from "./QueryaButton.vue";
 import { subscribeThemeChanges } from "./glide/queryaGlideTheme";
 import { useQueryaMotion } from "../motion";
 
@@ -155,17 +163,21 @@ function recomputeDefaults() {
   topN.value = chartType.value === "pie" ? PIE_TOP_N : DEFAULT_TOP_N;
 }
 
+/** Lines never aggregate; the others use the chosen aggregation (#2781). */
+const seriesAggregation = computed<ChartAggregation>(
+  () => (chartType.value === "line" ? "none" : aggregation.value),
+);
+
 const series = computed(() => {
   if (valueCol.value == null) {
     return { points: [], droppedRows: 0 };
   }
-  const agg = chartType.value === "line" ? "none" : aggregation.value;
   return buildChartSeries({
     rows: stringRows.value,
     labelColumn: labelCol.value,
     valueColumn: valueCol.value,
     type: chartType.value,
-    aggregation: agg,
+    aggregation: seriesAggregation.value,
     topN: chartType.value === "line" ? null : topN.value,
   });
 });
@@ -178,8 +190,7 @@ const title = computed(() => {
       ? "(row #)"
       : (props.columns[labelCol.value] ?? "X");
   const base = `${y} by ${x}`;
-  const agg =
-    chartType.value === "line" ? "none" : aggregation.value;
+  const agg = seriesAggregation.value;
   return agg === "none" ? base : `${base} (${agg})`;
 });
 
@@ -221,6 +232,7 @@ function renderChart() {
       title: title.value,
       dark: dark.value,
       animationMs: animationMs.value,
+      aggregation: seriesAggregation.value,
     }),
     fresh,
   );
@@ -235,14 +247,28 @@ function renderChart() {
 watch(
   () => [props.columns, props.revision] as const,
   (next, prev) => {
-    if (prev == null || prev[0] !== next[0]) recomputeDefaults();
+    // #2731 #12: a revision-only bump re-renders through watch #2 — the
+    // `series` computed recomputes behind the revision counter. Rendering
+    // here too rebuilt toEchartsOption up to 3× per streamed batch.
+    if (prev != null && prev[0] === next[0]) return;
+    recomputeDefaults();
     renderChart();
   },
 );
 
-watch([chartType, labelCol, valueCol, aggregation, topN, series], () =>
-  renderChart(),
-);
+/* #2787: onMounted's recomputeDefaults dirties this watch's deps, and its
+   first trigger re-rendered the option bindHost had just drawn. Arm the
+   skip so that one redundant setOption collapses; the watcher consumes it,
+   and the nextTick reset clears a stale arm when the defaults pass changed
+   nothing (no numeric columns → the watcher never fires). */
+let defaultsRenderSkips = false;
+watch([chartType, labelCol, valueCol, aggregation, topN, series], () => {
+  if (defaultsRenderSkips) {
+    defaultsRenderSkips = false;
+    return;
+  }
+  renderChart();
+});
 
 // A motion-level change re-renders so the new animation duration applies.
 watch(() => motion.level.value, () => renderChart());
@@ -268,7 +294,15 @@ watch(themeTick, () => renderChart());
 
 onMounted(() => {
   recomputeDefaults();
-  bindHost(host.value);
+  // #2731 #13: no bindHost here — watch(host) already fires when the
+  // template ref is assigned, and the second call disposed + re-inited
+  // the chart and its ResizeObserver on every mount.
+  // #2787: the defaults pass above is what dirties watch #2's deps — skip
+  // that one trigger instead of rebuilding the option bindHost just drew.
+  defaultsRenderSkips = true;
+  nextTick(() => {
+    defaultsRenderSkips = false;
+  });
 });
 
 onBeforeUnmount(() => {
@@ -384,24 +418,23 @@ onBeforeUnmount(() => {
         </select>
       </label>
 
-      <!-- PNG / SVG export (#2069) — the Flutter client's export pair. -->
+      <!-- PNG / SVG export (#2069) — the Flutter client's export pair.
+           #2725: kit secondary — the flat-outline copy is gone. -->
       <div class="exports">
-        <button
-          type="button"
-          class="export"
+        <QueryaButton
+          size="sm"
           data-testid="chart-export-png"
           @click="exportChart('png')"
         >
           PNG
-        </button>
-        <button
-          type="button"
-          class="export"
+        </QueryaButton>
+        <QueryaButton
+          size="sm"
           data-testid="chart-export-svg"
           @click="exportChart('svg')"
         >
           SVG
-        </button>
+        </QueryaButton>
       </div>
     </div>
 
@@ -435,8 +468,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--q-space-2);
+  padding: var(--q-space-2) 10px;
   background: var(--q-editor-bg);
   color: var(--q-foreground);
 }
@@ -453,7 +486,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
 }
 
@@ -461,38 +494,22 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
+  border-radius: var(--q-radius-sm);
+  padding: var(--q-space-1) 10px;
   cursor: pointer;
   background: transparent;
   color: var(--q-foreground);
 }
 
 .tab.active {
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 28%, transparent);
+  background: color-mix(in srgb, var(--q-accent) 28%, transparent);
   font-weight: 600;
 }
 
 .exports {
   display: inline-flex;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.export {
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  border: 1px solid var(--q-border);
-  border-radius: var(--q-radius-sm);
-  padding: 3px 8px;
-  background: transparent;
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.export:hover {
-  background: color-mix(in srgb, var(--q-accent) 14%, transparent);
+  gap: var(--q-space-1);
+  margin-inline-start: auto;
 }
 
 label {
@@ -503,13 +520,14 @@ label {
   color: color-mix(in srgb, var(--q-foreground) 75%, transparent);
 }
 
-/* Material (glass card + chevron) rides .q-select (#2660); the right
-   pad clears the chevron glyph. */
+/* Material (glass card + chevron) rides .q-select (#2660); the chevron-clearance
+     end pad is the kit default (#2663 B5) — only the START pad is per-surface. */
 select {
   font: inherit;
   font-size: 12px;
   max-width: 160px;
-  padding: 3px 24px 3px 6px;
+  padding-block: 3px;
+  padding-inline-start: 6px;
   color: var(--q-foreground);
 }
 
@@ -526,7 +544,7 @@ select {
 }
 
 .empty {
-  padding: 24px 8px;
+  padding: var(--q-space-6) var(--q-space-2);
   text-align: center;
 }
 </style>

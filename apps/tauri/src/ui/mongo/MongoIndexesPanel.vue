@@ -13,6 +13,8 @@ import {
 } from "../../api/mongo";
 import { useConnectionsStore } from "../../stores/connections";
 import ConfirmDialog from "../ConfirmDialog.vue";
+import QueryaButton from "../QueryaButton.vue";
+import { formatBytes } from "../../lib/format";
 import MongoCreateIndexDialog from "./MongoCreateIndexDialog.vue";
 
 const props = defineProps<{
@@ -149,13 +151,10 @@ function keysText(index: MongoIndexInfo): string {
   return index.keys.map(([field, direction]) => `${field}: ${direction}`).join(", ");
 }
 
-/** Flutter `sizeFormatted` parity — a missing size renders as "—". */
+/** Flutter `sizeFormatted` parity — a missing size renders as "—"; the
+ * ladder rides the shared formatter (#2729). */
 function sizeText(bytes: number | null): string {
-  if (bytes === null) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return bytes === null ? "—" : formatBytes(bytes);
 }
 </script>
 
@@ -169,22 +168,21 @@ function sizeText(bytes: number | null): string {
         {{ indexes.length }} indexes
       </span>
       <span class="spacer" />
-      <button
-        type="button"
-        class="refresh"
+      <QueryaButton
+        size="sm"
         data-testid="mongo-indexes-refresh"
         @click="load"
       >
         Refresh
-      </button>
-      <button
-        type="button"
-        class="create"
+      </QueryaButton>
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="mongo-index-create-open"
         @click="openCreate"
       >
         Create Index
-      </button>
+      </QueryaButton>
     </header>
 
     <p v-if="error" class="err" data-testid="mongo-indexes-error">{{ error }}</p>
@@ -218,15 +216,16 @@ function sizeText(bytes: number | null): string {
             </span>
           </div>
         </div>
-        <button
+        <QueryaButton
           v-if="!index.isPrimary"
-          type="button"
-          class="drop"
+          variant="secondary"
+          size="sm"
+          tone="destructive"
           :data-testid="`mongo-index-drop-${index.name}`"
           @click="requestDrop(index)"
         >
           Drop
-        </button>
+        </QueryaButton>
         <span v-else class="locked" title="Primary index _id_ cannot be dropped">
           🔒
         </span>
@@ -257,31 +256,31 @@ function sizeText(bytes: number | null): string {
 .indexes-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 10px;
   min-height: 0;
 }
 
 .head {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .head h3 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 15px;
   font-weight: 600;
 }
 
 .spacer {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .badge {
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--q-border);
-  font-size: 0.7rem;
+  font-size: 11px;
   color: color-mix(in srgb, var(--q-foreground) 70%, transparent);
 }
 
@@ -296,26 +295,8 @@ function sizeText(bytes: number | null): string {
 }
 
 .badge.ttl {
-  border-color: var(--q-warning, #b45309);
-  color: var(--q-warning, #b45309);
-}
-
-.refresh,
-.create {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.25rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
-}
-
-.create {
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-  border-color: var(--q-primary);
+  border-color: var(--q-warning);
+  color: var(--q-warning);
 }
 
 .cards {
@@ -324,17 +305,17 @@ function sizeText(bytes: number | null): string {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 8px;
   overflow: auto;
 }
 
 .card {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0.75rem;
+  gap: 12px;
+  padding: 10px 12px;
   border: 1px solid var(--q-border);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   background: color-mix(in srgb, var(--q-surface) 92%, var(--q-foreground) 8%);
 }
 
@@ -346,21 +327,21 @@ function sizeText(bytes: number | null): string {
 .line {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .name {
   font-family: var(--q-font-mono);
-  font-size: 0.85rem;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .meta {
   display: flex;
-  gap: 1rem;
-  margin-top: 0.2rem;
-  font-size: 0.75rem;
+  gap: 16px;
+  margin-top: 3px;
+  font-size: 12px;
   color: color-mix(in srgb, var(--q-foreground) 65%, transparent);
 }
 
@@ -368,31 +349,20 @@ function sizeText(bytes: number | null): string {
   font-family: var(--q-font-mono);
 }
 
-.drop {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.25rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-destructive);
-  background: transparent;
-  color: var(--q-destructive);
-  cursor: pointer;
-}
-
 .locked {
-  font-size: 0.9rem;
+  font-size: 14px;
   opacity: 0.6;
 }
 
 .muted {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 13px;
   color: color-mix(in srgb, var(--q-foreground) 55%, transparent);
 }
 
 .err {
   margin: 0;
   color: var(--q-danger);
-  font-size: 0.85rem;
+  font-size: 13px;
 }
 </style>

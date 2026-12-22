@@ -129,7 +129,8 @@ function onApply() {
   align-items: center;
   gap: 8px;
   height: 38px;
-  padding: 0 8px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 8px;
   flex-shrink: 0;
   /* Glass chrome (#2612 wave 1) — material rides `.q-glass-bar`. */
   border-bottom: 1px solid var(--q-border-hairline);
@@ -155,8 +156,8 @@ function onApply() {
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--q-accent, #22d3ee) 22%, transparent);
+  border-radius: var(--q-radius-sm);
+  background: color-mix(in srgb, var(--q-accent) 22%, transparent);
   color: var(--q-foreground);
 }
 

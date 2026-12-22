@@ -7,16 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SqlEditor from "./SqlEditor.vue";
 import { applyTheme, withThemeFade } from "../theme/queryaTheme";
 
-// The node test env has no localStorage (applyTheme writes it) and no
-// matchMedia (subscribeThemeChanges reads the OS preference) — the
-// PreferencesDialog.test.ts / ConnectionsPanel.test.ts precedents stub both.
+// applyTheme writes localStorage and subscribeThemeChanges reads the OS
+// preference through matchMedia; jsdom ships both — the in-memory stub is
+// belt-and-braces, the matchMedia guard never fires (the
+// PreferencesDialog.test.ts / ConnectionsPanel.test.ts precedents, #2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,

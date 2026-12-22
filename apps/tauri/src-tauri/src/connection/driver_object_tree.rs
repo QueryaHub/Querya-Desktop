@@ -3,6 +3,11 @@
 //! the same wire the tester probes ride (#2375). The registry owns the
 //! cache + liveness (a driver connection has no registry session; the
 //! driver-session runtime does — `DriverSessionManager::is_alive`).
+//!
+//! #2634 verified this tree as clickhouse's provider: the live test below
+//! builds, expands and evicts against the clickhouse container, and the
+//! registry's `driver_of`/`is_connected` now resolve driver sessions here
+//! too — the data lane (#2634) rides the same runtime.
 
 use std::sync::Arc;
 
@@ -45,7 +50,24 @@ fn node_kind(type_str: &str) -> SqlObjectKind {
         "function" => SqlObjectKind::Function,
         "procedure" => SqlObjectKind::Procedure,
         "trigger" => SqlObjectKind::Trigger,
-        _ => SqlObjectKind::Folder,
+        // #2731: the kinds SqlObjectKind grew in #2624 — a driver
+        // reporting one maps to its kind instead of silently degrading
+        // to a Folder.
+        "sequence" => SqlObjectKind::Sequence,
+        "type" => SqlObjectKind::Type,
+        "collection" => SqlObjectKind::Collection,
+        "key" => SqlObjectKind::Key,
+        _ => {
+            // #2730 review: an UNMAPPED singular kind is observable, not
+            // silent; the group-row reading ("…Group" — the driver's
+            // virtual-group vocabulary) stays the documented fallback.
+            if !type_str.ends_with("Group") {
+                eprintln!(
+                    "driver_object_tree: unmapped node kind {type_str:?} — reading it as a Folder group"
+                );
+            }
+            SqlObjectKind::Folder
+        }
     }
 }
 
@@ -67,7 +89,8 @@ fn map_node(node: &Value, parent_id: Option<&str>) -> Option<SqlObjectNode> {
         name,
         node_kind(type_str),
         None,
-        parent_id.map(str::to_owned),
+        // #2706: the parent id is shared per expansion (Arc).
+        parent_id.map(Arc::from),
     ))
 }
 
@@ -107,7 +130,8 @@ impl ObjectTreeProvider for DriverObjectTree {
     fn list_children(&self, parent_id: Option<&str>) -> ConnectionResult<Vec<SqlObjectNode>> {
         let drivers = Arc::clone(&self.drivers);
         let connection_id = self.connection_id.clone();
-        let parent = parent_id.map(str::to_owned);
+        // #2706: the parent id is shared per expansion (Arc).
+        let parent = parent_id.map(Arc::from);
         // The error mapping stays OUTSIDE the future: `wire_error` names the
         // pinned driver id, and the future itself must be Send + 'static.
         let nodes = runtime::block_on_handed_off(async move {
@@ -280,6 +304,22 @@ mod tests {
         assert!(map_node(&serde_json::json!({ "name": "x" }), None).is_none());
     }
 
+    /// #2731: the kinds SqlObjectKind grew in #2624 — a driver reporting
+    /// one maps to its kind instead of silently degrading to a Folder.
+    #[test]
+    fn maps_the_2624_kinds() {
+        for (type_str, kind) in [
+            ("sequence", SqlObjectKind::Sequence),
+            ("type", SqlObjectKind::Type),
+            ("collection", SqlObjectKind::Collection),
+            ("key", SqlObjectKind::Key),
+        ] {
+            assert_eq!(node_kind(type_str), kind, "driver type {type_str:?}");
+        }
+        // The unknown-kind reading is unchanged: a Folder.
+        assert_eq!(node_kind("widget"), SqlObjectKind::Folder);
+    }
+
     /// The table-id split: `db.table` splits at the LAST dot (a dotted
     /// name keeps its database), the segment-less id takes the runtime's
     /// default database.
@@ -421,6 +461,136 @@ mod tests {
                 let err = registry.describe_object(&cid, &table.id).unwrap_err();
                 assert!(matches!(err, ConnectionError::Driver { .. }), "{err:?}");
             }
+
+            // #2807: the DDL lane — registry.object_ddl serves
+            // db.getObjectDDL for extension drivers (the #2634 floor →
+            // live). The probe table's node id follows the driver's own
+            // convention (`table.<db>.<table>`).
+            let probe_wire = crate::extensions::driver_session::wire_connection_id(
+                "clickhouse-tree-live",
+            );
+            let probe = |sql: &str| {
+                serde_json::json!({
+                    "connectionId": probe_wire,
+                    "sql": sql,
+                    "limit": 1,
+                })
+            };
+            let create = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("CREATE TABLE IF NOT EXISTS default.querya_ddl_probe (x UInt64) ENGINE = MergeTree ORDER BY x"),
+                )
+                .await;
+            assert!(create.is_ok(), "db.query CREATE TABLE: {create:?}");
+            // The object id comes from the LIVE tree, not a hardcoded
+            // convention string — the DDL lane rides the id the tree
+            // serves (the security review's pin for the nodeType
+            // differential: the driver reads the type from the id).
+            let mut probe_id: Option<String> = None;
+            let mut frontier: Vec<String> = {
+                let reg = Arc::clone(&registry);
+                let cid_for_roots = cid.clone();
+                watchdog("ddl tree roots", budget, move || {
+                    reg.list_children(&cid_for_roots, None)
+                })
+                .into_iter()
+                .map(|node| node.id)
+                .collect()
+            };
+            for _depth in 0..3 {
+                let mut next: Vec<String> = vec![];
+                for parent in std::mem::take(&mut frontier) {
+                    let reg = Arc::clone(&registry);
+                    let cid_for_expand = cid.clone();
+                    let children = watchdog("ddl tree expand", budget, move || {
+                        reg.list_children(&cid_for_expand, Some(&parent))
+                    });
+                    for node in children {
+                        if node.name == "querya_ddl_probe" {
+                            probe_id = Some(node.id);
+                            break;
+                        }
+                        next.push(node.id);
+                    }
+                    if probe_id.is_some() {
+                        break;
+                    }
+                }
+                if probe_id.is_some() || next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+            let probe_id =
+                probe_id.expect("the live tree serves the probe table's node");
+            let reg_for_ddl = Arc::clone(&registry);
+            let cid_for_ddl = cid.clone();
+            let ddl = watchdog("object_ddl", budget, move || {
+                reg_for_ddl.object_ddl(&cid_for_ddl, &probe_id)
+            });
+            assert!(
+                ddl.to_uppercase().contains("CREATE TABLE"),
+                "the driver's DDL text: {ddl}"
+            );
+            let _ = drivers
+                .call(
+                    "clickhouse-tree-live",
+                    "db.query",
+                    probe("DROP TABLE IF EXISTS default.querya_ddl_probe"),
+                )
+                .await;
+
+            // #2634 data lane: the registry resolves the driver's kind
+            // through the runtime, and execute_query rides db.query —
+            // the same QueryEvent stream the built-in streamers emit.
+            use crate::connection::manager::ConnectionManager as _;
+            use crate::connection::query::QueryEvent;
+            assert_eq!(
+                registry.driver_of(&cid),
+                Some(DriverKind::Extension("clickhouse".into()))
+            );
+            let (result, events) = {
+                let reg = Arc::clone(&registry);
+                let cid_for_query = cid.clone();
+                // The emit closure must be Send + 'static (the #2267
+                // shape) — the events ride a channel, like db_execute_query.
+                let (tx, rx) = std::sync::mpsc::channel::<QueryEvent>();
+                watchdog("driver query", budget, move || {
+                    let result = reg.execute_query(
+                        &cid_for_query,
+                        "SELECT 1",
+                        Some(10),
+                        None,
+                        true, // confirmed — the guard's parse is the gate
+                        false,
+                        None,
+                        None,
+                        move |event| {
+                            tx.send(event)
+                                .map_err(|e| ConnectionError::io(e.to_string()))
+                        },
+                    );
+                    let events: Vec<QueryEvent> = rx.iter().collect();
+                    Ok((result, events))
+                })
+            };
+            result.expect("the driver query lane answers");
+            let rows = events.iter().find_map(|event| match event {
+                QueryEvent::Rows { rows, .. } => Some(rows.get().to_owned()),
+                _ => None,
+            });
+            assert_eq!(
+                rows.as_deref(),
+                Some("[[1]]"),
+                "db.query's rows ride as one serialized array: {events:?}"
+            );
+            let row_count = events.iter().find_map(|event| match event {
+                QueryEvent::Done { row_count, .. } => Some(*row_count),
+                _ => None,
+            });
+            assert_eq!(row_count, Some(1));
 
             // Disconnect evicts (the ext_driver_stop path): the next open
             // reports NotFound instead of handing back a stale provider.

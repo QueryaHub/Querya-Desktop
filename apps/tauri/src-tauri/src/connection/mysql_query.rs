@@ -109,12 +109,10 @@ pub fn execute_streaming(
         // once up front so the cancel branch can fire it from a second
         // pool connection while this one sits inside the stream.
         let conn_id = match &cancel {
-            Some(_) => {
-                sqlx::query_scalar::<_, u32>("SELECT connection_id()")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .ok()
-            }
+            Some(_) => sqlx::query_scalar::<_, u32>("SELECT connection_id()")
+                .fetch_one(&mut *conn)
+                .await
+                .ok(),
             None => None,
         };
 
@@ -193,13 +191,19 @@ pub fn execute_streaming(
             if row_in_batch >= batch_size {
                 buf.push(']');
                 let ev = QueryEvent::Rows {
-                    rows: RawValue::from_string(std::mem::take(&mut buf))
-                        .expect("batch buffer is valid JSON"),
+                    // #2706: from_string_unchecked — the buffer is written
+                    // by the cell helpers below (escaper pinned against
+                    // serde_json byte-for-byte), so the validity re-scan
+                    // per batch bought nothing.
+                    rows: unsafe { RawValue::from_string_unchecked(buf.clone()) },
                     offset,
                 };
                 offset += batch_size as u64;
                 row_in_batch = 0;
-                buf = String::with_capacity(batch_size * 64);
+                // #2724 #9: reuse the buffer — one exact-size clone for
+                // the event instead of a 64 B/cell re-seed that grows
+                // again over the next batch.
+                buf.clear();
                 emit(ev)?;
             }
         }
@@ -316,24 +320,28 @@ fn write_mysql_cell_decoded(out: &mut String, raw: MySqlValueRef<'_>, kind: Cell
             query::write_display_json(out, &v.normalize());
             true
         }),
-        CellKind::Text => decode::<String>(raw).is_some_and(|v| {
-            query::write_json_str(out, &v);
+        // #2706: the text cell borrows (Decode<&str>) — the escaper
+        // reads it straight, no per-cell owned String.
+        CellKind::Text => decode::<&str>(raw).is_some_and(|v| {
+            query::write_json_str(out, v);
             true
         }),
         CellKind::Bytes => decode::<Vec<u8>>(raw).is_some_and(|v| {
             query::write_hex0x(out, &v);
             true
         }),
+        // #2706 (#2292-R12 pattern): date/time cells write Display
+        // straight into the buffer — no temp String per cell.
         CellKind::Date => decode::<NaiveDate>(raw).is_some_and(|v| {
-            query::write_json_str(out, &v.to_string());
+            query::write_display_json(out, &v);
             true
         }),
         CellKind::Time => decode::<NaiveTime>(raw).is_some_and(|v| {
-            query::write_json_str(out, &v.to_string());
+            query::write_display_json(out, &v);
             true
         }),
         CellKind::DateTime => decode::<NaiveDateTime>(raw).is_some_and(|v| {
-            query::write_json_str(out, &v.format("%Y-%m-%dT%H:%M:%S%.f").to_string());
+            query::write_display_json(out, &v.format("%Y-%m-%dT%H:%M:%S%.f"));
             true
         }),
         CellKind::Json => {
@@ -421,10 +429,16 @@ mod tests {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = std::sync::Arc::clone(&events);
         session
-            .execute_streaming("SELECT 1 AS n, 'ok' AS label", Some(10), None, None, move |ev| {
-                sink.lock().expect("events mutex").push(ev);
-                Ok(())
-            })
+            .execute_streaming(
+                "SELECT 1 AS n, 'ok' AS label",
+                Some(10),
+                None,
+                None,
+                move |ev| {
+                    sink.lock().expect("events mutex").push(ev);
+                    Ok(())
+                },
+            )
             .expect("stream");
         let events = events.lock().expect("events mutex");
 

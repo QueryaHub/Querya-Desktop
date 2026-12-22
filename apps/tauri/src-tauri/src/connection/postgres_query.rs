@@ -117,12 +117,10 @@ pub fn execute_streaming(
         // — fetched once up front so the cancel branch can fire it from a
         // second pool connection while this one sits inside the stream.
         let backend_pid = match &cancel {
-            Some(_) => {
-                sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .ok()
-            }
+            Some(_) => sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await
+                .ok(),
             None => None,
         };
 
@@ -202,13 +200,19 @@ pub fn execute_streaming(
             if row_in_batch >= batch_size {
                 buf.push(']');
                 let ev = QueryEvent::Rows {
-                    rows: RawValue::from_string(std::mem::take(&mut buf))
-                        .expect("batch buffer is valid JSON"),
+                    // #2706: from_string_unchecked — the buffer is written
+                    // by the cell helpers below (escaper pinned against
+                    // serde_json byte-for-byte), so the validity re-scan
+                    // per batch bought nothing.
+                    rows: unsafe { RawValue::from_string_unchecked(buf.clone()) },
                     offset,
                 };
                 offset += batch_size as u64;
                 row_in_batch = 0;
-                buf = String::with_capacity(batch_size * 64);
+                // #2724 #9: reuse the buffer — one exact-size clone for
+                // the event instead of a 64 B/cell re-seed that grows
+                // again over the next batch.
+                buf.clear();
                 emit(ev)?;
             }
         }
@@ -399,17 +403,35 @@ fn write_pg_cell_decoded(out: &mut String, raw: PgValueRef<'_>, kind: CellKind) 
             query::write_display_json(out, &v.to_decimal(2).normalize());
             true
         }),
-        CellKind::Text => written_str!(decode::<String>(raw)),
+        // #2706: the text cell borrows (Decode<&str>) — the escaper
+        // reads it straight, no per-cell owned String.
+        CellKind::Text => decode::<&str>(raw).is_some_and(|v| {
+            query::write_json_str(out, v);
+            true
+        }),
         CellKind::Json => decode::<serde_json::Value>(raw).is_some_and(|v| {
             query::write_value_json(out, &v);
             true
         }),
-        CellKind::Timestamptz => written_str!(decode::<DateTime<Utc>>(raw).map(|v| v.to_rfc3339())),
-        CellKind::Timestamp => written_str!(
-            decode::<NaiveDateTime>(raw).map(|v| v.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
-        ),
-        CellKind::Date => written_str!(decode::<NaiveDate>(raw).map(|v| v.to_string())),
-        CellKind::Time => written_str!(decode::<NaiveTime>(raw).map(|v| v.to_string())),
+        // #2706 (#2292-R12 pattern): date/time cells write Display
+        // straight into the buffer — no temp String per cell, and the
+        // RFC3339/ISO shapes need no escaping (byte-identical wire).
+        CellKind::Timestamptz => decode::<DateTime<Utc>>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v);
+            true
+        }),
+        CellKind::Timestamp => decode::<NaiveDateTime>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v.format("%Y-%m-%dT%H:%M:%S%.f"));
+            true
+        }),
+        CellKind::Date => decode::<NaiveDate>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v);
+            true
+        }),
+        CellKind::Time => decode::<NaiveTime>(raw).is_some_and(|v| {
+            query::write_display_json(out, &v);
+            true
+        }),
         CellKind::Timetz => written_str!(decode::<PgTimeTz<NaiveTime, FixedOffset>>(raw)
             .map(|v| format!("{}{}", v.time, v.offset))),
         CellKind::Interval => written_str!(decode::<PgInterval>(raw).map(|v| format_interval(&v))),
@@ -521,8 +543,10 @@ where
 }
 
 fn write_textish_fallback(out: &mut String, row: &PgRow, i: usize, type_name: &str) -> bool {
-    if let Ok(v) = row.try_get::<String, _>(i) {
-        query::write_json_str(out, &v);
+    // #2706: borrow the text cell first — the owned String was a copy
+    // the escaper immediately re-copied.
+    if let Ok(v) = row.try_get::<&str, _>(i) {
+        query::write_json_str(out, v);
         return true;
     }
     if let Ok(raw) = row.try_get_raw(i) {

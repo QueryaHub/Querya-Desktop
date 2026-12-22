@@ -10,16 +10,17 @@ import { useConnectionsStore, type LiveConnection } from "../stores/connections"
 import { useFoldersStore } from "../stores/folders";
 import ConnectionsPanel from "./ConnectionsPanel.vue";
 
-// The node test env has no localStorage (the shell/folders stores read
-// it at setup) and no matchMedia (the motion provider reads it) — the
-// PreferencesDialog.test.ts precedent supplies both stubs.
+// The shell/folders stores read localStorage at setup and the motion
+// provider reads matchMedia; jsdom ships both — the in-memory stub is
+// belt-and-braces, the matchMedia guard never fires (the
+// PreferencesDialog.test.ts precedent supplies the stubs, #2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -34,12 +35,20 @@ if (typeof window.matchMedia !== "function") {
 }
 
 /* #2075: folders.rename() is optimistic — a REJECTED persist restores the
- * old name, and the node test env has no __TAURI_INTERNALS__, so every
- * invoke would reject. Stub the folder wire (folders.test.ts precedent). */
+ * old name, and jsdom has no __TAURI_INTERNALS__ either, so every invoke
+ * would reject. Stub the folder wire (folders.test.ts precedent). */
 vi.mock("../api/folders", () => ({
   foldersList: vi.fn(async () => []),
   foldersUpsert: vi.fn(async () => undefined),
   foldersDelete: vi.fn(async () => true),
+}));
+
+/* #2779 MIN-4: moveToFolder is WRITE-FIRST — the drag&drop rows only move
+ * once the persist acknowledges, and jsdom has no __TAURI_INTERNALS__
+ * (the real profiles_upsert invoke would reject). Stub just that wire. */
+vi.mock("../api/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/connection")>()),
+  profilesUpsert: vi.fn(async (p: { id: string }) => p),
 }));
 
 const PG: LiveConnection = {

@@ -148,7 +148,11 @@ pnpm tauri:build:macos
 ```
 
 Without signing secrets the bundle stays **unsigned** — fine locally
-(Gatekeeper: right-click → Open). The release workflow supplies:
+(Gatekeeper: right-click → Open). The release workflow's `package-macos` job
+wires these (#2627); while `APPLE_CERTIFICATE` is empty the bundle builds
+unsigned with a CI warning, and once the secrets exist the build is signed +
+notarized + stapled (the job verifies codesign/stapler/spctl). The workflow
+supplies:
 
 | Env var | Purpose |
 |---|---|
@@ -157,9 +161,88 @@ Without signing secrets the bundle stays **unsigned** — fine locally
 | `APPLE_ID` + `APPLE_PASSWORD` + `APPLE_TEAM_ID` | notarization via app-specific password |
 | `APPLE_API_KEY` / `APPLE_API_ISSUER` / `APPLE_API_KEY_PATH` | …or the App Store Connect API-key flow |
 
+Filling the secrets is an owner action (#2810) — from the repo root:
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set APPLE_CERTIFICATE
+gh secret set APPLE_CERTIFICATE_PASSWORD   # p12 password
+gh secret set APPLE_ID                     # Apple ID email
+gh secret set APPLE_PASSWORD                # app-specific password
+gh secret set APPLE_TEAM_ID                 # Developer ID team id
+```
+
+Next-tag verification (#2810): the `package-macos` job runs only on a
+`querya-tauri-v*` tag or `workflow_dispatch`, so the signed path is first
+exercised there — its **Verify codesign + notarization + staple** step checks
+`codesign --verify --deep --strict`, `stapler validate` (.app + .dmg) and
+`spctl --assess`, and the step summary reports *signed + notarized* vs
+*unsigned*. To re-check a released dmg locally (mount, then on the .app):
+
+```bash
+codesign --verify --deep --strict --verbose=2 Querya.app
+xcrun stapler validate Querya.app /path/to/Querya_*.dmg
+spctl --assess --type execute --verbose=2 Querya.app
+```
+
 Config keys `bundle.macOS.signingIdentity` / `providerShortName` stay as
 local overrides; `SKIP_STAPLING=1` skips waiting for the notarization ticket
 (the first notarization can take hours).
+
+### Release secrets readiness (#2829)
+
+The stable-tag path needs nine secrets in Settings → Secrets and variables →
+Actions. Today the repo only carries `TAURI_SIGNING_PRIVATE_KEY`,
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `AUR_SSH_PRIVATE_KEY`, so `build-macos`
+in `release.yml` prints «Skipping macOS signing/notarization» and **ships
+unsigned**; filling these in is the owner action that turns the stable tag
+signed + notarized + published.
+
+| Secret | Used by | Purpose |
+|---|---|---|
+| `MACOS_CERTIFICATE_P12` | `release.yml` build-macos | base64 Developer ID `.p12` (codesign) |
+| `MACOS_CERTIFICATE_PASSWORD` | `release.yml` build-macos | the p12 export password |
+| `MACOS_KEYCHAIN_PASSWORD` | `release.yml` build-macos | password for the temp CI keychain (random is fine) |
+| `MACOS_SIGN_IDENTITY` | `release.yml` build-macos | e.g. `Developer ID Application: Querya (TEAMID)` — its absence gates the signed branch |
+| `MACOS_NOTARY_ISSUER_ID` | `release.yml` build-macos | App Store Connect API issuer (notarytool) |
+| `MACOS_NOTARY_KEY` | `release.yml` build-macos | base64 `.p8` API key |
+| `MACOS_NOTARY_KEY_ID` | `release.yml` build-macos | the `.p8` Key ID |
+| `PACKAGE_REPO_GPG_PRIVATE_KEY` | `release.yml` package-repo | `gpg --armor --export-secret-keys` of the repo signing key |
+| `PACKAGE_REPO_TOKEN` | `release.yml` package-repo | token with write access to `QueryaHub/repo` |
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set MACOS_CERTIFICATE_P12
+gh secret set MACOS_CERTIFICATE_PASSWORD      # p12 export password
+gh secret set MACOS_KEYCHAIN_PASSWORD         # any strong random string
+gh secret set MACOS_SIGN_IDENTITY             # "Developer ID Application: …"
+gh secret set MACOS_NOTARY_ISSUER_ID          # App Store Connect issuer UUID
+base64 -i AuthKey_XXXX.p8 | gh secret set MACOS_NOTARY_KEY
+gh secret set MACOS_NOTARY_KEY_ID             # the .p8 Key ID
+gh secret set PACKAGE_REPO_GPG_PRIVATE_KEY < package-repo-secret.asc
+gh secret set PACKAGE_REPO_TOKEN               # PAT with repo write access
+```
+
+The certificate/notarytool setup steps live in [docs/macos-signing.md](../../docs/macos-signing.md);
+the APT/DNF repository side in [docs/packaging.md](../../docs/packaging.md).
+
+**Unsigned fallback (forks):** when `MACOS_SIGN_IDENTITY` or `MACOS_NOTARY_KEY`
+is empty, the signing/notarization steps exit 0 with a skip message — the
+`.app`/`.dmg` ship ad-hoc signed (Gatekeeper: right-click → Open, or
+`xattr -dr com.apple.quarantine`). Forks need none of the nine secrets.
+
+**Stable-tag verification** (next `querya-tauri-v*` / stable tag, first run
+with the secrets in place): the job's own step already runs
+`codesign --verify --deep --strict` + `xcrun notarytool submit --wait` +
+`xcrun stapler staple`; to re-check the released artifacts locally:
+
+```bash
+codesign --verify --deep --strict --verbose=2 Querya.app
+xcrun notarytool history --key notary.p8 --key-id KEY_ID --issuer ISSUER_ID  # status: accepted
+xcrun stapler validate Querya.app /path/to/Querya_*.dmg
+spctl --assess --type execute --verbose=2 Querya.app
+```
+
+and the package-repo job publishes the APT/DNF repo only when both
+`PACKAGE_REPO_*` secrets are set (skipped with a message otherwise).
 
 ## Windows packages (NSIS / MSI)
 
@@ -214,8 +297,9 @@ narrowed to `updater:allow-check`; download + install land with the real feed.
   `endpoints` copy was removed (#2057); the plugin-JS `check()` is never
   called.
 - Private key: `src-tauri/querya-updater.key` — gitignored, lives on the dev
-  machine; the release workflow will feed it via `TAURI_SIGNING_PRIVATE_KEY`
-  when bundles get signed (see the dual-ship doc, #1910).
+  machine; the release workflow feeds it via `TAURI_SIGNING_PRIVATE_KEY`.
+  **Backup it** to a second storage off the dev machine (#2627; tracker #2810): losing the
+  private key means new updates can't be signed.
 
 ## CSS bundle budget (#2631)
 

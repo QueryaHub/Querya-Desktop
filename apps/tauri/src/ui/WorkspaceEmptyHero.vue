@@ -140,7 +140,7 @@ const recents = computed(() =>
 .recents {
   margin-top: var(--q-space-5);
   width: min(22rem, 100%);
-  text-align: left;
+  text-align: start;
   /* Glass empty-state card (#2612 wave 2a): material rides
      `.q-glass-card`; the card keeps its own padding/radius/border. */
   padding: 12px 14px;
@@ -180,7 +180,7 @@ const recents = computed(() =>
   color: var(--q-foreground);
   font: inherit;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
 }
 
 .recent:hover {

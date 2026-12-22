@@ -24,8 +24,9 @@ import { scanThemeFile } from "./parser/themeDefinition";
 import { loadThemeFromRaw } from "./parser/themeScan";
 import type { QueryaTheme } from "./parser/queryaTheme";
 
-// The node test env has no matchMedia (the system-theme fallback reads it) —
-// the ConnectionsPanel.test.ts precedent supplies the stub.
+// The system-theme fallback reads matchMedia; jsdom ships it and the guard
+// below never fires — the stub is belt-and-braces (the ConnectionsPanel
+// .test.ts precedent, #2792).
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,

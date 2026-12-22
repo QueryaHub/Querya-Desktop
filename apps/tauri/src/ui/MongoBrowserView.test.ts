@@ -6,7 +6,6 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VueWrapper } from "@vue/test-utils";
 import {
-  mongoCollectionStats,
   mongoCountDocuments,
   mongoCreateCollection,
   mongoCreateIndex,
@@ -16,8 +15,6 @@ import {
   mongoExecuteMql,
   mongoFind,
   mongoInsertDocument,
-  mongoListCollections,
-  mongoListDatabases,
   mongoListIndexes,
   mongoReplaceDocument,
 } from "../api/mongo";
@@ -27,17 +24,17 @@ import { useConnectionsStore } from "../stores/connections";
 import { useShellNavStore } from "../stores/shellNav";
 import type { MongoFindResult, MongoIndexInfo } from "../api/mongo";
 
-// The node test env has no localStorage and no matchMedia — the
-// SqlEditor.test.ts / RedisCliConsole.test.ts precedents supply both
-// stubs (#2091: the console's history slot and the editor's theme probe
-// ride them).
+// The console's history slot reads localStorage and the editor's theme
+// probe reads matchMedia (#2091); jsdom ships both — the in-memory stub
+// is belt-and-braces, the matchMedia guard never fires (the SqlEditor
+// .test.ts / RedisCliConsole.test.ts precedents, #2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -64,9 +61,6 @@ vi.mock("../api/mongo", () => ({
   mongoInsertDocument: vi.fn(),
   mongoReplaceDocument: vi.fn(),
   mongoDeleteDocument: vi.fn(),
-  mongoListDatabases: vi.fn(),
-  mongoListCollections: vi.fn(),
-  mongoCollectionStats: vi.fn(),
   mongoCreateCollection: vi.fn(),
   mongoDropCollection: vi.fn(),
   mongoDropIndex: vi.fn(),
@@ -134,8 +128,6 @@ async function mountBrowser() {
     database: "querya",
   });
 
-  vi.mocked(mongoListDatabases).mockResolvedValue(["querya", "admin"]);
-  vi.mocked(mongoListCollections).mockResolvedValue(["types_showcase", "users"]);
   const wrapper = mount(MongoBrowserView, {
     attachTo: document.body,
     global: { plugins: [pinia] },
@@ -166,10 +158,6 @@ beforeEach(() => {
   );
   vi.mocked(mongoReplaceDocument).mockResolvedValue(1);
   vi.mocked(mongoDeleteDocument).mockResolvedValue(1);
-  vi.mocked(mongoCollectionStats).mockResolvedValue([
-    { name: "types_showcase", count: 7, size: 2048 },
-    { name: "users", count: 100, size: null },
-  ]);
   vi.mocked(mongoCreateCollection).mockResolvedValue(undefined);
   vi.mocked(mongoDropCollection).mockResolvedValue(undefined);
   vi.mocked(mongoListIndexes).mockResolvedValue(SEEDED_INDEXES);
@@ -196,6 +184,27 @@ describe("view modes (#2090)", () => {
     expect(table.text()).toContain("2026-08-26T10:30:00Z");
     // `_id` leads the column order.
     expect(table.get("[data-testid='mongo-col-_id']")).toBeTruthy();
+  });
+
+  it("keeps the pane alive over a malformed document (#2731)", async () => {
+    // The wire carries the server's TEXT — one unparseable document used
+    // to throw mid-render and take the whole pane down with it.
+    vi.mocked(mongoFind).mockResolvedValue({
+      documents: [
+        '{"_id":{"$oid":"507f1f77bcf86cd799439011"},"name":"ok"}',
+        '{"broken":',
+      ],
+      truncated: false,
+    });
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    const table = wrapper.get("[data-testid='mongo-documents-table']");
+    // The healthy document still renders…
+    expect(table.text()).toContain("ok");
+    // …and the malformed one rides as its raw Extended-JSON text.
+    expect(table.text()).toContain('{"broken":');
+    // The pane is intact — not an error slot, not a blank view.
+    expect(wrapper.find("[data-testid='mongo-error']").exists()).toBe(false);
   });
 
   it("selects a row by keyboard, not only by click", async () => {
@@ -304,6 +313,50 @@ describe("pagination (#2090)", () => {
       "querya",
       "types_showcase",
       '{"role":"admin"}',
+    );
+  });
+
+  it("the pager refuses an emptied Limit box like runFind (#2731)", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+
+    // Page with a VALID limit first — the refusal needs an armed Next.
+    vi.mocked(mongoFind).mockResolvedValue(findResult([{ a: 1 }, { a: 2 }], true));
+    vi.mocked(mongoCountDocuments).mockResolvedValue(5);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("2");
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+    vi.mocked(mongoFind).mockClear();
+
+    // v-model.number keeps the unparseable "" — the pager used to step by
+    // `Number("") || 1` while runFind refused the same value.
+    await limit.setValue("");
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(mongoFind).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-testid='mongo-error']").text()).toBe(
+      "Limit must be a whole number between 1 and 1000.",
+    );
+  });
+
+  /* #2686 m9 — a page past the end is empty; the old range read
+     «skip–skip of M» for zero documents. */
+  it("an empty page past the end reads «0 of M»", async () => {
+    const wrapper = await mountBrowser();
+    await openCollection(wrapper);
+    const limit = wrapper.get<HTMLInputElement>("[data-testid='mongo-limit']");
+    await limit.setValue("1");
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([{ a: 1 }]));
+    vi.mocked(mongoCountDocuments).mockResolvedValue(2);
+    await wrapper.get("[data-testid='mongo-find']").trigger("click");
+    await flushPromises();
+
+    vi.mocked(mongoFind).mockResolvedValueOnce(findResult([]));
+    await wrapper.get("[data-testid='mongo-next-page']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-testid='mongo-pager']").text()).toContain(
+      "0 of 2",
     );
   });
 });
@@ -778,5 +831,13 @@ describe("MongoBrowserView tunnel-death surfacing (#2577)", () => {
     expect(wrapper.text()).not.toContain("channel closed");
     expect(row.connected).toBe(false);
     expect(row.sshTunnelId).toBeNull();
+  });
+});
+
+/* ── #2624: the DB-surface glass material gate ───────────────────── */
+describe("MongoBrowserView glass material (#2624)", () => {
+  it("the collection toolbar rides the glass-bar material", async () => {
+    const wrapper = await mountBrowser();
+    expect(wrapper.get(".toolbar").classes()).toContain("q-glass-bar");
   });
 });

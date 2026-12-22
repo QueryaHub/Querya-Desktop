@@ -51,6 +51,16 @@ impl std::fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
+/// #2753 test seam — the channel→manifest selection, extracted from
+/// `update_check` so its logic is testable without a `tauri::AppHandle`.
+fn manifest_for(channel: &str) -> &'static str {
+    if channel == "dev" {
+        DEV_MANIFEST
+    } else {
+        STABLE_MANIFEST
+    }
+}
+
 /// Checks the channel's update manifest.
 ///
 /// `Ok(None)` means the manifest announced no newer version; a failing
@@ -60,11 +70,7 @@ pub async fn update_check(
     app: tauri::AppHandle,
     channel: String,
 ) -> Result<Option<UpdateInfo>, UpdateError> {
-    let manifest = if channel == "dev" {
-        DEV_MANIFEST
-    } else {
-        STABLE_MANIFEST
-    };
+    let manifest = manifest_for(&channel);
     let endpoint = format!("{RELEASES_BASE}/{manifest}");
     let updater = app
         .updater_builder()
@@ -97,5 +103,51 @@ pub async fn update_check(
             }),
         })),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2753: the only hot module without a test block — the channel
+    /// selection rides the PRODUCTION function, and the wire shapes the
+    /// UI branches on (camelCase info, tagged error) are pinned here.
+    #[test]
+    fn dev_channel_selects_the_dev_manifest() {
+        assert_eq!(manifest_for("dev"), "querya-tauri-latest-dev.json");
+    }
+
+    #[test]
+    fn any_other_channel_selects_the_stable_manifest() {
+        assert_eq!(manifest_for("stable"), "querya-tauri-latest.json");
+        assert_eq!(manifest_for(""), "querya-tauri-latest.json");
+        assert_eq!(manifest_for("Dev"), "querya-tauri-latest.json");
+    }
+
+    #[test]
+    fn update_error_serializes_with_a_kind_tag() {
+        let json = serde_json::to_string(&UpdateError::Check {
+            message: "404".into(),
+        })
+        .unwrap();
+        assert_eq!(json, r#"{"kind":"check","message":"404"}"#);
+        let m = UpdateError::Manifest {
+            message: "bad url".into(),
+        };
+        assert_eq!(m.to_string(), "bad url");
+    }
+
+    #[test]
+    fn update_info_is_camel_case_on_the_wire() {
+        let info = UpdateInfo {
+            version: "1.2.3".into(),
+            current_version: "1.2.2".into(),
+            body: None,
+            date: None,
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(json.contains("\"currentVersion\""), "{json}");
+        assert!(json.contains("\"version\":\"1.2.3\""), "{json}");
     }
 }

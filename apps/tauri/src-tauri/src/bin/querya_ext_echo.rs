@@ -5,6 +5,24 @@
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
+/// #2731 #17 — numeric-flag parse that fails LOUD: `.ok()` used to
+/// swallow `--flood-stdout-bytes abc` and silently disable the feature,
+/// letting the host test pass green on a mistyped value.
+fn num_flag(args: &[String], flag: &str) -> Option<usize> {
+    let i = args.iter().position(|a| a == flag)?;
+    let raw = match args.get(i + 1) {
+        Some(r) => r.as_str(),
+        None => {
+            eprintln!("ext_echo: {flag} expects a number");
+            std::process::exit(2);
+        }
+    };
+    Some(raw.parse().unwrap_or_else(|_| {
+        eprintln!("ext_echo: {flag} expects a number, got {raw:?}");
+        std::process::exit(2)
+    }))
+}
+
 fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -31,24 +49,20 @@ fn main() {
     // `--flood-stdout-bytes N`: non-handshake responses carry an N-byte
     // result string — one NDJSON line of N bytes, exercising the host's
     // line cap and off-task decode path (#2295).
-    let flood_stdout_bytes: Option<usize> = args
-        .iter()
-        .position(|a| a == "--flood-stdout-bytes")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok());
+    let flood_stdout_bytes = num_flag(&args, "--flood-stdout-bytes");
     // `--exit-after N --exit-code C`: answer N requests, then exit with C
     // — a crash the host must tell apart from "method not found" (#2299).
-    let exit_after: Option<usize> = args
-        .iter()
-        .position(|a| a == "--exit-after")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok());
-    let exit_code: i32 = args
-        .iter()
-        .position(|a| a == "--exit-code")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3);
+    let exit_after = num_flag(&args, "--exit-after");
+    // #2784: `as i32` silently wrapped 4294967297 to 1 — the last path
+    // escaping the loud policy (#2731 #17). A value beyond i32::MAX now
+    // exits 2 with a message that names the cap.
+    let exit_code = match num_flag(&args, "--exit-code") {
+        None => 3,
+        Some(v) => i32::try_from(v).unwrap_or_else(|_| {
+            eprintln!("ext_echo: --exit-code expects a number ≤ i32::MAX, got {v}");
+            std::process::exit(2)
+        }),
+    };
     // `--sleeper`: spawn a `sleep 300` grandchild inheriting stdio — the
     // pipes stay open past the child, so only a GROUP kill releases them
     // (#2299: stop() kills the grandchildren too). The pid lands in
@@ -91,20 +105,12 @@ fn main() {
     // read (or answer) another one. The host's stdin pipe fills under a
     // parked child, so the write phase gets its own boundedness test
     // (#2298: a stalled child must not hang subsequent calls).
-    let stall_after: Option<usize> = args
-        .iter()
-        .position(|a| a == "--stall-after")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok());
+    let stall_after = num_flag(&args, "--stall-after");
 
     // `--one-long-stderr N`: ONE N-byte stderr line — #2023's cut is
     // char-boundary safe and the ring entry is lossy at STDERR_MAX_LINE
     // (4096); the regression test pins the truncation.
-    let one_long_stderr: Option<usize> = args
-        .iter()
-        .position(|a| a == "--one-long-stderr")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok());
+    let one_long_stderr = num_flag(&args, "--one-long-stderr");
     if let Some(n) = one_long_stderr {
         // 'я' is two bytes — the cut at 4096 lands on a char boundary.
         let mut buf = String::new();

@@ -6,7 +6,6 @@ import 'package:querya_desktop/core/editor/querya_code_language.dart';
 import 'package:querya_desktop/features/workspace/sql_editor_chrome.dart';
 import 'package:querya_desktop/features/mysql/mysql_table_utils.dart';
 import 'package:querya_desktop/shared/widgets/widgets.dart';
-import 'package:querya_desktop/core/ui/querya_control_tokens.dart';
 
 /// Dialog to view/edit SQL and run it (read-only SELECT for table browse).
 Future<void> showMysqlSqlEditorDialog({
@@ -134,34 +133,25 @@ class _MysqlSqlEditorDialogState extends material.State<_MysqlSqlEditorDialog> {
                       color: theme.destructive, fontSize: 12),
                 ),
               ),
-            material.Padding(
-              padding: const material.EdgeInsets.all(20),
-              child: material.Row(
-                mainAxisAlignment: material.MainAxisAlignment.end,
-                children: [
-                  QueryaButton.ghost(
-                    label: 'Cancel',
-                    onPressed: () => material.Navigator.of(context).pop(),
-                    size: QueryaControlSize.lg,
-                  ),
-                  const Gap(8),
-                  QueryaButton.secondary(
-                    label: 'Reset',
-                    onPressed: () {
-                      setState(() {
-                        _error = null;
-                        _controller.text = widget.browseSql;
-                      });
-                    },
-                    size: QueryaControlSize.lg,
-                  ),
-                  const Gap(8),
-                  QueryaButton.primary(
-                    label: 'Run',
-                    onPressed: _submit,
-                    size: QueryaControlSize.lg,
-                  ),
-                ],
+            QueryaDialogActions(
+              cancel: QueryaButton.ghost(
+                label: 'Cancel',
+                onPressed: () => material.Navigator.of(context).pop(),
+              ),
+              secondary: [
+                QueryaButton.secondary(
+                  label: 'Reset',
+                  onPressed: () {
+                    setState(() {
+                      _error = null;
+                      _controller.text = widget.browseSql;
+                    });
+                  },
+                ),
+              ],
+              primary: QueryaButton.primary(
+                label: 'Run',
+                onPressed: _submit,
               ),
             ),
           ],

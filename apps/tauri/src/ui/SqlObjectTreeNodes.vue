@@ -53,11 +53,43 @@ function provenEmpty(node: TreeUiNode): boolean {
 }
 
 /** The kids that survive the empty-group filter — one predicate for the
- * mount cap and for the empty-hint rule below. */
+ * mount cap and for the empty-hint rule below.
+ * #2705: the filtered array is memoised on the children identity PLUS a
+ * signature of every kid's proven-empty state — the template calls this
+ * 2-3× per expanded row per re-render (v-else-if condition, showsEmptyHint,
+ * the nested component's :nodes), and a kid loading empty later must still
+ * invalidate the cache (the items array identity alone would not). The
+ * signature pass allocates nothing; only a real state change re-filters. */
+const NO_KIDS: TreeUiNode[] = [];
+const kidsCache = new WeakMap<TreeUiNode[], TreeUiNode[]>();
+
 function visibleKids(node: TreeUiNode): TreeUiNode[] {
-  return node.children.s === "loaded"
-    ? node.children.items.filter((c) => !provenEmpty(c))
-    : [];
+  const kids = node.children;
+  if (kids.s !== "loaded") return NO_KIDS;
+  const items = kids.items;
+  let count = 0;
+  for (const c of items) if (!provenEmpty(c)) count++;
+  const hit = kidsCache.get(items);
+  if (hit != null && hit.length === count) {
+    // Verify order-preserving membership — a kid whose OWN children
+    // loaded (proving it empty) swaps items without changing identity,
+    // so the cached array must be checked, not trusted. No allocation.
+    let i = 0;
+    let stale = false;
+    for (const c of items) {
+      if (provenEmpty(c)) continue;
+      if (hit[i++] !== c) {
+        stale = true;
+        break;
+      }
+    }
+    if (!stale) return hit;
+  }
+  const visible: TreeUiNode[] = new Array(count);
+  let i = 0;
+  for (const c of items) if (!provenEmpty(c)) visible[i++] = c;
+  kidsCache.set(items, visible);
+  return visible;
 }
 
 function showsEmptyHint(node: TreeUiNode): boolean {
@@ -146,14 +178,21 @@ function isDatabaseRow(node: TreeUiNode): boolean {
  * Flutter differs per kind). #2109 review: the tool rows and the
  * "Schemas (N)" group row take the muted group chrome too
  * (connections_panel_pg_tree.dart:239-268, 313-330). */
+/* #2705: shared frozen class arrays — the old literals allocated a fresh
+   array per row per render for the same three shapes. */
+const GROUP_CLASSES: string[] = ["group"];
+const DB_ROW_CLASSES: string[] = ["db-row"];
+const SCHEMA_ROW_CLASSES: string[] = ["schema-row"];
+const PLAIN_CLASSES: string[] = [];
+
 function nodeMainClasses(node: TreeUiNode): string[] {
   if (node.kind === "folder" || node.kind === "schemas" || isToolRow(node)) {
-    return ["group"];
+    return GROUP_CLASSES;
   }
   if (node.kind === "schema" || node.kind === "database") {
-    return isDatabaseRow(node) ? ["db-row"] : ["schema-row"];
+    return isDatabaseRow(node) ? DB_ROW_CLASSES : SCHEMA_ROW_CLASSES;
   }
-  return [];
+  return PLAIN_CLASSES;
 }
 
 /** The glyph carries the kind — Flutter rows never paint a kind tag. */
@@ -519,7 +558,7 @@ function settleKids(html: HTMLElement, done: () => void) {
      rendered size for the scrollbar estimate, the fallback is the row
      extent token. The height morph measures on-screen rows only. */
   content-visibility: auto;
-  contain-intrinsic-size: auto var(--q-tree-row-h, 28px);
+  contain-intrinsic-size: auto var(--q-tree-row-h);
 }
 
 /* #2632: rows carrying the house tooltip shed paint containment
@@ -535,7 +574,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   align-items: center;
   gap: 2px;
   /* Flutter QueryaTreeTokens.indent — 16px per level (was 10px). */
-  padding-left: calc(var(--depth, 0) * var(--q-tree-indent));
+  padding-inline-start: calc(var(--depth, 0) * var(--q-tree-indent));
   border-radius: var(--q-tree-row-radius);
   /* Selection / hover cross-fade — Flutter _selectionChrome AnimatedContainer
    * (querya_connection_tree_row.dart:328-356): motionDuration(fast) 120ms +
@@ -552,7 +591,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * past their group row (pg_tree.dart:890 QueryaTreeIndentGuide(leading:
  * leafList − indent)), which lands them at the leafList 26px indent. */
 .node-row.leaf {
-  padding-left: calc(
+  padding-inline-start: calc(
     var(--depth, 0) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
       var(--q-tree-indent)
   );
@@ -641,9 +680,9 @@ function settleKids(html: HTMLElement, done: () => void) {
   /* Leaf + folder row labels are 11px (pg_tree.dart:844-849, 931-934);
    * schema / database rows are 12px (.schema-row / .db-row below). */
   font-size: 11px;
-  text-align: left;
+  text-align: start;
   /* Leaf-row verticalPadding 2 (pg_tree.dart:935); group rows override. */
-  padding: 2px 4px;
+  padding: 2px var(--q-space-1);
   border-radius: var(--q-tree-row-radius);
   cursor: pointer;
 }
@@ -662,7 +701,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * (pg_tree.dart:844-849), verticalPadding 3 = QueryaConnectionTreeRow
  * default (querya_connection_tree_row.dart:63). */
 .node-main.group {
-  padding: 3px 4px;
+  padding: 3px var(--q-space-1);
 }
 
 .node-main.group .glyph {
@@ -676,7 +715,7 @@ function settleKids(html: HTMLElement, done: () => void) {
 /* Schema rows — foreground 12px label + 13px glyph primary@0.6
  * (pg_tree.dart:513-518), verticalPadding 3 (row default). */
 .node-main.schema-row {
-  padding: 3px 4px;
+  padding: 3px var(--q-space-1);
   font-size: 12px;
 }
 
@@ -689,7 +728,7 @@ function settleKids(html: HTMLElement, done: () => void) {
  * primary@0.7, verticalPadding 4 (connections_panel_pg_tree.dart:141-155,
  * mysql.dart:458-470). */
 .node-main.db-row {
-  padding: 4px 4px;
+  padding: var(--q-space-1) var(--q-space-1);
   font-size: 12px;
 }
 
@@ -748,6 +787,19 @@ function settleKids(html: HTMLElement, done: () => void) {
   background-repeat: no-repeat;
 }
 
+/* #2754: the gradient tile has no logical direction, so the RTL mirror
+   of the padding-inline-start indent rides an explicit override — the
+   tile anchors to the inline end and paints leftward. Dormant until a
+   locale #2 sets dir=rtl. */
+[dir="rtl"] .kids {
+  background-image: repeating-linear-gradient(
+    to left,
+    var(--q-tree-guide) 0 1px,
+    transparent 1px var(--q-tree-indent)
+  );
+  background-position: right var(--q-tree-guide-inset) top;
+}
+
 /* ConnectionTreeLoadingRow.nested — spinner 10px stroke 1.5 + Gap(6) +
  * "Loading…" 12px muted, padding left 24 / top+bottom 2
  * (connection_tree_loading_row.dart:9-52; QueryaTreeTokens
@@ -757,7 +809,9 @@ function settleKids(html: HTMLElement, done: () => void) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px 2px var(--q-tree-error-nested);
+  padding-block: 2px;
+  padding-inline: var(--q-space-1);
+  padding-inline-start: var(--q-tree-error-nested);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -788,7 +842,9 @@ function settleKids(html: HTMLElement, done: () => void) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 4px 4px 8px var(--q-tree-error-nested);
+  padding-block: var(--q-space-1) var(--q-space-2);
+  padding-inline: var(--q-space-1);
+  padding-inline-start: var(--q-tree-error-nested);
 }
 
 .err-title {
@@ -821,7 +877,9 @@ function settleKids(html: HTMLElement, done: () => void) {
 /* "Database is empty" — 12px muted, left 12 / top 4 / bottom 4
  * (connections_panel_sqlite.dart:338-344). */
 .empty-db-row {
-  padding: 4px 4px 4px 12px;
+  padding-block: var(--q-space-1);
+  padding-inline: var(--q-space-1);
+  padding-inline-start: var(--q-space-3);
   font-size: 12px;
   color: var(--q-muted-foreground);
 }
@@ -830,11 +888,12 @@ function settleKids(html: HTMLElement, done: () => void) {
   /* "Show N more" extends the capped leaf list — align it with the leaf
    * rows one band in (--depth is inherited from the group's node; the
    * leafList − indent offset matches .node-row.leaf). */
-  padding: 2px 8px 2px
-    calc(
-      (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
-        var(--q-tree-indent)
-    );
+  padding-block: 2px;
+  padding-inline: var(--q-space-2);
+  padding-inline-start: calc(
+    (var(--depth, 0) + 1) * var(--q-tree-indent) + var(--q-tree-leaf-list) -
+      var(--q-tree-indent)
+  );
   font-size: 11px;
 }
 
@@ -850,7 +909,7 @@ function settleKids(html: HTMLElement, done: () => void) {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  padding: 2px 8px;
+  padding: 2px var(--q-space-2);
   border-radius: var(--q-tree-row-radius);
 }
 

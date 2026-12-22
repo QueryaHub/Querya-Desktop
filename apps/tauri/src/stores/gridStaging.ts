@@ -6,13 +6,14 @@ import {
   type StagingApplyRequest,
   type StagingPreview,
 } from "../api/staging";
+import { plural, str } from "../lib/strings";
 import { NULL_SENTINEL, StagingBuffer } from "../staging/buffer";
 import { splitScript } from "../staging/script";
 import { useConnectionsStore } from "./connections";
 import { useDmlPreviewStore } from "./dmlPreview";
 import { useQueryResultStore } from "./queryResult";
 
-export type StagingTableTarget = {
+type StagingTableTarget = {
   connectionId: string;
   tableName: string;
   schema?: string | null;
@@ -261,7 +262,7 @@ export const useGridStagingStore = defineStore("gridStaging", () => {
         // dialog's edited script): any 0-row statement keeps the user's
         // edits instead of wiping the buffer silently.
         applyError.value =
-          `${result.unmatchedStatements} of ${result.statementsApplied} statement(s) matched no rows — your edits are kept.`;
+          `${result.unmatchedStatements} of ${result.statementsApplied} ${plural(str.statement, result.statementsApplied)} matched no rows — your edits are kept.`;
         return null;
       }
       buf.revertAll();

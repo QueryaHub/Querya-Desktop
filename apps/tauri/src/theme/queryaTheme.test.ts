@@ -3,7 +3,7 @@
  * active palette id as `data-palette` (and persists it) so canvas consumers
  * get a same-mode repaint trigger the mode-only `data-theme` cannot.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyPalette,
   applyTheme,
@@ -14,12 +14,12 @@ import {
 // The test env has no localStorage (applyTheme/applyPalette write it) —
 // the PreferencesDialog.test.ts precedent supplies the stub.
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 
 beforeEach(() => {
   localStorage.clear();

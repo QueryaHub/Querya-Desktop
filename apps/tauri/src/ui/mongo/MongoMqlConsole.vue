@@ -8,9 +8,12 @@
 //! parity). Destructive statements (update / delete / drop) confirm
 //! through the shared #2104 store — no second modal here.
 import { computed, ref } from "vue";
+import { formatCount } from "../../lib/format";
+import { str } from "../../lib/strings";
 import { mongoExecuteMql } from "../../api/mongo";
 import { useConnectionsStore } from "../../stores/connections";
 import { useConfirmStore } from "../../stores/confirm";
+import QueryaButton from "../QueryaButton.vue";
 import QueryaButtonGroup from "../QueryaButtonGroup.vue";
 import SqlEditor from "../SqlEditor.vue";
 import { QueryaIcon } from "../icons";
@@ -261,9 +264,15 @@ async function onRun() {
       command,
     );
     result.value = {
-      documents: res.documents.map(
-        (text) => JSON.parse(text) as Record<string, unknown>,
-      ),
+      documents: res.documents.map((text) => {
+        try {
+          return JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          // #2731 (MongoBrowserView's twin): a malformed document rides
+          // as its raw text instead of failing the whole run.
+          return { raw: text };
+        }
+      }),
       summary: res.summary,
       elapsedMs: res.elapsedMs,
     };
@@ -287,26 +296,25 @@ async function onRun() {
 
 <template>
   <div class="mql-console" data-testid="mongo-mql-console">
-    <header class="mql-head">
+    <header class="mql-head q-glass-bar">
       <QueryaIcon name="terminal" :size="16" class="head-ico" />
       <span class="head-title">MQL Console</span>
       <span class="head-conn" data-testid="mongo-mql-target">
         {{ database }}<template v-if="endpoint"> · {{ endpoint }}</template>
       </span>
       <span class="head-spacer" />
-      <button
-        type="button"
-        class="btn"
-        :class="{ active: showHistory }"
+      <QueryaButton
+        size="sm"
+        :active="showHistory"
         :aria-pressed="showHistory"
         data-testid="mongo-mql-history-toggle"
         @click="showHistory = !showHistory"
       >
         History
-      </button>
-      <button type="button" class="btn" data-testid="mongo-mql-close" @click="emit('close')">
+      </QueryaButton>
+      <QueryaButton size="sm" data-testid="mongo-mql-close" @click="emit('close')">
         Close Console
-      </button>
+      </QueryaButton>
     </header>
 
     <div v-if="showHistory" class="history-panel" data-testid="mongo-mql-history">
@@ -326,15 +334,15 @@ async function onRun() {
     </div>
 
     <div class="mql-toolbar">
-      <button
-        type="button"
-        class="run"
+      <QueryaButton
+        variant="primary"
+        size="sm"
         data-testid="mongo-mql-run"
-        :disabled="executing"
+        :loading="executing"
         @click="onRun"
       >
-        {{ executing ? "Running…" : "Run" }}
-      </button>
+        Run
+      </QueryaButton>
       <span class="hint">MQL statement — Ctrl/Cmd+Enter to run</span>
       <span class="head-spacer" />
       <QueryaButtonGroup
@@ -370,9 +378,7 @@ async function onRun() {
           {{ result.elapsedMs }} ms
         </span>
         <span class="chip">
-          {{ result.documents.length }} row{{
-            result.documents.length === 1 ? "" : "s"
-          }}
+          {{ formatCount(result.documents.length, str.row) }}
         </span>
       </div>
       <p v-if="runError !== null" class="err" data-testid="mongo-mql-error">
@@ -400,12 +406,14 @@ async function onRun() {
   background: var(--q-editor-bg);
   color: var(--q-foreground);
   border: 1px solid var(--q-border);
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   overflow: hidden;
 }
 
 /* Header toolbar — RedisCliConsole's 40px bar (terminal icon, title,
- * target chip, History / Close). */
+ * target chip, History / Close).
+ * Glass chrome (#2624): the material rides `.q-glass-bar`; the scoped
+ * box keeps only the layout/border. */
 .mql-head {
   display: flex;
   align-items: center;
@@ -413,7 +421,6 @@ async function onRun() {
   height: 40px;
   padding: 0 12px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--q-foreground) 6%, transparent);
   border-bottom: 1px solid var(--q-border-hairline);
 }
 
@@ -428,7 +435,7 @@ async function onRun() {
 
 .head-conn {
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 11px;
   color: var(--q-muted-foreground);
@@ -439,21 +446,6 @@ async function onRun() {
   flex: 1;
 }
 
-.btn {
-  font: inherit;
-  font-size: 12px;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 10px;
-  cursor: pointer;
-  background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
-  color: var(--q-foreground);
-}
-
-.btn.active {
-  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
-  color: var(--q-primary);
-}
 
 /* The history panel — Flutter's dialog list, inline: the last 30
  * statements, newest first, click restores into the editor. */
@@ -473,9 +465,9 @@ async function onRun() {
   font: inherit;
   font-family: var(--q-font-mono);
   font-size: 11px;
-  text-align: left;
+  text-align: start;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--q-radius-sm);
   padding: 4px 8px;
   cursor: pointer;
   background: transparent;
@@ -489,6 +481,9 @@ async function onRun() {
   background: color-mix(in srgb, var(--q-foreground) 8%, transparent);
 }
 
+/* #2624 review: content-level rows stay flat on the pane surface — the
+ * glass chrome (.mql-head) rides the material, this row does not; the
+ * omission is deliberate, not drifted. */
 .mql-toolbar {
   display: flex;
   align-items: center;
@@ -496,23 +491,6 @@ async function onRun() {
   padding: 8px 12px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--q-border-hairline);
-}
-
-.run {
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 12px;
-  border-radius: 4px;
-  border: none;
-  cursor: pointer;
-  background: var(--q-primary);
-  color: var(--q-primary-foreground);
-}
-
-.run:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .hint {
@@ -557,7 +535,7 @@ async function onRun() {
 
 .chip {
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--q-radius-sm);
   font-family: var(--q-font-mono);
   font-size: 10px;
   color: var(--q-muted-foreground);
@@ -573,7 +551,7 @@ async function onRun() {
 .docs {
   margin: 0;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--q-radius-control);
   border: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 88%, var(--q-muted) 12%);
   font-family: var(--q-font-mono);

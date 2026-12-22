@@ -10,9 +10,44 @@
 //! ResizeObserver is functional (fires once per observe, like the e2e
 //! harness copy): glide's InfiniteScroller gates its canvas on a measured
 //! size, so a never-firing stub would render no grid.
+// #2704 m9: the stub FIRES once per observe (isIntersecting true, the
+// lens's ready-to-paint path) — the e2e harness copy matches; a
+// never-firing stub left the IO-gated paths untested.
 if (typeof globalThis.IntersectionObserver !== "function") {
   (globalThis as Record<string, unknown>).IntersectionObserver = class {
-    observe() {}
+    callback: (entries: unknown[], observer: unknown) => void;
+    constructor(callback: (entries: unknown[], observer: unknown) => void) {
+      this.callback = callback;
+    }
+    observe(target: unknown) {
+      const rect = {
+        width: 640,
+        height: 480,
+        top: 0,
+        left: 0,
+        right: 640,
+        bottom: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+      queueMicrotask(() =>
+        this.callback(
+          [
+            {
+              target,
+              isIntersecting: true,
+              intersectionRatio: 1,
+              boundingClientRect: rect,
+              intersectionRect: rect,
+              rootBounds: null,
+              time: 0,
+            },
+          ],
+          this,
+        ),
+      );
+    }
     unobserve() {}
     disconnect() {}
     takeRecords() {
@@ -69,4 +104,23 @@ if (typeof globalThis.ResizeObserver !== "function") {
     unobserve() {}
     disconnect() {}
   };
+}
+// jsdom lacks element scrolling — glide's focus paths and liquid-glass's
+// scroll-restore RO hook call Element.scrollTo/scrollBy/scrollIntoView. The
+// throw matters beyond the missing call: it lands inside Vue's
+// flushPostFlushCbs (no try/finally), which strands activePostFlushCbs
+// non-null — every later setRef job (id -1) is then spliced into the
+// stranded list and lost, so a subsequent VTU mount returns vm === null.
+// The e2e harness patches the same three for its own window.
+for (const fn of ["scrollTo", "scrollBy", "scrollIntoView"] as const) {
+  if (
+    typeof globalThis.Element !== "undefined" &&
+    typeof (globalThis.Element.prototype as unknown as Record<
+      string,
+      unknown
+    >)[fn] !== "function"
+  ) {
+    (globalThis.Element.prototype as unknown as Record<string, unknown>)[fn] =
+      () => undefined;
+  }
 }

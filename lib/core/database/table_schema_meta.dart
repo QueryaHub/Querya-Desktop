@@ -90,3 +90,42 @@ class TableSchemaMeta {
             .toList(),
       );
 }
+
+/// Outcome of [loadTableViewSchema] (success vs swallowed getTableSchema error).
+class TableViewSchemaLoad {
+  const TableViewSchemaLoad._({this.schema, this.error});
+
+  const TableViewSchemaLoad.ok(TableSchemaMeta schema) : this._(schema: schema);
+
+  const TableViewSchemaLoad.failed(Object error) : this._(error: error);
+
+  final TableSchemaMeta? schema;
+  final Object? error;
+
+  bool get isOk => schema != null;
+}
+
+/// Runs [fetch] and captures a failure instead of treating it as “no PK”.
+Future<TableViewSchemaLoad> loadTableViewSchema(
+  Future<TableSchemaMeta> Function() fetch,
+) async {
+  try {
+    return TableViewSchemaLoad.ok(await fetch());
+  } catch (e) {
+    return TableViewSchemaLoad.failed(e);
+  }
+}
+
+/// Column name → SQL type from [schema], omitting empty types.
+Map<String, String> columnDataTypesFromSchema(TableSchemaMeta schema) {
+  return {
+    for (final c in schema.columns)
+      if (c.dataType.isNotEmpty) c.name: c.dataType,
+  };
+}
+
+/// Column name → schema flags used by INSERT (generated / defaults).
+Map<String, TableColumnMeta> columnMetaFromSchema(TableSchemaMeta schema) {
+  return {for (final c in schema.columns) c.name: c};
+}
+

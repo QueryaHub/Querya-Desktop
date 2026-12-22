@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 
-export type QueryMetrics = {
+type QueryMetrics = {
   rows: number | null;
   cols: number | null;
   durationMs: number | null;

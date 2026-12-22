@@ -53,10 +53,7 @@ export function applyQueryEvent(
       state.rowCount = ev.row_count;
       state.truncated = ev.truncated;
       state.elapsedMs = ev.elapsed_ms;
-      state.affectedRows =
-        ev.affected_rows === undefined || ev.affected_rows === null
-          ? null
-          : ev.affected_rows;
+      state.affectedRows = ev.affected_rows ?? null;
       return state;
     case "error":
       state.error = ev.error;

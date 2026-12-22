@@ -19,16 +19,18 @@ vi.mock("../api/connection", async (importOriginal) => ({
   dbDisconnect: vi.fn(async () => {}),
 }));
 
-// The node test env has no localStorage (the shell store reads it at
-// setup) and no matchMedia/ResizeObserver (the theme/motion readers) —
-// the SqlEditor.test.ts / ConnectionsPanel.test.ts precedents stub them.
+// The theme/motion readers need matchMedia and the shell store reads
+// localStorage at setup; jsdom ships both — the in-memory stub is
+// belt-and-braces, the matchMedia guard never fires, and ResizeObserver
+// comes from vitest.setup.ts (the SqlEditor.test.ts / ConnectionsPanel
+// .test.ts precedents, #2792).
 const mem = new Map<string, string>();
-(globalThis as Record<string, unknown>).localStorage = {
+vi.stubGlobal("localStorage", {
   getItem: (k: string) => mem.get(k) ?? null,
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
   clear: () => mem.clear(),
-};
+});
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -41,13 +43,8 @@ if (typeof window.matchMedia !== "function") {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-if (typeof globalThis.ResizeObserver !== "function") {
-  (globalThis as Record<string, unknown>).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-}
+// ResizeObserver: vitest.setup.ts installs the functional one before the
+// file body, so the old per-file never-firing stub here was dead code. (#2775)
 
 const PG: LiveConnection = {
   id: "pg1",

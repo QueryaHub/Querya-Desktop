@@ -35,6 +35,9 @@ const emit = defineEmits<{
   openTour: [];
   openAbout: [];
   checkUpdates: [];
+  /** #2691: the Help log items ride through to the app (log_actions parity). */
+  openLogsFolder: [];
+  copyDiagnostics: [];
   /** #2105: the Connection menu rides through — the app owns the dialog
    * opens, the environment tag write and the disconnect. */
   newConnection: [];
@@ -185,6 +188,8 @@ onUnmounted(() => {
         @open-tour="emit('openTour')"
         @open-about="emit('openAbout')"
         @check-updates="emit('checkUpdates')"
+        @open-logs-folder="emit('openLogsFolder')"
+        @copy-diagnostics="emit('copyDiagnostics')"
         @new-connection="emit('newConnection')"
         @new-connection-from-url="emit('newConnectionFromUrl')"
         @set-environment="emit('setEnvironment', $event)"
@@ -277,12 +282,12 @@ onUnmounted(() => {
   min-height: var(--q-titlebar-h);
   padding: 0 var(--q-space-1);
   border-radius: 0;
-  border-left: 0;
-  border-right: 0;
+  border-inline-start: 0;
+  border-inline-end: 0;
   border-top: 0;
   user-select: none;
   transition-property: background-color, border-color, backdrop-filter;
-  z-index: 20;
+  z-index: var(--q-z-bar);
 }
 
 .region {
@@ -295,7 +300,7 @@ onUnmounted(() => {
 .region--start {
   justify-content: flex-start;
   gap: 6px;
-  padding-left: var(--q-space-2);
+  padding-inline-start: var(--q-space-2);
   overflow: visible;
 }
 
@@ -305,7 +310,7 @@ onUnmounted(() => {
 
 .region--end {
   justify-content: flex-end;
-  padding-right: 0;
+  padding-inline-end: 0;
   /* The Flutter Gap(8) between the environment badge and the controls. */
   gap: 8px;
 }
@@ -335,7 +340,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--q-space-2);
   min-width: 0;
-  padding: 0 4px 0 2px;
+  padding-block: 0;
+  padding-inline: 2px 4px;
   flex: 0 0 auto;
 }
 
@@ -360,7 +366,7 @@ onUnmounted(() => {
    Native lights use window coords; counter-scale so UI zoom does not shrink the gap. */
 .mac-inset {
   display: inline-block;
-  width: calc(var(--q-mac-traffic-inset) / var(--q-ui-scale, 1));
+  width: calc(var(--q-mac-traffic-inset) / var(--q-ui-scale));
   height: 1px;
   flex: 0 0 auto;
   pointer-events: none;
@@ -425,6 +431,6 @@ onUnmounted(() => {
 
 /* macOS Overlay: content starts after the system lights. */
 .titlebar[data-native-traffic="true"] .region--start {
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 </style>

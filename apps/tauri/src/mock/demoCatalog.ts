@@ -164,13 +164,25 @@ export function demoErdSchema(opts?: {
   };
 }
 
-const MAIN_SCHEMA_ID = "sqlite:schema:main";
+/* #2709 — the sqlite tree-id scheme in ONE place: Rust's
+ * sqlite_object_tree.rs emits these ids, and the demo tree, the e2e
+ * harness and the QuickSwitcher all mirror the format. Deriving them in
+ * three modules let the copies drift. */
+export const SQLITE_MAIN_SCHEMA_ID = "sqlite:schema:main";
+
+export function sqliteRelationId(kind: string, name: string): string {
+  return `sqlite:${kind}:main:${name}`;
+}
+
+export function sqliteColumnId(table: string, column: string): string {
+  return `sqlite:column:main:${table}:${column}`;
+}
 
 /** Root schemas for the demo object tree (same shape as live IPC). */
 export function demoRootNodes(): SqlObjectNode[] {
   return [
     {
-      id: MAIN_SCHEMA_ID,
+      id: SQLITE_MAIN_SCHEMA_ID,
       name: "main",
       kind: "schema",
       schema: "main",
@@ -182,9 +194,9 @@ export function demoRootNodes(): SqlObjectNode[] {
 
 export function demoListChildren(parentId: string | null): SqlObjectNode[] {
   if (parentId == null) return demoRootNodes();
-  if (parentId === MAIN_SCHEMA_ID) {
+  if (parentId === SQLITE_MAIN_SCHEMA_ID) {
     return DEMO_CONNECTION.objects.map((o) => ({
-      id: `sqlite:${o.kind}:main:${o.name}`,
+      id: sqliteRelationId(o.kind, o.name),
       name: o.name,
       kind: o.kind,
       schema: "main",
@@ -193,11 +205,11 @@ export function demoListChildren(parentId: string | null): SqlObjectNode[] {
     }));
   }
   const relation = DEMO_CONNECTION.objects.find(
-    (o) => parentId === `sqlite:${o.kind}:main:${o.name}`,
+    (o) => parentId === sqliteRelationId(o.kind, o.name),
   );
   if (!relation) return [];
   return relation.columns.map((c) => ({
-    id: `sqlite:column:main:${relation.name}:${c.name}`,
+    id: sqliteColumnId(relation.name, c.name),
     name: c.name,
     kind: "column" as const,
     schema: "main",

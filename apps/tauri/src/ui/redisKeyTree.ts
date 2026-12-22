@@ -1,4 +1,5 @@
 import type { RedisKeyMeta } from "../api/redis";
+import { userTotalOrder } from "../lib/collator";
 
 /**
  * The Redis key tree engine (#2089) — a port of Flutter's
@@ -22,12 +23,12 @@ export type KeyTreeFolder = {
 
 /** A single key leaf; `name` is the segment (parity: an empty trailing
  * segment renders '(empty)'). */
-export type KeyTreeLeaf = {
+type KeyTreeLeaf = {
   name: string;
   meta: RedisKeyMeta;
 };
 
-export type KeyTree = {
+type KeyTree = {
   rootFolders: KeyTreeFolder[];
   rootLeaves: KeyTreeLeaf[];
   delimiter: string;
@@ -38,7 +39,7 @@ export type KeyTree = {
  * kind-namespaced (review round): a key like 'user:' makes its leaf's
  * full key equal its parent folder's prefix — the v-for keys must not
  * collide. */
-export type KeyTreeRow =
+type KeyTreeRow =
   | {
       kind: "folder";
       id: string;
@@ -61,12 +62,16 @@ type MutableFolder = {
 };
 
 /** Sorts by lowercased name once per item (the Flutter #1551 fix: the
- * comparator must not re-lowercase per comparison). JS string `<` is
- * UTF-16 code-unit order — the same permutation Dart's compareTo gives. */
+ * comparator must not re-lowercase per comparison). The comparison rides
+ * the shared collator (#2729) — code-unit `<` (the old Dart-compareTo
+ * parity) agreed with the engine but broke on CJK/accented names.
+ * Collator-equal names fall back to a code-unit tie-break so the order
+ * is total (the engine's scan order must not leak into the tree) —
+ * #2778 lifted that fallback into the shared userTotalOrder. */
 function sortByLowerName<T>(items: T[], nameOf: (item: T) => string): T[] {
   return [...items]
     .map((item) => ({ lower: nameOf(item).toLowerCase(), item }))
-    .sort((a, b) => (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0))
+    .sort((a, b) => userTotalOrder(a.lower, b.lower))
     .map((keyed) => keyed.item);
 }
 

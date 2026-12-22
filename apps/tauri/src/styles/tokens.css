@@ -12,6 +12,9 @@
   --q-radius-control: 6px;
   --q-radius-sm: 4px;
   --q-radius-md: 8px;
+  /* #2746 m6 — the 10px step the #2726 normalization left raw (chips,
+     badges, small cards): now a token so the sizing system is total. */
+  --q-radius-base: 10px;
   --q-radius-lg: 12px;
   /* QueryaControlMetrics.surfaceRadius (querya_control_tokens.dart:25) —
      dialog cards (#2071). */
@@ -26,7 +29,10 @@
   --q-titlebar-h: 40px;
   /* Space reserved for macOS system traffic lights under Overlay titlebar. */
   --q-mac-traffic-inset: 72px;
-  --q-statusbar-h: 26px;
+  /* 28px (#2725): the kit sm control height — the bar's icon/chip buttons
+     migrated from 24px local copies to kit .q-btn--icon, and the bar grew
+     to contain them instead of clipping a 28px control into 26px. */
+  --q-statusbar-h: 28px;
   --q-split-handle: 6px;
   /* #2655: the fixed toast scale — one width for every toast/stack card
      (ConnectionErrorStack); messages wrap inside instead of the card
@@ -68,21 +74,49 @@
   /* Focus ring (#2632/#2635): the one outline language for controls
      (querya_button.dart draws a 2px ring on the ring color, inset). */
   --q-focus-ring: 2px solid var(--q-ring);
+  /* z-index scale (#2726) — the ONE layer ladder for chrome and overlays,
+     replacing the ~13-value ad-hoc stack. bar: title/status bars · drop:
+     panels anchored to a bar · menu: context menus · dialog: modal dialogs
+     — every dialog rides the SAME --q-z-dialog value (#2778: the explicit
+     steps an earlier wave gave PreferencesDialog / the confirm +1 / ToS +50
+     flattened in the token reconciliation 1819e087; same-z ties resolve by
+     DOM/mount order, stable and declared acceptable in 1c1d95e2 — e.g.
+     About deliberately stays in the dialog family, so a later-mounted
+     ConfirmDialog paints over it) · toast: toasts + above-dialog notices
+     (ConnectionErrorStack, the SqlQueryHistory copy toast) · overlay: tooltips,
+     startup recovery, Welcome tour + the glass showcases. Component-local
+     stacking inside a panel (1–5) stays literal — it never crosses layers. */
+  --q-z-bar: 20;
+  --q-z-drop: 50;
+  --q-z-menu: 1000;
+  --q-z-dialog: 2100;
+  --q-z-toast: 2200;
+  --q-z-overlay: 3000;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
+  /* #2663 B4 — the toast-card elevation: was a raw literal copied into
+     every floating card (App .toast, .err-toast, the history copy-toast);
+     now ONE token the .q-toast-card kit recipe and the surface toasts ride. */
+  --q-shadow-md: 0 4px 16px rgb(0 0 0 / 0.18);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
      first, per-OS fallbacks, the generic `monospace`, THEN the CJK tail
      (#1553 order: querya_typography.dart:19-58 — the CJK families must
      come after the generic so CJK text skips the engine's per-paragraph
      font search). */
-  --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  /* The CJK tail mirrors the mono stack below (#2729): Geist is Latin-
+     only, so the explicit CJK families ride AFTER the generics — CJK text
+     skips the engine's per-paragraph font search instead of inheriting
+     system-ui's weight/optical mismatch. */
+  --q-font-sans: "GeistSans", "Segoe UI", "SF Pro Text", system-ui,
+    sans-serif, "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
+    "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei",
+    "WenQuanYi Micro Hei";
   --q-font-mono: "Cascadia Code", Consolas, Menlo, "SF Mono", Monaco,
     "Fira Code", "Ubuntu Mono", "DejaVu Sans Mono", "Courier New", monospace,
     "Noto Sans Mono CJK SC", "Noto Sans Mono CJK JP", "Noto Sans Mono CJK KR",
     "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR",
     "WenQuanYi Micro Hei", "PingFang SC", "Hiragino Sans",
     "Apple SD Gothic Neo", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic";
-  --q-text-xs: 0.75rem;
   --q-text-sm: 0.875rem;
   --q-text-md: 1rem;
   --q-text-hero: clamp(2.5rem, 6vw, 4rem);
@@ -160,15 +194,13 @@
   --q-tree-schema-icon: color-mix(in srgb, var(--q-primary) 60%, transparent);
   --q-tree-db-icon: color-mix(in srgb, var(--q-primary) 70%, transparent);
 
-  /* Loading / error row insets — QueryaTreeTokens.errorNested (24) /
-   * errorConnection (28), querya_tree_tokens.dart:27-30. */
+  /* Loading / error row insets — QueryaTreeTokens.errorNested (24),
+   * querya_tree_tokens.dart:30. */
   --q-tree-error-nested: 24px;
-  --q-tree-error-connection: 28px;
 
-  /* Inline spinner — QueryaTreeTokens.spinnerNested/Connection + stroke
-   * (querya_tree_tokens.dart:35-38; connection_tree_loading_row.dart). */
+  /* Inline spinner — QueryaTreeTokens.spinnerNested (10) + spinnerStroke
+   * (querya_tree_tokens.dart:36,38; connection_tree_loading_row.dart). */
   --q-tree-spinner-nested: 10px;
-  --q-tree-spinner-connection: 12px;
   --q-tree-spinner-stroke: 1.5px;
 
   /* Selected-connection pill — _sidebarConnectionShell: fill primary@0.16
@@ -194,7 +226,6 @@
      4.5:1 on sidebar (4.91) and surface (5.40) (#2147). */
   --q-muted-foreground: #5d6b82;
   --q-accent: #e4e4e7;
-  --q-accent-foreground: #0f172a;
   --q-destructive: #dc2626;
   --q-destructive-foreground: #f8fafc;
   --q-border: #e4e4e7;
@@ -221,7 +252,6 @@
     --q-muted: #18181b;
     --q-muted-foreground: #94a3b8;
     --q-accent: #27272a;
-    --q-accent-foreground: #f8fafc;
     --q-destructive: #ef4444;
     --q-destructive-foreground: #f8fafc;
     --q-border: #27272a;
@@ -246,7 +276,6 @@
   --q-muted: #18181b;
   --q-muted-foreground: #94a3b8;
   --q-accent: #27272a;
-  --q-accent-foreground: #f8fafc;
   --q-destructive: #ef4444;
   --q-destructive-foreground: #f8fafc;
   --q-border: #27272a;

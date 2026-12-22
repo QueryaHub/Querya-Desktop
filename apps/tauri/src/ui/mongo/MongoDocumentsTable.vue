@@ -4,6 +4,9 @@
 //! Cells go through `mongoCellText`, so a Binary, a regex and a Decimal read
 //! the way the shell writes them instead of flattening to `[object Object]`.
 import { computed, ref, watch } from "vue";
+import { formatCount } from "../../lib/format";
+import { str } from "../../lib/strings";
+import QueryaButton from "../QueryaButton.vue";
 import {
   mongoCellText,
   mongoColumnTypeName,
@@ -87,29 +90,28 @@ function selectRow(index: number) {
           </span>
         </span>
         <template v-if="actions && keyed">
-          <button
-            type="button"
-            class="act"
+          <QueryaButton
+            size="sm"
             data-testid="mongo-table-edit"
             @click="emit('edit', selected ?? 0)"
           >
             Edit
-          </button>
-          <button
-            type="button"
-            class="act destructive"
+          </QueryaButton>
+          <QueryaButton
+            size="sm"
+            tone="destructive"
             data-testid="mongo-table-delete"
             @click="emit('delete', selected ?? 0)"
           >
             Delete
-          </button>
+          </QueryaButton>
         </template>
         <span v-else-if="actions" class="muted">
           No `_id` — the document has no key
         </span>
       </template>
       <span v-else class="muted">
-        {{ documents.length }} row{{ documents.length === 1 ? "" : "s" }} ·
+        {{ formatCount(documents.length, str.row) }} ·
         click a row to select it
       </span>
     </div>
@@ -155,38 +157,23 @@ function selectRow(index: number) {
   min-height: 0;
   flex: 1;
   border: 1px solid var(--q-border-strong);
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   overflow: hidden;
 }
 
 .rowbar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   min-height: 32px;
-  padding: 0 0.75rem;
-  font-size: 0.8rem;
+  padding: 0 12px;
+  font-size: 13px;
   border-bottom: 1px solid var(--q-border);
   background: color-mix(in srgb, var(--q-surface) 92%, var(--q-foreground) 8%);
 }
 
 .sel {
-  margin-right: auto;
-}
-
-.act.destructive {
-  color: var(--q-danger);
-}
-
-.act {
-  font: inherit;
-  font-size: 0.78rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--q-border-strong);
-  background: var(--q-surface);
-  color: var(--q-foreground);
-  cursor: pointer;
+  margin-inline-end: auto;
 }
 
 .scroller {
@@ -197,19 +184,19 @@ function selectRow(index: number) {
 .grid {
   border-collapse: collapse;
   font-family: var(--q-font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   width: max-content;
   min-width: 100%;
 }
 
 .grid th,
 .grid td {
-  text-align: left;
-  padding: 0.3rem 0.6rem;
+  text-align: start;
+  padding: 5px 10px;
   /* Table rules ride the hairline step (#2635); zebra stays a fill. */
   border-bottom: 1px solid var(--q-border-hairline);
   white-space: nowrap;
-  max-width: 32rem;
+  max-width: 512px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

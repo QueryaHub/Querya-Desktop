@@ -115,6 +115,10 @@ export function formatNum(val: number | null): string {
   let end = formatted.length;
   while (end > 0 && formatted[end - 1] === "0") end--;
   if (end > 0 && formatted[end - 1] === ".") end--;
+  /* #2686 m9 — "-0" is DELIBERATE Dart parity, not a bug: the probe
+     confirmed Dart's toStringAsFixed renders a tiny negative the same
+     way ("-0.0000" trimmed to "-0"); normalizing to "0" here would
+     diverge from grid_selection_calc_engine. */
   return end === formatted.length ? formatted : formatted.slice(0, end);
 }
 

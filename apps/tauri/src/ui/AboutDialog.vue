@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFocusTrap } from "./useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -11,7 +11,7 @@ const PROJECT_URL = "https://github.com/QueryaHub/Querya-Desktop";
 const props = defineProps<{ open: boolean }>();
 
 const overlayRef = ref<HTMLElement | null>(null);
-useFocusTrap(() => props.open, overlayRef);
+useFocusTrap(() => props.open, overlayRef, undefined, () => emit("close"));
 const emit = defineEmits<{ close: [] }>();
 
 const version = ref("…");
@@ -54,16 +54,7 @@ watch(
   },
 );
 
-function onKey(e: KeyboardEvent) {
-  if (!props.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
@@ -109,10 +100,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <QueryaButton
         variant="secondary"
         size="sm"
-        :disabled="updates.checking"
+        :loading="updates.checking"
         @click="updates.runCheck(version)"
       >
-        {{ updates.checking ? "Checking…" : "Check for updates" }}
+        Check for updates
       </QueryaButton>
       <QueryaButton variant="primary" size="md" @click="emit('close')">
         OK
@@ -124,7 +115,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .overlay {
-  z-index: 2200;
+  z-index: var(--q-z-dialog);
   place-items: center;
   padding: 24px;
 }
@@ -183,10 +174,10 @@ h2 {
 .portable {
   margin-top: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--q-radius-md);
   border: 1px solid color-mix(in srgb, var(--q-primary) 30%, transparent);
   background: color-mix(in srgb, var(--q-muted-foreground) 10%, transparent);
-  text-align: left;
+  text-align: start;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -198,7 +189,7 @@ h2 {
   font-weight: 600;
   line-height: 1;
   padding: 3px 6px;
-  border-radius: 10px;
+  border-radius: var(--q-radius-base);
   background: color-mix(in srgb, var(--q-primary) 16%, transparent);
   color: var(--q-primary);
 }

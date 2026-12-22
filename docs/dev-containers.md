@@ -112,7 +112,7 @@ On Docker Desktop `host.docker.internal` with the host ports works as well.
 | Database | In Querya |
 |----------|-----------|
 | PostgreSQL | Host, port 5432, database `querya`, user and password `querya`. Schemas `shop` and `analytics` show up in the tree. |
-| MySQL | The user authenticates with `caching_sha2_password` (MySQL 8.4). The client escalates to TLS on its own when the plaintext auth is refused (#2269) — the **Use SSL/TLS** tick is no longer required for the dev stack. |
+| MySQL | The user authenticates with `caching_sha2_password` (MySQL 8.4). The client completes the full-auth RSA public-key exchange over plaintext (#2269) — the **Use SSL/TLS** tick is no longer required for the dev stack. |
 | Redis | Host, port 6379, no password. |
 | MongoDB | Host, port 27017, user and password `querya`, **authentication database `admin`**. A URL works too: `mongodb://querya:querya@HOST:27017/querya?authSource=admin`. |
 | SQLite | Pick `docker/sqlite/data/querya.db` with *Browse…* (the file is `chmod 666`). In the container, the path is inside the workspace. |
@@ -213,7 +213,12 @@ needs the same tools as L2 — `xvfb`, `xdotool` or `xwininfo`, ImageMagick
 (`import`), `sqlite3` for `--seed-sql` — plus the webkit2gtk-4.1 runtime libs.
 Under a bare Xvfb the script sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`; should
 the window come up blank anyway, `WEBKIT_DISABLE_COMPOSITING_MODE=1` and/or
-`LIBGL_ALWAYS_SOFTWARE=1` are the documented fallbacks (tauri#15936).
+`LIBGL_ALWAYS_SOFTWARE=1` are the documented fallbacks (tauri#15936). That
+pin is the app's escape hatch too: since #2692 `main.rs` defaults to the
+DMABUF-ON renderer (the path that paints the modal bokeh) and the raster
+path is opt-in via `QUERYA_DMABUF=0`; `QUERYA_DMABUF=1` overrides an
+inherited `WEBKIT_DISABLE_DMABUF_RENDERER` pin, and the chosen path is
+echoed on stderr at startup.
 
 The [Tauri headless smoke (L2)](../.github/workflows/tauri-headless-smoke.yml)
 workflow builds the release binary and runs the script (on changes to it or
@@ -368,17 +373,17 @@ sets `MYSQL_REQUIRE_LIVE=1` for the gated runs — a silently skipped live
 test would make the gate vacuous). It reads `MYSQL_PORT` (default 3306),
 `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE` (defaults `querya`) and
 connects **without TLS**: the stack's MySQL 8.4 (`caching_sha2_password`)
-refuses the plaintext auth and the client escalates to TLS on its own
-(#2269). The `live-tests` compose profile starts the pair CI proves —
+makes the client complete the full-auth RSA
+public-key exchange over plaintext (#2269). The `live-tests` compose profile starts the pair CI proves —
 MySQL 8.0 on own ports: 3307 `mysql-live` with the caching_sha2 default
-(the escalation path), 3308 `mysql-live-plain` with `mysql_native_password`
+(the RSA full-auth path), 3308 `mysql-live-plain` with `mysql_native_password`
 (the plaintext counterpart, what the pre-#2269 container proved):
 
 ```bash
 cd docker
 docker compose --profile live-tests up -d --wait mysql-live mysql-live-plain
 cd ..
-MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart  # escalation
+MYSQL_PORT=3307 flutter test test/core/database/stream_take_drain_test.dart  # RSA full auth
 MYSQL_PORT=3308 flutter test test/core/database/stream_take_drain_test.dart  # plaintext
 ```
 
@@ -431,7 +436,8 @@ Tauri host is [extension-tauri-authoring.md](extension-tauri-authoring.md).
 | `not healthy after 180s: ...` on start | A service is still starting or failed: `docker compose -f docker/docker-compose.yml ps` and `logs <service>`; raise `QUERYA_STACK_TIMEOUT` for a slow machine. |
 | `port is already allocated` | A local PostgreSQL / MySQL / Redis uses the port. Set another one in `docker/.env` (`POSTGRES_PORT`, `MYSQL_PORT`, ...). |
 | Connection refused to `localhost` from inside the container | The forwards are started by the start script: run `bash scripts/dev/devcontainer_start.sh` again (after a `docker compose down` / `up`), or use the service names (`postgres`, `mysql`, ...). |
-| MySQL: *Server does not support SSL connection* | The #2269 escalation found a server without TLS: `caching_sha2_password` (MySQL 8.4) full auth needs a secure channel in this client (no RSA exchange) — enable TLS on the server or switch the user to `mysql_native_password`. |
+| MySQL: connection refused or *requires a secure connection* | A TLS-enabled profile (the **Use SSL/TLS** tick or `ssl-mode`) found a server without SSL. The plaintext `caching_sha2_password` full auth needs no TLS since #2269's RSA exchange — untick TLS, enable TLS on the server, or switch the user to `mysql_native_password`. |
+| MySQL: *Server does not support SSL connection* | The #2269 escalation found a server without TLS: `caching_sha2_password` (MySQL 8.4) full auth needs a secure channel — enable TLS on the server or switch the user to `mysql_native_password`. |
 | MongoDB: authentication failed | The authentication database is `admin`, not `querya`. |
 | Seeds missing or outdated | `docker compose down -v && docker compose up -d`. |
 | MySQL / MongoDB / ClickHouse show `starting` for a while | They have a start period of 30–40 s; wait for `healthy`. |

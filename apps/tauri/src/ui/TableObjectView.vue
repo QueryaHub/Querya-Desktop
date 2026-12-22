@@ -7,6 +7,8 @@ import { useQueryResultStore } from "../stores/queryResult";
 import { useGridStagingStore } from "../stores/gridStaging";
 import { useShellStatusStore } from "../stores/shellStatus";
 import { findDemoObject } from "../mock/demoCatalog";
+import { formatCount } from "../lib/format";
+import { str } from "../lib/strings";
 import { dbExecuteQuery } from "../api/query";
 import {
   dbDescribeObject,
@@ -47,8 +49,9 @@ const conn = computed(() => {
 
 /* #2104: the DDL dialog (Flutter sqlite_table_view `_showDdlDialog`
    parity) — the header button fetches the object's CREATE text and opens
-   the viewer. Only the SQL drivers have a DDL source; the demo catalog
-   has none. */
+   the viewer. #2807: extension drivers ride `db.getObjectDDL` — a driver
+   without it answers an Rpc error and the panel surfaces it; the demo
+   catalog has no DDL source. */
 const ddlOpen = ref(false);
 const ddlLoading = ref(false);
 const ddlText = ref<string | null>(null);
@@ -62,7 +65,10 @@ const canShowDdl = computed(() => {
       !c.mock &&
       (c.driver === "sqlite" ||
         c.driver === "postgres" ||
-        c.driver === "mysql"),
+        c.driver === "mysql" ||
+        // `"extensionId" in c` ⇔ the extension variant (#2448) — the
+        // driver's own id names its wire surface, not a DDL dialect.
+        "extensionId" in c),
   );
 });
 
@@ -128,6 +134,13 @@ const fallback = ref<FallbackData | null>(null);
  * line shows the explicit LIMIT badge. */
 const PREVIEW_LIMIT = 200;
 const limitTruncated = ref(false);
+
+/** #2711 F4 (security review): the round-trip keeps a SUCCESSFUL load's
+ * rows, but a FAILED load must retry on return — the error meta line and
+ * the shell status are a dead end without it. Covers both failure lanes
+ * (the stream's `error` event AND the promise reject), which `query.error`
+ * alone does not. */
+const loadFailed = ref(false);
 
 /** #2403: the driver's payload bounds the render — the wire shape is
  * driver-defined, so peak DOM/string allocation rides these constants
@@ -268,6 +281,7 @@ async function loadTableData() {
   schemaError.value = null;
   fallback.value = null;
   limitTruncated.value = false; // #2040 — this load decides the badge
+  loadFailed.value = false; // #2711 F4 — this load decides the retry gate
 
   if (c?.mock) {
     const demo = findDemoObject(obj.name);
@@ -361,11 +375,12 @@ async function loadTableData() {
       query.trimRows(PREVIEW_LIMIT);
     }
     status.setDone(
-      `${query.rowCount} rows · ${query.columns.length} cols`,
+      `${formatCount(query.rowCount, str.row)} · ${formatCount(query.columns.length, str.column)}`,
       { rows: query.rowCount, cols: query.columns.length, durationMs: query.elapsedMs },
     );
   } catch (err) {
     if (query.generation !== gen) return; // stale failure (#2033)
+    loadFailed.value = true; // #2711 F4 — the round-trip retries this load
     // #2587: un-mark a row whose tunnel died mid preview-run.
     const death = await connections.surfaceDriverError(
       err,
@@ -391,18 +406,35 @@ watch(
   },
 );
 
+/* #2711 F4 — objectTab is NOT a dep: the data↔relations round-trip used
+   to re-run the whole load pipeline (query.reset → describe IPC → ext
+   scan → preview) on every return to "data". The query store is a
+   singleton, so the rows/columns outlive the v-if pane's remount — the
+   reload was pure cost. The tab guard stays for a selection that lands
+   while the relations tab is showing (selectObject resets the tab, so
+   every selection change arrives on "data" anyway). */
 watch(
   () =>
     [
       selectedObject.value?.name,
       selectedObject.value?.connectionId,
-      objectTab.value,
     ] as const,
   () => {
     if (objectTab.value === "data") void loadTableData();
   },
   { immediate: true },
 );
+
+/* #2711 F4 (security review): the round-trip keeps a SUCCESSFUL load's
+   rows, but a FAILED one retries on return — otherwise the error is a
+   dead end without re-selecting the object. Both failure lanes: the
+   local `loadFailed` (promise reject) and `query.error` (the stream's
+   `error` event; cleared by every reset()). */
+watch(objectTab, (tab) => {
+  if (tab === "data" && (loadFailed.value || error.value != null)) {
+    void loadTableData();
+  }
+});
 </script>
 
 <template>
@@ -521,6 +553,7 @@ watch(
         v-if="conn"
         :connection-id="conn.id"
         :focus="selectedObject.name"
+        :focus-schema="selectedObject.schema ?? null"
         :depth="1"
         :mock="!!conn.mock"
         :schema="selectedObject.schema"
@@ -550,7 +583,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  padding: var(--q-space-2) var(--q-space-3);
   border-bottom: 1px solid var(--q-border-hairline);
   /* Glass chrome (#2626): the material rides `.q-glass-bar` — the scoped
      fill would outrank the class, so it stays off. */
@@ -560,8 +593,8 @@ watch(
   appearance: none;
   border: 0;
   background: transparent;
-  width: 28px;
-  height: 28px;
+  width: var(--q-control-h-sm);
+  height: var(--q-control-h-sm);
   border-radius: var(--q-radius-sm);
   color: var(--q-muted-foreground);
   cursor: pointer;
@@ -592,7 +625,7 @@ watch(
 }
 
 .badge {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -629,7 +662,7 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 10px 10px;
+  padding: var(--q-space-2) 10px 10px;
 }
 
 .meta {
@@ -645,16 +678,16 @@ watch(
   font-size: 11px;
   font-family: var(--q-font-mono);
   color: var(--q-muted-foreground);
-  border-left: 2px solid var(--q-border);
-  padding: 4px 8px;
-  margin-bottom: 8px;
+  border-inline-start: 2px solid var(--q-border);
+  padding: var(--q-space-1) var(--q-space-2);
+  margin-bottom: var(--q-space-2);
 }
 
 .driver-fallback {
   display: flex;
-  gap: 8px;
+  gap: var(--q-space-2);
   overflow-x: auto;
-  margin-bottom: 8px;
+  margin-bottom: var(--q-space-2);
 }
 
 .fallback-card {
@@ -670,7 +703,7 @@ watch(
 }
 
 .fallback-card h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--q-space-1);
   font-size: 10px;
   font-weight: var(--q-weight-bold);
   text-transform: uppercase;
@@ -680,7 +713,7 @@ watch(
 
 .fallback-row {
   display: flex;
-  gap: 8px;
+  gap: var(--q-space-2);
   font-size: 11px;
   font-family: var(--q-font-mono);
 }

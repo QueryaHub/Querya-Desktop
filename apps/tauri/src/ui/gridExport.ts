@@ -55,7 +55,9 @@ export function useGridExport() {
       await navigator.clipboard.writeText(
         formatResult(columns, rows, format),
       );
-      status.setDone(`Copied ${rows.length} rows as ${format.toUpperCase()}`);
+      // #2731 #19: the FILTER label, not `format.toUpperCase()` — the
+      // sqlDump format id rendered as the shouty "SQLDUMP".
+      status.setDone(`Copied ${rows.length} rows as ${FILTER[format]}`);
     } catch {
       status.setError("Clipboard unavailable");
     }
@@ -71,14 +73,21 @@ export function useGridExport() {
     });
     if (!path) return; // cancelled — no status write (Flutter parity)
     try {
+      // #2778 — the body stays INSIDE the try: hoisting it above (the
+      // #2731 BOM commit) let a build-time throw escape saveAs as an
+      // unhandled rejection instead of status.setError.
+      const body = formatResult(
+        columns,
+        rows,
+        format,
+        staging.target?.tableName ?? "export_table",
+      );
       await invoke("write_text_file", {
         path,
-        contents: formatResult(
-          columns,
-          rows,
-          format,
-          staging.target?.tableName ?? "export_table",
-        ),
+        // #2731: the UTF-8 BOM is how Windows Excel detects the encoding —
+        // without it, Cyrillic/CJK CSV/TSV decodes as the ANSI codepage.
+        // The clipboard path stays BOM-free: paste targets are Unicode.
+        contents: format === "csv" || format === "tsv" ? `\uFEFF${body}` : body,
       });
       status.setDone(`Exported ${rows.length} rows`);
     } catch (err) {
