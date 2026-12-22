@@ -344,6 +344,12 @@ jobs:
         run: |
           set -euo pipefail
           V="${{ steps.ver.outputs.version }}"
+          # The manifest names the BUILT triplet (gen_tauri_manifest.sh); on a
+          # re-pointed tag that differs from the tag's own version (#2838) —
+          # the notes must not claim a version the bundles never carried.
+          # Fall back to the tag version when the manifest is unavailable.
+          BUILT="$(jq -r '.version // empty' artifacts/querya-tauri-latest.json 2>/dev/null || true)"
+          BUILT="${BUILT:-$V}"
           {
             echo "### Downloads"
             echo ""
@@ -357,7 +363,10 @@ jobs:
             echo "Verify checksums: \`SHA256SUMS.txt\`."
             echo ""
             echo "### Build info"
-            echo "- **Tauri version**: $V (tag \`${{ steps.ver.outputs.tag }}\`)"
+            echo "- **Tauri version**: $BUILT (tag \`${{ steps.ver.outputs.tag }}\`)"
+            if [ "$BUILT" != "$V" ]; then
+              echo "- **Re-pointed tag**: \`${{ steps.ver.outputs.tag }}\` was moved onto the $BUILT commit — the bundles, manifest and checksums in this release carry $BUILT."
+            fi
             echo "- **Commit**: ${{ github.sha }}"
           } > release-notes.md
 
@@ -372,12 +381,23 @@ jobs:
       - name: Delete a stale release (re-tag safety)
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release delete "$TAG" --yes --cleanup-tag=false
+          # Delete-first is fail-CLOSED: a broken gh call must not skip the
+          # delete silently and leave the old assets next to the new ones —
+          # only a genuinely missing release (the fresh-tag case) is a skip.
+          err="$RUNNER_TEMP/release-delete.err"
+          if gh release delete "$TAG" --yes --cleanup-tag=false 2>"$err"; then
+            echo "::notice::deleted the stale release for $TAG (re-tag safety)"
+          elif grep -qiE 'could not match|not found' "$err"; then
+            echo "::notice::no existing release for $TAG — nothing to delete"
+          else
+            cat "$err" >&2
+            exit 1
           fi
+          rm -f "$err"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
