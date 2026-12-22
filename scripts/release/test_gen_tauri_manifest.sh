@@ -91,6 +91,29 @@ rc="$(run_gen 0.5.0-beta.4 querya-tauri-v0.5.0-beta.4 "$TMP/out4")"
 expect "$rc" 0 "old cadence: tag == pre-release triplet passes"
 want_version "$TMP/out4/querya-tauri-latest.json" "0.5.0-beta.4" "manifest named after the built triplet"
 
+# The triplet gate covers the WHOLE set (prepare_tauri.sh --check reads
+# Cargo.toml, package.json and tauri.conf.json and fails closed on any
+# disagreement): one stale file fails even when the tag agrees.
+root="$TMP/root-mismatch"
+rm -rf "$root"
+make_root "0.5.0" "$root"
+printf '{"version":"0.4.19"}\n' > "$root/apps/tauri/package.json"
+rc=0
+QUERYA_RELEASE_ROOT="$root" "$GEN" "$ASSETS" "querya-tauri-v0.5.0" "$TMP/out-mismatch" > "$TMP/log-mismatch" 2>&1 || rc=$?
+expect "$rc" 1 "package.json 0.4.19 under a 0.5.0 triplet fails"
+grep -q '✗' "$TMP/log-mismatch" || { echo "✗ mismatch log carries no ✗ line"; fails=$((fails + 1)); }
+
+# The msi wix pin is part of the same check: for a pre-release triplet the
+# pin must be <base>.<build> (0.5.0.4 for beta.4) — a stale pin fails closed.
+root="$TMP/root-wix"
+rm -rf "$root"
+make_root "0.5.0-beta.4" "$root"
+printf '{"bundle":{"windows":{"wix":{"version":"0.5.4"}}}}\n' > "$root/apps/tauri/src-tauri/tauri.windows.conf.json"
+rc=0
+QUERYA_RELEASE_ROOT="$root" "$GEN" "$ASSETS" "querya-tauri-v0.5.0-beta.4" "$TMP/out-wix" > "$TMP/log-wix" 2>&1 || rc=$?
+expect "$rc" 1 "stale wix pin 0.5.4 under a 0.5.0-beta.4 triplet fails"
+grep -q '✗' "$TMP/log-wix" || { echo "✗ wix log carries no ✗ line"; fails=$((fails + 1)); }
+
 # RemoteRelease shape (criterion #2838 step 4): {version, platforms:{…}} with
 # the three updater keys; URLs point at the tag's own release assets.
 keys="$(jq -r '.platforms | keys | join(",")' "$TMP/out1/querya-tauri-latest.json")"
