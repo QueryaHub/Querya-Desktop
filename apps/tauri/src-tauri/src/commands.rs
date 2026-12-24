@@ -4,10 +4,10 @@ use crate::connection::url_sanitize::{
 };
 use crate::connection::{
     ConnectionConfig, ConnectionError, ConnectionId, ConnectionManager, ConnectionRegistry,
-    ConnectionResult, DriverKind, ErdSchema, MongoCollectionStat, MongoFindResult, MongoIndexInfo,
-    MongoMqlResult, MqlStatement, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail,
-    PostgresOverview, RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas, RelationRowCount, SqlObjectNode, SqliteOverview, TableSchema, Ttl,
+    ConnectionResult, DriverKind, ErdSchema, MongoFindResult, MongoIndexInfo, MongoMqlResult,
+    MqlStatement, MySqlOverview, MysqlObjectDetail, PostgresObjectDetail, PostgresOverview,
+    RedisExecOutput, RedisKeyView, RedisScanPageWithMetas, RelationRowCount, SqlObjectNode,
+    SqliteOverview, TableSchema, Ttl,
 };
 use crate::profiles::{
     ConnectionProfile, Folder, ProfileStore, ProfileStoreError, SqlHistoryEntry,
@@ -286,23 +286,6 @@ pub struct ConnectMongoRequest {
 }
 
 #[tauri::command]
-pub async fn mongo_list_databases(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<String>, ConnectionError> {
-    registry.with_mongo(&id, |s| s.list_databases())
-}
-
-#[tauri::command]
-pub async fn mongo_list_collections(
-    id: ConnectionId,
-    database: String,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<String>, ConnectionError> {
-    registry.with_mongo(&id, |s| s.list_collections(&database))
-}
-
-#[tauri::command]
 pub async fn mongo_find(
     id: ConnectionId,
     database: String,
@@ -458,16 +441,6 @@ pub async fn mongo_drop_index(
     registry.with_mongo(&id, |s| s.drop_index(&database, &collection, &name))
 }
 
-/// #2092: per-collection doc counts and sizes — the tree's counts column.
-#[tauri::command]
-pub async fn mongo_collection_stats(
-    id: ConnectionId,
-    database: String,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<MongoCollectionStat>, ConnectionError> {
-    registry.with_mongo(&id, |s| s.collection_stats(&database))
-}
-
 /// #2092: create a collection — the tree's create row.
 #[tauri::command]
 pub async fn mongo_create_collection(
@@ -490,37 +463,9 @@ pub async fn mongo_drop_collection(
     registry.with_mongo(&id, |s| s.drop_collection(&database, &collection))
 }
 
-/// #2270: the server's database list with per-db counts — the sidebar's
-/// `Databases (N)` rows (Flutter connections_panel_redis parity).
-#[tauri::command]
-pub async fn redis_keyspace(
-    id: ConnectionId,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<RedisDbKeyspace>, ConnectionError> {
-    registry.with_redis(&id, |s| s.keyspace())
-}
-
 /// The redis commands take an optional db (#2270): the sidebar picks it,
 /// `None` keeps the connection's own db (the profile's index).
-#[tauri::command]
-pub async fn redis_scan(
-    id: ConnectionId,
-    db: Option<u16>,
-    cursor: Option<u64>,
-    pattern: Option<String>,
-    count: Option<u32>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<RedisScanPage, ConnectionError> {
-    registry.with_redis(&id, |s| {
-        s.scan(
-            db,
-            cursor.unwrap_or(0),
-            pattern.as_deref(),
-            count.map(|n| n as usize),
-        )
-    })
-}
-
+///
 /// #2291 S11: scan + typed metas in one round trip — the browser used
 /// to pay two sequential IPCs per 80-key page.
 #[tauri::command]
@@ -561,16 +506,6 @@ pub async fn redis_set(
     registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
 ) -> Result<(), ConnectionError> {
     registry.with_redis(&id, |s| s.set(db, &key, &value))
-}
-
-#[tauri::command]
-pub async fn redis_key_metas(
-    id: ConnectionId,
-    db: Option<u16>,
-    keys: Vec<String>,
-    registry: State<'_, std::sync::Arc<ConnectionRegistry>>,
-) -> Result<Vec<RedisKeyMeta>, ConnectionError> {
-    registry.with_redis(&id, |s| s.types_and_ttls(db, &keys))
 }
 
 #[tauri::command]
@@ -2316,12 +2251,6 @@ pub async fn ext_host_stop(
     session_id: String,
 ) -> Result<crate::extensions::ExtensionStopOutcome, crate::extensions::ExtHostError> {
     host.stop(&session_id).await
-}
-
-/// Resolve the sample hello-panel extension executable (#1905).
-#[tauri::command]
-pub fn ext_hello_panel_executable() -> Result<String, String> {
-    crate::extensions::hello_panel_executable().map(|p| p.display().to_string())
 }
 
 /// Resolve one extension's executable by manifest id (#2374): the registry
