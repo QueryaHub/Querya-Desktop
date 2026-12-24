@@ -18,7 +18,16 @@ jobs:
     permissions:
       contents: read
       packages: read # GHCR's mirror-mysql pull (docker/login-action)
-    timeout-minutes: 30
+    # 110, not 30: one core per self-hosted runner makes slow sections ~10x
+    # slower than hosted — core-theme's 465 tests need ~35+ min and were
+    # killed deterministically at the 30-min job cap with the test step still
+    # mid-flight (run 51634756240, job 159602602902, 23:42 into "Run tests";
+    # the same section finished under a 75 cap on the sqlguard run);
+    # features-workspace (549 tests) and rest can hit it too. A flutter-action
+    # cache-service miss also costs >60 min in the post-step tar of the
+    # 2.2 GB SDK (run 51626437292, ci-5: cancelled at 75); 110 covers a warm
+    # runner (tests + tar ≈ 105) and a cold one without tar.
+    timeout-minutes: 110
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
     # runners, never on our own machines.
@@ -236,7 +245,13 @@ jobs:
 
   analyze:
     name: Code Analysis
-    timeout-minutes: 20
+    # 110, not 20: this job already died at its 20-min cap stuck on Cache
+    # Flutter (run 51620604206); a cold SDK costs a 23.5-min download plus
+    # the analyze step (run 51618816842, ci-8 blew 40 mid-"Analyze code"),
+    # and a cache-service miss adds >60 min in the post-step SDK tar (run
+    # 51626437292, ci-5: cancelled at 75 while tarring). Warm runs never
+    # come close, and hosted runners start empty.
+    timeout-minutes: 110
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('"ubuntu-latest"') || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
