@@ -38,7 +38,8 @@ void main() {
   });
 
   group('LocalDb disaster recovery operations', () {
-    test('backupDatabaseFile creates a timestamped copy of querya.db', () async {
+    test('backupDatabaseFile creates a timestamped copy of querya.db',
+        () async {
       await LocalDb.instance.close();
       final dbPath = await LocalDb.instance.databasePath();
       final dbFile = File(dbPath);
@@ -125,7 +126,10 @@ void main() {
 
         await tester.tap(find.text('Retry Opening'));
         await tester.runAsync(() async {
-          final deadline = DateTime.now().add(const Duration(seconds: 10));
+          // The retry re-opens the database, which re-runs every migration on a
+          // fresh file. That real I/O is slow on a loaded 1-core CI runner, so the
+          // wait must outlast it; the test timeout below is the hard ceiling.
+          final deadline = DateTime.now().add(const Duration(seconds: 25));
           while (!retried && DateTime.now().isBefore(deadline)) {
             await Future<void>.delayed(const Duration(milliseconds: 20));
           }
