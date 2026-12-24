@@ -89,9 +89,7 @@ pub use error::{ConnectionError, ConnectionResult};
 pub use id::{ConnectionId, DriverKind};
 pub use introspect::{ColumnMeta, RelationRowCount, SchemaObject, SchemaObjectKind, TableSchema};
 pub use manager::{ConnectionConfig, ConnectionManager, ConnectionRegistry};
-pub use mongo::{
-    MongoCollectionStat, MongoFindResult, MongoIndexInfo, MongoMqlResult, MqlStatement,
-};
+pub use mongo::{MongoFindResult, MongoIndexInfo, MongoMqlResult, MqlStatement};
 pub use mysql_object_detail::MysqlObjectDetail;
 pub use mysql_stats::MySqlOverview;
 pub use object_tree::{
@@ -102,8 +100,7 @@ pub use postgres_object_detail::PostgresObjectDetail;
 pub use postgres_stats::PostgresOverview;
 pub use query::QueryEvent;
 pub use redis::{
-    RedisDbKeyspace, RedisExecOutput, RedisKeyMeta, RedisKeyView, RedisScanPage,
-    RedisScanPageWithMetas, Ttl,
+    RedisExecOutput, RedisKeyView, RedisScanPageWithMetas, Ttl,
 };
 pub use sql_guard::assert_read_only;
 pub use sqlite_introspect::SqliteOverview;

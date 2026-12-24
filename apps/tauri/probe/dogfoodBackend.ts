@@ -179,11 +179,6 @@ export function createDogfoodBackend(): DogfoodBackend {
         return [];
 
       /* --- mongo documents pane ------------------------------------ */
-      case "mongo_list_collections": {
-        const db = String(args.database ?? "");
-        const colls = trees[mongoConnId()]?.byParent[`mongo:db:${enc(db)}`];
-        return (colls ?? []).map((c) => c.name);
-      }
       case "mongo_find": {
         const docs = mongoDocs[String(args.database ?? "")]?.[
           String(args.collection ?? "")
@@ -197,21 +192,14 @@ export function createDogfoodBackend(): DogfoodBackend {
         const hit = (colls ?? []).find((c) => c.name === args.collection);
         return hit?.badge ? Number(hit.badge) : 0;
       }
-      case "mongo_collection_stats":
-        return [];
       case "mongo_list_indexes":
-      case "mongo_list_databases":
         return [];
 
       /* --- redis value pane ---------------------------------------- */
-      case "redis_keyspace":
-        return [{ db: 0, keys: 18, expires: 0 }];
       case "redis_scan_page": {
         const metas = redisKeys(String(args.db ?? 0));
         return { nextCursor: 0, keys: metas.map((m) => m.key), metas };
       }
-      case "redis_key_metas":
-        return redisKeys(String(args.db ?? 0));
       case "redis_read_key": {
         const key = String(args.key ?? "");
         const meta = redisValues[key];
