@@ -1,3 +1,9 @@
+// A loaded shared CI runner (two suites at once) stretched the theme
+// registry/controller scans past the default 30 s timeout — file-level
+// headroom for the flaky "TimeoutException after 0:00:30" family.
+@Timeout(Duration(seconds: 120))
+library;
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -138,7 +144,5 @@ void main() {
       expect(result, isA<ThemeLoadFailure>());
       expect((result as ThemeLoadFailure).message, 'Theme file not found.');
     });
-
-
   });
 }
