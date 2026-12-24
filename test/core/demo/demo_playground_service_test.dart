@@ -1,3 +1,10 @@
+// A loaded shared CI runner (two suites at once) stretched the demo
+// SQLite seeding and connection I/O past the default 30 s timeout —
+// file-level headroom for the flaky "TimeoutException after 0:00:30"
+// family (run 51622938897, PR #2862).
+@Timeout(Duration(seconds: 120))
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -29,7 +36,8 @@ void main() {
   late Directory tempDir;
 
   setUpAll(() async {
-    tempDir = await Directory.systemTemp.createTemp('querya_demo_service_test_');
+    tempDir =
+        await Directory.systemTemp.createTemp('querya_demo_service_test_');
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
     await LocalDb.initFfi();
   });
@@ -41,7 +49,8 @@ void main() {
     }
   });
 
-  test('DemoPlaygroundService resolves path and seeds demo SQLite database', () async {
+  test('DemoPlaygroundService resolves path and seeds demo SQLite database',
+      () async {
     final dbPath = await DemoPlaygroundService.resolveDemoDatabasePath();
     expect(dbPath.endsWith('demo_playground.sqlite'), isTrue);
 
@@ -73,7 +82,9 @@ void main() {
     }
   });
 
-  test('DemoPlaygroundService getOrCreateDemoConnection creates and reuses connection row', () async {
+  test(
+      'DemoPlaygroundService getOrCreateDemoConnection creates and reuses connection row',
+      () async {
     final conn1 = await DemoPlaygroundService.getOrCreateDemoConnection();
     expect(conn1.name, equals(DemoPlaygroundService.demoConnectionName));
     expect(conn1.type, equals('sqlite'));
@@ -84,7 +95,9 @@ void main() {
     expect(conn2.name, equals(conn1.name));
   });
 
-  test('DemoPlaygroundService demoDefaultQuery is non-empty and contains key tables', () {
+  test(
+      'DemoPlaygroundService demoDefaultQuery is non-empty and contains key tables',
+      () {
     const query = DemoPlaygroundService.demoDefaultQuery;
     expect(query.contains('FROM orders'), isTrue);
     expect(query.contains('JOIN users'), isTrue);

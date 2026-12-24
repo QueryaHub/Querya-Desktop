@@ -1,3 +1,10 @@
+// A loaded shared CI runner (two suites at once) stretched the directory
+// creation and opener hand-off past the default 30 s timeout — file-level
+// headroom for the flaky "TimeoutException after 0:00:30" family (run
+// 51626437292, PR #2860).
+@Timeout(Duration(seconds: 120))
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
