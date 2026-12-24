@@ -18,7 +18,11 @@ jobs:
     permissions:
       contents: read
       packages: read # GHCR's mirror-mysql pull (docker/login-action)
-    timeout-minutes: 30
+    # 60, not 30: the heal step (#2860) deletes a corrupted persistent SDK,
+    # and the fresh download costs ~16 min on the querya-ci network — plus
+    # one core per runner makes slow sections ~10x slower than hosted
+    # (features-workspace hit the 30-min cap warm on ci-2, run 51591000767).
+    timeout-minutes: 60
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
     # runners, never on our own machines.
@@ -238,7 +242,10 @@ jobs:
 
   analyze:
     name: Code Analysis
-    timeout-minutes: 20
+    # 40, not 20: the heal step (#2860) can delete a corrupted persistent
+    # SDK, and the fresh download alone burned 15.8 min before the 20-min
+    # cap killed the job mid-download (run 51568953038, querya-ci-8).
+    timeout-minutes: 40
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('"ubuntu-latest"') || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
