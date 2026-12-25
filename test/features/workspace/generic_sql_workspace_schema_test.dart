@@ -131,13 +131,25 @@ void main() {
     WidgetTester tester,
     GenericSqlWorkspaceState state,
   ) async {
+    // A finished run replaces the result rows with a fresh list — that swap is
+    // the completion signal the wait below keys on.
+    final rowsBefore = state.activeSession.rows;
     unawaited(state.execute());
-    for (var i = 0; i < 6; i++) {
+    // The chain behind a run is real sqflite/FFI I/O: the settings read queues
+    // behind every history write the file's earlier executes left unawaited on
+    // the single connection, and the schema resolve follows the result. On a
+    // loaded runner the fixed 6×100 ms ran out before the chain finished (the
+    // lookup count came up one short). Wait for the result, up to 30 s, then
+    // one more round lets the unawaited resolve continuation land.
+    for (var i = 0;
+        i < 300 && identical(state.activeSession.rows, rowsBefore);
+        i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pump();
     }
+    await tester.pump();
   }
 
   testWidgets('rows show while the table schema lookup never completes',
@@ -183,7 +195,8 @@ void main() {
     final delegate = _SchemaDelegate();
     final state = await pumpWorkspace(tester, delegate, 'select * from users');
     await runAndWait(tester, state);
-    state.activeSession.controller.text = 'alter table users add column age int';
+    state.activeSession.controller.text =
+        'alter table users add column age int';
     await runAndWait(tester, state);
     state.activeSession.controller.text = 'select * from users';
     await runAndWait(tester, state);

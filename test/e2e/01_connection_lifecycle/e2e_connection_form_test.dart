@@ -42,9 +42,12 @@ void main() {
 
   /// Waits for the form's save to reach the database (real I/O). Wall-clock
   /// deadline, not a round count: on a loaded runner the write can outlast a
-  /// fixed budget of rounds.
+  /// fixed budget of rounds. 60 s because the SQLite save creates the database
+  /// file before inserting the row, and file-create + insert ran past a 20 s
+  /// ceiling on a loaded runner ("row was not saved", one run). The poll
+  /// exits the moment the row lands, so the ceiling only costs on slow drains.
   Future<ConnectionRow?> savedConnection(WidgetTester t, String type) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
     while (DateTime.now().isBefore(deadline)) {
       final rows = await t.runAsync(() => LocalDb.instance.getConnections());
       for (final r in rows ?? const <ConnectionRow>[]) {
