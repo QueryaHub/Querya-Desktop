@@ -8,7 +8,10 @@ import '../../support/fake_sql_execution_delegate.dart';
 import '../helpers/e2e_app_harness.dart';
 import '../helpers/e2e_sql_workspace_helper.dart';
 
-const _timeout = Timeout(Duration(seconds: 60));
+/// The longest test here chains three settle() waits and each one budgets up
+/// to 30 s of real I/O on a loaded runner — the timeout has to outlast them
+/// all (240 s is also the CI --timeout 8x default).
+const _timeout = Timeout(Duration(seconds: 240));
 
 void main() {
   final app = E2eAppHarness(prefix: 'querya_e2e_explain_');
@@ -36,8 +39,8 @@ void main() {
     expect(find.text('Query plan: 2 line(s).'), findsOneWidget);
   });
 
-  testWidgets('Explain with an empty editor does nothing',
-      timeout: _timeout, (tester) async {
+  testWidgets('Explain with an empty editor does nothing', timeout: _timeout,
+      (tester) async {
     final delegate = FakeSqlExecutionDelegate();
     await ws.pump(tester, delegate);
 
@@ -47,8 +50,8 @@ void main() {
     expect(delegate.explained, isEmpty);
   });
 
-  testWidgets('a failing Explain reports the error',
-      timeout: _timeout, (tester) async {
+  testWidgets('a failing Explain reports the error', timeout: _timeout,
+      (tester) async {
     final delegate = FakeSqlExecutionDelegate()
       ..explainError = StateError('syntax error at or near "SELEC"');
     await ws.pump(tester, delegate, initialSql: 'SELEC 1');

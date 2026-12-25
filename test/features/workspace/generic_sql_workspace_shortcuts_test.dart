@@ -22,8 +22,12 @@ import '../../support/fake_sql_execution_delegate.dart';
 import '../../support/local_db_test_support.dart';
 import '../../support/querya_theme_test_shell.dart';
 
-/// A hung test must fail in a minute instead of blocking CI for ten.
-const _timeout = Timeout(Duration(seconds: 60));
+/// A hung test must fail fast instead of blocking CI — but honestly: the
+/// execute/diagram chains below wait on real sqflite/FFI I/O (the settings
+/// read inside `execute`, the layout read inside the ERD load), and settle()
+/// budgets up to 30 s of that per wait. A test with two such waits needs
+/// room for both plus the frames around them.
+const _timeout = Timeout(Duration(seconds: 120));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -84,10 +88,15 @@ void main() {
   /// I/O behind `execute` takes unpredictable time, so a fixed round count
   /// was not enough and the continuation had not run when the expectation
   /// fired (the e2e "Actual: []" / "Found 0 widgets" family). A wall-clock
-  /// deadline bounds the wait instead — [until] still ends it early.
+  /// deadline bounds the wait instead — [until] still ends it early. The
+  /// deadline is 30 s, the same budget the dirty-guard family needed: the
+  /// sqflite round trip behind a single settings/layout read ran past 8 s on
+  /// the loaded runner (shortcuts_test failed a third run at that budget).
+  /// The round cap stays far above what 30 s of rounds need, so the deadline
+  /// — not the count — bounds the wait.
   Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 8));
-    for (var i = 0; i < 100 && DateTime.now().isBefore(deadline); i++) {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    for (var i = 0; i < 400 && DateTime.now().isBefore(deadline); i++) {
       if (until != null && until()) return;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
