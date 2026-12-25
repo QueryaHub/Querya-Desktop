@@ -40,7 +40,8 @@ class _FakePathProvider extends PathProviderPlatform {
   Future<List<String>?> getExternalCachePaths() async => [_root];
 
   @override
-  Future<List<String>?> getExternalStoragePaths({StorageDirectory? type}) async =>
+  Future<List<String>?> getExternalStoragePaths(
+          {StorageDirectory? type}) async =>
       [_root];
 
   @override
@@ -82,20 +83,33 @@ void main() {
       await ExtensionDriverSession.instance.disconnectAll();
     });
 
-    test('DestructiveSqlDetector detects destructive statements in ClickHouse / extension SQL', () {
-      final dropTable = DestructiveSqlDetector.inspect('DROP TABLE analytics.events;');
+    test(
+        'DestructiveSqlDetector detects destructive statements in ClickHouse / extension SQL',
+        () {
+      final dropTable =
+          DestructiveSqlDetector.inspect('DROP TABLE analytics.events;');
       expect(dropTable.isDestructive, isTrue);
-      expect(dropTable.operations.any((o) => o.type == DestructiveSqlType.dropTable), isTrue);
+      expect(
+          dropTable.operations
+              .any((o) => o.type == DestructiveSqlType.dropTable),
+          isTrue);
 
-      final truncateTable = DestructiveSqlDetector.inspect('TRUNCATE TABLE metrics;');
+      final truncateTable =
+          DestructiveSqlDetector.inspect('TRUNCATE TABLE metrics;');
       expect(truncateTable.isDestructive, isTrue);
-      expect(truncateTable.operations.any((o) => o.type == DestructiveSqlType.truncateTable), isTrue);
+      expect(
+          truncateTable.operations
+              .any((o) => o.type == DestructiveSqlType.truncateTable),
+          isTrue);
 
-      final selectQuery = DestructiveSqlDetector.inspect('SELECT * FROM analytics.events LIMIT 10;');
+      final selectQuery = DestructiveSqlDetector.inspect(
+          'SELECT * FROM analytics.events LIMIT 10;');
       expect(selectQuery.isDestructive, isFalse);
     });
 
-    testWidgets('shows Destructive Operation Detected dialog when running DROP TABLE and dismisses on Cancel', (tester) async {
+    testWidgets(
+        'shows Destructive Operation Detected dialog when running DROP TABLE and dismisses on Cancel',
+        (tester) async {
       await tester.binding.setSurfaceSize(const material.Size(1024, 768));
 
       await tester.pumpWidget(
@@ -118,11 +132,15 @@ void main() {
 
       // The dialog opens only after the real async settings read
       // (AppSettings -> LocalDb.getAppSetting), so pump until it shows
-      // instead of a fixed delay: a slow runner missed the 50 ms window.
+      // instead of a fixed delay: a slow runner missed the 50 ms window,
+      // and on a loaded runner even the 5 s ceiling ran out — the read
+      // queues behind the settings write the setUp left and the execute
+      // chain's other real I/O (dialog never appeared). The loop exits the
+      // moment the dialog lands, so the ceiling costs nothing on a fast run.
       final dialogTitle = find.text('Destructive Operation Detected');
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (dialogTitle.evaluate().isEmpty &&
-          DateTime.now().isBefore(deadline)) {
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      while (
+          dialogTitle.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
         await tester.runAsync(() async {
           await Future<void>.delayed(const Duration(milliseconds: 50));
         });
@@ -132,7 +150,8 @@ void main() {
 
       // Confirmation dialog must appear
       expect(find.text('Destructive Operation Detected'), findsOneWidget);
-      expect(find.text('Target connection: ClickHouse Analytics'), findsOneWidget);
+      expect(
+          find.text('Target connection: ClickHouse Analytics'), findsOneWidget);
       expect(find.text('DROP TABLE'), findsOneWidget);
       expect(find.text('DROP TABLE analytics.raw_hits;'), findsWidgets);
       expect(find.text('Cancel'), findsOneWidget);
