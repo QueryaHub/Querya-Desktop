@@ -553,20 +553,14 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const material.ValueKey('open_diagram_tab')));
-      await settle(
-        tester,
-        until: () => find
-            .byKey(const material.ValueKey('erd_table_users'))
-            .evaluate()
-            .isNotEmpty,
-      );
+      await settle(tester);
       final card = find.byKey(const material.ValueKey('erd_table_users'));
       expect(card, findsOneWidget);
 
       await tester.tap(card);
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(card);
-      await settle(tester, until: () => opened.isNotEmpty);
+      await settle(tester);
 
       expect(opened, hasLength(1));
       expect(opened.single.name, 'users');
@@ -615,13 +609,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const material.ValueKey('open_diagram_tab')));
-    await settle(
-      tester,
-      until: () => find
-          .byKey(material.ValueKey('erd_table_$table'))
-          .evaluate()
-          .isNotEmpty,
-    );
+    await settle(tester);
     return delegate;
   }
 
@@ -644,7 +632,7 @@ void main() {
       await tester.tap(card);
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(card);
-      await settle(tester, until: () => opened.isNotEmpty);
+      await settle(tester);
 
       expect(opened, hasLength(1));
       expect(opened.single.schema, 'sales');
