@@ -41,14 +41,18 @@ class _FakePathProvider extends PathProviderPlatform {
 
 /// Lets the real async work of a Run (the settings read in sqflite) finish:
 /// `pumpAndSettle` alone runs on fake time and never waits for it. Polls until
-/// [done] holds (up to 30 s of real time), so a slow runner does not fail it —
-/// the discard→re-execute→destructive-dialog chain is several real FFI round
-/// trips, and on a loaded 1-core runner 15 s was not always enough.
+/// [done] holds, so a slow runner does not fail it — the
+/// discard→re-execute→destructive-dialog chain is several real FFI round
+/// trips. Budget history on the loaded 1-core runner: 15 s was not always
+/// enough, then 30 s ran out too (the read queues behind every history write
+/// the file's earlier executes left unawaited on the single sqflite
+/// connection) — the loop exits the moment [done] holds, so the ceiling only
+/// costs on the slowest drains.
 Future<void> _settleRealAsync(
   WidgetTester tester, {
   required bool Function() done,
 }) async {
-  for (var i = 0; i < 600 && !done(); i++) {
+  for (var i = 0; i < 1800 && !done(); i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
