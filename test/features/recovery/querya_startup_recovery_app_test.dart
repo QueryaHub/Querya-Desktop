@@ -129,7 +129,10 @@ void main() {
           // The retry re-opens the database, which re-runs every migration on a
           // fresh file. That real I/O is slow on a loaded 1-core CI runner, so the
           // wait must outlast it; the test timeout below is the hard ceiling.
-          final deadline = DateTime.now().add(const Duration(seconds: 25));
+          // 25 s ran out once under a congested pool — the loop exits as soon
+          // as the retry lands, so the bigger deadline costs nothing on a
+          // fast run.
+          final deadline = DateTime.now().add(const Duration(seconds: 50));
           while (!retried && DateTime.now().isBefore(deadline)) {
             await Future<void>.delayed(const Duration(milliseconds: 20));
           }
@@ -138,7 +141,7 @@ void main() {
 
         expect(retried, isTrue);
       },
-      timeout: const Timeout(Duration(seconds: 30)),
+      timeout: const Timeout(Duration(seconds: 60)),
     );
   });
 }
