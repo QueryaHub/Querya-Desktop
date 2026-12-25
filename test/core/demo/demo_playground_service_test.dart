@@ -1,8 +1,9 @@
 // A loaded shared CI runner (two suites at once) stretched the demo
 // SQLite seeding and connection I/O past the default 30 s timeout —
 // file-level headroom for the flaky "TimeoutException after 0:00:30"
-// family (run 51622938897, PR #2862).
-@Timeout(Duration(seconds: 120))
+// family (run 51622938897, PR #2862). The loaded 1-core runners pushed
+// it past 120 s as well, so this matches the raised 8x global lever.
+@Timeout(Duration(seconds: 240))
 library;
 
 import 'dart:io';

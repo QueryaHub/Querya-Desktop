@@ -178,14 +178,16 @@ jobs:
             exit 0
           fi
           # Several runners share one machine, so cap the test processes each
-          # job starts. The 4x timeout (4 × the default 30 s = 120 s) is the
+          # job starts. The 8x timeout (8 × the default 30 s = 240 s) is the
           # load family's global lever: on shared self-hosted runners real
-          # disk/sqflite I/O blew the default 30 s in theme, core-ui and
-          # features-app files (family e3375) — one lever instead of a
-          # per-file @Timeout for every new victim.
+          # disk/sqflite/FFI I/O blew the default 30 s in theme, core-ui and
+          # features-app files (family e3375); the loaded 1-core runners then
+          # blew the 4x/120 s lever on the heavier I/O files too (motion
+          # controller, demo playground seed, sandbox log rotation) — one lever
+          # instead of a per-file @Timeout for every new victim.
           flutter test --exclude-tags=golden \
             --concurrency="${{ runner.environment == 'self-hosted' && '2' || '4' }}" \
-            --timeout 4x \
+            --timeout 8x \
             "${paths[@]}"
 
       # The live-test gate (#2365 review): the section run above may skip
