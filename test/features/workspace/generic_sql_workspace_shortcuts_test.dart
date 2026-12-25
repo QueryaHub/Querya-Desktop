@@ -94,9 +94,21 @@ void main() {
   /// the loaded runner (shortcuts_test failed a third run at that budget).
   /// The round cap stays far above what 30 s of rounds need, so the deadline
   /// — not the count — bounds the wait.
-  Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 30));
-    for (var i = 0; i < 400 && DateTime.now().isBefore(deadline); i++) {
+  ///
+  /// [budget] overrides the 30 s for the one wait that can honestly need
+  /// more: the last diagram test's layout read queues behind every history
+  /// write the file's earlier executes left unawaited on the single sqflite
+  /// connection, and draining that queue ran past 30 s on the loaded runner.
+  Future<void> settle(
+    WidgetTester tester, {
+    bool Function()? until,
+    Duration budget = const Duration(seconds: 30),
+  }) async {
+    final deadline = DateTime.now().add(budget);
+    // ~2x the rounds [budget] of 150 ms rounds needs: the deadline, not the
+    // count, bounds the wait.
+    final cap = budget.inMilliseconds ~/ 75;
+    for (var i = 0; i < cap && DateTime.now().isBefore(deadline); i++) {
       if (until != null && until()) return;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
@@ -686,7 +698,9 @@ void main() {
 
   testWidgets(
     'the Diagram reads the catalog through its own delegate, not the editor',
-    timeout: _timeout,
+    // The one wait below budgets 90 s (the history-write queue, see settle);
+    // 150 s leaves honest room for the frames around it on a loaded runner.
+    timeout: const Timeout(Duration(seconds: 150)),
     (tester) async {
       final editor = FakeSqlExecutionDelegate();
       final catalog = FakeSqlExecutionDelegate(
@@ -718,12 +732,20 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const material.ValueKey('open_diagram_tab')));
+      // The ERD's layout read is the only real I/O in this chain, and this
+      // test runs last: every earlier execute() left an unawaited history
+      // write on the single sqflite connection, and the read queues behind
+      // all of them — the drain ran past the 30 s default on the loaded
+      // runner ("Found 0 widgets", three runs). The predicate ends the wait
+      // as soon as the card lands, so the bigger budget costs nothing on a
+      // fast run.
       await settle(
         tester,
         until: () => find
             .byKey(const material.ValueKey('erd_table_users'))
             .evaluate()
             .isNotEmpty,
+        budget: const Duration(seconds: 90),
       );
 
       expect(
