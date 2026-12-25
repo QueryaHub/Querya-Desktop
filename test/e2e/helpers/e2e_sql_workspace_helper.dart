@@ -53,9 +53,18 @@ class E2eSqlWorkspace {
     );
   }
 
-  /// Gives the real I/O behind a query time to finish, then pumps.
-  static Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 4; i++) {
+  /// Gives the real I/O behind a query time to finish, then pumps. Wall-clock
+  /// deadline rather than a fixed round count: on a loaded runner one round
+  /// can take seconds, and a round budget can run out while the continuation
+  /// is still making progress. With [until] it returns as soon as the
+  /// predicate holds.
+  static Future<void> settle(
+    WidgetTester tester, {
+    bool Function()? until,
+  }) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    for (var i = 0; i < 100 && DateTime.now().isBefore(deadline); i++) {
+      if (until != null && until()) return;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
       );

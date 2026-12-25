@@ -45,7 +45,8 @@ void main() {
 
     state.activeSession.controller.text = 'SELECT 2';
     await E2eSqlWorkspace.ctrl(tester, LogicalKeyboardKey.enter);
-    await E2eSqlWorkspace.settle(tester);
+    await E2eSqlWorkspace.settle(tester,
+        until: () => state.activeSession.rows.isNotEmpty);
     expect(delegate.executed, ['SELECT 1', 'SELECT 2']);
     expect(state.activeSession.rows, [
       ['SELECT 2'],

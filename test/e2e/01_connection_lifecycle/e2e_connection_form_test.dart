@@ -29,19 +29,23 @@ void main() {
     'mongodb': 'mongodb://username:password@host:port/database',
   };
 
-  Finder byPlaceholder(String text) => find.byWidgetPredicate((w) =>
-      w is QueryaTextField && w.placeholder == text);
+  Finder byPlaceholder(String text) => find
+      .byWidgetPredicate((w) => w is QueryaTextField && w.placeholder == text);
 
   Finder inSidebar(String text) => find.descendant(
         of: find.byType(ConnectionsPanel),
         matching: find.text(text),
       );
 
-  Future<void> step(WidgetTester t) => t.pump(const Duration(milliseconds: 300));
+  Future<void> step(WidgetTester t) =>
+      t.pump(const Duration(milliseconds: 300));
 
-  /// Waits for the form's save to reach the database (real I/O).
+  /// Waits for the form's save to reach the database (real I/O). Wall-clock
+  /// deadline, not a round count: on a loaded runner the write can outlast a
+  /// fixed budget of rounds.
   Future<ConnectionRow?> savedConnection(WidgetTester t, String type) async {
-    for (var i = 0; i < 60; i++) {
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    while (DateTime.now().isBefore(deadline)) {
       final rows = await t.runAsync(() => LocalDb.instance.getConnections());
       for (final r in rows ?? const <ConnectionRow>[]) {
         if (r.type == type) {
@@ -57,9 +61,12 @@ void main() {
   }
 
   /// Pumps with real time in between until [finder] shows: dialogs read the
-  /// extension registry and secrets from disk before they open.
+  /// extension registry and secrets from disk before they open. Wall-clock
+  /// deadline rather than a round count: the disk reads behind the dialog are
+  /// what a loaded runner stretches, and a round budget can expire mid-read.
   Future<void> waitFor(WidgetTester t, Finder finder, String what) async {
-    for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (finder.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
       await t.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)));
       await t.pump(const Duration(milliseconds: 100));
@@ -85,8 +92,9 @@ void main() {
           .descendant(of: grid, matching: find.byType(material.Scrollable))
           .first,
     );
-    final card =
-        find.ancestor(of: text, matching: find.byType(QueryaHoverSurface)).first;
+    final card = find
+        .ancestor(of: text, matching: find.byType(QueryaHoverSurface))
+        .first;
     await t.ensureVisible(card);
     await step(t);
     await t.tap(card);
@@ -134,8 +142,7 @@ void main() {
   ];
 
   for (final (label, type, uri, host) in cases) {
-    testWidgets('a $label connection is created from its URI',
-        (tester) async {
+    testWidgets('a $label connection is created from its URI', (tester) async {
       await app.launch(tester);
       addTearDown(() => app.resetData(tester));
       await openNewConnection(tester);
@@ -144,10 +151,12 @@ void main() {
         // The MongoDB form shows its URI field behind a checkbox.
         await waitFor(tester, find.text('Use connection string'), 'the form');
         await tester.tap(find.descendant(
-          of: find.ancestor(
-            of: find.text('Use connection string'),
-            matching: find.byType(material.Row),
-          ).first,
+          of: find
+              .ancestor(
+                of: find.text('Use connection string'),
+                matching: find.byType(material.Row),
+              )
+              .first,
           matching: find.byType(material.Checkbox),
         ));
         await step(tester);
@@ -183,9 +192,9 @@ void main() {
     await pickType(tester, 'SQLite');
 
     final path = '${app.dataDir.path}/e2e_form.db';
-    await waitFor(
-        tester, byPlaceholder('e.g. Local Cache'), 'the SQLite form');
-    await tester.enterText(byPlaceholder('e.g. Local Cache'), 'E2E Form SQLite');
+    await waitFor(tester, byPlaceholder('e.g. Local Cache'), 'the SQLite form');
+    await tester.enterText(
+        byPlaceholder('e.g. Local Cache'), 'E2E Form SQLite');
     await tester.pump();
     await tester.enterText(byPlaceholder('/path/to/database.db'), path);
     await tester.pump();
@@ -233,9 +242,11 @@ void main() {
 
     final uriField = byPlaceholder(uriPlaceholder['postgresql']!);
     await waitFor(tester, uriField, 'the PostgreSQL form');
-    await tester.enterText(uriField, 'postgresql://u:p@folder.example.com:5432/app');
+    await tester.enterText(
+        uriField, 'postgresql://u:p@folder.example.com:5432/app');
     await tester.pump();
-    await tester.enterText(byPlaceholder('My PostgreSQL Server'), 'E2E Foldered');
+    await tester.enterText(
+        byPlaceholder('My PostgreSQL Server'), 'E2E Foldered');
     await tester.pump();
     await tester.tap(find.text('Save').hitTestable());
     await step(tester);
