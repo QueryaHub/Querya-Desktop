@@ -18,7 +18,12 @@ jobs:
     permissions:
       contents: read
       packages: read # GHCR's mirror-mysql pull (docker/login-action)
-    timeout-minutes: 30
+    # 75, not 60: the heal step (#2860) deletes a corrupted persistent SDK,
+    # and a cold re-download measured 23.5 min on the querya-ci network
+    # (run 51618816842, ci-8 Setup Flutter) — plus one core per runner makes
+    # slow sections ~10x slower than hosted (features-workspace hit the
+    # 30-min cap warm on ci-2, run 51591000767).
+    timeout-minutes: 75
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
     # runners, never on our own machines.
@@ -37,6 +42,13 @@ jobs:
           - rest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Heal a corrupted Flutter SDK cache
+        # flutter-action reuses the persistent _tool/flutter tree on the
+        # self-hosted runners without re-checking it; a half-unpacked one
+        # failed `flutter pub get` on 7 of 8 runners (run 51564050436).
+        # No-op on GitHub-hosted runners, where the cache starts empty.
+        run: ./.github/scripts/heal_flutter_sdk.sh
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -231,18 +243,27 @@ jobs:
 
   analyze:
     name: Code Analysis
-    timeout-minutes: 20
+    # 75, not 40: on a cold SDK the 23.5-min download plus a >17-min
+    # analyze step blew the 40-min cap mid-"Analyze code" (run 51618816842,
+    # ci-8); warm runs never come close, and hosted runners start empty.
+    timeout-minutes: 75
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('"ubuntu-latest"') || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Heal a corrupted Flutter SDK cache
+        # Same guard as test-sections above: the persistent _tool/flutter
+        # tree on the self-hosted runners can be half-unpacked (run
+        # 51564050436); heal it before flutter-action reuses it.
+        run: ./.github/scripts/heal_flutter_sdk.sh
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
-      
+
       - name: Get dependencies
         run: flutter pub get
       

@@ -433,10 +433,14 @@ fn parse_statements(
 
     match primary {
         Ok(stmts) => Ok(stmts),
-        Err(primary_err) if !matches!(driver, DriverKind::Mysql) => {
+        // #2858: one GenericDialect fallback for EVERY SQL driver — #1884
+        // exempted the native Mysql driver without a recorded reason, so
+        // the same statement failed on `DriverKind::Mysql` but parsed on
+        // an Extension("tidb") whose family is "mysql". The reported error
+        // stays the primary dialect's; the fallback only shapes the AST.
+        Err(primary_err) => {
             Parser::parse_sql(&GenericDialect {}, sql).map_err(|_| parse_err(primary_err))
         }
-        Err(primary_err) => Err(parse_err(primary_err)),
     }
 }
 
@@ -580,6 +584,30 @@ mod tests {
             false,
         )
         .expect("the clickhouse id names its own dialect");
+    }
+
+    /// #2858 differential: a statement the primary dialect rejects but
+    /// GenericDialect accepts (`* EXCEPT` — Generic-only in sqlparser 0.64)
+    /// must parse identically on the native Mysql driver and on a
+    /// mysql-family extension. Before #2858 the Mysql driver had no
+    /// Generic fallback, so this exact SQL failed there but parsed on
+    /// the extension.
+    #[test]
+    fn mysql_driver_gets_the_generic_fallback() {
+        let sql = "SELECT * EXCEPT (b) FROM t";
+        // The differential itself: MySql rejects, Generic accepts.
+        Parser::parse_sql(&MySqlDialect {}, sql).expect_err("mysql dialect rejects * EXCEPT");
+        Parser::parse_sql(&GenericDialect {}, sql).expect("generic accepts it");
+        // Both drivers now reach the Generic retry.
+        assert_query_allowed(sql, DriverKind::Mysql, None, false)
+            .expect("the mysql driver retries through Generic");
+        assert_query_allowed(
+            sql,
+            DriverKind::Extension("tidb".into()),
+            Some("mysql"),
+            false,
+        )
+        .expect("the mysql-family extension parses it identically");
     }
 
     #[test]
