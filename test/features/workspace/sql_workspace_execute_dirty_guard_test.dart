@@ -32,7 +32,8 @@ class _FakePathProvider extends PathProviderPlatform {
   @override
   Future<List<String>?> getExternalCachePaths() async => [_root];
   @override
-  Future<List<String>?> getExternalStoragePaths({StorageDirectory? type}) async =>
+  Future<List<String>?> getExternalStoragePaths(
+          {StorageDirectory? type}) async =>
       [_root];
   @override
   Future<String?> getDownloadsPath() async => _root;
@@ -40,12 +41,14 @@ class _FakePathProvider extends PathProviderPlatform {
 
 /// Lets the real async work of a Run (the settings read in sqflite) finish:
 /// `pumpAndSettle` alone runs on fake time and never waits for it. Polls until
-/// [done] holds (up to 15 s of real time), so a slow runner does not fail it.
+/// [done] holds (up to 30 s of real time), so a slow runner does not fail it —
+/// the discard→re-execute→destructive-dialog chain is several real FFI round
+/// trips, and on a loaded 1-core runner 15 s was not always enough.
 Future<void> _settleRealAsync(
   WidgetTester tester, {
   required bool Function() done,
 }) async {
-  for (var i = 0; i < 300 && !done(); i++) {
+  for (var i = 0; i < 600 && !done(); i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
@@ -87,7 +90,8 @@ void main() {
     SqlEditorCommandBridge.instance.unregister(connectionId: 501);
   });
 
-  testWidgets('SQL Execute prompts discard dialog when staging buffer is dirty and preserves buffer on Cancel',
+  testWidgets(
+      'SQL Execute prompts discard dialog when staging buffer is dirty and preserves buffer on Cancel',
       (tester) async {
     await tester.binding.setSurfaceSize(const material.Size(1200, 800));
 
@@ -117,10 +121,14 @@ void main() {
 
     activeSession.controller.text = 'SELECT * FROM users;';
     activeSession.columns = ['id', 'name'];
-    activeSession.rows = [['1', 'Alice']];
+    activeSession.rows = [
+      ['1', 'Alice']
+    ];
     final buffer = DataGridStagingBuffer(
       columns: ['id', 'name'],
-      rows: [['1', 'Alice']],
+      rows: [
+        ['1', 'Alice']
+      ],
     );
     activeSession.stagingBuffer = buffer;
 
@@ -204,10 +212,14 @@ void main() {
     final dynamic activeSession = dynamicState.activeSession;
     activeSession.controller.text = 'DELETE FROM users;';
     activeSession.columns = ['id', 'name'];
-    activeSession.rows = [['1', 'Alice']];
+    activeSession.rows = [
+      ['1', 'Alice']
+    ];
     final buffer = DataGridStagingBuffer(
       columns: ['id', 'name'],
-      rows: [['1', 'Alice']],
+      rows: [
+        ['1', 'Alice']
+      ],
     );
     activeSession.stagingBuffer = buffer;
     buffer.setCell(0, 1, 'Bob');

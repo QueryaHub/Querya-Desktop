@@ -80,11 +80,14 @@ void main() {
   /// the pending I/O and then pumps so the continuation (a fake-async
   /// microtask) runs and can start the next step.
   ///
-  /// Rounds repeat until [until] holds: on a loaded 1-core CI runner four
-  /// fixed rounds were not enough and the continuation had not run when the
-  /// expectation fired (the e2e "Actual: []" family).
+  /// Rounds repeat until [until] holds: on a loaded 1-core CI runner the real
+  /// I/O behind `execute` takes unpredictable time, so a fixed round count
+  /// was not enough and the continuation had not run when the expectation
+  /// fired (the e2e "Actual: []" / "Found 0 widgets" family). A wall-clock
+  /// deadline bounds the wait instead — [until] still ends it early.
   Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-    for (var i = 0; i < 10; i++) {
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    for (var i = 0; i < 100 && DateTime.now().isBefore(deadline); i++) {
       if (until != null && until()) return;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
