@@ -8,7 +8,10 @@ import '../../support/fake_sql_execution_delegate.dart';
 import '../helpers/e2e_app_harness.dart';
 import '../helpers/e2e_sql_workspace_helper.dart';
 
-const _timeout = Timeout(Duration(seconds: 60));
+/// The longest test here chains five settle() waits and each one budgets up
+/// to 30 s of real I/O on a loaded runner — the timeout has to outlast them
+/// all (240 s is also the CI --timeout 8x default).
+const _timeout = Timeout(Duration(seconds: 240));
 
 /// A database that really tracks `BEGIN` / `COMMIT` / `ROLLBACK`.
 class _TxDelegate extends FakeSqlExecutionDelegate {

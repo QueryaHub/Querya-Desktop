@@ -8,7 +8,9 @@ import '../../support/fake_sql_execution_delegate.dart';
 import '../helpers/e2e_app_harness.dart';
 import '../helpers/e2e_sql_workspace_helper.dart';
 
-const _timeout = Timeout(Duration(seconds: 60));
+/// settle() budgets up to 30 s of real I/O per wait and this test waits
+/// twice — the timeout has to outlast both, honestly.
+const _timeout = Timeout(Duration(seconds: 120));
 
 void main() {
   final app = E2eAppHarness(prefix: 'querya_e2e_tabs_');
@@ -45,7 +47,8 @@ void main() {
 
     state.activeSession.controller.text = 'SELECT 2';
     await E2eSqlWorkspace.ctrl(tester, LogicalKeyboardKey.enter);
-    await E2eSqlWorkspace.settle(tester);
+    await E2eSqlWorkspace.settle(tester,
+        until: () => state.activeSession.rows.isNotEmpty);
     expect(delegate.executed, ['SELECT 1', 'SELECT 2']);
     expect(state.activeSession.rows, [
       ['SELECT 2'],

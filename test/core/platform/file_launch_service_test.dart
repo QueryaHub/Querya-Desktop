@@ -1,3 +1,10 @@
+// A loaded shared CI runner (two suites at once) stretched the SQLite
+// registration and file-launch I/O past the default 30 s timeout —
+// file-level headroom for the flaky "TimeoutException after 0:00:30"
+// family (run 51626437292, PR #2860).
+@Timeout(Duration(seconds: 120))
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -45,20 +52,24 @@ void main() {
   group('FileLaunchService - detectKind and parseArgument', () {
     test('detects SQL files accurately', () {
       expect(FileLaunchService.detectKind('query.sql'), FileLaunchKind.sql);
-      expect(FileLaunchService.detectKind('/path/to/MIGRATION.SQL'), FileLaunchKind.sql);
+      expect(FileLaunchService.detectKind('/path/to/MIGRATION.SQL'),
+          FileLaunchKind.sql);
     });
 
     test('detects SQLite databases accurately', () {
       expect(FileLaunchService.detectKind('app.db'), FileLaunchKind.sqlite);
-      expect(FileLaunchService.detectKind('data.sqlite'), FileLaunchKind.sqlite);
-      expect(FileLaunchService.detectKind('analytics.sqlite3'), FileLaunchKind.sqlite);
+      expect(
+          FileLaunchService.detectKind('data.sqlite'), FileLaunchKind.sqlite);
+      expect(FileLaunchService.detectKind('analytics.sqlite3'),
+          FileLaunchKind.sqlite);
       expect(FileLaunchService.detectKind('backup.db3'), FileLaunchKind.sqlite);
     });
 
     test('returns unknown for unsupported extensions', () {
       expect(FileLaunchService.detectKind('doc.txt'), FileLaunchKind.unknown);
       expect(FileLaunchService.detectKind('image.png'), FileLaunchKind.unknown);
-      expect(FileLaunchService.detectKind('config.json'), FileLaunchKind.unknown);
+      expect(
+          FileLaunchService.detectKind('config.json'), FileLaunchKind.unknown);
     });
 
     test('parses raw path and ignores flags', () {
@@ -73,12 +84,14 @@ void main() {
     });
 
     test('parses quoted paths and file:// URIs', () {
-      final targetQuoted = FileLaunchService.parseArgument('"/home/user/my database.sqlite"');
+      final targetQuoted =
+          FileLaunchService.parseArgument('"/home/user/my database.sqlite"');
       expect(targetQuoted, isNotNull);
       expect(targetQuoted!.kind, FileLaunchKind.sqlite);
       expect(targetQuoted.path, endsWith('my database.sqlite'));
 
-      final targetUri = FileLaunchService.parseArgument('file:///var/data/app.db');
+      final targetUri =
+          FileLaunchService.parseArgument('file:///var/data/app.db');
       expect(targetUri, isNotNull);
       expect(targetUri!.kind, FileLaunchKind.sqlite);
       expect(targetUri.fileName, 'app.db');
@@ -91,8 +104,10 @@ void main() {
       ]);
 
       expect(FileLaunchService.instance.hasPendingTargets, isTrue);
-      expect(FileLaunchService.instance.pendingTarget?.fileName, 'reporting.sql');
-      expect(FileLaunchService.instance.pendingTarget?.kind, FileLaunchKind.sql);
+      expect(
+          FileLaunchService.instance.pendingTarget?.fileName, 'reporting.sql');
+      expect(
+          FileLaunchService.instance.pendingTarget?.kind, FileLaunchKind.sql);
 
       final consumed = FileLaunchService.instance.consumePendingTarget();
       expect(consumed?.fileName, 'reporting.sql');
@@ -111,14 +126,16 @@ void main() {
       );
 
       // First resolution should register connection
-      final conn1 = await FileLaunchService.instance.resolveOrRegisterSqliteConnection(target);
+      final conn1 = await FileLaunchService.instance
+          .resolveOrRegisterSqliteConnection(target);
       expect(conn1.id, isNotNull);
       expect(conn1.type, 'sqlite');
       expect(conn1.host, target.path);
       expect(conn1.name, 'users');
 
       // Second resolution should find existing connection without creating duplicate
-      final conn2 = await FileLaunchService.instance.resolveOrRegisterSqliteConnection(target);
+      final conn2 = await FileLaunchService.instance
+          .resolveOrRegisterSqliteConnection(target);
       expect(conn2.id, conn1.id);
       expect(conn2.host, conn1.host);
     });

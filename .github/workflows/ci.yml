@@ -18,12 +18,16 @@ jobs:
     permissions:
       contents: read
       packages: read # GHCR's mirror-mysql pull (docker/login-action)
-    # 75, not 60: the heal step (#2860) deletes a corrupted persistent SDK,
-    # and a cold re-download measured 23.5 min on the querya-ci network
-    # (run 51618816842, ci-8 Setup Flutter) — plus one core per runner makes
-    # slow sections ~10x slower than hosted (features-workspace hit the
-    # 30-min cap warm on ci-2, run 51591000767).
-    timeout-minutes: 75
+    # 110, not 30: one core per self-hosted runner makes slow sections ~10x
+    # slower than hosted — core-theme's 465 tests need ~35+ min and were
+    # killed deterministically at the 30-min job cap with the test step still
+    # mid-flight (run 51634756240, job 159602602902, 23:42 into "Run tests";
+    # the same section finished under a 75 cap on the sqlguard run);
+    # features-workspace (549 tests) and rest can hit it too. A flutter-action
+    # cache-service miss also costs >60 min in the post-step tar of the
+    # 2.2 GB SDK (run 51626437292, ci-5: cancelled at 75); 110 covers a warm
+    # runner (tests + tar ≈ 105) and a cold one without tar.
+    timeout-minutes: 110
     # Self-hosted when the repository variable CI_RUNS_ON is set (see
     # docs/ci-runners.md); pull requests from forks always run on GitHub-hosted
     # runners, never on our own machines.
@@ -181,9 +185,16 @@ jobs:
             exit 0
           fi
           # Several runners share one machine, so cap the test processes each
-          # job starts.
+          # job starts. The 8x timeout (8 × the default 30 s = 240 s) is the
+          # load family's global lever: on shared self-hosted runners real
+          # disk/sqflite/FFI I/O blew the default 30 s in theme, core-ui and
+          # features-app files (family e3375); the loaded 1-core runners then
+          # blew the 4x/120 s lever on the heavier I/O files too (motion
+          # controller, demo playground seed, sandbox log rotation) — one lever
+          # instead of a per-file @Timeout for every new victim.
           flutter test --exclude-tags=golden \
             --concurrency="${{ runner.environment == 'self-hosted' && '2' || '4' }}" \
+            --timeout 8x \
             "${paths[@]}"
 
       # The live-test gate (#2365 review): the section run above may skip
@@ -243,10 +254,13 @@ jobs:
 
   analyze:
     name: Code Analysis
-    # 75, not 40: on a cold SDK the 23.5-min download plus a >17-min
-    # analyze step blew the 40-min cap mid-"Analyze code" (run 51618816842,
-    # ci-8); warm runs never come close, and hosted runners start empty.
-    timeout-minutes: 75
+    # 110, not 20: this job already died at its 20-min cap stuck on Cache
+    # Flutter (run 51620604206); a cold SDK costs a 23.5-min download plus
+    # the analyze step (run 51618816842, ci-8 blew 40 mid-"Analyze code"),
+    # and a cache-service miss adds >60 min in the post-step SDK tar (run
+    # 51626437292, ci-5: cancelled at 75 while tarring). Warm runs never
+    # come close, and hosted runners start empty.
+    timeout-minutes: 110
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('"ubuntu-latest"') || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4

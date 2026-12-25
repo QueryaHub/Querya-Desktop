@@ -22,7 +22,13 @@ void main() {
     writeStubDriver(root, mode: 'healthy');
 
     final report = await QueryaExtensionHarness(
-      shutdownTimeout: const Duration(seconds: 3),
+      // The stub driver is a real python3 process: on a loaded runner the
+      // spawn + first handshake ran past the harness's 5 s request default
+      // (and the shutdown request with it). The slow part is the process
+      // start — the steps after it answer instantly — so a generous
+      // per-request budget costs nothing on a fast run.
+      requestTimeout: const Duration(seconds: 20),
+      shutdownTimeout: const Duration(seconds: 10),
     ).run(extensionRoot: root.path, targetVersion: '0.5.0');
 
     expect(report.isSuccess, isTrue, reason: report.toConsole());
@@ -45,8 +51,10 @@ void main() {
     );
   });
 
-  test('a driver that never answers the handshake fails fast and skips the rest',
-      timeout: _timeout, skip: skip, () async {
+  test(
+      'a driver that never answers the handshake fails fast and skips the rest',
+      timeout: _timeout,
+      skip: skip, () async {
     writeStubDriver(root, mode: 'mute');
 
     final report = await QueryaExtensionHarness(

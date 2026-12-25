@@ -64,7 +64,10 @@ void main() {
         child: SqliteOverviewTab(connectionRow: conn, onOpenTable: opened.add),
       ),
     );
-    for (var i = 0; i < 10; i++) {
+    // The overview reads its stats/tables through real FFI: on a loaded runner
+    // the chips render well past a fixed 10×50 ms. Wait for the chip itself,
+    // up to 30 s — the loop exits the moment it lands.
+    for (var i = 0; i < 600 && find.text('users').evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );

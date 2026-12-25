@@ -97,8 +97,6 @@ backend.invoke = async (cmd: string, args: Record<string, unknown>) => {
       return redisProfile;
     case "profiles_connect_mongo":
       return mongoProfile;
-    case "redis_keyspace":
-      return [{ db: 0, keys: REDIS_KEYS.length, expires: 1 }];
     case "redis_scan_page":
       return {
         nextCursor: 0,

@@ -52,10 +52,15 @@ void main() {
 
     await pumpApp(tester);
 
-    // Close the window: the cleanup runs as the app goes away.
+    // Close the window: the cleanup runs as the app goes away. MCP stop and
+    // the pooled session close are real process/file I/O — the 80×25 ms
+    // (2 s) budget ran out on the loaded runner, and so did 400×25 ms
+    // (10 s): the MCP host's graceful shutdown kept the status running past
+    // it. This one exits as soon as both are done and only costs 40 s worst
+    // case on a loaded runner, nothing on a fast one.
     await tester.pumpWidget(const material.SizedBox.shrink());
     for (var i = 0;
-        i < 80 && (mcp.status.value.running || lease.connection.isConnected);
+        i < 1600 && (mcp.status.value.running || lease.connection.isConnected);
         i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)));

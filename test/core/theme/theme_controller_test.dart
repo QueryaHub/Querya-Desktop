@@ -1,3 +1,9 @@
+// A loaded shared CI runner (two suites at once) stretched the theme
+// registry/controller scans past the default 30 s timeout — file-level
+// headroom for the flaky "TimeoutException after 0:00:30" family.
+@Timeout(Duration(seconds: 120))
+library;
+
 import 'package:flutter/widgets.dart';
 import 'dart:async';
 import 'dart:io';
