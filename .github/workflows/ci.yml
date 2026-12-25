@@ -47,6 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Heal a corrupted Flutter SDK cache
+        # flutter-action reuses the persistent _tool/flutter tree on the
+        # self-hosted runners without re-checking it; a half-unpacked one
+        # failed `flutter pub get` on 7 of 8 runners (run 51564050436).
+        # No-op on GitHub-hosted runners, where the cache starts empty.
+        run: ./.github/scripts/heal_flutter_sdk.sh
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -257,14 +264,20 @@ jobs:
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && fromJSON('"ubuntu-latest"') || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Heal a corrupted Flutter SDK cache
+        # Same guard as test-sections above: the persistent _tool/flutter
+        # tree on the self-hosted runners can be half-unpacked (run
+        # 51564050436); heal it before flutter-action reuses it.
+        run: ./.github/scripts/heal_flutter_sdk.sh
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.7'
           channel: 'stable'
           cache: true
-      
+
       - name: Get dependencies
         run: flutter pub get
       
