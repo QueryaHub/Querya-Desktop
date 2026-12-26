@@ -93,9 +93,14 @@
   --q-z-toast: 2200;
   --q-z-overlay: 3000;
   --q-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
-  /* #2663 B4 — the toast-card elevation: was a raw literal copied into
-     every floating card (App .toast, .err-toast, the history copy-toast);
-     now ONE token the .q-toast-card kit recipe and the surface toasts ride. */
+  /* #2663 B4 / #2867 — the elevated floating card: ONE token for every
+     elevated floating surface. Consumers: the .q-toast-card kit recipe
+     and the surface toasts (#2663), and the canvas-overlay cards — the
+     ER search/find-card (#2864), which the glass-card gate
+     (styles/glassCard.test.ts, #2867) pairs with --q-glass-border.
+     Decided once: a separate elevation token would only alias the same
+     value — every consumer is a floating card at the same elevation, so
+     the token is named by ROLE, not as a scale step. */
   --q-shadow-md: 0 4px 16px rgb(0 0 0 / 0.18);
   /* Parity with the Flutter client: GeistSans bundles in public/fonts/,
      mono mirrors QueryaTypography.monoFontFamilyFallback — Cascadia Code
