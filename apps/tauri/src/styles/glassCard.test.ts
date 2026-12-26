@@ -14,6 +14,13 @@ import { describe, expect, it } from "vitest";
 const SRC = `${process.cwd()}/src`;
 const BANNED = ["--q-border-strong", "--q-border-hairline", "--q-shadow-sm"];
 
+/** Canvas-overlay boxes (#2869, the #2867 thread): pinned by family, not
+ *  by the q-glass-card class — `.banner` (canvas status pill) and Vue
+ *  Flow `.vue-flow__controls` (zoom panel) float over the dark canvas
+ *  like the find-card and ride the same glass recipe: --q-glass-border +
+ *  --q-shadow-md, no #2635 scale step on their OWN box. */
+const CANVAS_OVERLAY_CLASSES = ["banner", "vue-flow__controls"];
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Banned-token offenders in the OWN-box rules of the given card classes.
@@ -76,8 +83,7 @@ describe("glass-card scoped boxes (#2867)", () => {
     const offenders: string[] = [];
     for (const file of files) {
       const source = readFileSync(file, "utf8");
-      const classes = cardClasses(source);
-      if (!classes.length) continue;
+      const classes = [...new Set([...cardClasses(source), ...CANVAS_OVERLAY_CLASSES])];
       for (const style of source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
         for (const o of glassCardOffenders(style[1], classes)) {
           offenders.push(`${file.slice(SRC.length + 1)}: ${o}`);
@@ -99,6 +105,22 @@ describe("glass-card scoped boxes (#2867)", () => {
     expect(glassCardOffenders(fixture, ["search-panel"])).toEqual([
       "--q-border-strong in `.search-panel`",
       "--q-shadow-sm in `.search-panel`",
+    ]);
+  });
+
+  it("REGRESSION FIXTURE — the #2869 canvas overlays go red on the scale steps", () => {
+    // The family pin, not the class pin: `.banner` and the Vue Flow
+    // controls panel are gated by CANVAS_OVERLAY_CLASSES even without
+    // `q-glass-card` on them. The controls-button divider is inner
+    // structure — its own compound, not the panel's box.
+    const fixture = `
+      .banner { border: 1px solid var(--q-border-hairline); }
+      :deep(.vue-flow__controls) { box-shadow: var(--q-shadow-sm); }
+      :deep(.vue-flow__controls-button) { border-bottom: 1px solid var(--q-border-hairline); }
+    `;
+    expect(glassCardOffenders(fixture, CANVAS_OVERLAY_CLASSES)).toEqual([
+      "--q-border-hairline in `.banner`",
+      "--q-shadow-sm in `:deep(.vue-flow__controls)`",
     ]);
   });
 
