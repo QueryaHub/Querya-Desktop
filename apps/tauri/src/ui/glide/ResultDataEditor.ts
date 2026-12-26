@@ -12,6 +12,7 @@ import {
   GridCellKind,
   getMiddleCenterBias,
   type BooleanCell,
+  type CellClickedEventArgs,
   type DataEditorRef,
   type EditableGridCell,
   type GridCell,
@@ -560,8 +561,17 @@ export function ResultDataEditor(props: ResultDataEditorProps): ReactElement {
   );
 
   const handleCellClicked = useCallback(
-    (cell: Item) => {
+    (cell: Item, event: CellClickedEventArgs) => {
       onRowActivated?.(cell[1]);
+      // #2863: a double click is the inspect gesture. preventDefault sets
+      // glide's isPrevented, which gates the activation switch — without
+      // it the same mouseup fires onCellActivated AND reselect(), opening
+      // the autofocus overlay editor behind the inspector's scrim. The
+      // slow second click keeps activating (edit = explicit gesture).
+      if (event.isDoubleClick === true) {
+        event.preventDefault();
+        cellInspectRef.current?.(cell[1], cell[0]);
+      }
     },
     [onRowActivated],
   );

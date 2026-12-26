@@ -177,7 +177,12 @@ describe("UI e2e — core happy path (#2111)", () => {
           buttons: type === "mouseup" ? 0 : 1,
         }),
       );
+    /* #2863: the edit gesture is the SLOW second click — a fast double
+       click inspects now (glide's activation, and with it the overlay
+       editor, is suppressed), so the clicks must land outside glide's
+       500 ms double-click window. */
     for (const _click of [0, 1]) {
+      if (_click === 1) await new Promise((r) => setTimeout(r, 550));
       mouse("mousedown");
       await new Promise((r) => setTimeout(r, 30));
       await app.settle();
