@@ -1281,9 +1281,11 @@ const actions = createErdActions({
       @export-action="actions.run($event)"
     />
     <div ref="flowHost" class="erd-canvas" data-testid="erd-canvas">
-      <div v-if="loading" class="banner">Loading schema…</div>
-      <div v-else-if="error" class="banner err">{{ error }}</div>
-      <div v-else-if="empty" class="banner">No tables to diagram.</div>
+      <div v-if="loading" class="banner q-glass-card">Loading schema…</div>
+      <div v-else-if="error" class="banner err q-glass-card">{{ error }}</div>
+      <div v-else-if="empty" class="banner q-glass-card">
+        No tables to diagram.
+      </div>
       <VueFlow
         :id="FLOW_ID"
         v-model:nodes="nodes"
@@ -1379,8 +1381,11 @@ const actions = createErdActions({
   width: max-content;
   padding: 6px 12px;
   border-radius: var(--q-radius-sm);
-  background: var(--q-surface);
-  border: 1px solid var(--q-border-hairline);
+  /* #2869: canvas-overlay card — the glass recipe (#2864 find-card
+     precedent), not the #2635 hairline: q-glass-card carries the fill +
+     blur, the box rides --q-glass-border + --q-shadow-md. */
+  border: 1px solid var(--q-glass-border);
+  box-shadow: var(--q-shadow-md);
   color: var(--q-muted-foreground);
   font-size: var(--q-text-sm);
   pointer-events: none;
@@ -1390,11 +1395,14 @@ const actions = createErdActions({
   color: var(--q-destructive);
 }
 
+/* #2869: canvas-overlay panel — glass-border + shadow-md like the banner
+   and the find-card. The buttons keep their opaque --q-surface fill and
+   hairline dividers: inner controls, not the panel's own box. */
 :deep(.vue-flow__controls) {
-  box-shadow: var(--q-shadow-sm);
+  box-shadow: var(--q-shadow-md);
   border-radius: var(--q-radius-sm);
   overflow: hidden;
-  border: 1px solid var(--q-border-hairline);
+  border: 1px solid var(--q-glass-border);
 }
 
 :deep(.vue-flow__controls-button) {
