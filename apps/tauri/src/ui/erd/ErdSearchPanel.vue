@@ -85,9 +85,12 @@ function onKey(e: KeyboardEvent) {
 .search-panel {
   width: 260px;
   padding: 8px;
-  border: 1px solid var(--q-border-strong);
+  /* #2864: the glass-card border token, not --q-border-strong — the dark
+     strong-border is a near-invisible hairline on the black canvas, and the
+     shadow-sm lift vanished with it. shadow-md keeps the card readable. */
+  border: 1px solid var(--q-glass-border);
   border-radius: var(--q-radius-sm);
-  box-shadow: var(--q-shadow-sm);
+  box-shadow: var(--q-shadow-md);
 }
 
 .search-panel input {

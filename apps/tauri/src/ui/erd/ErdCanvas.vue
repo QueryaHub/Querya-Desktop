@@ -96,7 +96,9 @@ const nodeTypes = {
    route, crow's feet and cardinality labels (#2070). */
 const edgeTypes: EdgeTypesObject = { erdEdge: markRaw(ErdEdge) };
 
-const flow = useVueFlow({ id: FLOW_ID });
+// String id, not `{ id }` — the object form is the deprecated `options`
+// parameter and logs a Vue Flow warning on every mount (#2864).
+const flow = useVueFlow(FLOW_ID);
 const {
   fitView,
   setViewport,
