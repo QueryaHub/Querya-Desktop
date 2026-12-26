@@ -203,7 +203,9 @@ const inspectCell = computed(() => {
 
 // A filter or sort remaps the grid rows under the open inspector — close
 // it so its coordinates never point at a remapped cell.
-watch([filter.text, sortColumn, sortOrder], () => {
+// #2863: `filter.text` is a plain string on the store proxy — a watch
+// source must be a ref/getter, so it went dead (and warned). Getter it is.
+watch([() => filter.text, sortColumn, sortOrder], () => {
   inspecting.value = null;
 });
 
@@ -344,7 +346,8 @@ watch(
     sortColumn,
     sortOrder,
     filteredRows,
-    filter.text,
+    // #2863: getter — a bare `filter.text` string is an invalid watch source.
+    () => filter.text,
   ],
   () => scheduleRender(),
 );
