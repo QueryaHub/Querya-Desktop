@@ -14,10 +14,14 @@ import { describe, expect, it } from "vitest";
 const SRC = `${process.cwd()}/src`;
 const BANNED = ["--q-border-strong", "--q-border-hairline", "--q-shadow-sm"];
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** Banned-token offenders in the OWN-box rules of the given card classes.
- *  Only compound selectors (`.card`, `.card.row`) count: descendant rules
- *  (`.card h3`, `.search-panel input`) style things INSIDE the card, where
- *  a control may legitimately carry a scale step. */
+ *  Own box = the LAST compound of a selector carries the card class:
+ *  `.card`, `.card.row` and `.sidebar .card` qualify; `.card h3` and
+ *  `.search-panel input` (things INSIDE the card, where a control may
+ *  legitimately carry a scale step) do not. At-rule nesting (@media /
+ *  @supports) is covered — the regex matches the inner rule blocks. */
 export function glassCardOffenders(styleCss: string, cardClasses: string[]) {
   const css = styleCss.replace(/\/\*[\s\S]*?\*\//g, " ");
   const out: string[] = [];
@@ -25,12 +29,13 @@ export function glassCardOffenders(styleCss: string, cardClasses: string[]) {
     const sel = m[1]
       .split(",")
       .map((s) => s.trim())
-      .find(
-        (s) =>
-          s &&
-          !/[ >+~]/.test(s) &&
-          cardClasses.some((c) => new RegExp(`\\.${c}(?![\\w-])`).test(s)),
-      );
+      .find((s) => {
+        if (!s) return false;
+        const last = s.split(/[ >+~]/).pop() ?? "";
+        return cardClasses.some((c) =>
+          new RegExp(`\\.${escapeRe(c)}(?![\\w-])`).test(last),
+        );
+      });
     if (!sel) continue;
     for (const token of BANNED) {
       if (m[2].includes(token)) out.push(`${token} in \`${sel}\``);
@@ -48,6 +53,9 @@ function cardClasses(source: string) {
       for (const t of tokens) if (t && t !== "q-glass-card") classes.add(t);
     }
   }
+  // Fail-open guard: a `:class`-bound card is invisible to the static scan,
+  // but its own `.q-glass-card` rule (in this file's style block) is gated.
+  if (/q-glass-card/.test(source)) classes.add("q-glass-card");
   return [...classes];
 }
 
@@ -91,6 +99,19 @@ describe("glass-card scoped boxes (#2867)", () => {
     expect(glassCardOffenders(fixture, ["search-panel"])).toEqual([
       "--q-border-strong in `.search-panel`",
       "--q-shadow-sm in `.search-panel`",
+    ]);
+  });
+
+  it("at-rule-nested and ancestor selectors are gated too", () => {
+    // @media/@supports bodies match as inner rules; an ancestor selector
+    // (`.sidebar .search-panel`) still styles the card's own box.
+    const fixture = `
+      @media (max-width: 700px) {
+        .sidebar .search-panel { box-shadow: var(--q-shadow-sm); }
+      }
+    `;
+    expect(glassCardOffenders(fixture, ["search-panel"])).toEqual([
+      "--q-shadow-sm in `.sidebar .search-panel`",
     ]);
   });
 
