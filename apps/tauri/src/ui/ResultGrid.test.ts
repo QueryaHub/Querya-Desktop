@@ -50,6 +50,7 @@ if (typeof window.matchMedia !== "function") {
 // file body, so the old per-file never-firing stub here was dead code. (#2775)
 
 import ResultGrid from "./ResultGrid.vue";
+import CellInspectorDialog from "./CellInspectorDialog.vue";
 import { useQueryResultStore } from "../stores/queryResult";
 import { useGridFilterStore } from "../stores/gridFilter";
 
@@ -208,4 +209,67 @@ describe("ResultGrid selection calc bar (#2713 f3)", () => {
       vi.useRealTimers();
     }
   });
+});
+
+/* #2863 — the inspector-close watch listed `filter.text` (a plain string on
+   the store proxy) as its source: Vue warned "Invalid watch source" and the
+   branch never fired. The getter source revives it — a filter edit must
+   close the open inspector. */
+describe("ResultGrid inspector × filter watch (#2863)", () => {
+  let wrapper: VueWrapper | undefined;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    renderCapture.els.length = 0;
+    const query = useQueryResultStore();
+    query.columns = ["id", "name"];
+    query.rows = [
+      ["1", "ada"],
+      ["2", "bob"],
+    ];
+    query.rowCount = 2;
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = "";
+    renderCapture.els.length = 0;
+    warnSpy.mockRestore();
+  });
+
+  it("mounts without an invalid-watch-source warn", () => {
+    mountGrid();
+    expect(warnSpy.mock.calls.map(String).join(" ")).not.toContain(
+      "Invalid watch source",
+    );
+  });
+
+  it("a filter edit closes the open inspector", async () => {
+    vi.useFakeTimers();
+    try {
+      mountGrid();
+      await vi.advanceTimersByTimeAsync(50); // flush the rAF render
+      const els = renderCapture.els;
+      const el = els[els.length - 1];
+      if (!el) throw new Error("ResultGrid never rendered");
+      (el.props.onCellInspect as (row: number, col: number) => void)(0, 1);
+      await nextTick();
+      const dialog = wrapper!.findComponent(CellInspectorDialog);
+      expect(dialog.props("open")).toBe(true);
+
+      useGridFilterStore().setText("bob");
+      await nextTick();
+      expect(dialog.props("open")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function mountGrid() {
+    wrapper = mount(ResultGrid, { attachTo: document.body });
+    return wrapper;
+  }
 });
