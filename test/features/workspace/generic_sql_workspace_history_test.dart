@@ -85,16 +85,30 @@ void main() {
     );
   }
 
-  Future<void> run(WidgetTester tester, GenericSqlWorkspaceState state) async {
+  /// Fires `execute()` unawaited and waits on the EFFECT (`done`) instead of
+  /// a fixed round count: settings are read, then history and audit rows are
+  /// written without being awaited — real I/O landing on continuations. The
+  /// old fixed 8×150 ms budget ran out twice on a loaded runner (run
+  /// 51831560611: 60 s timeout; run 51960124583: empty history). Same recipe
+  /// as e8dd5664: poll until the effect lands; 200×100 ms ≈ 20 s cap per
+  /// CALL — the newest-first test calls this twice inside the 60 s timeout.
+  Future<void> run(
+    WidgetTester tester,
+    GenericSqlWorkspaceState state, {
+    required Future<bool> Function() done,
+  }) async {
     unawaited(state.execute());
-    // Settings are read, then history and audit rows are written without being
-    // awaited: every hop needs real time and a pump so its continuation runs.
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < 200 && !await done(); i++) {
       await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
     }
+    // One final round lets the last unawaited continuation land.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 150)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
   }
 
   Future<List<SqlQueryHistoryEntry>> history(
@@ -119,7 +133,7 @@ void main() {
       initialSql: 'SELECT n FROM t',
     );
 
-    await run(tester, state);
+    await run(tester, state, done: () async => (await history(tester)).isNotEmpty);
 
     final entries = await history(tester);
     expect(entries.map((e) => e.sqlText), ['SELECT n FROM t']);
@@ -134,7 +148,9 @@ void main() {
       effectiveDatabaseName: () => 'analytics',
     );
 
-    await run(tester, state);
+    await run(tester, state,
+        done: () async =>
+            (await history(tester, databaseName: 'analytics')).isNotEmpty);
 
     expect((await history(tester, databaseName: 'analytics')).single.sqlText,
         'SELECT 1');
@@ -147,9 +163,13 @@ void main() {
       FakeSqlExecutionDelegate(),
       initialSql: 'SELECT 1',
     );
-    await run(tester, state);
+    await run(tester, state,
+        done: () async =>
+            (await history(tester)).any((e) => e.sqlText == 'SELECT 1'));
     state.activeSession.controller.text = 'SELECT 2';
-    await run(tester, state);
+    await run(tester, state,
+        done: () async =>
+            (await history(tester)).any((e) => e.sqlText == 'SELECT 2'));
 
     final entries = await history(tester);
     expect(entries.map((e) => e.sqlText), ['SELECT 2', 'SELECT 1']);
@@ -162,7 +182,7 @@ void main() {
       initialSql: 'SELECT broken',
     );
 
-    await run(tester, state);
+    await run(tester, state, done: () async => state.activeSession.error != null);
 
     expect(state.activeSession.error, contains('boom'));
     expect(await history(tester), isEmpty);
@@ -176,7 +196,7 @@ void main() {
       initialSql: 'SELECT 1',
     );
 
-    await run(tester, state);
+    await run(tester, state, done: () async => (await history(tester)).isNotEmpty);
 
     expect(await audit(tester), isEmpty);
   });
@@ -194,7 +214,7 @@ void main() {
       effectiveDatabaseName: () => 'shop',
     );
 
-    await run(tester, state);
+    await run(tester, state, done: () async => (await audit(tester)).isNotEmpty);
 
     final entries = await audit(tester);
     expect(entries, hasLength(1));
