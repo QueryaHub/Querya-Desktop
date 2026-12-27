@@ -273,3 +273,82 @@ describe("ResultGrid inspector × filter watch (#2863)", () => {
     return wrapper;
   }
 });
+
+/* #2871 — the inspector is a modal over the grid, but Glide kept the focus:
+   its a11y underlay re-focuses the selected cell (and its own rAF `focus()`
+   follows a click), so the trap's initial focus was yanked straight back and
+   Tab walked the cells BEHIND the scrim. The grid host goes `inert` while the
+   modal is open — an inert subtree is not focusable, so nothing can pull focus
+   out of the dialog — and the opener gets the focus back on close (the trap's
+   own restore runs while the host is still inert, hence the post-flush hand
+   back here). */
+describe("ResultGrid cell inspector focus ownership (#2871)", () => {
+  let wrapper: VueWrapper | undefined;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    renderCapture.els.length = 0;
+    const query = useQueryResultStore();
+    query.columns = ["id", "name"];
+    query.rows = [
+      ["1", "ada"],
+      ["2", "bob"],
+    ];
+    query.rowCount = 2;
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = "";
+    renderCapture.els.length = 0;
+  });
+
+  /** Mount + let the rAF-coalesced render hand the element to the stubbed
+   * root; returns the editor's inspect callback. */
+  async function mountAndRender() {
+    wrapper = mount(ResultGrid, { attachTo: document.body });
+    await vi.advanceTimersByTimeAsync(50);
+    const els = renderCapture.els;
+    const el = els[els.length - 1];
+    if (!el) throw new Error("ResultGrid never rendered");
+    return el.props.onCellInspect as (row: number, col: number) => void;
+  }
+
+  const hostOf = () => wrapper!.get('[data-testid="result-grid"]');
+
+  it("inerts the grid host while the inspector is open", async () => {
+    vi.useFakeTimers();
+    try {
+      const onCellInspect = await mountAndRender();
+      expect(hostOf().attributes("inert")).toBeUndefined();
+      onCellInspect(0, 1);
+      await nextTick();
+      expect(hostOf().attributes("inert")).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hand the focus back to the opener on close", async () => {
+    vi.useFakeTimers();
+    try {
+      const onCellInspect = await mountAndRender();
+      const opener = document.createElement("button");
+      document.body.appendChild(opener);
+      opener.focus();
+
+      onCellInspect(0, 1);
+      await nextTick();
+      expect(hostOf().attributes("inert")).toBe("true");
+
+      wrapper!.findComponent(CellInspectorDialog).vm.$emit("close");
+      await nextTick();
+      await nextTick();
+      expect(document.activeElement).toBe(opener);
+      expect(hostOf().attributes("inert")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
