@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { storeToRefs } from "pinia";
@@ -184,9 +184,34 @@ function onCellClicked(row: number) {
    row, the title's row number from the model row (staging coordinates). */
 const inspecting = ref<{ gridRow: number; col: number } | null>(null);
 
+/* #2871: the grid host goes `inert` while the modal is open — that is what
+   keeps Glide's a1y underlay (and Glide's own rAF re-focus of the selected
+   cell) from pulling focus back through the scrim. Two side effects the trap
+   alone cannot cover: `inert` BLURS the opener, and a cold double click
+   focuses nothing yet, so the trap's return-focus target degrades to
+   `<body>`. Remember the opener (and fall back to the grid canvas, Glide's
+   own focus proxy) and hand the focus back on close. */
+let inspectOpener: HTMLElement | null = null;
+
 function onCellInspect(gridRow: number, col: number) {
+  const active = document.activeElement;
+  inspectOpener =
+    active instanceof HTMLElement && active !== document.body ? active : null;
   inspecting.value = { gridRow, col };
 }
+
+// Any close path (Close button, Escape, scrim, a filter/sort remap) restores
+// the focus. Post-flush on purpose: the host's `inert` only comes off in this
+// very patch, and focusing an inert element is a no-op.
+watch(inspecting, (next, prev) => {
+  if (next !== null || prev === null) return;
+  const opener = inspectOpener;
+  inspectOpener = null;
+  void nextTick(() => {
+    const fallback = host.value?.querySelector<HTMLElement>("canvas");
+    (opener ?? fallback)?.focus();
+  });
+});
 
 const inspectCell = computed(() => {
   const ins = inspecting.value;
@@ -384,6 +409,7 @@ onBeforeUnmount(() => {
       class="result-grid"
       data-testid="result-grid"
       :data-staging-dirty="isDirty ? 'true' : 'false'"
+      :inert="inspecting !== null || undefined"
       :aria-label="
         isDirty
           ? `Query results, ${changeCount} staged ${plural(str.change, changeCount)}`
