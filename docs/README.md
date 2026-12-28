@@ -18,6 +18,7 @@ Index of Querya Desktop documentation, grouped by audience.
 - [Contributing](../CONTRIBUTING.md) — workflow, CI, pre-PR checklist.
 - [Dev container and local databases](dev-containers.md) — open the dev container, start the database stack, connect Querya, run the tests.
 - [Architecture](architecture.md) — `lib/` layout and module responsibilities.
+- [Daily-review issue template](daily-review-issue-template.md) — #2879: шаблон ишью security-обзора (ключ = заголовок, file:line, evidence в репо).
 - [Theme system](theme.md) — runtime theming and VS Code theme tokens.
 - [UI Kit](ui-kit.md) — shared widgets, design tokens and guard tests.
 - [Theme import](theme-import.md) — supported `colors` keys and merge behavior.
