@@ -4,7 +4,7 @@ FROM ubuntu:24.04
 
 # Keep in step with `flutter-version` in .github/workflows/ci.yml
 # (test/guards/devcontainer_flutter_version_test.dart fails when they differ).
-ARG FLUTTER_VERSION=3.47.7
+ARG FLUTTER_VERSION=3.50.4
 
 ENV DEBIAN_FRONTEND=noninteractive \
     FLUTTER_HOME=/opt/flutter \
@@ -20,7 +20,7 @@ RUN apt-get update \
       git curl unzip xz-utils zip ca-certificates bubblewrap socat \
  && rm -rf /var/lib/apt/lists/*
 
-# Flutter at the pinned tag (the cirruslabs image registry has no 3.47.x tag).
+# Flutter at the pinned tag (the cirruslabs image registry has no 3.50.x tag).
 RUN git config --system --add safe.directory /opt/flutter \
  && git clone --depth 1 --branch "${FLUTTER_VERSION}" \
       https://github.com/flutter/flutter.git /opt/flutter \
