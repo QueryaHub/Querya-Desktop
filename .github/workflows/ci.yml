@@ -57,7 +57,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -274,7 +274,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -377,7 +377,7 @@ jobs:
         if: steps.tauri_tree.outputs.present == 'true'
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -428,7 +428,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.7'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
