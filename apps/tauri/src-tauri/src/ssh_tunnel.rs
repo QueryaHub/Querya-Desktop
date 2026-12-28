@@ -491,14 +491,14 @@ async fn open_tunnel(
     // The registry map — the session watcher prunes the row on death (#2678).
     prune_map: Arc<Mutex<HashMap<String, LiveTunnel>>>,
 ) -> Result<(SshTunnelInfo, LiveTunnel), SshTunnelError> {
-    let config = Arc::new(Config {
-        nodelay: true,
-        inactivity_timeout: Some(inactivity_timeout),
-        // #2678: keepalive toward a silent fleet (ClientAliveInterval=0) —
-        // the replies reset the inactivity timer, so the idle tunnel lives.
-        keepalive_interval,
-        ..Default::default()
-    });
+    // russh 0.67: client::Config is #[non_exhaustive] — default + mutate.
+    let mut config = Config::default();
+    config.nodelay = true;
+    config.inactivity_timeout = Some(inactivity_timeout);
+    // #2678: keepalive toward a silent fleet (ClientAliveInterval=0) —
+    // the replies reset the inactivity timer, so the idle tunnel lives.
+    config.keepalive_interval = keepalive_interval;
+    let config = Arc::new(config);
 
     // #2102: dial the ProxyJump chain first — each hop through the previous
     // session's direct-tcpip channel; the bastion is the final hop. The
@@ -1144,12 +1144,11 @@ mod tests {
         let key =
             russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
                 .unwrap();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(10),
-            auth_rejection_time_initial: Some(Duration::from_millis(0)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(10);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(0));
+        let config = Arc::new(config);
         let socket = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = socket.local_addr().unwrap().port();
         let task = tokio::spawn(async move {
