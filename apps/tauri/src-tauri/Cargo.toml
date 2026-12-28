@@ -138,7 +138,7 @@ redis = { version = "1.8", features = ["aio", "tokio-comp", "tokio-rustls-comp"]
 # already resolved 3.11.0, and 3.11 is what the sqlx-0.9/rustls closure is
 # tested against; the floor now reads as a real requirement, not a typo'd pin.
 mongodb = "3.11"
-russh = { version = "0.66", features = ["default"] }
+russh = { version = "0.67", features = ["default"] }
 rand = "0.10.4"
 rmcp = { version = "3.10.0", features = ["macros", "schemars", "server", "transport-async-rw"] }
 # #2622 native macOS 26 chrome. PINNED to 0.1.x on purpose: the plugin's
