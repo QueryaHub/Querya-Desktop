@@ -113,6 +113,11 @@ sqlx = { version = "0.9", default-features = false, features = [
   "bit-vec",
 ] }
 futures-util = "0.3"
+# #2874 decide-once: chrono is unmaintained (RUSTSEC-2026-0543) but we ride
+# it with default-features = false, clock+std only, ~5 call sites
+# (Utc/Local::now + SecondsFormat). Migration to `time` buys nothing until
+# chrono actually breaks — defer to the next big refactor. sqlx pins the
+# `chrono` feature anyway, so a full swap waits on sqlx.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Wave 3 (#2451): 3 → 4. The facade restructured: the old per-platform
 # features are gone — `v1` (the default) keeps the 3.x-shaped API
@@ -158,6 +163,14 @@ libc = "0.2"
 # #2380: the Job Object group kill — a windows-only surface, kept out of
 # the unix builds entirely. 0.62 matches the version already in the lock
 # (tauri/tao pull it transitively).
+# #2874 decide-once (0.62 → 0.101): STAY on 0.62. The 0.101 crate adds only
+# newer SDK metadata — none of our five features (JobObjects/ToolHelp/
+# Threading/Foundation/Security) gained anything we need; MSRV 1.85 would
+# fit under our 1.94 floor. But tao 0.38 and pageant 0.2.5 pin ^0.62, so a
+# bump gives us a second windows copy in the graph (dual win-sys builds,
+# HANDLE types not shared across copies). The vendored bitsdojo_window_windows
+# (#2821) is a Dart plugin on the `win32` package — unaffected either way.
+# Revisit when tao/pageant move to 0.10x.
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Security",
