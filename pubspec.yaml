@@ -16,7 +16,7 @@ dependencies:
   crypto: ^3.0.8
   refresh_rate: ^2.0.1
   # Spacing widget.
-  gap: ^3.1.0
+  gap: ^3.1.1
   bitsdojo_window: ^0.1.6
   path: ^1.9.1
   path_provider: ^2.1.7
@@ -28,7 +28,7 @@ dependencies:
   # 3.6.0 moved parseConnectionString to lib/src/connection/connection_string.dart
   # (implementation-imported by postgres_connection.dart); the import was
   # migrated when the pin was raised to 3.7. (#2361, #2821.)
-  postgres: ^3.7.2
+  postgres: ^3.8.0
   fl_chart: ^1.3.2
   mysql_client: ^0.0.27
   flutter_secure_storage: ^11.2.0
@@ -36,11 +36,11 @@ dependencies:
   syntax_highlight: ^0.5.0
   # 4.5.0+: a zip entry is not decoded past the size its header declares,
   # which SafeZipExtractor's limits rely on (#1561).
-  archive: ^4.7.1
+  archive: ^4.8.3
   url_launcher: ^6.3.3
   package_info_plus: ^10.2.2
   flutter_svg: ^2.6.0
-  dartssh2: ^4.5.0
+  dartssh2: ^4.5.1
   dart_mcp: ^0.5.2
   querya_mcp_bridge:
     path: packages/querya_mcp_bridge
