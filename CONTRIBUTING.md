@@ -53,6 +53,10 @@ flutter analyze
 flutter test
 ```
 
+`pubspec.lock` is gitignored: CI resolves dependencies from scratch against the
+floors in `pubspec.yaml`. So a local lock can show versions below a floor —
+that is a stale `pub get`, not a conflict; the floors are the source of truth.
+
 CI runs the suite as parallel sections (`core-data`, `core-extensions`,
 `core-theme`, `core-ui`, `features-workspace`, `features-nosql`,
 `features-app`, `rest`) defined in `scripts/ci/test_sections.sh`. To run just
