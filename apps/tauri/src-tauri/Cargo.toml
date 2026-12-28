@@ -119,6 +119,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # (Entry::new / set_password / get_password / delete_credential, Error::NoEntry)
 # and picks the store per platform (Keychain / Credential Manager / Secret
 # Service via zbus). secrets/store.rs is the only keyring call site.
+# #2873 / RUSTSEC-2026-0724: the fix (>=6.9.0) is locked behind two walls —
+# keyring 4.2 demands store ^1 (store 2.0.0's zbus ^6 never resolves under it)
+# and tauri-plugin-opener pins zbus ^5.9 (no zbus-6 opener release; upstream
+# plugins-workspace#3716). 5.19.1 carries the backported fix; revisit when
+# opener ships zbus 6 and keyring 5 goes stable (5.0.0-alpha.2 takes store ^2).
 keyring = { version = "4", features = ["v1"] }
 sqlparser = { version = "0.64", features = ["visitor"] }
 regex = "1"
