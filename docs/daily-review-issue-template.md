@@ -24,9 +24,15 @@ description синкается в GitHub. Апстрим — security-audit skil
   ключ, первая строка тела `<repo>: <file>:<line>`, bullet-суть, `Evidence:` с
   путём отчёта или `не найден`. Хост-ревьюер вендорит метод до `## Output`, так
   что правило доходит до рана; `instructions.host.md` перегенерирован из sources.
+  Копия секции — [`daily-review-issue-body.md`](daily-review-issue-body.md):
+  skill-директория не git, дамп в этом репо делает смену правила видимой в ревью.
 - **этот документ** — контракт формата и источник промпта аудит-рана.
 - **чекер** — `scripts/ci/check_daily_review_issue.py` (+ тест): выброчная проверка
-  ишью nightly-рана, прогоняется в CI.
+  ишью nightly-рана, прогоняется в CI. По живым телам —
+  `scripts/ci/check_daily_review_runs.py` (+ тест, шаг `Check the daily-review
+  bodies of the live run` в джобе `analyze`): берёт ишью самого нового рана
+  (футер «ежедневный обзор»), гоняет их тела через тот же чекер и красит прогон,
+  если тело thin (#2889).
 
 ## Шаблон тела ишью
 
@@ -76,6 +82,10 @@ Evidence: audit/Qorch/<Repo>/report-<YYYY-MM-DD>.md
 ```sh
 python3 scripts/ci/check_daily_review_issue.py --title "<title>" <body.md>
 ```
+
+В CI то же самое гоняется по телам ишью самого нового рана —
+`python3 scripts/ci/check_daily_review_runs.py` (шаг `analyze`; thin-ишью
+красит прогон, пустой источник тоже красит).
 
 ## Якорь для воркера
 

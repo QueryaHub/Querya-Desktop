@@ -292,7 +292,18 @@ jobs:
       # The daily-review contract of docs/daily-review-issue-template.md is only
       # a document until its checker runs (#2885).
       - name: Test the daily-review issue checker
-        run: python3 scripts/ci/test_check_daily_review_issue.py
+        run: |
+          python3 scripts/ci/test_check_daily_review_issue.py
+          python3 scripts/ci/test_check_daily_review_runs.py
+
+      # #2889: the same checker over the LIVE bodies of the newest nightly run —
+      # a thin issue colors the run instead of passing the night unnoticed. The
+      # source is the issues the Безопасник run files (footer «ежедневный
+      # обзор»); an empty source fails the gate so it never passes vacuously.
+      - name: Check the daily-review bodies of the live run
+        env:
+          GH_TOKEN: ${{ secrets.QUERYA_DISPATCH_TOKEN }}
+        run: python3 scripts/ci/check_daily_review_runs.py
 
       # packages/ is excluded above: the bridge is its own dependency-free
       # package and must keep compiling to a single static binary.
