@@ -16,8 +16,23 @@ import sys
 # `<repo>: <path>:<line>` and the bare `<path>:<line>` a worker anchors on.
 ANCHOR = re.compile(r"^(?:[^:]+: )?[^\s:]+:\d+$")
 BULLET = re.compile(r"^\s*[-*] \S")
-EVIDENCE = re.compile(r"^Evidence:\s*\S")
+EVIDENCE = re.compile(r"^Evidence:\s*(.*?)\s*$")
+# A report path or a link to the run's artifact — anything but prose.
+PATHISH = re.compile(r"^[\w./:@+-]+$")
 KEY_LINE = "Ключ: "
+NOT_FOUND = "не найден"
+
+
+def key_stands(key, line):
+    """The key stands in the line as a whole token, not inside a longer word."""
+    return re.search(r"(?<![\w`-])" + re.escape(key) + r"(?![\w`-])", line) is not None
+
+
+def evidence_ok(value):
+    value = value.strip()
+    if value == NOT_FOUND:
+        return True
+    return bool(PATHISH.match(value)) and ("/" in value or "." in value)
 
 
 def check(title, body):
@@ -28,12 +43,13 @@ def check(title, body):
 
     key = next((line[len(KEY_LINE):].strip() for line in lines
                 if line.startswith(KEY_LINE)), None)
-    if title is not None and key is not None:
-        head = filled[:3]
-        if title.strip() != key and not any(key in line for line in head):
-            broken.append(
-                f"rule 1: title {title.strip()!r} is not the key {key!r}, and the "
-                "key is not in the first lines of the body")
+    if key is None:
+        broken.append("rule 1: the body has no `Ключ:` line — the worker has no anchor")
+    elif title is not None and title.strip() != key and not any(
+            key_stands(key, line) for line in filled[:3]):
+        broken.append(
+            f"rule 1: title {title.strip()!r} is not the key {key!r}, and the key "
+            "is not in the first lines of the body")
 
     if not filled:
         broken.append("rule 2: the body is empty")
@@ -44,8 +60,14 @@ def check(title, body):
     if not any(BULLET.match(line) for line in lines):
         broken.append("rule 3: the body holds no bullet with the essence of the finding")
 
-    if not any(EVIDENCE.match(line) for line in lines):
-        broken.append("rule 4: no `Evidence:` line naming the report or `не найден`")
+    evidence = [match.group(1) for line in lines
+                if (match := EVIDENCE.match(line.strip()))]
+    if not evidence:
+        broken.append("rule 4: no `Evidence:` line")
+    elif not any(evidence_ok(value) for value in evidence):
+        broken.append(
+            f"rule 4: `Evidence:` holds {evidence[0]!r}, not a report path or "
+            f"`{NOT_FOUND}`")
 
     return broken
 

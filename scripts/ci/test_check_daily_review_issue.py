@@ -11,6 +11,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 import check_daily_review_issue as cdri  # noqa: E402
 
 KEY = "Qorch/QorchSearchService/index-pk-not-scoped-by-doc-type"
+FOOTER = f"""
+Evidence: audit/Qorch/QorchSearchService/report-2026-12-26.md
+Ключ: {KEY}
+"""
 
 # The body of QorchSearchService#29 — the shape the nightly run writes. THIN is
 # the same body without the bullet: the thin body #2879 reported.
@@ -22,17 +26,12 @@ GOOD = """actions.go:145
 Severity: low · Приоритет: low
 Репозиторий: Qorch/QorchSearchService
 Источник: Безопасник, ежедневный обзор 2026-12-26 (run 11, диф-ревью)
-Evidence: audit/Qorch/QorchSearchService/report-2026-12-26.md
-Ключ: Qorch/QorchSearchService/index-pk-not-scoped-by-doc-type
-"""
+""" + FOOTER
 
 THIN = """actions.go:145
 
 audit/Qorch/QorchSearchService/report-2026-12-26.md
-
-Evidence: audit/Qorch/QorchSearchService/report-2026-12-26.md
-Ключ: Qorch/QorchSearchService/index-pk-not-scoped-by-doc-type
-"""
+""" + FOOTER
 
 
 def rules(messages):
@@ -49,8 +48,12 @@ class CheckDailyReviewIssueTest(unittest.TestCase):
     def test_title_off_the_key_fails_rule_1(self):
         self.assertEqual(rules(cdri.check("без ошибки и без лога", GOOD)), ["rule 1"])
 
+    def test_missing_key_fails_rule_1(self):
+        body = "actions.go:145\n\n- суть\n\nEvidence: audit/x/report.md\n"
+        self.assertEqual(rules(cdri.check("ключ", body)), ["rule 1"])
+
     def test_body_without_an_anchor_fails_rule_2(self):
-        body = "Пропущен индекс.\n\n- суть\n\nEvidence: не найден\n"
+        body = "Пропущен индекс.\n\n- суть\n" + FOOTER
         self.assertEqual(rules(cdri.check(None, body)), ["rule 2"])
 
     def test_thin_body_fails_rule_3(self):
@@ -59,6 +62,11 @@ class CheckDailyReviewIssueTest(unittest.TestCase):
     def test_missing_evidence_fails_rule_4(self):
         body = GOOD.replace(
             "Evidence: audit/Qorch/QorchSearchService/report-2026-12-26.md\n", "")
+        self.assertEqual(rules(cdri.check(None, body)), ["rule 4"])
+
+    def test_evidence_must_name_a_report(self):
+        body = GOOD.replace("Evidence: audit/Qorch/QorchSearchService/report-2026-12-26.md",
+                            "Evidence: TODO")
         self.assertEqual(rules(cdri.check(None, body)), ["rule 4"])
 
     def test_evidence_not_found_passes(self):
