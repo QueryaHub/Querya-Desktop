@@ -45,6 +45,11 @@ class CheckDailyReviewIssueTest(unittest.TestCase):
     def test_key_in_the_first_lines_passes_without_a_title(self):
         self.assertEqual(cdri.check(None, GOOD), [])
 
+    def test_key_in_the_first_lines_saves_an_off_title(self):
+        body = GOOD.replace("actions.go:145\n",
+                             f"actions.go:145\n{KEY}\n", 1)
+        self.assertEqual(cdri.check("без ошибки и без лога", body), [])
+
     def test_title_off_the_key_fails_rule_1(self):
         self.assertEqual(rules(cdri.check("без ошибки и без лога", GOOD)), ["rule 1"])
 

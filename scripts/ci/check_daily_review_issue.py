@@ -25,7 +25,8 @@ NOT_FOUND = "не найден"
 
 def key_stands(key, line):
     """The key stands in the line as a whole token, not inside a longer word."""
-    return re.search(r"(?<![\w`-])" + re.escape(key) + r"(?![\w`-])", line) is not None
+    return re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])",
+                     line.replace("`", " ")) is not None
 
 
 def evidence_ok(value):
