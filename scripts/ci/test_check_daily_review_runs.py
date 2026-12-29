@@ -38,6 +38,16 @@ class RunOfTest(unittest.TestCase):
     def test_body_without_footer_is_none(self):
         self.assertIsNone(cdrr.run_of(item("R", 1, "t", "нет футера")))
 
+    def test_quoted_prose_without_the_footer_words_is_none(self):
+        body = ("проза цитирует «ежедневный обзор 2026-01-01», но это не футер\n"
+                "и без префикса `Источник: Безопасник`\n")
+        self.assertIsNone(cdrr.run_of(item("R", 1, "t", body)))
+
+    def test_footer_without_a_run_number_still_yields_the_date(self):
+        body = GOOD_BODY.replace(" (run 14, диф-ревью)", "")
+        self.assertEqual(cdrr.run_of(item("R", 1, "t", body)),
+                         ("2026-12-29", None))
+
 
 class RepoOfTest(unittest.TestCase):
     def test_repo_of_reads_the_repository_url(self):
@@ -56,6 +66,13 @@ class NewestRunTest(unittest.TestCase):
     def test_no_footer_means_an_empty_gate(self):
         self.assertEqual(cdrr.newest_run([item("R", 1, "t", "нет футера")]), [])
 
+    def test_footer_variants_of_one_date_stay_in_the_wave(self):
+        with_run = item("QorchA", 1, "a", GOOD_BODY)
+        without_run = item("QorchB", 2, "b",
+                           GOOD_BODY.replace(" (run 14, диф-ревью)", ""))
+        items = cdrr.newest_run([with_run, without_run])
+        self.assertEqual(sorted(entry["number"] for entry in items), [1, 2])
+
 
 class CheckItemsTest(unittest.TestCase):
     def test_broken_rules_name_the_issue(self):
@@ -73,7 +90,24 @@ class CheckItemsTest(unittest.TestCase):
         self.assertEqual(cdrr.check_items([good]), [])
 
 
+class SearchPagingTest(unittest.TestCase):
+    def test_search_paginates_until_a_short_page(self):
+        full = [item("R", n, "t", GOOD_BODY,
+                     created=f"2026-12-{29 - n // 100:02d}T08:00:00Z")
+                for n in range(100)]
+        tail = [item("R", 200, "t", GOOD_BODY)]
+        pages = iter([full, tail])
+        cdrr.fetch = lambda page: next(pages)
+        self.assertEqual(len(cdrr.search()), 101)
+
+
 class MainTest(unittest.TestCase):
+    def setUp(self):
+        self._search = cdrr.search
+
+    def tearDown(self):
+        cdrr.search = self._search
+
     def test_main_fails_on_a_thin_body_and_names_the_issue(self):
         thin = item("QorchSyncService", 66, "есть в соседней функции",
                     "sync.go:9\n\nreport-2026-12-29.md\n"

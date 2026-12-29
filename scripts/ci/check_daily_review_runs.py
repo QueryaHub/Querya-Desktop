@@ -22,21 +22,36 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_daily_review_issue as cdri  # noqa: E402
 
-# The run footer the Безопасник sync writes into every issue body.
-FOOTER = re.compile(r"ежедневный обзор (\d{4}-\d{2}-\d{2})(?: \(run (\d+),)?")
-# shortcut: org:Qorch + one page of 100 — a nightly wave files ~30 issues
-# (485 in total, newest run 31); paginate if a run ever exceeds the page.
+# The run footer the Безопасник sync writes into every issue body. Anchored on
+# the footer's own words so prose that merely quotes «ежедневный обзор» cannot
+# set the run date.
+FOOTER = re.compile(
+    r"Источник: Безопасник, ежедневный обзор (\d{4}-\d{2}-\d{2})(?: \(run (\d+),)?")
+# shortcut: org:Qorch — the run files only into Qorch repos; a wave grows past
+# one page (485 in total), so search() paginates instead of truncating.
 QUERY = '"ежедневный обзор" in:body org:Qorch'
+PAGES = 10
 
 
-def search():
-    """The 100 newest issues whose body holds the run footer."""
+def fetch(page):
+    """One page (100) of the newest issues whose body holds the run footer."""
     url = ("search/issues?q=" + urllib.parse.quote(QUERY)
-           + "&sort=created&order=desc&per_page=100")
+           + f"&sort=created&order=desc&per_page=100&page={page}")
     done = subprocess.run(["gh", "api", url], capture_output=True, text=True)
     if done.returncode != 0:
         raise SystemExit(f"gh api search failed: {done.stderr.strip()}")
     return json.loads(done.stdout)["items"]
+
+
+def search():
+    """Every issue of the search, paginated until a short page ends it."""
+    items = []
+    for page in range(1, PAGES + 1):
+        batch = fetch(page)
+        items.extend(batch)
+        if len(batch) < 100:
+            break
+    return items
 
 
 def run_of(item):
@@ -52,12 +67,14 @@ def repo_of(item):
 
 def newest_run(items):
     """The items of the newest run, or [] when no footer is visible."""
-    runs = [run_of(item) for item in items]
-    runs = [run for run in runs if run]
-    if not runs:
+    dates = [run[0] for item in items if (run := run_of(item))]
+    if not dates:
         return []
-    newest = max(runs, key=lambda run: run[0])
-    return [item for item in items if run_of(item) == newest]
+    # Keyed on the date alone: the same wave may carry footer variants
+    # (run number present or not), and all of them belong to the check.
+    newest = max(dates)
+    return [item for item in items
+            if (run := run_of(item)) and run[0] == newest]
 
 
 def check_items(items):
