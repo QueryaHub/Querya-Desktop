@@ -2,7 +2,7 @@
 # desktop toolchain + the Docker CLI for the database stack.
 FROM ubuntu:24.04
 
-# Keep in step with `flutter-version` in .github/workflows/ci.yml
+# Keep in step with `flutter-version` in all .github/workflows/*.yml
 # (test/guards/devcontainer_flutter_version_test.dart fails when they differ).
 ARG FLUTTER_VERSION=3.50.4
 
