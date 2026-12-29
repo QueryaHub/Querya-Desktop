@@ -71,7 +71,7 @@ Evidence: audit/Qorch/<Repo>/report-<YYYY-MM-DD>.md
 4. `Evidence:` — путь к отчёту прогона, закоммиченному в репозиторий
    (`audit/Qorch/<Repo>/report-<date>.md`), либо `не найден` (правило 5).
 
-Тело проверяется чекером; ноль в его выводе — контракт держится:
+Тело проверяется чекером; нулевой код выхода — контракт держится, иначе он печатает нарушенные правила:
 
 ```sh
 python3 scripts/ci/check_daily_review_issue.py --title "<title>" <body.md>
