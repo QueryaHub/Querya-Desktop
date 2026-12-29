@@ -289,6 +289,11 @@ jobs:
           python3 scripts/ci/test_bench_compare.py
           python3 scripts/ci/test_app_bench_report.py
 
+      # The daily-review contract of docs/daily-review-issue-template.md is only
+      # a document until its checker runs (#2885).
+      - name: Test the daily-review issue checker
+        run: python3 scripts/ci/test_check_daily_review_issue.py
+
       # packages/ is excluded above: the bridge is its own dependency-free
       # package and must keep compiling to a single static binary.
       - name: Analyze and build querya-mcp
