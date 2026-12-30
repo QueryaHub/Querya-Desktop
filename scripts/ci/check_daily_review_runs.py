@@ -9,14 +9,17 @@ The script takes the newest run date, checks every issue of that run with
 check_daily_review_issue.check(), and prints the broken rules per issue
 (`<repo>#<number>: rule N: ...`). Exits 1 when any body breaks the contract
 (a thin issue colors the run) or when no issue is visible at all — the gate
-is never empty. Needs `gh` with read access to the Qorch repos; in CI the
-step passes secrets.QUERYA_DISPATCH_TOKEN as GH_TOKEN.
+is never empty. Needs `GH_TOKEN` (or `GITHUB_TOKEN`) with read access to the
+Qorch repos; in CI the step passes secrets.QUERYA_DISPATCH_TOKEN. No `gh`
+binary: the self-hosted runners do not install it (docs/ci-runners.md).
 """
 import json
+import os
 import re
-import subprocess
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,12 +38,20 @@ PAGES = 10
 
 def fetch(page):
     """One page (100) of the newest issues whose body holds the run footer."""
-    url = ("search/issues?q=" + urllib.parse.quote(QUERY)
+    url = ("https://api.github.com/search/issues?q=" + urllib.parse.quote(QUERY)
            + f"&sort=created&order=desc&per_page=100&page={page}")
-    done = subprocess.run(["gh", "api", url], capture_output=True, text=True)
-    if done.returncode != 0:
-        raise SystemExit(f"gh api search failed: {done.stderr.strip()}")
-    return json.loads(done.stdout)["items"]
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    headers = {"Accept": "application/vnd.github+json",
+               "User-Agent": "querya-daily-review-gate"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request) as response:
+            return json.loads(response.read())["items"]
+    except urllib.error.HTTPError as error:
+        detail = error.read()[:200].decode("utf-8", "replace")
+        raise SystemExit(f"github api search failed: HTTP {error.code} {detail}")
 
 
 def search():
@@ -91,7 +102,7 @@ def main():
     run_items = newest_run(items)
     if not run_items:
         print("no daily-review issue visible: the search found no body with "
-              "the run footer — check the gh token scope (Qorch repos) or the run")
+              "the run footer — check the GH_TOKEN scope (Qorch repos) or the run")
         return 1
     date, run = run_of(run_items[0])
     broken = check_items(run_items)
