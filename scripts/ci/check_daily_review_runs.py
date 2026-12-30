@@ -32,7 +32,8 @@ FOOTER = re.compile(
     r"Источник: Безопасник, ежедневный обзор (\d{4}-\d{2}-\d{2})(?: \(run (\d+),)?")
 # shortcut: org:Qorch — the run files only into Qorch repos; a wave grows past
 # one page (485 in total), so search() paginates instead of truncating.
-QUERY = '"ежедневный обзор" in:body org:Qorch'
+# `is:issue` is required by the search API (gh used to add it implicitly).
+QUERY = 'is:issue "ежедневный обзор" in:body org:Qorch'
 PAGES = 10
 
 
