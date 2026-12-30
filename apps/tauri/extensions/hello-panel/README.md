@@ -66,7 +66,7 @@ export QUERYA_HELLO_PANEL_BIN=/absolute/path/to/querya-ext-hello-panel
 ```
 
 Without the env var, the host looks next to the running app / Cargo target
-output (`ext_hello_panel_executable`).
+output (`extensions::paths::hello_panel_executable()`).
 
 ## RPC surface
 
