@@ -20,6 +20,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,35 +36,79 @@ FOOTER = re.compile(
 # `is:issue` is required by the search API (gh used to add it implicitly).
 QUERY = 'is:issue "ежедневный обзор" in:body org:Qorch'
 PAGES = 10
+# Per-repo fallback: a fine-grained CI token can read the Qorch repos it was
+# granted, yet the search API's org: qualifier 422s on it (run 52656782078) —
+# then walk the repos directly instead.
+# shortcut: the list is hand-kept; a new Qorch repo joins the wave only here.
+QORCH_REPOS = (
+    "QorchAuthService", "QorchBackend", "QorchBot", "QorchFrontend",
+    "QorchInfrastructure", "QorchIntegration", "QorchLanding", "QorchMcp",
+    "QorchProjectService", "QorchSearchService", "QorchSyncService",
+    "QorchTaskService", "QorchWikiService",
+)
+# The nightly wave files every day; anything older is stale for the gate.
+SINCE_DAYS = 3
 
 
-def fetch(page):
-    """One page (100) of the newest issues whose body holds the run footer."""
-    url = ("https://api.github.com/search/issues?q=" + urllib.parse.quote(QUERY)
-           + f"&sort=created&order=desc&per_page=100&page={page}")
+def _get(url):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     headers = {"Accept": "application/vnd.github+json",
                "User-Agent": "querya-daily-review-gate"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request) as response:
-            return json.loads(response.read())["items"]
-    except urllib.error.HTTPError as error:
-        detail = error.read()[:200].decode("utf-8", "replace")
-        raise SystemExit(f"github api search failed: HTTP {error.code} {detail}")
+    with urllib.request.urlopen(request) as response:
+        return json.loads(response.read())
+
+
+def fetch(page):
+    """One page (100) of the newest issues whose body holds the run footer."""
+    return _get("https://api.github.com/search/issues?q="
+                + urllib.parse.quote(QUERY)
+                + f"&sort=created&order=desc&per_page=100&page={page}")["items"]
+
+
+def fetch_repo(repo, since):
+    """One Qorch repo's issues updated since `since`, newest first."""
+    return _get(f"https://api.github.com/repos/Qorch/{repo}/issues"
+                "?state=all&sort=created&direction=desc&per_page=100"
+                f"&since={since}")
+
+
+def walk_repos():
+    """Merge the recent issues of every Qorch repo (the fallback path)."""
+    since = (date.today() - timedelta(days=SINCE_DAYS)).isoformat()
+    items, blind = [], 0
+    for repo in QORCH_REPOS:
+        try:
+            items.extend(fetch_repo(repo, since))
+        except urllib.error.HTTPError:
+            blind += 1  # a repo the token cannot see; keep walking the rest.
+    if blind == len(QORCH_REPOS):
+        raise SystemExit("github api: the token cannot see any Qorch repo "
+                         "(every per-repo walk failed) — widen "
+                         "QUERYA_DISPATCH_TOKEN or add a secret with read "
+                         "access to the Qorch org")
+    return items
 
 
 def search():
-    """Every issue of the search, paginated until a short page ends it."""
-    items = []
-    for page in range(1, PAGES + 1):
-        batch = fetch(page)
-        items.extend(batch)
-        if len(batch) < 100:
-            break
-    return items
+    """The run's issues: org search first, per-repo walk when the search API
+    rejects the token's org visibility (fine-grained PATs, HTTP 403/422)."""
+    try:
+        items = []
+        for page in range(1, PAGES + 1):
+            batch = fetch(page)
+            items.extend(batch)
+            if len(batch) < 100:
+                break
+        return items
+    except urllib.error.HTTPError as error:
+        detail = error.read()[:300].decode("utf-8", "replace")
+        if error.code in (403, 422) and (
+                "permission" in detail or "cannot be searched" in detail):
+            return walk_repos()
+        raise SystemExit(f"github api search failed: HTTP {error.code} {detail}")
 
 
 def run_of(item):

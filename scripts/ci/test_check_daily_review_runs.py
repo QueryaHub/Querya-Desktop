@@ -3,6 +3,7 @@
 import io
 import sys
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -88,6 +89,51 @@ class CheckItemsTest(unittest.TestCase):
         key = "Qorch/QorchSearchService/index-pk-not-scoped-by-doc-type"
         good = item("QorchSearchService", 29, key, GOOD_BODY)
         self.assertEqual(cdrr.check_items([good]), [])
+
+
+class FallbackTest(unittest.TestCase):
+    """The fine-grained CI token 422s the org: search (run 52656782078)."""
+
+    def setUp(self):
+        self._fetch, self._fetch_repo = cdrr.fetch, cdrr.fetch_repo
+
+    def tearDown(self):
+        cdrr.fetch, cdrr.fetch_repo = self._fetch, self._fetch_repo
+
+    @staticmethod
+    def http_error(code, body):
+        return urllib.error.HTTPError(
+            "https://api.github.com/search/issues", code, "err", {},
+            io.BytesIO(body.encode("utf-8")))
+
+    BLIND = ('{"message":"The listed users and repositories cannot be '
+             'searched either because the resources do not exist or you do '
+             'not have permission to view them."}')
+
+    def test_org_search_422_falls_back_to_the_per_repo_walk(self):
+        wave = item("QorchSearchService", 31, "t", GOOD_BODY)
+        cdrr.fetch = lambda page: (_ for _ in ()).throw(
+            self.http_error(422, self.BLIND))
+        cdrr.fetch_repo = (lambda repo, since: [wave]
+                           if repo == "QorchSearchService" else [])
+        items = cdrr.search()
+        self.assertEqual([entry["number"] for entry in items], [31])
+
+    def test_other_422_stays_a_failure(self):
+        cdrr.fetch = lambda page: (_ for _ in ()).throw(
+            self.http_error(422, '{"message":"Query must include is:issue"}'))
+        with self.assertRaises(SystemExit) as caught:
+            cdrr.search()
+        self.assertIn("is:issue", str(caught.exception))
+
+    def test_every_repo_blind_fails_with_a_token_hint(self):
+        cdrr.fetch = lambda page: (_ for _ in ()).throw(
+            self.http_error(422, self.BLIND))
+        cdrr.fetch_repo = lambda repo, since: (_ for _ in ()).throw(
+            self.http_error(404, "{}"))
+        with self.assertRaises(SystemExit) as caught:
+            cdrr.search()
+        self.assertIn("cannot see any Qorch repo", str(caught.exception))
 
 
 class SearchPagingTest(unittest.TestCase):
