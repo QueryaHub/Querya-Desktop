@@ -17,7 +17,8 @@ import {
 import { readFileSync } from "node:fs";
 import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   mcpClearActivity,
   mcpClientSnippet,
@@ -99,8 +100,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
+  openPath: vi.fn(),
   revealItemInDir: vi.fn(),
 }));
+
+// #2893: the About card's version (app_info) and the data-folder button
+// (portable_info) ride the Tauri invoke wire.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 // The dialog reads the motion level from an ancestor provider (App.vue
 // provides it at boot) — the test host stands in for App.
@@ -189,6 +195,59 @@ describe("PreferencesDialog extensions folder (#2377)", () => {
     expect(revealItemInDir).not.toHaveBeenCalled();
   });
 });
+// ── About & Storage (#2893) ─────────────────────────────────────────────
+// The version is NOT a literal: it rides app_info like AboutDialog's
+// (#2136 — a failed fetch shows "unknown", never a stale number), and the
+// data-folder button opens portable_info's dataDir (#2106).
+describe("PreferencesDialog About & Storage (#2893)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.mocked(invoke).mockReset();
+    vi.mocked(openPath).mockReset();
+  });
+
+  it("shows the version from app_info, not a literal", async () => {
+    vi.mocked(invoke).mockResolvedValue({ version: "0.5.0" } as never);
+    const wrapper = await dialog();
+    const card = wrapper.get(".about-card").text();
+    expect(card).toContain("Version 0.5.0");
+    expect(card).not.toContain("0.4.0");
+  });
+
+  it("a failed app_info shows unknown, not a fabricated version", async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error("ipc down"));
+    const wrapper = await dialog();
+    expect(wrapper.get(".about-card").text()).toContain("Version unknown");
+  });
+
+  it("opens the app data folder (portable_info dataDir)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      cmd === "portable_info"
+        ? ({ portable: false, dataDir: "/home/u/.querya" } as never)
+        : ({ version: "0.5.0" } as never),
+    );
+    vi.mocked(openPath).mockResolvedValue(undefined as never);
+    const wrapper = await dialog();
+    await wrapper
+      .get("[data-testid='prefs-open-data-folder']")
+      .trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("portable_info");
+    expect(openPath).toHaveBeenCalledWith("/home/u/.querya");
+  });
+
+  it("shows the data-folder failure reason next to the button", async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error("no data dir"));
+    const wrapper = await dialog();
+    await wrapper
+      .get("[data-testid='prefs-open-data-folder']")
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[role='alert']").text()).toContain("no data dir");
+    expect(openPath).not.toHaveBeenCalled();
+  });
+});
+
 // ── Theme actions (#2387) ───────────────────────────────────────────────
 // The Rust themes surface behind the Appearance card's buttons: the
 // folder reveal, the scan status WITH its skip reasons, the file-picker
