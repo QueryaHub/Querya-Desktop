@@ -9,8 +9,9 @@ The script takes the newest run date, checks every issue of that run with
 check_daily_review_issue.check(), and prints the broken rules per issue
 (`<repo>#<number>: rule N: ...`). Exits 1 when any body breaks the contract
 (a thin issue colors the run) or when no issue is visible at all — the gate
-is never empty. Needs `GH_TOKEN` (or `GITHUB_TOKEN`) with read access to the
-Qorch repos; in CI the step passes secrets.QUERYA_DISPATCH_TOKEN. No `gh`
+is never empty. Needs a token with read access to the Qorch repos: `QORCH_TOKEN`
+(secrets.QORCH_READ_TOKEN) in CI, `GH_TOKEN`/`GITHUB_TOKEN` as the local-run
+fallback. No `gh`
 binary: the self-hosted runners do not install it (docs/ci-runners.md).
 """
 import json
@@ -51,7 +52,10 @@ SINCE_DAYS = 3
 
 
 def _get(url):
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    # QORCH_TOKEN first (the read-only Qorch secret); the GH_TOKEN family stays
+    # as the fallback so a local run with an authoring token keeps working.
+    token = (os.environ.get("QORCH_TOKEN") or os.environ.get("GH_TOKEN")
+             or os.environ.get("GITHUB_TOKEN") or "")
     headers = {"Accept": "application/vnd.github+json",
                "User-Agent": "querya-daily-review-gate"}
     if token:
@@ -87,8 +91,8 @@ def walk_repos():
     if blind == len(QORCH_REPOS):
         raise SystemExit("github api: the token cannot see any Qorch repo "
                          "(every per-repo walk failed) — widen "
-                         "QUERYA_DISPATCH_TOKEN or add a secret with read "
-                         "access to the Qorch org")
+                         "QUERYA_DISPATCH_TOKEN or add the QORCH_READ_TOKEN "
+                         "secret with read access to the Qorch org")
     return items
 
 

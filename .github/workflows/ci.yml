@@ -302,6 +302,7 @@ jobs:
       # обзор»); an empty source fails the gate so it never passes vacuously.
       - name: Check the daily-review bodies of the live run
         env:
+          QORCH_TOKEN: ${{ secrets.QORCH_READ_TOKEN }}
           GH_TOKEN: ${{ secrets.QUERYA_DISPATCH_TOKEN }}
         run: python3 scripts/ci/check_daily_review_runs.py
 
