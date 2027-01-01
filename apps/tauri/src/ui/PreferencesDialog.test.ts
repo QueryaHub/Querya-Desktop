@@ -5,6 +5,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { extExtensionsDir } from "../api/extensions";
+import { resetAppInfoCache } from "../api/appInfo";
 import {
   themesCopy,
   themesDir,
@@ -202,6 +203,9 @@ describe("PreferencesDialog extensions folder (#2377)", () => {
 describe("PreferencesDialog About & Storage (#2893)", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    // #2895: the boot cache is module state — clear it so the failed-fetch
+    // case really re-invokes instead of reading a prior case's cache.
+    resetAppInfoCache();
     vi.mocked(invoke).mockReset();
     vi.mocked(openPath).mockReset();
   });

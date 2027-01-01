@@ -27,6 +27,7 @@ import {
   type McpStatus,
 } from "../api/mcp";
 import { formatConnectionError } from "../api/connection";
+import { currentVersion } from "../api/appInfo";
 import { extExtensionsDir } from "../api/extensions";
 import {
   themesCopy,
@@ -101,17 +102,12 @@ async function openExtensionsFolder() {
   }
 }
 
-/// #2893: the About card's version — the SAME source as AboutDialog
-/// (app_info), zero literals; a failed app_info must not fabricate one
-/// (#2136), it shows "unknown" like the dialog does.
+/// #2893/#2895: the About card's version — the SAME shared appInfo
+/// cache as AboutDialog (one fetch per boot), zero literals; a failed
+/// app_info reads the module's UNKNOWN_VERSION fallback (#2136).
 const appVersion = ref("…");
 async function loadAppVersion() {
-  try {
-    const info = await invoke<{ version: string }>("app_info");
-    appVersion.value = info.version;
-  } catch {
-    appVersion.value = "unknown";
-  }
+  appVersion.value = await currentVersion();
 }
 
 /// #2893: "Open app data folder" — portable_info's dataDir (#2106) opened
@@ -708,7 +704,8 @@ watch(
     mcpActivity.value = [];
     extFolderError.value = null;
     // #2893: the version + data-folder failure reset with the dialog too
-    // (same C3 convention); the version re-fetches on every open.
+    // (same C3 convention); the version re-reads the shared appInfo cache
+    // on every open (#2895 — one IPC per boot, not per dialog).
     appVersion.value = "…";
     dataFolderError.value = null;
     loadAppVersion();
