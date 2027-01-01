@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
 import { open as pickSqliteFile } from "@tauri-apps/plugin-dialog";
 import { storeToRefs } from "pinia";
 import { useShellStore } from "./stores/shell";
