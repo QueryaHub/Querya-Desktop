@@ -109,6 +109,10 @@ def search():
         return items
     except urllib.error.HTTPError as error:
         detail = error.read()[:300].decode("utf-8", "replace")
+        if error.code == 401:
+            raise SystemExit("github api search failed: HTTP 401 — the token "
+                             "expired: re-seat QORCH_READ_TOKEN (gh secret set) "
+                             "with a read token for the Qorch repos")
         if error.code in (403, 422) and (
                 "permission" in detail or "cannot be searched" in detail):
             return walk_repos()

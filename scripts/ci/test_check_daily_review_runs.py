@@ -126,6 +126,13 @@ class FallbackTest(unittest.TestCase):
             cdrr.search()
         self.assertIn("is:issue", str(caught.exception))
 
+    def test_expired_token_fails_with_a_re_seat_hint(self):
+        cdrr.fetch = lambda page: (_ for _ in ()).throw(
+            self.http_error(401, '{"message":"Bad credentials"}'))
+        with self.assertRaises(SystemExit) as caught:
+            cdrr.search()
+        self.assertIn("re-seat QORCH_READ_TOKEN", str(caught.exception))
+
     def test_every_repo_blind_fails_with_a_token_hint(self):
         cdrr.fetch = lambda page: (_ for _ in ()).throw(
             self.http_error(422, self.BLIND))
