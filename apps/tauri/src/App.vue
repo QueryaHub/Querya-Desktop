@@ -9,6 +9,7 @@ import { toProfile, useConnectionsStore } from "./stores/connections";
 import type { LiveConnection } from "./stores/connections";
 import { profilesUpsert } from "./api/connection";
 import { copyDiagnostics, openLogsFolder } from "./api/logs";
+import { currentVersion, loadAppInfo } from "./api/appInfo";
 import { profilesStartupError } from "./api/recovery";
 import { useShellNavStore } from "./stores/shellNav";
 import { useConfirmStore } from "./stores/confirm";
@@ -708,14 +709,9 @@ function onOpenHelloPanel() {
 async function onCheckUpdates() {
   const updates = useUpdatesStore();
   status.setBusy("Checking for updates…");
-  let version = "";
-  try {
-    const info = await invoke<{ version: string }>("app_info");
-    version = info.version;
-  } catch {
-    // A failed app_info must not fabricate a version (#2136).
-  }
-  await updates.runCheck(version);
+  // #2895: the version rides the shared appInfo cache — one fetch, one
+  // fallback (UNKNOWN_VERSION on a failed app_info, #2136), no local catch.
+  await updates.runCheck(await currentVersion());
   const r = updates.lastCheck;
   if (r?.kind === "up-to-date") status.setDone(`Querya ${r.currentVersion} is up to date`);
   else if (r?.kind === "available")
@@ -1008,9 +1004,6 @@ function onKeydown(e: KeyboardEvent) {
 /** #2107: the error that put startup on the recovery screen — while set,
  * the StartupRecovery overlay owns the launch. */
 const recoveryError = ref<string | null>(null);
-/** The app version for the update check — re-runs bootMain after a
- * recovery action (#2107). */
-const bootAppVersion = ref("");
 
 /** The post-`app_info` boot steps — a normal startup runs them once, and
  * they re-run after a recovery action opened the database (#2107). */
@@ -1035,7 +1028,8 @@ async function bootMain() {
   // its fallback voice on a miss).
   void themeStore.restoreSelection();
   if (preferences.state.checkUpdatesOnStartup) {
-    void updates.runCheck(bootAppVersion.value);
+    // #2895: the version lives in the appInfo cache (boot primed it).
+    void updates.runCheck(await currentVersion());
   }
 }
 
@@ -1054,16 +1048,12 @@ onMounted(async () => {
   // the second call re-read storage and re-applied the same theme.
   window.addEventListener("keydown", onKeydown);
   try {
-    const info = await invoke<{
-      name: string;
-      stack: string;
-      version: string;
-      os?: string;
-    }>("app_info");
+    // #2895: the shared module fetches app_info once and caches it —
+    // the dialogs read the same cache instead of re-invoking.
+    const info = await loadAppInfo();
     status.setDone(
       `${info.name} ${info.version} · UI core · ${info.stack}${info.os ? ` · ${info.os}` : ""}`,
     );
-    bootAppVersion.value = info.version;
     // #2107: a corrupt/locked querya.db leaves the ProfileStore deferred —
     // the recovery screen owns startup until retry/unlock/safe mode opens
     // it (Flutter QueryaStartupRecoveryApp parity).
