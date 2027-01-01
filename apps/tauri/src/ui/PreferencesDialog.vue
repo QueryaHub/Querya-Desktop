@@ -36,8 +36,9 @@ import {
   type ThemesInstallProgress,
 } from "../api/themes";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { open as pickThemeFile } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useConnectionsStore } from "../stores/connections";
 import { usePreferencesStore } from "../stores/preferences";
 import { useThemeStore } from "../stores/theme";
@@ -97,6 +98,35 @@ async function openExtensionsFolder() {
   } catch (err) {
     extFolderError.value =
       err instanceof Error ? err.message : String(err);
+  }
+}
+
+/// #2893: the About card's version — the SAME source as AboutDialog
+/// (app_info), zero literals; a failed app_info must not fabricate one
+/// (#2136), it shows "unknown" like the dialog does.
+const appVersion = ref("…");
+async function loadAppVersion() {
+  try {
+    const info = await invoke<{ version: string }>("app_info");
+    appVersion.value = info.version;
+  } catch {
+    appVersion.value = "unknown";
+  }
+}
+
+/// #2893: "Open app data folder" — portable_info's dataDir (#2106) opened
+/// like the logs folder (openPath parity). The failure reason shows next
+/// to the button (the extensions-folder voice).
+const dataFolderError = ref<string | null>(null);
+async function openAppDataFolder() {
+  dataFolderError.value = null;
+  try {
+    const info = await invoke<{ portable: boolean; dataDir: string }>(
+      "portable_info",
+    );
+    await openPath(info.dataDir);
+  } catch (err) {
+    dataFolderError.value = err instanceof Error ? err.message : String(err);
   }
 }
 
@@ -677,6 +707,11 @@ watch(
     mcpBusy.value = false;
     mcpActivity.value = [];
     extFolderError.value = null;
+    // #2893: the version + data-folder failure reset with the dialog too
+    // (same C3 convention); the version re-fetches on every open.
+    appVersion.value = "…";
+    dataFolderError.value = null;
+    loadAppVersion();
     // C3: the theme-action session state resets with the dialog too —
     // a stale msg, error or in-flight form must not survive a
     // close/reopen (#2387). The scan lives in the theme store (#2439)
@@ -690,6 +725,9 @@ watch(
     themeProgress.value = null;
     loadThemes();
   },
+  // immediate: the dialog can mount already-open (tests, palette deep
+  // links) — the version must not stay "…" until the next toggle.
+  { immediate: true },
 );
 
 // The listen() promise resolves ASYNC — an unmount before it resolves
@@ -1452,7 +1490,7 @@ onUnmounted(() => {
               <span class="about-mark" aria-hidden="true" />
               <div>
                 <h2 class="about-name">Querya Desktop</h2>
-                <p class="s">Version 0.4.0 (Desktop Build)</p>
+                <p class="s">Version {{ appVersion }} (Desktop Build)</p>
                 <p class="s">Fast, native multi-database management studio.</p>
               </div>
             </div>
@@ -1464,9 +1502,19 @@ onUnmounted(() => {
               SQLite / OS keyring).
             </p>
             <div class="btn-row">
-              <QueryaButton variant="secondary" size="sm" disabled>
+              <!-- #2893: the dead stub got a path — portable_info's
+                   dataDir (#2106), opened like the logs folder. -->
+              <QueryaButton
+                variant="secondary"
+                size="sm"
+                data-testid="prefs-open-data-folder"
+                @click="openAppDataFolder"
+              >
                 Open app data folder
               </QueryaButton>
+              <p v-if="dataFolderError" class="err" role="alert">
+                {{ dataFolderError }}
+              </p>
               <!-- #2387: the duplicate "Open themes folder" stub was
                    removed — the wired button lives in Appearance →
                    Theme Actions (the theme-actions group, #689's

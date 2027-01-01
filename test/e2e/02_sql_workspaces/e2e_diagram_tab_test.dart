@@ -62,6 +62,15 @@ void main() {
 
     expect(state.activeSession.isDiagram, isFalse);
     expect(state.activeSession.title, 'users');
-    expect(delegate.executed.last, 'SELECT * FROM "users" LIMIT 100;');
+
+    /// #2894 CI: NOT `executed.last` — the diagram's metadata queries
+    /// (columns + foreignKeysSql) run async next to the tab preview, and a
+    /// loaded runner can interleave them AFTER the preview (#1572-era
+    /// shapes; the same tree passed with `.last` on dev). The intent is
+    /// "double click runs the preview", so `contains` states exactly that.
+    expect(
+      delegate.executed,
+      contains('SELECT * FROM "users" LIMIT 100;'),
+    );
   });
 }
