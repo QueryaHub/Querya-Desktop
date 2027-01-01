@@ -4,6 +4,7 @@ import { useFocusTrap } from "./useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useUpdatesStore } from "../stores/updates";
+import { loadAppInfo, UNKNOWN_VERSION } from "../api/appInfo";
 import QueryaButton from "./QueryaButton.vue";
 
 const PROJECT_URL = "https://github.com/QueryaHub/Querya-Desktop";
@@ -37,12 +38,13 @@ watch(
   async (v) => {
     if (!v) return;
     try {
-      const info = await invoke<{ version: string; stack: string }>("app_info");
+      // #2895: the boot cache (#2136 honest-version) — a failed app_info
+      // reads the shared UNKNOWN_VERSION fallback, never a fabrication.
+      const info = await loadAppInfo();
       version.value = info.version;
       stack.value = info.stack;
     } catch {
-      // A failed app_info must not fabricate a version (#2136).
-      version.value = "unknown";
+      version.value = UNKNOWN_VERSION;
     }
     try {
       portable.value = await invoke<{ portable: boolean; dataDir: string }>(
