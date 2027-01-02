@@ -139,7 +139,14 @@ void main() {
     final context = tester.element(find.byType(SizedBox));
     await tester.runAsync(() async {
       registry['ext.clickhouse.optimize_partition']!.execute(context);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // The picker only fires after the target + candidate lookups (sqflite
+      // reads); on a loaded runner a fixed delay can expire first, so wait
+      // for the condition instead of guessing a budget.
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (shownCandidates == null &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     });
     await tester.pump();
 
