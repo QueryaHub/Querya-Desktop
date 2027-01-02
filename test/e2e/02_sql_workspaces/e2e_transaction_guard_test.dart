@@ -122,7 +122,14 @@ void main() {
     await ws.pump(tester, delegate, initialSql: 'SELECT pg_sleep(60)');
 
     await E2eSqlWorkspace.ctrl(tester, LogicalKeyboardKey.enter);
-    await E2eSqlWorkspace.settle(tester);
+    // The execute chain's sqflite settings read has outlasted the 30 s settle
+    // budget on a loaded runner once; wait for the delegate to record the
+    // statement with a bigger budget instead of a blind settle.
+    await E2eSqlWorkspace.settle(
+      tester,
+      until: () => delegate.executed.isNotEmpty,
+      budget: const Duration(seconds: 90),
+    );
     expect(delegate.executed, ['SELECT pg_sleep(60)']);
     expect(delegate.cancelCount, 0);
 
