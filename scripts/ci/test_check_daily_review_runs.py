@@ -161,7 +161,7 @@ class MainTest(unittest.TestCase):
     def tearDown(self):
         cdrr.search = self._search
 
-    def test_main_fails_on_a_thin_body_and_names_the_issue(self):
+    def test_main_warns_on_a_thin_body_and_names_the_issue_but_exits_zero(self):
         thin = item("QorchSyncService", 66, "есть в соседней функции",
                     "sync.go:9\n\nreport-2026-12-29.md\n"
                     "Источник: Безопасник, ежедневный обзор 2026-12-29 (run 14, диф-ревью)\n")
@@ -169,12 +169,13 @@ class MainTest(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             code = cdrr.main()
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0)  # warn-only gate (item 665)
         printed = out.getvalue()
         self.assertIn("Qorch/QorchSyncService#66", printed)
         self.assertIn("rule 1", printed)
         self.assertIn("rule 3", printed)
         self.assertIn("checked 1 issues", printed)
+        self.assertIn("3 broken rules", printed)
 
     def test_main_fails_when_nothing_is_visible(self):
         cdrr.search = lambda: []

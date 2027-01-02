@@ -7,9 +7,11 @@ Source (#2889): the GitHub issues the nightly audit run files — their bodies
 carry the footer `Источник: Безопасник, ежедневный обзор <date> (run N, ...)`.
 The script takes the newest run date, checks every issue of that run with
 check_daily_review_issue.check(), and prints the broken rules per issue
-(`<repo>#<number>: rule N: ...`). Exits 1 when any body breaks the contract
-(a thin issue colors the run) or when no issue is visible at all — the gate
-is never empty. Needs a token with read access to the Qorch repos: `QORCH_TOKEN`
+(`<repo>#<number>: rule N: ...`). The gate is WARN-ONLY (owner decision,
+item 665): broken rules color the run but exit 0; exit 1 is reserved for
+real errors — HTTP failures, the 401 re-seat hint, the blind-token hint, and
+no issue visible at all (the gate is never empty). Needs a token with read
+access to the Qorch repos: `QORCH_TOKEN`
 (secrets.QORCH_READ_TOKEN) in CI, `GH_TOKEN`/`GITHUB_TOKEN` as the local-run
 fallback. No `gh`
 binary: the self-hosted runners do not install it (docs/ci-runners.md).
@@ -165,7 +167,8 @@ def main():
     print(f"checked {len(run_items)} issues of the daily review "
           f"{date}" + (f" (run {run})" if run else "")
           + f": {len(broken)} broken rules")
-    return 1 if broken else 0
+    # warn-only gate (item 665): broken rules are printed above, never fail CI.
+    return 0
 
 
 if __name__ == "__main__":

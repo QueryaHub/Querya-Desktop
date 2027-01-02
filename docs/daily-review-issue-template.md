@@ -85,7 +85,9 @@ python3 scripts/ci/check_daily_review_issue.py --title "<title>" <body.md>
 
 В CI то же самое гоняется по телам ишью самого нового рана —
 `python3 scripts/ci/check_daily_review_runs.py` (шаг `analyze`; thin-ишью
-красит прогон, пустой источник тоже красит).
+красит прогон, пустой источник тоже красит). Гейт warn-only (решение владельца,
+item 665): нарушенные правила печатаются, но exit 0; exit 1 — только реальные
+ошибки (HTTP-фейлы, 401/blind-токен, 0 ишью).
 
 ## Якорь для воркера
 

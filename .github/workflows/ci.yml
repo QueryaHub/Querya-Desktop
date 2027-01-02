@@ -300,6 +300,8 @@ jobs:
       # a thin issue colors the run instead of passing the night unnoticed. The
       # source is the issues the Безопасник run files (footer «ежедневный
       # обзор»); an empty source fails the gate so it never passes vacuously.
+      # WARN-ONLY (owner decision, item 665): broken rules print but exit 0;
+      # exit 1 stays for real errors (HTTP fails, 401/blind token, 0 issues).
       # Token: QORCH_TOKEN (secret QORCH_READ_TOKEN) when set, else GH_TOKEN.
       # Either must see the Qorch repos — a blind token 422s the org-search and
       # 404s every per-repo walk. Fine-grained PAT: Repository access must
