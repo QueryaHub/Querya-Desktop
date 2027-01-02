@@ -60,13 +60,16 @@ class E2eSqlWorkspace {
   /// predicate holds. The deadline is 30 s — the budget the loaded runner's
   /// sqflite round trips need (8 s ran out mid-chain in the e2e diagram and
   /// multi-tab tests); the round cap stays far above what 30 s of rounds
-  /// need, so the deadline bounds the wait.
+  /// need, so the deadline bounds the wait. [budget] raises it for chains a
+  /// loaded runner has outlasted 30 s on (the gate test's execute chain).
   static Future<void> settle(
     WidgetTester tester, {
     bool Function()? until,
+    Duration budget = const Duration(seconds: 30),
   }) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 30));
-    for (var i = 0; i < 400 && DateTime.now().isBefore(deadline); i++) {
+    final deadline = DateTime.now().add(budget);
+    final maxRounds = 400 * budget.inSeconds ~/ 30;
+    for (var i = 0; i < maxRounds && DateTime.now().isBefore(deadline); i++) {
       if (until != null && until()) return;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
